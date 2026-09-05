@@ -512,8 +512,8 @@ void ifcopenshell::geom::cgal_shape::triangulate(ifcopenshell::geom::settings se
 								if ((fn2 * facet_normal) >= *smooth_treshold) {
 									normal_accum = normal_accum + fn2;
 								}
-								++vh;
 							}
+							++vh;
 						} while (vh != vh_begin);
 					}
 				}
