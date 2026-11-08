@@ -115,12 +115,12 @@ class MODEL:
         # Read data from input file
         # data = data
 
-        self.elements = elements = data["elements"]
+        self.members = members = data["members"]
         self.connections = connections = data["connections"]
         # --> Delete this reference data and repopulate it with the objects
-        # while going through elements
+        # while going through members
         for conn in connections:
-            conn["related_elements"] = []
+            conn["related_members"] = []
         # End <--
 
         mesh_size = self.mesh_size
@@ -132,6 +132,7 @@ class MODEL:
         tolLoc = self.tolLoc
 
         self.NEW_SALOME = NEW_SALOME = int(salome_version.getVersion()[0]) >= 9
+        salome.standalone()
         salome.salome_init()
         theStudy = salome.myStudy
         notebook = salome_notebook.NoteBook(theStudy)
@@ -161,9 +162,9 @@ class MODEL:
         geompy.addToStudy(OY, "OY")
         geompy.addToStudy(OZ, "OZ")
 
-        if len([e for e in elements if e["geometry_type"] == "Edge"]) > 0:
+        if len([e for e in members if e["geometry_type"] == "Edge"]) > 0:
             buildingShapeType = "EDGE"
-        if len([e for e in elements if e["geometry_type"] == "Face"]) > 0:
+        if len([e for e in members if e["geometry_type"] == "Face"]) > 0:
             buildingShapeType = "FACE"
 
         ### Define entities ###
@@ -172,7 +173,7 @@ class MODEL:
         init_time = start_time
 
         # Loop 1
-        for el in elements:
+        for el in members:
             el["elemObj"] = self.makeObject(el["geometry"], el["geometry_type"])
 
             el["connObjs"] = [None for _ in el["connections"]]
@@ -181,14 +182,14 @@ class MODEL:
             for j, rel in enumerate(el["connections"]):
                 conn = [c for c in connections if c["ref_id"] == rel["related_connection"]][0]
                 if rel["eccentricity"]:
-                    rel["index"] = len(conn["related_elements"]) + 1
-                conn["related_elements"].append(rel)
+                    rel["index"] = len(conn["related_members"]) + 1
+                conn["related_members"].append(rel)
 
                 if not rel["eccentricity"]:
                     el["connObjs"][j] = self.makeObject(conn["geometry"], conn["geometry_type"])
                 else:
                     if conn["geometry_type"] == "Vertex":
-                        geometry = rel["eccentricity"]["point_on_element"], conn["geometry"]
+                        geometry = rel["eccentricity"]["point_on_member"], conn["geometry"]
                         el["connObjs"][j] = self.makeObject(geometry[0], conn["geometry_type"])
 
                         el["linkPointObjs"][j][0] = self.geompy.MakeVertex(
@@ -211,8 +212,8 @@ class MODEL:
 
         # Make assemble of Building Object
         bldObjs = []
-        bldObjs.extend([el["partObj"] for el in elements])
-        bldObjs.extend(flatten([[link for link in el["linkObjs"] if link] for el in elements]))
+        bldObjs.extend([el["partObj"] for el in members])
+        bldObjs.extend(flatten([[link for link in el["linkObjs"] if link] for el in members]))
         bldObjs.extend([conn["connObj"] for conn in connections])
 
         bldComp = geompy.MakeCompound(bldObjs)
@@ -220,7 +221,7 @@ class MODEL:
         geompy.addToStudy(bldComp, "bldComp")
 
         # Loop 2
-        for el in elements:
+        for el in members:
             # geompy.addToStudy(el['partObj'], self.getGroupName(el['ref_id']))
             geompy.addToStudyInFather(el["partObj"], el["elemObj"], self.getGroupName(el["ref_id"]))
             for j, rel in enumerate(el["connections"]):
@@ -252,14 +253,14 @@ class MODEL:
         print("Building Geometry Defined in %g sec" % (elapsed_time))
 
         # Define and add groups for all curve and surface members
-        if len([e for e in elements if e["geometry_type"] == "Edge"]) > 0:
+        if len([e for e in members if e["geometry_type"] == "Edge"]) > 0:
             # Make compound of requested group
-            compoundTemp = geompy.MakeCompound([e["elemObj"] for e in elements if e["geometry_type"] == "Edge"])
+            compoundTemp = geompy.MakeCompound([e["elemObj"] for e in members if e["geometry_type"] == "Edge"])
             # Define group object and add to study
             curveCompound = geompy.GetInPlace(bldComp, compoundTemp, True)
             geompy.addToStudyInFather(bldComp, curveCompound, "CurveMembers")
 
-        rigid_links = list(flatten([[link for link in el["linkObjs"] if link] for el in elements]))
+        rigid_links = list(flatten([[link for link in el["linkObjs"] if link] for el in members]))
         if len(rigid_links) > 0:
             # Make compound of requested group
             compoundTemp = geompy.MakeCompound(rigid_links)
@@ -267,15 +268,15 @@ class MODEL:
             rigidLinkCompound = geompy.GetInPlace(bldComp, compoundTemp, True)
             geompy.addToStudyInFather(bldComp, rigidLinkCompound, "RigidLinks")
 
-        if len([e for e in elements if e["geometry_type"] == "Face"]) > 0:
+        if len([e for e in members if e["geometry_type"] == "Face"]) > 0:
             # Make compound of requested group
-            compoundTemp = geompy.MakeCompound([e["elemObj"] for e in elements if e["geometry_type"] == "Face"])
+            compoundTemp = geompy.MakeCompound([e["elemObj"] for e in members if e["geometry_type"] == "Face"])
             # Define group object and add to study
             surfaceCompound = geompy.GetInPlace(bldComp, compoundTemp, True)
             geompy.addToStudyInFather(bldComp, surfaceCompound, "SurfaceMembers")
 
         # Loop 3
-        for el in elements:
+        for el in members:
             # el['partObj'] = geompy.RestoreGivenSubShapes(bldComp, [el['partObj']], GEOM.FSM_GetInPlace, False, False)[0]
             geompy.addToStudyInFather(bldComp, el["elemObj"], self.getGroupName(el["ref_id"]))
 
@@ -356,7 +357,7 @@ class MODEL:
         print("Meshing Operations Completed in %g sec" % (elapsed_time))
 
         # Define and add groups for all curve and surface members
-        if len([e for e in elements if e["geometry_type"] == "Edge"]) > 0:
+        if len([e for e in members if e["geometry_type"] == "Edge"]) > 0:
             tempgroup = bldMesh.GroupOnGeom(curveCompound, "CurveMembers", SMESH.EDGE)
             smesh.SetName(tempgroup, "CurveMembers")
 
@@ -364,12 +365,12 @@ class MODEL:
             tempgroup = bldMesh.GroupOnGeom(rigidLinkCompound, "RigidLinks", SMESH.EDGE)
             smesh.SetName(tempgroup, "RigidLinks")
 
-        if len([e for e in elements if e["geometry_type"] == "Face"]) > 0:
+        if len([e for e in members if e["geometry_type"] == "Face"]) > 0:
             tempgroup = bldMesh.GroupOnGeom(surfaceCompound, "SurfaceMembers", SMESH.FACE)
             smesh.SetName(tempgroup, "SurfaceMembers")
 
         # Define groups in Mesh
-        for el in elements:
+        for el in members:
             if el["geometry_type"] == "Edge":
                 shapeType = SMESH.EDGE
             if el["geometry_type"] == "Face":
@@ -440,7 +441,7 @@ class MODEL:
                 smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"]))
 
         # create 1D SEG2 spring elements
-        for el in elements:
+        for el in members:
             for j, rel in enumerate(el["connections"]):
                 conn = [c for c in connections if c["ref_id"] == rel["related_connection"]][0]
                 if conn["geometry_type"] == "Vertex":
@@ -492,7 +493,7 @@ class MODEL:
 
 model = MODEL()
 
-for el in model.elements:
+for el in model.members:
     for j, conn in enumerate(el["connections"]):
         d = model.geompy.MinDistance(el["elemObj"], el["connObjs"][j])
         if d > 0:
