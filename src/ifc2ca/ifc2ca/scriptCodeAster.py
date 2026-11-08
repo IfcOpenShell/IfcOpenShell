@@ -154,21 +154,21 @@ class CommandFileConstructor:
 
         data = self.data
 
-        elements = data["elements"]
+        members = data["members"]
         connections = data["connections"]
         # --> Delete this reference data and repopulate it with the objects
-        # while going through elements
+        # while going through members
         for conn in connections:
-            conn["related_elements"] = []
+            conn["related_members"] = []
             self.calculateRestraints(conn)
-        for el in elements:
+        for el in members:
             for rel in el["connections"]:
                 conn = next(c for c in connections if c["ref_id"] == rel["related_connection"])
                 rel["conn_string"] = None
                 if conn["geometry_type"] == "Vertex":
                     rel["conn_string"] = "_0DC_"
                     rel["springGroupName"] = (
-                        self.getGroupName(rel["relating_element"])
+                        self.getGroupName(rel["relating_member"])
                         + "_1DS_"
                         + self.getGroupName(rel["related_connection"])
                     )
@@ -180,7 +180,7 @@ class CommandFileConstructor:
                     rel["springGroupName"] = None
 
                 rel["groupName1"] = (
-                    self.getGroupName(rel["relating_element"])
+                    self.getGroupName(rel["relating_member"])
                     + rel["conn_string"]
                     + self.getGroupName(rel["related_connection"])
                 )
@@ -188,33 +188,33 @@ class CommandFileConstructor:
                     rel["groupName2"] = (
                         self.getGroupName(rel["related_connection"])
                         + "_0DC_"
-                        + self.getGroupName(rel["relating_element"])
+                        + self.getGroupName(rel["relating_member"])
                     )
-                    rel["index"] = len(conn["related_elements"]) + 1
+                    rel["index"] = len(conn["related_members"]) + 1
                     rel["unifiedGroupName"] = self.getGroupName(rel["related_connection"]) + "_0DC_%g" % rel["index"]
                 else:
                     rel["groupName2"] = self.getGroupName(rel["related_connection"])
                 self.calculateConstraints(rel)
-                conn["related_elements"].append(rel)
+                conn["related_members"].append(rel)
         # End <--
 
         materials = data["db"]["materials"]
         for _, material in materials.items():
-            material["groupNames"] = tuple([self.getGroupName(rel) for rel in material["related_elements"]])
+            material["groupNames"] = tuple([self.getGroupName(rel) for rel in material["related_members"]])
 
         profiles = data["db"]["profiles"]
         for _, profile in profiles.items():
-            profile["groupNames"] = tuple([self.getGroupName(rel) for rel in profile["related_elements"]])
+            profile["groupNames"] = tuple([self.getGroupName(rel) for rel in profile["related_members"]])
 
-        edgeGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in elements if el["geometry_type"] == "Edge"])
-        faceGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in elements if el["geometry_type"] == "Face"])
+        edgeGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in members if el["geometry_type"] == "Edge"])
+        faceGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in members if el["geometry_type"] == "Face"])
         point0DGroupNames = tuple(
             [self.getGroupName(el["ref_id"]) + "_0D" for el in connections if el["geometry_type"] == "Vertex"]
         )
         if includeZeroLength1DSprings:
             spring1DGroupNames = tuple(
                 flatten(
-                    [[rel["springGroupName"] for rel in el["connections"] if rel["springGroupName"]] for el in elements]
+                    [[rel["springGroupName"] for rel in el["connections"] if rel["springGroupName"]] for el in members]
                 )
             )
         point1DGroupNames = tuple(
@@ -224,7 +224,7 @@ class CommandFileConstructor:
         rigidLinkGroupNames = []
         for conn in connections:
             conn["unifiedGroupNames"] = [
-                rel["unifiedGroupName"] for rel in conn["related_elements"] if rel["eccentricity"]
+                rel["unifiedGroupName"] for rel in conn["related_members"] if rel["eccentricity"]
             ]
             # if not conn['appliedCondition'] and len(conn['unifiedGroupNames']) == 1:
             #     conn['appliedCondition'] = {
@@ -237,8 +237,8 @@ class CommandFileConstructor:
                 conn["unifiedGroupNames"] = tuple(conn["unifiedGroupNames"])
             rigidLinkGroupNames.extend(
                 [
-                    self.getGroupName(rel["relating_element"]) + "_1DR_" + self.getGroupName(conn["ref_id"])
-                    for rel in conn["related_elements"]
+                    self.getGroupName(rel["relating_member"]) + "_1DR_" + self.getGroupName(conn["ref_id"])
+                    for rel in conn["related_members"]
                     if rel["eccentricity"]
                 ]
             )
@@ -246,13 +246,13 @@ class CommandFileConstructor:
 
         # Start of Writng Command File# Define file to write command file for code_aster
         with self.comm_path.open("w") as f:
-            start_process = self.env.get_template("codeaster/start_process.py")
+            start_process = self.env.get_template("codeaster/start_process.jinja")
             f.write(start_process.render())
 
-            read_mesh = self.env.get_template("codeaster/read_mesh.py")
+            read_mesh = self.env.get_template("codeaster/read_mesh.jinja")
             f.write(read_mesh.render())
 
-            define_model = self.env.get_template("codeaster/define_model.py")
+            define_model = self.env.get_template("codeaster/define_model.jinja")
             f.write(
                 define_model.render(
                     faceGroupNames=faceGroupNames,
@@ -265,7 +265,7 @@ class CommandFileConstructor:
                 )
             )
 
-            define_materials = self.env.get_template("codeaster/define_materials.py")
+            define_materials = self.env.get_template("codeaster/define_materials.jinja")
             f.write(
                 define_materials.render(
                     enumerate=enumerate,
@@ -274,7 +274,7 @@ class CommandFileConstructor:
                 )
             )
 
-            define_elements = self.env.get_template("codeaster/define_elements.py")
+            define_elements = self.env.get_template("codeaster/define_elements.jinja")
             f.write(
                 define_elements.render(
                     len=len,
@@ -283,15 +283,15 @@ class CommandFileConstructor:
                     includeZeroLength1DSprings=includeZeroLength1DSprings,
                     profiles=profiles,
                     rigidLinkGroupNames=rigidLinkGroupNames,
-                    beamElements=[el for el in elements if el["geometry_type"] == "Edge"],
-                    shellElements=[el for el in elements if el["geometry_type"] == "Face"],
+                    beamElements=[el for el in members if el["geometry_type"] == "Edge"],
+                    shellElements=[el for el in members if el["geometry_type"] == "Face"],
                     vertexConnections=[conn for conn in connections if conn["geometry_type"] == "Vertex"],
                     edgeConnections=[conn for conn in connections if conn["geometry_type"] == "Edge"],
                     # faceConnections=[conn for conn in connections if conn["geometry_type"] == "Face"],
                 )
             )
 
-            define_connections = self.env.get_template("codeaster/define_connections.py")
+            define_connections = self.env.get_template("codeaster/define_connections.jinja")
             f.write(
                 define_connections.render(
                     len=len,
@@ -306,7 +306,7 @@ class CommandFileConstructor:
 
             for case_instant in self.cases:
                 if case_instant == "LC":
-                    define_loads = self.env.get_template("codeaster/define_loads.py")
+                    define_loads = self.env.get_template("codeaster/define_loads.jinja")
                     f.write(
                         define_loads.render(
                             tuple=tuple,
@@ -325,19 +325,19 @@ class CommandFileConstructor:
                             ],
                             edgeLoadElements=[
                                 item
-                                for item in elements + connections
+                                for item in members + connections
                                 if item["geometry_type"] == "Edge" and item["loads"] is not None
                             ],
                             faceLoadElements=[
                                 item
-                                for item in elements + connections
+                                for item in members + connections
                                 if item["geometry_type"] == "Face" and item["loads"] is not None
                             ],
                         )
                     )
 
                 elif case_instant == "COMB":
-                    define_loads = self.env.get_template("codeaster/define_loads.py")
+                    define_loads = self.env.get_template("codeaster/define_loads.jinja")
                     f.write(
                         define_loads.render(
                             tuple=tuple,
@@ -356,19 +356,19 @@ class CommandFileConstructor:
                             ],
                             edgeLoadElements=[
                                 item
-                                for item in elements + connections
+                                for item in members + connections
                                 if item["geometry_type"] == "Edge" and item["loads"] is not None
                             ],
                             faceLoadElements=[
                                 item
-                                for item in elements + connections
+                                for item in members + connections
                                 if item["geometry_type"] == "Face" and item["loads"] is not None
                             ],
                         )
                     )
 
             for case_instant in self.cases:
-                run_analysis = self.env.get_template("codeaster/run_analysis.py")
+                run_analysis = self.env.get_template("codeaster/run_analysis.jinja")
                 if case_instant == "LC":
                     f.write(
                         run_analysis.render(
@@ -387,7 +387,7 @@ class CommandFileConstructor:
                     )
 
             for case_instant in self.cases:
-                export_results = self.env.get_template("codeaster/export_results.py")
+                export_results = self.env.get_template("codeaster/export_results.jinja")
                 if case_instant == "LC":
                     f.write(
                         export_results.render(
@@ -403,5 +403,5 @@ class CommandFileConstructor:
                         )
                     )
 
-            finish_process = self.env.get_template("codeaster/finish_process.py")
+            finish_process = self.env.get_template("codeaster/finish_process.jinja")
             f.write(finish_process.render())

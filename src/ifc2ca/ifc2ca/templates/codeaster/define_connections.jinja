@@ -14,7 +14,7 @@ connection = AFFE_CHAR_MECA(
         ),
                 {%- endfor %}
             {%- endif %}
-            {%- for rel in conn.related_elements %}
+            {%- for rel in conn.related_members %}
                 {%- for i in range(len(rel.liaisons.coeffs)) %}
         _F(
             GROUP_NO = {{ rel.liaisons.groupNames }},
@@ -43,7 +43,7 @@ connection = AFFE_CHAR_MECA(
         ),
                 {%- endfor %}
             {%- endif %}
-            {%- for rel in conn.related_elements %}
+            {%- for rel in conn.related_members %}
                 {%- for i in range(len(rel.liaisons.coeffs)) %}
         _F(
             GROUP_NO_1 = {{ tuple([rel.liaisons.groupNames[0]]) }},
