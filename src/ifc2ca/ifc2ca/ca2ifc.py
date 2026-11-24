@@ -24,6 +24,21 @@ import numpy as np
 
 flatten = itertools.chain.from_iterable
 
+# Results written to IFC, CSV and JSON keep this many significant digits: a change of 5e-10 of each value at most,
+# far below the millionth of the load the run's checks allow, in shorter files. Ifc2CA.read_results returns every
+# digit.
+WRITTEN_DIGITS = 9
+
+
+def written(value):
+    """A float to WRITTEN_DIGITS significant digits; each item of a list or tuple likewise. Anything else, such as an
+    integer node number or a name, as it is."""
+    if isinstance(value, (list, tuple)):
+        return type(value)(written(v) for v in value)
+    if isinstance(value, float):
+        return float(f"{value:.{WRITTEN_DIGITS}g}")
+    return value
+
 
 def get_item_data(model, name, item):
     if item["geometry_type"] == "Edge":
@@ -46,8 +61,8 @@ def get_item_data(model, name, item):
 
         points = list(set(flatten([cell_block.data[c] for c in rows])))
         points.sort(key=lambda p: np.linalg.norm(model.points[p] - np.array(item["origin"])))
-        coords = [np.round(model.points[p], 4).tolist() for p in points]
-        local_coords = [[float(round(np.linalg.norm(model.points[p] - np.array(item["origin"])), 4))] for p in points]
+        coords = [model.points[p].tolist() for p in points]
+        local_coords = [[float(np.linalg.norm(model.points[p] - np.array(item["origin"])))] for p in points]
 
         return {
             "name": name,
@@ -59,7 +74,7 @@ def get_item_data(model, name, item):
     elif item["geometry_type"] == "Face":
         triangle_cell_tags = None
         quad_cell_tags = None
-        points, cell_block = None, None
+        points, cell_block = [], None
         for i, cell_block in enumerate(model.cells):
             if cell_block.type == "triangle":
                 triangle_cell_tags = model.cell_data["cell_tags"][i]
@@ -107,8 +122,7 @@ def get_item_data(model, name, item):
         points.sort()
         coords = [model.points[p].tolist() for p in points]
         local_coords = [
-            np.round(np.array(item["orientation"]).dot(model.points[p] - np.array(item["origin"])), 4).tolist()[:2]
-            for p in points
+            np.array(item["orientation"]).dot(model.points[p] - np.array(item["origin"])).tolist()[:2] for p in points
         ]
 
         return {
@@ -124,12 +138,12 @@ def get_item_result_data(model, field_label, name, item, field_type):
     if field_type == "InternalForces":
         if item["geometry_type"] == "Edge":
             return {
-                "N": [round(model.point_data[field_label][p][0], 4) for p in points],
-                "VY": [round(model.point_data[field_label][p][1], 4) for p in points],
-                "VZ": [round(model.point_data[field_label][p][2], 4) for p in points],
-                "MT": [round(model.point_data[field_label][p][3], 4) for p in points],
-                "MFY": [round(model.point_data[field_label][p][4], 4) for p in points],
-                "MFZ": [round(model.point_data[field_label][p][5], 4) for p in points],
+                "N": [float(model.point_data[field_label][p][0]) for p in points],
+                "VY": [float(model.point_data[field_label][p][1]) for p in points],
+                "VZ": [float(model.point_data[field_label][p][2]) for p in points],
+                "MT": [float(model.point_data[field_label][p][3]) for p in points],
+                "MFY": [float(model.point_data[field_label][p][4]) for p in points],
+                "MFZ": [float(model.point_data[field_label][p][5]) for p in points],
             }
 
         elif item["geometry_type"] == "Face":
@@ -143,24 +157,24 @@ def get_item_result_data(model, field_label, name, item, field_type):
                 )
 
             return {
-                "NXX": [round(model.point_data[field_label][p][offset + 0], 4) for p in points],
-                "NYY": [round(model.point_data[field_label][p][offset + 1], 4) for p in points],
-                "NXY": [round(model.point_data[field_label][p][offset + 2], 4) for p in points],
-                "MXX": [round(model.point_data[field_label][p][offset + 3], 4) for p in points],
-                "MYY": [round(model.point_data[field_label][p][offset + 4], 4) for p in points],
-                "MXY": [round(model.point_data[field_label][p][offset + 5], 4) for p in points],
-                "QX": [round(model.point_data[field_label][p][offset + 6], 4) for p in points],
-                "QY": [round(model.point_data[field_label][p][offset + 7], 4) for p in points],
+                "NXX": [float(model.point_data[field_label][p][offset + 0]) for p in points],
+                "NYY": [float(model.point_data[field_label][p][offset + 1]) for p in points],
+                "NXY": [float(model.point_data[field_label][p][offset + 2]) for p in points],
+                "MXX": [float(model.point_data[field_label][p][offset + 3]) for p in points],
+                "MYY": [float(model.point_data[field_label][p][offset + 4]) for p in points],
+                "MXY": [float(model.point_data[field_label][p][offset + 5]) for p in points],
+                "QX": [float(model.point_data[field_label][p][offset + 6]) for p in points],
+                "QY": [float(model.point_data[field_label][p][offset + 7]) for p in points],
             }
 
     if field_type == "Displacements":
         return {
-            "DX": [round(model.point_data[field_label][p][0], 4) for p in points],
-            "DY": [round(model.point_data[field_label][p][1], 4) for p in points],
-            "DZ": [round(model.point_data[field_label][p][2], 4) for p in points],
-            "DRX": [round(model.point_data[field_label][p][3], 4) for p in points],
-            "DRY": [round(model.point_data[field_label][p][4], 4) for p in points],
-            "DRZ": [round(model.point_data[field_label][p][5], 4) for p in points],
+            "DX": [float(model.point_data[field_label][p][0]) for p in points],
+            "DY": [float(model.point_data[field_label][p][1]) for p in points],
+            "DZ": [float(model.point_data[field_label][p][2]) for p in points],
+            "DRX": [float(model.point_data[field_label][p][3]) for p in points],
+            "DRY": [float(model.point_data[field_label][p][4]) for p in points],
+            "DRZ": [float(model.point_data[field_label][p][5]) for p in points],
         }
 
 
@@ -220,8 +234,88 @@ def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, dat
             parsed_data = parsed_data + displacements_to_ifc(
                 ifc_file, result, model_cases, result_cases, data["members"]
             )
+        elif field == "Reactions":
+            parsed_data = parsed_data + reactions_to_ifc(ifc_file, result, model_cases, result_cases, data, global_case)
 
     return parsed_data
+
+
+def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, scope):
+    """One reaction per support connection and case, in global axes: an IfcStructuralPointReaction at a point
+    support, an IfcStructuralCurveReaction along a curve support with one value per support point. A point shared
+    by two supports is written with the first of them. Returns the rows of results.reaction_rows."""
+    from .connectivity import model_tolerance
+    from .results import REACTIONS, reaction_rows, support_points
+
+    tolerance = model_tolerance(data)
+    rows = reaction_rows(result, data, scope, tolerance)
+    points = support_points(result, data, tolerance)
+    owner = {id(point): point["supports"][0] for point in points}
+    for i_case, case_instance in enumerate(model_cases):
+        group = ifc_file.create_entity(
+            "IfcStructuralResultGroup",
+            GlobalId=ios.guid.new(),
+            ObjectType="SUPPORT_REACTION",
+            Name="Reactions for " + case_instance["Name"],
+            TheoryType="FIRST_ORDER_THEORY",
+            IsLinear=True,
+        )
+        assignment = ifc_file.create_entity(
+            "IfcRelAssignsToGroup", GlobalId=ios.guid.new(), RelatedObjects=[], RelatingGroup=group
+        )
+        result_root_cases[i_case]["assignment"].RelatedObjects += (group,)
+        case_rows = rows[i_case * len(points) : (i_case + 1) * len(points)]
+        for conn in data["connections"]:
+            mine = [(point, row) for point, row in zip(points, case_rows) if owner[id(point)] is conn]
+            if not mine:
+                continue
+            name = f"Reactions for {case_instance['Name']} on {conn['Name']}"
+            loads = [
+                ifc_file.create_entity(
+                    "IfcStructuralLoadSingleForce",
+                    Name=name,
+                    **dict(
+                        zip(
+                            ("ForceX", "ForceY", "ForceZ", "MomentX", "MomentY", "MomentZ"),
+                            (written(row[k]) for k in REACTIONS),
+                        )
+                    ),
+                )
+                for _, row in mine
+            ]
+            if conn["geometry_type"] == "Vertex":
+                reaction = ifc_file.create_entity(
+                    "IfcStructuralPointReaction",
+                    GlobalId=ios.guid.new(),
+                    Name=name,
+                    GlobalOrLocal="GLOBAL_COORDS",
+                    AppliedLoad=loads[0],
+                )
+            else:
+                start = np.array(conn["geometry"][0], dtype=float)
+                reaction = ifc_file.create_entity(
+                    "IfcStructuralCurveReaction",
+                    GlobalId=ios.guid.new(),
+                    Name=name,
+                    GlobalOrLocal="GLOBAL_COORDS",
+                    PredefinedType="DISCRETE",
+                    AppliedLoad=ifc_file.create_entity(
+                        "IfcStructuralLoadConfiguration",
+                        Name=name,
+                        Values=loads,
+                        Locations=[
+                            (written(float(np.linalg.norm(point["coordinates"] - start))),) for point, _ in mine
+                        ],
+                    ),
+                )
+            assignment.RelatedObjects += (reaction,)
+            ifc_file.create_entity(
+                "IfcRelConnectsStructuralActivity",
+                GlobalId=ios.guid.new(),
+                RelatingElement=ifc_file.by_id(conn["id"]),
+                RelatedStructuralActivity=reaction,
+            )
+    return rows
 
 
 def field_labels(result, name, count):
@@ -266,8 +360,10 @@ def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, ite
         name = item["Name"]
         info = get_item_data(result, group_name, item)
         assert len(info["coords"]) >= 2
+        info["local_coords"] = written(info["local_coords"])
         for iCase, field_case in enumerate(field_cases):
             forces = get_item_result_data(result, field_case, group_name, item, field_type="InternalForces")
+            forces = {key: written(values) for key, values in forces.items()}
             reaction = ifc_file.create_entity(
                 "IfcStructuralCurveReaction" if item["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
                 **{
@@ -391,8 +487,10 @@ def displacements_to_ifc(ifc_file, result, model_cases, result_root_cases, items
         name = item["Name"]
         info = get_item_data(result, group_name, item)
         assert len(info["coords"]) >= 2
+        info["local_coords"] = written(info["local_coords"])
         for iCase, case_instance in enumerate(field_cases):
             displacements = get_item_result_data(result, case_instance, group_name, item, field_type="Displacements")
+            displacements = {key: written(values) for key, values in displacements.items()}
             reaction = ifc_file.create_entity(
                 "IfcStructuralCurveReaction" if item["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
                 **{

@@ -125,6 +125,7 @@ extra-paths = [
     "src/bcf",
     "src/bsdd",
     "src/bonsai",
+    "src/ifc2ca",
     "src/ifc4d",
     "src/ifc5d",
     "src/ifccityjson",

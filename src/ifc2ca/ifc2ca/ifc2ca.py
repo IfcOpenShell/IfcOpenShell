@@ -23,7 +23,7 @@ import logging
 import os
 import subprocess
 from copy import deepcopy
-from decimal import ROUND_HALF_EVEN, Context, Decimal
+from decimal import Context, Decimal
 from pathlib import Path
 
 import ifcopenshell as ios
@@ -34,20 +34,29 @@ import ifcopenshell.util.placement
 import ifcopenshell.util.representation
 
 # import ifcopenshell.util.shape
+import meshlane
 import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
 from . import ca2ifc
-from .connectivity import FreeConnectionsError
+from .connectivity import FreeConnectionsError, model_tolerance
 from .placement import get_placement
+from .results import (
+    EQUILIBRIUM_TOLERANCE,
+    FIELDS,
+    load_conversion_line,
+    load_conversion_rows,
+    member_rows,
+    reaction_rows,
+    solution_equilibrium_line,
+    solution_equilibrium_rows,
+)
 from .scriptCodeAster import CommandFileConstructor
 
 logger = logging.getLogger(__name__)
 
-# Combined loads are summed exactly (two 17-digit factors give at most 34 digits). Loads and lengths are written
-# to 6 significant digits.
+# Combined loads are summed exactly (two 17-digit factors give at most 34 digits).
 _EXACT = Context(prec=60)
-_WRITTEN = Context(prec=6, rounding=ROUND_HALF_EVEN)
 
 # The Docker image run_code_aster uses by default. Images built with Code_Aster's spack recipe, as this one, put
 # the launcher on the PATH only once /opt/activate.sh is sourced and have no entrypoint that sources it, so the
@@ -60,6 +69,11 @@ __all__ = ["IFC2JSONEncoder", "Ifc2CA", "Ifc2CAError"]
 
 class Ifc2CAError(Exception):
     pass
+
+
+def _run_label(cases: list[str]) -> str:
+    """The label of a run of these cases ("LC", "COMB" or both) in its file names: LC, COMB or LC_COMB."""
+    return "_".join(cases)
 
 
 class Ifc2CA:
@@ -354,11 +368,11 @@ class Ifc2CA:
         return placement
 
     def parse_transformation_matrix(self, matrix: np.ndarray):
-        x_axis = np.round([v[0] for v in matrix][:3], 6)
-        y_axis = np.round([v[1] for v in matrix][:3], 6)
-        z_axis = np.round([v[2] for v in matrix][:3], 6)
+        x_axis = np.array([v[0] for v in matrix][:3], dtype=float)
+        y_axis = np.array([v[1] for v in matrix][:3], dtype=float)
+        z_axis = np.array([v[2] for v in matrix][:3], dtype=float)
 
-        origin = self._significant([v[3] for v in matrix][:3])
+        origin = np.array([v[3] for v in matrix][:3], dtype=float)
         orientation = np.array([x_axis, y_axis, z_axis])
 
         return origin, orientation
@@ -401,9 +415,7 @@ class Ifc2CA:
 
             if ("PoissonRatio" not in data["properties"]) and (data["type"] == "IfcMaterial"):
                 if "ShearModulus" in data["properties"]:
-                    PoissonRatio = round(
-                        data["properties"]["YoungModulus"] / 2.0 / data["properties"]["ShearModulus"] - 1, 3
-                    )
+                    PoissonRatio = data["properties"]["YoungModulus"] / 2.0 / data["properties"]["ShearModulus"] - 1
                 else:
                     PoissonRatio = 0.0
                 data["properties"]["PoissonRatio"] = PoissonRatio
@@ -597,15 +609,12 @@ class Ifc2CA:
                 "IfcStructuralPointConnection"
             ):
                 point_on_member = rel.ConnectionConstraint.PointOnRelatingElement.Coordinates
-                member_length = self._significant(
-                    np.linalg.norm(np.array(member["geometry"][0]) - np.array(member["geometry"][1]))
-                )
+                member_length = float(np.linalg.norm(np.array(member["geometry"][0]) - np.array(member["geometry"][1])))
                 x_local = min(max(0.0, point_on_member[0]), member_length)
                 point_on_member = (
                     np.array(member["geometry"][0])
                     + (np.array(member["geometry"][1]) - np.array(member["geometry"][0])) * x_local / member_length
                 )
-                point_on_member = self._significant(point_on_member)
                 data[i]["eccentricity"] = {
                     "point_on_member": point_on_member,
                     "point_on_connection": connection["geometry"],
@@ -671,6 +680,8 @@ class Ifc2CA:
             assert False, item["geometry_type"]
 
         for action in actions:
+            self._refuse_unsupported_action(item, action)
+        for action in actions:
             self._add_action_loads(item, action, data, load_cases)
 
         loadsLC = deepcopy(data["loadsLC"])
@@ -691,6 +702,25 @@ class Ifc2CA:
             data["loadsCOMB"] = loadsCOMB
 
         return data
+
+    def _refuse_unsupported_action(self, item: dict, action: ios.entity_instance):
+        """ifc2ca applies each load over the whole of the item it acts on, and reads point loads on point
+        connections only. A point action on a member, or an action with geometry of its own, raises Ifc2CAError
+        naming the action, the item and what to change."""
+        where = (
+            f"{self.get_ref_id(action).replace('|', ' #')} '{action.Name or ''}' on "
+            f"{item['ref_id'].replace('|', ' #')} '{item.get('Name') or ''}'"
+        )
+        if action.is_a("IfcStructuralPointAction") and item["geometry_type"] != "Vertex":
+            raise Ifc2CAError(
+                f"{where}: a point load on a member is not supported. Put it on an IfcStructuralPointConnection "
+                "at its point, joined to the member."
+            )
+        if action.Representation is not None:
+            raise Ifc2CAError(
+                f"{where}: a load with geometry of its own is not supported; ifc2ca applies a load over the whole of "
+                "its item. Remove its geometry to load the whole item, or split the item where the load acts."
+            )
 
     def _add_action_loads(
         self,
@@ -744,17 +774,21 @@ class Ifc2CA:
                     moment_projection_coeff = 1.0
                 else:
                     if action.ProjectedOrTrue == "PROJECTED_LENGTH":
+                        # A load per length of the member projected along the load acts on L sin(angle between
+                        # the load and the member), so per true length it is scaled by that sine. The clamp keeps
+                        # a load along the member, whose cosine can exceed 1 by rounding, at zero.
                         if force_length := np.linalg.norm(np.array([FX, FY, FZ])):
                             unit_force = np.array([FX, FY, FZ]) / force_length
-
-                            force_projection_coeff = 1 - round(abs(unit_force.dot(item["orientation"][0])), 4)
+                            cosine = unit_force.dot(item["orientation"][0])
+                            force_projection_coeff = np.sqrt(max(0.0, 1 - cosine * cosine))
                             assert force_projection_coeff >= 0, f"{force_projection_coeff}"
                         else:
                             force_projection_coeff = 1.0
 
                         if moment_length := np.linalg.norm(np.array([MX, MY, MZ])):
                             unit_moment = np.array([MX, MY, MZ]) / moment_length
-                            moment_projection_coeff = 1 - round(abs(unit_moment.dot(item["orientation"][0])), 4)
+                            cosine = unit_moment.dot(item["orientation"][0])
+                            moment_projection_coeff = np.sqrt(max(0.0, 1 - cosine * cosine))
                             assert moment_projection_coeff >= 0, f"{moment_projection_coeff}"
                         else:
                             moment_projection_coeff = 1.0
@@ -790,9 +824,11 @@ class Ifc2CA:
                     force_projection_coeff = 1.0
                 else:
                     if action.ProjectedOrTrue == "PROJECTED_LENGTH":
+                        # A load per area of the surface projected along the load acts on A |cos(angle between the
+                        # load and the surface's normal)|.
                         if force_length := np.linalg.norm(np.array([FX, FY, FZ])):
                             unit_force = np.array([FX, FY, FZ]) / force_length
-                            force_projection_coeff = round(abs(unit_force.dot(item["orientation"][2])), 4)
+                            force_projection_coeff = abs(unit_force.dot(item["orientation"][2]))
                             assert force_projection_coeff >= 0, f"{force_projection_coeff}"
                         else:
                             force_projection_coeff = 1.0
@@ -856,24 +892,16 @@ class Ifc2CA:
                     item["loads"]["loadsCOMB"][key][iComb] = self._combine(comb_factors, load)
 
     @staticmethod
-    def _significant(value):
-        """A number, or each number of a sequence, rounded half to even to six significant digits."""
-        if np.ndim(value):
-            return np.array([Ifc2CA._significant(v) for v in value])
-        return float(_WRITTEN.plus(Decimal(repr(float(value)))))
-
-    @staticmethod
     def _combine(factors, values) -> float:
-        """Sum of each factor times its value, rounded half to even to six significant digits.
+        """Sum of each factor times its value, as the float nearest to the exact sum.
 
         The sum is exact, in decimal, from the shortest decimal form of each number, so the written value
-        does not depend on how the platform sums floating-point numbers. Significant digits make the
-        precision follow the value's magnitude, whatever the model's units.
+        does not depend on how the platform sums floating-point numbers.
         """
         total = Decimal(0)
         for factor, value in zip(factors, values):
             total = _EXACT.add(total, _EXACT.multiply(Decimal(repr(float(factor))), Decimal(repr(float(value)))))
-        return float(_WRITTEN.plus(total))
+        return float(total)
 
     def get_combination_factors(self, load_combination, load_case_ids: list[int]):
         comb_coeff = 1.0 if load_combination.Coefficient is None else load_combination.Coefficient
@@ -887,7 +915,101 @@ class Ifc2CA:
                     else:
                         comb_factors[iLC] += 1.0 * comb_coeff
 
-        return np.round(comb_factors, 4)
+        return comb_factors
+
+    def get_load_totals(self, items: list[dict], load_cases: list[ios.entity_instance]) -> list[np.ndarray]:
+        """The resultant of each load case as the IFC model states it: forces FX FY FZ and moments MX MY MZ about
+        the global origin, in global axes, read from the IFC apart from the conversion (parse_item_loads), so that
+        a load lost or changed between the two shows when they are compared. items are the parsed members and
+        connections of the model; actions on other items are not counted, nor actions in no load group.
+
+        A point load counts at its point, a line load as its intensity times the length of its member, or the
+        member's length projected along the load where the action says PROJECTED_LENGTH, at the member's middle, and
+        a planar load as its intensity times the area of its surface, or its area projected along the load, at the
+        surface's centroid. Local loads are turned to global axes with the item's axes."""
+        by_id = {item["id"]: item for item in items}
+        totals = []
+        for load_case in load_cases:
+            case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
+            total = np.zeros(6)
+            for load_group in self.get_load_groups(load_case=load_case):
+                group_coeff = 1.0 if load_group.Coefficient is None else load_group.Coefficient
+                for action in self.get_actions(load_group=load_group):
+                    rels = action.AssignedToStructuralItem
+                    item = by_id.get(rels[0].RelatingElement.id()) if rels else None
+                    if item is None:
+                        continue
+                    resultant = self._action_resultant(action, item)
+                    if resultant is None:
+                        logger.warning("Load conversion: %s is not counted in the IFC totals", self.get_ref_id(action))
+                        continue
+                    total += case_coeff * group_coeff * resultant
+            totals.append(total)
+        return totals
+
+    def get_combination_totals(self, load_combination: ios.entity_instance, load_cases, case_totals) -> np.ndarray:
+        """The resultant of a load combination: its load cases' totals by their factors and its coefficient."""
+        coeff = 1.0 if load_combination.Coefficient is None else load_combination.Coefficient
+        total = np.zeros(6)
+        for rel in load_combination.IsGroupedBy or []:
+            factor = rel.Factor if rel.is_a("IfcRelAssignsToGroupByFactor") else 1.0
+            for case in rel.RelatedObjects:
+                if case in load_cases:
+                    total += coeff * factor * case_totals[load_cases.index(case)]
+        return total
+
+    def _action_resultant(self, action: ios.entity_instance, item: dict) -> np.ndarray | None:
+        """The force and the moment about the global origin of one action, or None for a load not counted."""
+        load = action.AppliedLoad
+        axes = np.asarray(item["orientation"], dtype=float)  # rows: the item's x, y and z in global axes
+        local = action.GlobalOrLocal == "LOCAL_COORDS"
+        projected = getattr(action, "ProjectedOrTrue", None) == "PROJECTED_LENGTH" and not local
+
+        def vector(names):
+            values = np.array([getattr(load, name, None) or 0.0 for name in names], dtype=float)
+            return axes.T @ values if local else values
+
+        def across(direction, unit):
+            """The share of a length or area seen from the direction of a load: sin for a line, |cos| for a plane."""
+            length = np.linalg.norm(direction)
+            return 1.0 if length == 0.0 else unit(direction / length)
+
+        geometry = np.asarray(item["geometry"], dtype=float)
+        if load.is_a("IfcStructuralLoadSingleForce") and action.is_a("IfcStructuralPointAction"):
+            # A point action on a member is refused before the totals are read (_refuse_unsupported_action).
+            if item["geometry_type"] != "Vertex":
+                return None
+            force, moment = vector(("ForceX", "ForceY", "ForceZ")), vector(("MomentX", "MomentY", "MomentZ"))
+            where = geometry
+        elif load.is_a("IfcStructuralLoadLinearForce") and item["geometry_type"] == "Edge":
+            force = vector(("LinearForceX", "LinearForceY", "LinearForceZ"))
+            moment = vector(("LinearMomentX", "LinearMomentY", "LinearMomentZ"))
+            edge = geometry[1] - geometry[0]
+            length = float(np.linalg.norm(edge))
+            tangent = edge / length
+
+            def sine(unit):
+                return float(np.sqrt(max(0.0, 1.0 - float(unit @ tangent) ** 2)))
+
+            force = force * length * (across(force, sine) if projected else 1.0)
+            moment = moment * length * (across(moment, sine) if projected else 1.0)
+            where = geometry.mean(axis=0)
+        elif load.is_a("IfcStructuralLoadPlanarForce") and item["geometry_type"] == "Face":
+            force = vector(("PlanarForceX", "PlanarForceY", "PlanarForceZ"))
+            moment = np.zeros(3)
+            # A planar polygon: its vector area, and its centroid from a fan of triangles.
+            first = geometry[0]
+            fan = [np.cross(a - first, b - first) / 2 for a, b in zip(geometry[1:-1], geometry[2:])]
+            area_vector = np.sum(fan, axis=0)
+            area = float(np.linalg.norm(area_vector))
+            normal = area_vector / area
+            weights = [float(t @ normal) for t in fan]
+            centres = [(first + a + b) / 3 for a, b in zip(geometry[1:-1], geometry[2:])]
+            where = sum(w * c for w, c in zip(weights, centres)) / sum(weights)
+            force = force * area * (across(force, lambda unit: abs(float(unit @ normal))) if projected else 1.0)
+        else:
+            return None
+        return np.concatenate([force, moment + np.cross(where, force)])
 
     def parse_model(self, model: ios.entity_instance):
         data = {"model": model.get_info()}
@@ -924,8 +1046,16 @@ class Ifc2CA:
         if len(load_combinations):
             self.parse_combination_loads(members + connections, load_combinations, load_case_ids)
 
-        data["load_cases"] = [load_case.get_info() for load_case in load_cases]
-        data["load_combinations"] = [load_combination.get_info() for load_combination in load_combinations]
+        # The IFC's own load totals, for the load conversion check after a run.
+        case_totals = self.get_load_totals(members + connections, load_cases)
+        data["load_cases"] = [
+            load_case.get_info() | {"ifc_totals": total} for load_case, total in zip(load_cases, case_totals)
+        ]
+        data["load_combinations"] = [
+            load_combination.get_info()
+            | {"ifc_totals": self.get_combination_totals(load_combination, load_cases, case_totals)}
+            for load_combination in load_combinations
+        ]
         for combination in data["load_combinations"]:
             combination["factors"] = self.get_combination_factors(self.file.by_id(combination["id"]), load_case_ids)
             combination["load_cases"] = [
@@ -977,6 +1107,8 @@ class Ifc2CA:
 
     def create_mesh(self, model, parameters):
         structural_model_id = model.id()
+        # Parsed before anything is written, so that a model ifc2ca refuses leaves no files.
+        data = self.parse_model(model)
         if not self.folder_path.exists():
             self.folder_path.mkdir()
 
@@ -986,7 +1118,7 @@ class Ifc2CA:
         med_path = self.folder_path / f"{mesh_name}.med"
         json_path = self.folder_path / f"Model_{structural_model_id}.json"
         with json_path.open("w") as f:
-            json.dump(self.parse_model(model), f, indent=4)
+            json.dump(data, f, indent=4)
 
         rendered_script = template.render(
             mesh_size=parameters["mesh_size"],
@@ -1031,6 +1163,15 @@ class Ifc2CA:
 
         return cases
 
+    def get_run_label(self, mesh, target: str) -> str:
+        """The label in the names of a run's files, after the mesh name: LC, COMB or LC_COMB, from the target and
+        the model's load cases and combinations, as run_code_aster names the .comm and .export files. Empty when
+        the target has nothing to run."""
+        model = self.file.by_id(mesh["structural_model_id"])
+        with open(self.folder_path / f"Model_{model.id()}.json", "r") as f:
+            data = json.load(f)
+        return _run_label(self._get_run_case_labels(data, target))
+
     def run_code_aster(
         self,
         mesh,
@@ -1050,7 +1191,7 @@ class Ifc2CA:
         with open(json_path, "r") as f:
             data = json.load(f)
         cases = self._get_run_case_labels(data, target)
-        run_label = "_".join(cases)
+        run_label = _run_label(cases)
 
         comm_path = self.folder_path / f"{mesh['name']}_{run_label}.comm"
 
@@ -1104,7 +1245,29 @@ class Ifc2CA:
                 f"The Code_Aster run failed with exit status {completed.returncode}. "
                 f"Its messages, if Code_Aster started, are in {mess_path.resolve()}"
             )
+        self._report_checks(mesh, cases, data)
         return {"comm_path": str(comm_path.resolve()), "export_path": str(export_path.resolve())}
+
+    def _report_checks(self, mesh, scopes, data):
+        """Log the two checks of each case of a run, the load conversion and the solution equilibrium: a line each
+        at INFO, a warning above the tolerance. The results are kept either way."""
+        for scope in scopes:
+            rmed_path = self.folder_path / f"{mesh['name']}_{scope}.rmed"
+            if not rmed_path.exists():
+                logger.warning("No result file %s: load conversion and equilibrium not checked", rmed_path)
+                continue
+            result = meshlane.read(rmed_path, "med")
+            equilibrium = solution_equilibrium_rows(result, data, scope, model_tolerance(data))
+            conversion = load_conversion_rows(result, data, scope, equilibrium)
+            if not conversion:
+                logger.warning("No IFC load totals in the model's data: load conversion not checked")
+            for rows, describe in ((conversion, load_conversion_line), (equilibrium, solution_equilibrium_line)):
+                for row in rows:
+                    line = describe(row)
+                    if max(row["relative_force"], row["relative_moment"]) > EQUILIBRIUM_TOLERANCE:
+                        logger.warning("%s, above %g", line, EQUILIBRIUM_TOLERANCE)
+                    else:
+                        logger.info(line)
 
         # except Exception as e:
         #     # print(f"Exception `{e}` raised. Run operation aborted.")
@@ -1127,6 +1290,34 @@ class Ifc2CA:
 
             parsed_data = parsed_data + ca2ifc.results_to_ifc(self.file, model, rmed_path, case_instant, fields, data)
         return parsed_data
+
+    def read_results(self, mesh, target: str, fields) -> list[dict]:
+        """The results of a Code_Aster run, read from its MED files and nothing written: one dict per member,
+        case and node for "Displacements" and "InternalForces", one per case and support point for "Reactions".
+        The rows go to csv.DictWriter as they are, and to JSON through results.nested_rows."""
+        unknown = set(fields) - set(FIELDS)
+        if unknown:
+            raise ValueError(f"Unknown result fields {sorted(unknown)}; choose from {FIELDS}")
+        model = self.file.by_id(mesh["structural_model_id"])
+        with open(self.folder_path / f"Model_{model.id()}.json", "r") as f:
+            data = json.load(f)
+        rows = []
+        for scope in self._get_run_case_labels(data, target):
+            rmed_path = self.folder_path / f"{mesh['name']}_{scope}.rmed"
+            if not rmed_path.exists():
+                raise Ifc2CAError(f"No result file {rmed_path}")
+            result = meshlane.read(rmed_path, "med")
+            for field in fields:
+                if field == "Reactions":
+                    rows += reaction_rows(result, data, scope, model_tolerance(data))
+                elif field == "SolutionEquilibrium":
+                    rows += solution_equilibrium_rows(result, data, scope, model_tolerance(data))
+                elif field == "LoadConversion":
+                    equilibrium = solution_equilibrium_rows(result, data, scope, model_tolerance(data))
+                    rows += load_conversion_rows(result, data, scope, equilibrium)
+                else:
+                    rows += member_rows(result, data, scope, field)
+        return rows
 
     def parse_model_results(self, model: ios.entity_instance, result_type: str = "ALL"):
         data = {"model": model.get_info()}

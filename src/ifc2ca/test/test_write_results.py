@@ -115,6 +115,27 @@ def test_displacements_are_global_and_typed(project, written):
     assert {r["GlobalOrLocal"] for r in beam} == {"GLOBAL_COORDS"}
 
 
+def test_results_are_written_to_ifc_with_nine_digits_and_read_with_all(project, monkeypatch, tmp_path):
+    model = project.get_models()[0]
+    mesh = project.create_mesh(model, {"mesh_size": 0.5})
+    data = project.parse_model(model)
+    result, _ = _mesh(data["members"], len(data["load_cases"]))
+    # Every value a third of the stand-in's, so that each has 16 digits: 1000 / 3 = 333.3333333333333.
+    result.point_data = {key: values / 3.0 for key, values in result.point_data.items()}
+    (project.folder_path / f"{mesh['name']}_LC.rmed").touch()
+    monkeypatch.setattr(meshlane, "read", lambda path, *args, **kwargs: result)
+    project.write_results_to_ifc(mesh, "LoadCase", ["InternalForces", "Displacements"])
+    forces = [v.ForceX for v in project.file.by_type("IfcStructuralLoadSingleForce") if v.ForceX]
+    assert 1000.0 / 3 != 333.333333 and 333.333333 in forces
+    assert all(value == float(f"{value:.9g}") for value in forces)
+    path = tmp_path / "written.ifc"
+    project.file.write(str(path))
+    text = path.read_text()
+    assert "333.333333," in text and "333.3333333" not in text
+    rows = project.read_results(mesh, "LoadCase", ["InternalForces"])
+    assert 1000.0 / 3 in [row["N"] for row in rows]
+
+
 def test_a_missing_result_file_writes_nothing(project):
     model = project.get_models()[0]
     mesh = project.create_mesh(model, {"mesh_size": 0.5})

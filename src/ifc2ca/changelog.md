@@ -2,6 +2,17 @@
 
 ## 24/11/26
 
+- Read results straight from Code_Aster's result file, without writing IFC: `Ifc2CA.read_results` and `results --format csv|json`, one row per member, case and node, and per case and support point for reactions. CSV is written one file per field, each with its own columns, into the model's `_ifc2ca` folder and named as the run's files are, `<mesh>_<LC|COMB|LC_COMB>_<field>.csv`, so that the files of several models of one IFC file keep apart; `-o` names them otherwise, and `-o -` prints one field to standard output. JSON is one document per run beside them, `<mesh>_<LC|COMB|LC_COMB>_results.json`, nested by field, case and item keyed by its GlobalId, each column's values listed once in node order. Behaviour change: `results` writes CSV by default; `--format ifc` writes the results into the IFC file
+- Support reactions: Code_Aster computes the nodal forces and reactions (`FORC_NODA`, `REAC_NODA`) and writes them to the result file; ifc2ca reads them per support point, ground springs included, and writes them to IFC as `IfcStructuralPointReaction` and `IfcStructuralCurveReaction` in a result group typed `SUPPORT_REACTION`
+- Report two checks of each case after every run, with a warning above a millionth of the load: the load conversion (the IFC model's own load totals against the loads Code_Aster received) and the solution equilibrium (the support reactions against those loads). The command line prints them on standard error; `read_results` and `results --fields` give them as rows, `LoadConversion` and `SolutionEquilibrium`
+- Fix line loads given per projected length, which were scaled by one less the cosine of the angle between the load and the member in place of its sine: at 45 degrees 0.29 of the load in place of 0.71. A load along its member is zero
+- Results are no longer rounded to four decimals, which cut displacements to 0.1 mm, and neither are the projection coefficients of loads given by projected length or the factors of load combinations, which changed the loads by up to 1e-4
+- The axes of members and connections are no longer rounded to six decimals, nor a Poisson's ratio derived from the shear modulus to three
+- Results are written to IFC, CSV and JSON with nine significant digits, which makes them 7 to 21 % shorter on the test models and changes each value by 5e-10 of itself at most; `Ifc2CA.read_results` returns every digit
+- The origins of members and connections and the points of eccentric connections are no longer rounded to six significant digits, which in a model at large coordinates moved them by up to 5e-6 of the coordinate: 0.12 at 500000.12
+- Combined loads are no longer rounded to six significant digits, which moved a combination by up to 5e-6 of the load: each is the float nearest to its exact decimal sum
+- Refuse a point load on a member, which was written as a load per length of the member, and a load with geometry of its own, which was applied over its whole item, naming the action and the item. `parse` and `mesh` stop with the message, as `run` does
+- Fix the results of surface members meshed with quadrangles only, which failed to be read
 - Run Code_Aster by default in `simvia/code_aster:17.4.22` with its `run_aster` launcher, in place of `aethereng/ifc2ca` and `as_run`. In the container, `/opt/activate.sh` is sourced before the launcher where the image has it, as images built with Code_Aster's spack recipe need
 - Run with IfcOpenShell releases that lack `ifcopenshell.util.placement.get_placement`, such as 0.9.0.post1: ifc2ca reads placements through `ifc2ca.placement.get_placement`, which calls IfcOpenShell's function where it exists and reads the placement itself otherwise
 
@@ -32,6 +43,11 @@
 - Skip, with a warning, actions that are in no load group
 - Solve the static analysis with `MULT_FRONT`
 - Log warnings, and raise `Ifc2CAError` for unsupported representations
+
+## 18/01/24
+
+- The pipeline from an IFC structural analysis model to Code_Aster and back: the model read into JSON, a Salome script that builds the geometry and the mesh, the Code_Aster command and export files written from templates, and the internal forces and displacements written back into the IFC model as structural results
+- The scripts of the first version, the bonded case included, move to `_deprecated`
 
 ## 01/03/21
 
