@@ -17,10 +17,26 @@
 # along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
 
 import itertools
+import logging
 from pathlib import Path
 
-import numpy as np
+import meshlane
 from jinja2 import Environment, FileSystemLoader
+
+from .connectivity import (
+    DOF_NAMES,
+    FreeConnectionsError,
+    _dofs,
+    find_free_directions,
+    free_connections_report,
+    has_springs,
+    is_flat,
+    model_tolerance,
+    plan_springs,
+    plan_ties,
+)
+
+logger = logging.getLogger(__name__)
 
 flatten = itertools.chain.from_iterable
 
@@ -40,126 +56,60 @@ class CommandFileConstructor:
         else:
             return name
 
+    def _conditionRows(self, condition, orientation):
+        """The tied degrees of freedom of a condition, one row each along an axis of the orientation, and the
+        stiffness of each sprung degree of freedom.
+
+        A row is tied when its value is True, and sprung when it is a positive stiffness. Each row records its
+        name, so that a relation found redundant at a point can be left out there (see connectivity.py)."""
+        rows = {"names": [], "axes": [], "sans": [], "keep": []}
+        stiffnesses = [0.0] * len(DOF_NAMES)
+        for i, name in enumerate(DOF_NAMES):
+            value = condition[name]
+            if isinstance(value, bool) and value:
+                rows["names"].append(name)
+                rows["axes"].append(tuple(orientation[i % 3]))
+                rows["sans"].append([])
+                rows["keep"].append(True)
+            elif isinstance(value, float) and value > 0:
+                stiffnesses[i] = value
+        return rows, tuple(stiffnesses)
+
     def calculateConstraints(self, rel):
         gr1 = rel["groupName1"]
         gr2 = rel["groupName2"]
-        o = np.array(rel["orientation"]).transpose().tolist()
-        liaisons = {
-            "groupNames": (gr1, gr1, gr1, gr2, gr2, gr2),
-            "coeffs": [],
-            "dofs": [],
-        }
-        stiffnesses = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         if not rel["appliedCondition"]:
-            rel["appliedCondition"] = {
-                "dx": True,
-                "dy": True,
-                "dz": True,
-                "drx": True,
-                "dry": True,
-                "drz": True,
-            }
-        if isinstance(rel["appliedCondition"]["dx"], bool) and rel["appliedCondition"]["dx"]:
-            liaisons["coeffs"].append((o[0][0], o[1][0], o[2][0], -o[0][0], -o[1][0], -o[2][0]))
-            liaisons["dofs"].append(("DX", "DY", "DZ", "DX", "DY", "DZ"))
-        elif isinstance(rel["appliedCondition"]["dx"], float) and rel["appliedCondition"]["dx"] > 0:
-            stiffnesses[0] = rel["appliedCondition"]["dx"]
-
-        if isinstance(rel["appliedCondition"]["dy"], bool) and rel["appliedCondition"]["dy"]:
-            liaisons["coeffs"].append((o[0][1], o[1][1], o[2][1], -o[0][1], -o[1][1], -o[2][1]))
-            liaisons["dofs"].append(("DX", "DY", "DZ", "DX", "DY", "DZ"))
-        elif isinstance(rel["appliedCondition"]["dy"], float) and rel["appliedCondition"]["dy"] > 0:
-            stiffnesses[1] = rel["appliedCondition"]["dy"]
-
-        if isinstance(rel["appliedCondition"]["dz"], bool) and rel["appliedCondition"]["dz"]:
-            liaisons["coeffs"].append((o[0][2], o[1][2], o[2][2], -o[0][2], -o[1][2], -o[2][2]))
-            liaisons["dofs"].append(("DX", "DY", "DZ", "DX", "DY", "DZ"))
-        elif isinstance(rel["appliedCondition"]["dz"], float) and rel["appliedCondition"]["dz"] > 0:
-            stiffnesses[2] = rel["appliedCondition"]["dz"]
-
-        if isinstance(rel["appliedCondition"]["drx"], bool) and rel["appliedCondition"]["drx"]:
-            liaisons["coeffs"].append((o[0][0], o[1][0], o[2][0], -o[0][0], -o[1][0], -o[2][0]))
-            liaisons["dofs"].append(("DRX", "DRY", "DRZ", "DRX", "DRY", "DRZ"))
-        elif isinstance(rel["appliedCondition"]["drx"], float) and rel["appliedCondition"]["drx"] > 0:
-            stiffnesses[3] = rel["appliedCondition"]["drx"]
-
-        if isinstance(rel["appliedCondition"]["dry"], bool) and rel["appliedCondition"]["dry"]:
-            liaisons["coeffs"].append((o[0][1], o[1][1], o[2][1], -o[0][1], -o[1][1], -o[2][1]))
-            liaisons["dofs"].append(("DRX", "DRY", "DRZ", "DRX", "DRY", "DRZ"))
-        elif isinstance(rel["appliedCondition"]["dry"], float) and rel["appliedCondition"]["dry"] > 0:
-            stiffnesses[4] = rel["appliedCondition"]["dry"]
-
-        if isinstance(rel["appliedCondition"]["drz"], bool) and rel["appliedCondition"]["drz"]:
-            liaisons["coeffs"].append((o[0][2], o[1][2], o[2][2], -o[0][2], -o[1][2], -o[2][2]))
-            liaisons["dofs"].append(("DRX", "DRY", "DRZ", "DRX", "DRY", "DRZ"))
-        elif isinstance(rel["appliedCondition"]["drz"], float) and rel["appliedCondition"]["drz"] > 0:
-            stiffnesses[5] = rel["appliedCondition"]["drz"]
-
+            rel["appliedCondition"] = dict.fromkeys(DOF_NAMES, True)
+        liaisons, rel["stiffnesses"] = self._conditionRows(rel["appliedCondition"], rel["orientation"])
+        liaisons["groupNames"] = (gr1, gr1, gr1, gr2, gr2, gr2)
+        liaisons["coeffs"] = [axis + tuple(-v for v in axis) for axis in liaisons["axes"]]
+        liaisons["dofs"] = [_dofs(name) * 2 for name in liaisons["names"]]
         rel["liaisons"] = liaisons
-        rel["stiffnesses"] = tuple(stiffnesses)
 
     def calculateRestraints(self, conn):
         group = self.getGroupName(conn["ref_id"])
-        o = np.array(conn["orientation"]).transpose().tolist()
-        liaisons = {"groupNames": (group, group, group), "coeffs": [], "dofs": []}
-        stiffnesses = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-
-        if not conn["appliedCondition"]:
-            conn["liaisons"] = liaisons
-            conn["stiffnesses"] = tuple(stiffnesses)
-            return
-
-        if isinstance(conn["appliedCondition"]["dx"], bool) and conn["appliedCondition"]["dx"]:
-            liaisons["coeffs"].append((o[0][0], o[1][0], o[2][0]))
-            liaisons["dofs"].append(("DX", "DY", "DZ"))
-        elif isinstance(conn["appliedCondition"]["dx"], float) and conn["appliedCondition"]["dx"] > 0:
-            stiffnesses[0] = conn["appliedCondition"]["dx"]
-
-        if isinstance(conn["appliedCondition"]["dy"], bool) and conn["appliedCondition"]["dy"]:
-            liaisons["coeffs"].append((o[0][1], o[1][1], o[2][1]))
-            liaisons["dofs"].append(("DX", "DY", "DZ"))
-        elif isinstance(conn["appliedCondition"]["dy"], float) and conn["appliedCondition"]["dy"] > 0:
-            stiffnesses[1] = conn["appliedCondition"]["dy"]
-
-        if isinstance(conn["appliedCondition"]["dz"], bool) and conn["appliedCondition"]["dz"]:
-            liaisons["coeffs"].append((o[0][2], o[1][2], o[2][2]))
-            liaisons["dofs"].append(("DX", "DY", "DZ"))
-        elif isinstance(conn["appliedCondition"]["dz"], float) and conn["appliedCondition"]["dz"] > 0:
-            stiffnesses[2] = conn["appliedCondition"]["dz"]
-
-        if isinstance(conn["appliedCondition"]["drx"], bool) and conn["appliedCondition"]["drx"]:
-            liaisons["coeffs"].append((o[0][0], o[1][0], o[2][0]))
-            liaisons["dofs"].append(("DRX", "DRY", "DRZ"))
-        elif isinstance(conn["appliedCondition"]["drx"], float) and conn["appliedCondition"]["drx"] > 0:
-            stiffnesses[3] = conn["appliedCondition"]["drx"]
-
-        if isinstance(conn["appliedCondition"]["dry"], bool) and conn["appliedCondition"]["dry"]:
-            liaisons["coeffs"].append((o[0][1], o[1][1], o[2][1]))
-            liaisons["dofs"].append(("DRX", "DRY", "DRZ"))
-        elif isinstance(conn["appliedCondition"]["dry"], float) and conn["appliedCondition"]["dry"] > 0:
-            stiffnesses[4] = conn["appliedCondition"]["dry"]
-
-        if isinstance(conn["appliedCondition"]["drz"], bool) and conn["appliedCondition"]["drz"]:
-            liaisons["coeffs"].append((o[0][2], o[1][2], o[2][2]))
-            liaisons["dofs"].append(("DRX", "DRY", "DRZ"))
-        elif isinstance(conn["appliedCondition"]["drz"], float) and conn["appliedCondition"]["drz"] > 0:
-            stiffnesses[5] = conn["appliedCondition"]["drz"]
-
+        condition = conn["appliedCondition"] or dict.fromkeys(DOF_NAMES, False)
+        liaisons, conn["stiffnesses"] = self._conditionRows(condition, conn["orientation"])
+        liaisons["groupNames"] = (group, group, group)
+        liaisons["coeffs"] = list(liaisons["axes"])
+        liaisons["dofs"] = [_dofs(name) for name in liaisons["names"]]
         conn["liaisons"] = liaisons
-        conn["stiffnesses"] = tuple(stiffnesses)
 
-    def create_comm(self, path, cases):
-        self.comm_path = Path(path)
-        self.cases = cases
+    def prepare(self, check_connections: bool = True):
+        """Group names, relations, and the relations left out where connections meet. Returns the points where
+        relations are left out (see connectivity.plan_ties).
 
+        A connection whose nodes have directions that no relation, restraint or spring reaches makes the model
+        singular. Such connections raise FreeConnectionsError, naming them; with check_connections False they
+        are logged as a warning and the model is written as it is."""
         data = self.data
-
         members = data["members"]
         connections = data["connections"]
         # --> Delete this reference data and repopulate it with the objects
         # while going through members
         for conn in connections:
             conn["related_members"] = []
+            conn["groupName"] = self.getGroupName(conn["ref_id"])
             self.calculateRestraints(conn)
         for el in members:
             for rel in el["connections"]:
@@ -174,7 +124,12 @@ class CommandFileConstructor:
                     )
                 if conn["geometry_type"] == "Edge":
                     rel["conn_string"] = "_1DC_"
-                    rel["springGroupName"] = None
+                    # Zero-length segments between the member and the connection, written by the Salome script.
+                    rel["springGroupName"] = (
+                        self.getGroupName(rel["relating_member"]) + "_1DS_" + self.getGroupName(conn["ref_id"])
+                        if has_springs(rel["appliedCondition"])
+                        else None
+                    )
                 if conn["geometry_type"] == "Face":
                     rel["conn_string"] = "_2DC_"
                     rel["springGroupName"] = None
@@ -197,6 +152,46 @@ class CommandFileConstructor:
                 self.calculateConstraints(rel)
                 conn["related_members"].append(rel)
         # End <--
+        tie_points = plan_ties(data)
+        find_free_directions(
+            data,
+            lambda rel: (
+                (rel["geometry_type"] == "Edge" and bool(rel["springGroupName"]))
+                or (includeZeroLength1DSprings and rel["geometry_type"] == "Vertex")
+            ),
+        )
+        report = free_connections_report(data)
+        if report:
+            message = "\n".join(
+                [f"{len(report)} connection(s) leave directions that Code_Aster cannot solve:", *report]
+            )
+            if check_connections:
+                raise FreeConnectionsError(message)
+            logger.warning(message)
+        return tie_points
+
+    def create_comm(self, path, cases, mesh_path=None, check_connections: bool = True):
+        """Write the command file. The mesh (a MED file) is read when curve connections carry springs, for the
+        length each node stands for. check_connections: see prepare."""
+        self.comm_path = Path(path)
+        self.cases = cases
+
+        data = self.data
+        members = data["members"]
+        connections = data["connections"]
+        tie_points = self.prepare(check_connections)
+        edge_springs = [
+            rel["springGroupName"]
+            for conn in connections
+            if conn["geometry_type"] == "Edge"
+            for rel in conn["related_members"]
+            if rel["springGroupName"]
+        ]
+        needs_mesh = edge_springs or any(
+            conn["geometry_type"] == "Edge" and any(k > 0 for k in conn["stiffnesses"]) for conn in connections
+        )
+        spring_groups = plan_springs(data, meshlane.read(mesh_path, "med") if needs_mesh and mesh_path else None)
+        tolerance = model_tolerance(data)
 
         materials = data["db"]["materials"]
         for _, material in materials.items():
@@ -250,7 +245,16 @@ class CommandFileConstructor:
             f.write(start_process.render())
 
             read_mesh = self.env.get_template("codeaster/read_mesh.jinja")
-            f.write(read_mesh.render())
+            # Code_Aster takes a mesh at one z as plane, and its points as (x, y).
+            flat = is_flat(data)
+            f.write(
+                read_mesh.render(
+                    tie_points=tie_points,
+                    spring_groups=spring_groups,
+                    tolerance=tolerance,
+                    xyz=lambda c: tuple(c[:2]) if flat else tuple(c),
+                )
+            )
 
             define_model = self.env.get_template("codeaster/define_model.jinja")
             f.write(
@@ -260,7 +264,7 @@ class CommandFileConstructor:
                     point0DGroupNames=point0DGroupNames,
                     point0DGroupNamesPlus=point0DGroupNames
                     + (spring1DGroupNames if includeZeroLength1DSprings else tuple()),
-                    point1DGroupNames=point1DGroupNames,
+                    point1DGroupNames=point1DGroupNames + tuple(edge_springs),
                     rigidLinkGroupNames=rigidLinkGroupNames,
                 )
             )

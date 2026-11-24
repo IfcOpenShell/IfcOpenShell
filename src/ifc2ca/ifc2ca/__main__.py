@@ -25,7 +25,7 @@ import json
 import os
 import sys
 
-from .ifc2ca import Ifc2CA, Ifc2CAError, IFC2JSONEncoder
+from .ifc2ca import DEFAULT_IMAGE, Ifc2CA, Ifc2CAError, IFC2JSONEncoder
 
 TARGETS = ["Any", "LoadCase", "LoadCombination"]
 
@@ -88,8 +88,17 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--mesh", required=True, help="Name of a mesh created by the mesh command")
     run.add_argument("--target", choices=TARGETS, default="Any", help="Load cases, combinations, or both")
     run.add_argument("--no-docker", action="store_true", help="Run the launcher directly instead of in Docker")
-    run.add_argument("--image", default="aethereng/ifc2ca", help="Docker image with Code_Aster")
-    run.add_argument("--launcher", default="as_run", help="Code_Aster launcher to call: as_run or run_aster")
+    run.add_argument(
+        "--image", default=DEFAULT_IMAGE, help=f"Docker image with Code_Aster. Defaults to {DEFAULT_IMAGE}"
+    )
+    run.add_argument(
+        "--launcher", default="run_aster", help="Code_Aster launcher to call: run_aster (the default) or as_run"
+    )
+    run.add_argument(
+        "--skip-connection-check",
+        action="store_true",
+        help="Run a model whose connections leave directions free, which Code_Aster then reports as singular",
+    )
 
     results = commands.add_parser("results", help="Write Code_Aster results back into the IFC file")
     results.add_argument("--mesh", required=True, help="Name of the mesh the results were computed on")
@@ -121,7 +130,12 @@ def main(argv: list[str] | None = None) -> int:
         mesh = _mesh(project, model, args.mesh)
         try:
             paths = project.run_code_aster(
-                mesh, args.target, with_docker=not args.no_docker, docker_image=args.image, launcher=args.launcher
+                mesh,
+                args.target,
+                with_docker=not args.no_docker,
+                docker_image=args.image,
+                launcher=args.launcher,
+                check_connections=not args.skip_connection_check,
             )
         except Ifc2CAError as error:
             raise SystemExit(str(error)) from error

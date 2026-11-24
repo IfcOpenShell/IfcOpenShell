@@ -224,9 +224,17 @@ def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, dat
     return parsed_data
 
 
+def field_labels(result, name, count):
+    """The labels of a result field, one per instant. A field of a single instant is read without its index."""
+    labels = [f"{name}[{i}] - {i + 1}" for i in range(count)]
+    if count == 1 and labels[0] not in result.point_data and name in result.point_data:
+        return [name]
+    return labels
+
+
 def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, items):
     result_cases = [dict() for _ in model_cases]
-    field_cases = [f"ELEMENT_FORCE[{i}] - {i + 1}" for i in range(len(result_cases))]
+    field_cases = field_labels(result, "ELEMENT_FORCE", len(result_cases))
 
     # Create Result Groups for load case_instance combinations
     for iCase, case_instance in enumerate(model_cases):
@@ -351,7 +359,7 @@ def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, ite
 
 def displacements_to_ifc(ifc_file, result, model_cases, result_root_cases, items):
     result_cases = [dict() for _ in model_cases]
-    field_cases = [f"MODEL_DISP[{i}] - {i + 1}" for i in range(len(result_cases))]
+    field_cases = field_labels(result, "MODEL_DISP", len(result_cases))
 
     # Create Result Groups for load case_instance combinations
     for iCase, case_instance in enumerate(model_cases):

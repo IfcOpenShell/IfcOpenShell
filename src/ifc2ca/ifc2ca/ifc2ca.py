@@ -38,6 +38,8 @@ import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
 from . import ca2ifc
+from .connectivity import FreeConnectionsError
+from .placement import get_placement
 from .scriptCodeAster import CommandFileConstructor
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,12 @@ logger = logging.getLogger(__name__)
 # to 6 significant digits.
 _EXACT = Context(prec=60)
 _WRITTEN = Context(prec=6, rounding=ROUND_HALF_EVEN)
+
+# The Docker image run_code_aster uses by default. Images built with Code_Aster's spack recipe, as this one, put
+# the launcher on the PATH only once /opt/activate.sh is sourced and have no entrypoint that sources it, so the
+# command in the container sources it where it exists.
+DEFAULT_IMAGE = "simvia/code_aster:17.4.22"
+_ACTIVATE = 'if [ -f /opt/activate.sh ]; then . /opt/activate.sh; fi; exec "$@"'
 
 __all__ = ["IFC2JSONEncoder", "Ifc2CA", "Ifc2CAError"]
 
@@ -490,7 +498,7 @@ class Ifc2CA:
             placement = self._get_curve_placement(member, data["geometry"][0], data["geometry"][1])
 
         elif member.is_a("IfcStructuralSurfaceMember"):
-            placement = ifcopenshell.util.placement.get_placement(repr_item.FaceSurface.Position)
+            placement = get_placement(repr_item.FaceSurface.Position)
 
         else:
             assert False, member
@@ -533,7 +541,7 @@ class Ifc2CA:
 
         if connection.is_a("IfcStructuralPointConnection"):
             if connection.ConditionCoordinateSystem is not None:
-                placement = ifcopenshell.util.placement.get_placement(connection.ConditionCoordinateSystem)
+                placement = get_placement(connection.ConditionCoordinateSystem)
             else:
                 placement = np.eye(4)
                 for i, v in enumerate(placement[:3]):
@@ -543,7 +551,7 @@ class Ifc2CA:
             placement = self._get_curve_placement(connection, data["geometry"][0], data["geometry"][1])
 
         elif connection.is_a("IfcStructuralSurfaceConnection"):
-            placement = ifcopenshell.util.placement.get_placement(repr_item.FaceSurface.Position)
+            placement = get_placement(repr_item.FaceSurface.Position)
 
         else:
             assert False, connection
@@ -573,7 +581,7 @@ class Ifc2CA:
             if rel.ConditionCoordinateSystem is None:
                 data[i]["orientation"] = member["orientation"]
             else:
-                placement = ifcopenshell.util.placement.get_placement(rel.ConditionCoordinateSystem)
+                placement = get_placement(rel.ConditionCoordinateSystem)
                 _, orientation = self.parse_transformation_matrix(placement)
                 data[i]["orientation"] = member["orientation"].dot(orientation)
 
@@ -890,7 +898,7 @@ class Ifc2CA:
         if model.HasResults:
             data["model"]["HasResults"] = [item.Name for item in model.HasResults]
         data["model"]["ref_id"] = self.get_ref_id(model)
-        placement = ifcopenshell.util.placement.get_placement(model.SharedPlacement)
+        placement = get_placement(model.SharedPlacement)
         origin, orientation = self.parse_transformation_matrix(placement)
         data["model"]["origin"] = origin
         data["model"]["orientation"] = orientation
@@ -1028,9 +1036,13 @@ class Ifc2CA:
         mesh,
         target: str,
         with_docker: bool = True,
-        docker_image: str = "aethereng/ifc2ca",
-        launcher: str = "as_run",
+        docker_image: str = DEFAULT_IMAGE,
+        launcher: str = "run_aster",
+        check_connections: bool = True,
     ):
+        """Write the command and export files and run Code_Aster. A connection whose nodes have directions that
+        nothing reaches raises Ifc2CAError, naming them; with check_connections False it is logged as a warning
+        and the model is run as it is."""
         model = self.file.by_id(mesh["structural_model_id"])
         json_path = self.folder_path / f"Model_{model.id()}.json"
 
@@ -1043,7 +1055,15 @@ class Ifc2CA:
         comm_path = self.folder_path / f"{mesh['name']}_{run_label}.comm"
 
         constructor = CommandFileConstructor(data)
-        constructor.create_comm(comm_path, cases=cases)
+        try:
+            constructor.create_comm(
+                comm_path,
+                cases=cases,
+                mesh_path=self.folder_path / f"{mesh['name']}.med",
+                check_connections=check_connections,
+            )
+        except FreeConnectionsError as error:
+            raise Ifc2CAError(str(error)) from error
 
         export_template = self.env.get_template("codeaster/export")
         export_content = export_template.render(
@@ -1070,6 +1090,10 @@ class Ifc2CA:
                     "-w",
                     "/home/aster/shared",
                     docker_image,
+                    "bash",
+                    "-c",
+                    _ACTIVATE,
+                    "ifc2ca",
                     launcher,
                     export_path.name,
                 ]
@@ -1113,7 +1137,7 @@ class Ifc2CA:
         if model.HasResults:
             data["model"]["HasResults"] = [item.Name for item in model.HasResults]
         data["model"]["ref_id"] = self.get_ref_id(model)
-        placement = ifcopenshell.util.placement.get_placement(model.SharedPlacement)
+        placement = get_placement(model.SharedPlacement)
         origin, orientation = self.parse_transformation_matrix(placement)
         data["model"]["origin"] = origin
         data["model"]["orientation"] = orientation

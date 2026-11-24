@@ -61,24 +61,40 @@ def test_code_aster_runs_in_the_given_docker_image(project, mesh, calls):
     export = Path(paths["export_path"])
     assert export.name == f"{mesh['name']}_LC_COMB.export"
     assert command[0] == "docker" and "example/code_aster:1" in command
-    assert command[-2:] == ["as_run", export.name]
+    assert command[-2:] == ["run_aster", export.name]
     assert Path(paths["comm_path"]).exists() and export.exists()
+
+
+def test_the_default_image_is_simvias_code_aster(project, mesh, calls):
+    project.run_code_aster(mesh, "Any")
+    ((command, _),) = calls
+    assert "simvia/code_aster:17.4.22" in command
+
+
+def test_the_container_sources_code_asters_environment_where_the_image_has_it(project, mesh, calls):
+    paths = project.run_code_aster(mesh, "Any", docker_image="example/code_aster:1")
+    ((command, _),) = calls
+    image = command.index("example/code_aster:1")
+    shell, flag, script, name = command[image + 1 : image + 5]
+    assert (shell, flag, name) == ("bash", "-c", "ifc2ca")
+    assert script == 'if [ -f /opt/activate.sh ]; then . /opt/activate.sh; fi; exec "$@"'
+    assert command[image + 5 :] == ["run_aster", Path(paths["export_path"]).name]
 
 
 def test_code_aster_runs_without_docker(project, mesh, calls):
     paths = project.run_code_aster(mesh, "LoadCase", with_docker=False)
     ((command, kwargs),) = calls
-    assert command == ["as_run", Path(paths["export_path"]).name]
+    assert command == ["run_aster", Path(paths["export_path"]).name]
     assert Path(kwargs["cwd"]) == project.folder_path
 
 
 def test_code_aster_runs_with_the_given_launcher(project, mesh, calls):
-    paths = project.run_code_aster(mesh, "Any", docker_image="example/code_aster:1", launcher="run_aster")
-    project.run_code_aster(mesh, "Any", with_docker=False, launcher="run_aster")
+    paths = project.run_code_aster(mesh, "Any", docker_image="example/code_aster:1", launcher="as_run")
+    project.run_code_aster(mesh, "Any", with_docker=False, launcher="as_run")
     export = Path(paths["export_path"]).name
     (in_docker, _), (direct, _) = calls
-    assert in_docker[-3:] == ["example/code_aster:1", "run_aster", export]
-    assert direct == ["run_aster", export]
+    assert in_docker[-2:] == ["as_run", export]
+    assert direct == ["as_run", export]
 
 
 def test_docker_runs_without_a_terminal(project, mesh, calls):
