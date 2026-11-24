@@ -21,20 +21,25 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import logging
 import os
 import sys
+from pathlib import Path
 
+from .ca2ifc import written
 from .ifc2ca import DEFAULT_IMAGE, Ifc2CA, Ifc2CAError, IFC2JSONEncoder
+from .results import FIELDS, nested_rows
 
 TARGETS = ["Any", "LoadCase", "LoadCombination"]
 
 
 class _Encoder(IFC2JSONEncoder):
-    def default(self, obj):
-        if isinstance(obj, os.PathLike):
-            return os.fspath(obj)
-        return super().default(obj)
+    def default(self, o):
+        if isinstance(o, os.PathLike):
+            return os.fspath(o)
+        return super().default(o)
 
 
 def _model(project: Ifc2CA, global_id: str | None):
@@ -67,9 +72,73 @@ def _write(data, output: str | None):
         print(text)
 
 
+def _field_files(fields: list[str], output: str) -> dict[str, Path]:
+    """One CSV file per field, named after the given one: results.csv gives results_Displacements.csv and so on."""
+    base = Path(output)
+    return {field: base.with_name(f"{base.stem}_{field}{base.suffix or '.csv'}") for field in dict.fromkeys(fields)}
+
+
+def _run_label(project: Ifc2CA, mesh, target: str) -> str:
+    """The label of the run's files, refusing a target with nothing to read."""
+    label = project.get_run_label(mesh, target)
+    if not label:
+        raise SystemExit(f"The model has no load cases or combinations to read with --target {target}")
+    return label
+
+
+def _run_files(project: Ifc2CA, mesh, target: str, fields: list[str]) -> dict[str, Path]:
+    """One CSV file per field in the model's output folder, named as the run's own files are, by the mesh and the
+    run label: Model_13_v0.5_LC_Displacements.csv. Each model of a file has its own mesh names, so the files of
+    several models in one folder keep apart."""
+    label = _run_label(project, mesh, target)
+    return {field: project.folder_path / f"{mesh['name']}_{label}_{field}.csv" for field in dict.fromkeys(fields)}
+
+
+def _write_csv(rows: list[dict], output: str | None):
+    """Rows as CSV, with the columns of every row in order of first appearance, to the file or to standard output.
+    Numbers are written to ca2ifc.WRITTEN_DIGITS significant digits (see ca2ifc.written)."""
+    rows = [{key: written(value) for key, value in row.items()} for row in rows]
+    stream = open(output, "w", newline="", encoding="utf-8") if output else sys.stdout
+    try:
+        columns = list(dict.fromkeys(key for row in rows for key in row))
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+    finally:
+        if output:
+            stream.close()
+
+
+def _write_nested(rows: list[dict], output: Path | None):
+    """Rows as one JSON document nested by field, case and item (see results.nested_rows), without indentation, to
+    the file or to standard output. Numbers are written as by _write_csv."""
+    data = nested_rows([{key: written(value) for key, value in row.items()} for row in rows])
+    text = json.dumps(data, separators=(",", ":")) + "\n"
+    if output is None:
+        sys.stdout.write(text)
+    else:
+        output.write_text(text, encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run a command, with ifc2ca's log shown on standard error from INFO up: the two checks after each run are
+    reported there, one line per check and case."""
+    log = logging.getLogger("ifc2ca")
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    level = log.level
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
+        return _main(argv)
+    finally:
+        log.removeHandler(handler)
+        log.setLevel(level)
+
+
+def _main(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(
-        prog="ifc2ca", description="Convert IFC structural analysis models to Code_Aster and read results back"
+        prog="ifc2ca", description="Convert IFC structural analysis models to Code_Aster and read the results"
     )
     parser.add_argument("ifc", help="The IFC file")
     parser.add_argument("-m", "--model", help="GlobalId of the structural analysis model, if the file has several")
@@ -100,17 +169,34 @@ def main(argv: list[str] | None = None) -> int:
         help="Run a model whose connections leave directions free, which Code_Aster then reports as singular",
     )
 
-    results = commands.add_parser("results", help="Write Code_Aster results back into the IFC file")
+    results = commands.add_parser(
+        "results", help="Write Code_Aster results as CSV tables or a JSON document, or into the IFC file"
+    )
     results.add_argument("--mesh", required=True, help="Name of the mesh the results were computed on")
     results.add_argument("--target", choices=TARGETS, default="Any", help="Load cases, combinations, or both")
     results.add_argument(
         "--fields",
         nargs="+",
-        choices=["InternalForces", "Displacements"],
+        choices=list(FIELDS),
         default=["InternalForces"],
         help="Result types to write. Defaults to InternalForces",
     )
-    results.add_argument("-o", "--output", help="The IFC file to write. Defaults to overwriting the input")
+    results.add_argument(
+        "--format",
+        choices=["csv", "json", "ifc"],
+        default="csv",
+        help="csv (the default) writes the results as tables, one file per field, with one row per member, case and "
+        "node, and per case and support point for reactions. json writes them as one document, nested by field, "
+        "case and item. ifc writes them into the IFC file",
+    )
+    results.add_argument(
+        "-o",
+        "--output",
+        help="The file to write. Without it, csv and json go into the folder of the run's files, <ifc name>_ifc2ca, "
+        "named as they are: Model_14_v0.5_LC_Displacements.csv and Model_14_v0.5_LC_results.json; ifc overwrites "
+        "the input. Several csv fields with -o results.csv give results_Displacements.csv, results_Reactions.csv and "
+        "so on. -o - prints one csv field, or the json, to standard output",
+    )
 
     args = parser.parse_args(argv)
     project = Ifc2CA(args.ifc)
@@ -121,11 +207,19 @@ def main(argv: list[str] | None = None) -> int:
 
     model = _model(project, args.model)
     if args.command == "parse":
-        _write(project.parse_model(model), args.output)
+        try:
+            data = project.parse_model(model)
+        except Ifc2CAError as error:
+            raise SystemExit(str(error)) from error
+        _write(data, args.output)
     elif args.command == "mesh":
         if args.salome:
             project.set_salome_path(args.salome)
-        _write(project.create_mesh(model, {"mesh_size": args.mesh_size}), None)
+        try:
+            mesh = project.create_mesh(model, {"mesh_size": args.mesh_size})
+        except Ifc2CAError as error:
+            raise SystemExit(str(error)) from error
+        _write(mesh, None)
     elif args.command == "run":
         mesh = _mesh(project, model, args.mesh)
         try:
@@ -140,6 +234,38 @@ def main(argv: list[str] | None = None) -> int:
         except Ifc2CAError as error:
             raise SystemExit(str(error)) from error
         _write(paths, None)
+    elif args.command == "results" and args.format == "csv":
+        mesh = _mesh(project, model, args.mesh)
+        fields = list(dict.fromkeys(args.fields))
+        if args.output == "-":
+            if len(fields) > 1:
+                raise SystemExit("-o - prints one CSV field; drop -o, or give a file name, to write several")
+            rows = project.read_results(mesh, args.target, fields)
+            _write_csv([row for row in rows if row["result"] == fields[0]], None)
+            return 0
+        if not args.output:
+            files = _run_files(project, mesh, args.target, fields)
+        elif len(fields) > 1:
+            files = _field_files(fields, args.output)
+        else:
+            files = {fields[0]: Path(args.output)}
+        rows = project.read_results(mesh, args.target, fields)
+        for field, path in files.items():
+            mine = [row for row in rows if row["result"] == field]
+            _write_csv(mine, str(path))
+            print(f"{field}: {path} ({len(mine)} rows)")
+    elif args.command == "results" and args.format == "json":
+        mesh = _mesh(project, model, args.mesh)
+        if args.output == "-":
+            path = None
+        elif args.output:
+            path = Path(args.output)
+        else:
+            path = project.folder_path / f"{mesh['name']}_{_run_label(project, mesh, args.target)}_results.json"
+        rows = project.read_results(mesh, args.target, list(dict.fromkeys(args.fields)))
+        _write_nested(rows, path)
+        if path is not None:
+            print(f"results: {path} ({len(rows)} rows)")
     elif args.command == "results":
         mesh = _mesh(project, model, args.mesh)
         rows = project.write_results_to_ifc(mesh, args.target, args.fields)

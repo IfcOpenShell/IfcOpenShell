@@ -61,6 +61,16 @@ def test_a_tilted_axis_keeps_x_along_the_edge(project, axis, expected):
     assert np.allclose(_orientation(project, "B1"), expected, atol=1e-6)
 
 
+def test_an_axis_keeps_all_its_digits(project):
+    # Turned about the edge by atan(0.3): y and z have components 0.95782628... and 0.28734788..., which a
+    # rounding to six decimals would move by up to 5e-7.
+    _beam(project).Axis = project.file.createIfcDirection((0.0, -0.3, 1.0))
+    z = np.array([0.0, -0.3, 1.0]) / np.sqrt(1.09)
+    orientation = _orientation(project, "B1")
+    assert orientation[2] == pytest.approx(z, rel=1e-15, abs=1e-15)
+    assert orientation[1] == pytest.approx(np.cross(z, (1.0, 0.0, 0.0)), rel=1e-15, abs=1e-15)
+
+
 def test_an_axis_along_the_edge_is_refused(project):
     _beam(project).Axis = project.file.createIfcDirection((2.0, 0.0, 0.0))
     with pytest.raises(Ifc2CAError, match="parallel to its edge"):

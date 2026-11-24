@@ -32,15 +32,23 @@ def project(portal_frame_path, tmp_path):
     return Ifc2CA(path)
 
 
-def test_a_large_coordinate_is_written_to_six_significant_digits(project):
+def test_a_large_coordinate_keeps_all_its_digits(project):
+    # A member's origin places its results along it. Six significant digits gave 500000.0, 0.1234 off, as in a
+    # model in georeferenced coordinates.
     beam = next(m for m in project.file.by_type("IfcStructuralCurveMember") if m.Name == "B1")
     (representation,) = beam.Representation.Representations
     representation.Items[0].EdgeStart.VertexGeometry.Coordinates = (500000.1234, 0.0, 4.0)
     data = project.parse_model(project.get_models()[0])
-    assert next(m for m in data["members"] if m["Name"] == "B1")["origin"][0] == 500000.0
+    assert list(next(m for m in data["members"] if m["Name"] == "B1")["origin"]) == [500000.1234, 0.0, 4.0]
 
 
-def test_a_length_halfway_between_two_six_digit_values_rounds_half_to_even():
-    assert Ifc2CA._significant(123456.5) == 123456.0
-    assert Ifc2CA._significant(123457.5) == 123458.0
-    assert list(Ifc2CA._significant([2548.0, -52.0, 9062.000049])) == [2548.0, -52.0, 9062.0]
+def test_an_eccentric_connection_keeps_all_digits_of_its_point_on_the_member(shells, tmp_path):
+    # The beam starts 0.1234567 from the knee and is joined to it with an eccentricity at its start; six significant
+    # digits put the end of the rigid link at 0.123457.
+    path = tmp_path / "hinged.ifc"
+    shells.hinged_frame(beam_offset=0.1234567).write(str(path))
+    project = Ifc2CA(path)
+    data = project.parse_model(project.get_models()[0])
+    beam = next(m for m in data["members"] if m["Name"] == "Beam")
+    (eccentric,) = [rel["eccentricity"] for rel in beam["connections"] if rel["eccentricity"]]
+    assert list(eccentric["point_on_member"]) == [0.1234567, 0.0, shells.HINGE_HEIGHT]

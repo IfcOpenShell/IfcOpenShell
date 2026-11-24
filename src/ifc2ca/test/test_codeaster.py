@@ -28,8 +28,7 @@ Select them with -m codeaster, or leave them out with -m "not codeaster". Each t
 minute.
 
 Each analysis checks that Code_Aster runs and that the reactions balance the applied loads: the reactions are
-summed over the member nodes tied to the supports, by a few lines the test adds after the analysis in the
-command file ifc2ca writes. The references are named with each test. The box's values were measured with
+read with Ifc2CA.read_results, support point by support point, and summed. The references are named with each test. The box's values were measured with
 Salome 9.13.0 and Code_Aster 17.3.2 on the same meshes; Code_Aster 17.4.22 gives them to within 1e-8. Another
 Salome may mesh differently and move them.
 """
@@ -37,13 +36,12 @@ Salome may mesh differently and move them.
 import json
 import math
 import os
-from pathlib import Path
 
 import meshlane
 import numpy as np
 import pytest
 
-from ifc2ca import Ifc2CA, ca2ifc
+from ifc2ca import Ifc2CA, ca2ifc, results
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 SALOME = os.environ.get("IFC2CA_SALOME")
@@ -55,30 +53,18 @@ pytestmark = [
     pytest.mark.skipif(not (SALOME and IMAGE), reason="needs Salome (IFC2CA_SALOME) and Code_Aster (IFC2CA_IMAGE)"),
 ]
 
-REACTIONS = """
-{result} = CALC_CHAMP(reuse={result}, RESULTAT={result}, FORCE='REAC_NODA')
-for test_instant in {instants}:
-    test_table = POST_RELEVE_T(ACTION=_F(OPERATION='EXTRACTION', INTITULE='R', RESULTAT={result},
-        NOM_CHAM='REAC_NODA', INST=test_instant, GROUP_NO='TEST_SUPPORTS', RESULTANTE=('DX', 'DY', 'DZ')))
-    test_values = test_table.EXTR_TABLE().values()
-    print('IFC2CA_TEST_REACTION', test_instant, test_values['DX'][0], test_values['DY'][0], test_values['DZ'][0])
-    DETRUIRE(NOM=test_table)
-"""
-
 
 class Analysis:
-    def __init__(self, data, rmed_path, mess_path):
+    def __init__(self, data, rmed_path, rows):
         self.data = data
         result = meshlane.read(rmed_path, "med")
         self.points = result.points
         self.point_sets = result.point_sets
         keys = ca2ifc.field_labels(result, "MODEL_DISP", len(data["load_cases"]))
         self.displacements = [np.asarray(result.point_data[k]) for k in keys]
-        self.reactions = [
-            np.array([float(v) for v in line.split()[2:5]])
-            for line in Path(mess_path).read_text(errors="replace").splitlines()
-            if line.startswith("IFC2CA_TEST_REACTION")
-        ]
+        self.rows = rows
+        sums = results.totals(rows)
+        self.reactions = [sums[case["Name"]] for case in data["load_cases"]]
 
     def largest(self, case, component):
         """The displacement component of largest magnitude over all nodes, with its sign."""
@@ -95,38 +81,8 @@ class Analysis:
         return constructor.getGroupName(names[member]) + "_1DC_" + constructor.getGroupName(names[connection])
 
 
-def _support_groups(data):
-    """The groups of member nodes tied to connections that carry a condition of their own."""
-    return sorted(
-        rel["groupName1"]
-        for conn in data["connections"]
-        if conn["appliedCondition"]
-        for rel in conn["related_members"]
-        if not rel["eccentricity"]
-    )
-
-
 @pytest.fixture
-def analyse(monkeypatch, tmp_path):
-    original = CommandFileConstructor.create_comm
-
-    def create_comm(self, path, cases, mesh_path=None, check_connections=True):
-        original(self, path, cases, mesh_path=mesh_path, check_connections=check_connections)
-        groups = _support_groups(self.data)
-        union = f"UNION = {tuple(groups)}" if len(groups) > 1 else f"GROUP_NO = {tuple(groups)}"
-        text = Path(path).read_text()
-        read = 'mesh = LIRE_MAILLAGE(FORMAT="MED", UNITE=20)\n'
-        assert text.count(read) == 1 and text.count("FIN()") == 1
-        text = text.replace(
-            read,
-            read + f"mesh = DEFI_GROUP(reuse=mesh, MAILLAGE=mesh, CREA_GROUP_NO=_F(NOM='TEST_SUPPORTS', {union}))\n",
-        )
-        instants = tuple(float(i) for i in range(1, len(self.data["load_cases"]) + 1))
-        text = text.replace("FIN()", REACTIONS.format(result="res_Bld_LC", instants=instants) + "FIN()")
-        Path(path).write_text(text)
-
-    monkeypatch.setattr(CommandFileConstructor, "create_comm", create_comm)
-
+def analyse(tmp_path):
     def run(ifc_file, name, mesh_size):
         path = tmp_path / f"{name}.ifc"
         ifc_file.write(str(path))
@@ -137,15 +93,12 @@ def analyse(monkeypatch, tmp_path):
         meshes = project.get_meshes(model)
         assert len(meshes) == 1, "Salome wrote no mesh"
         mesh = meshes[0]
-        paths = project.run_code_aster(mesh, "LoadCase", with_docker=True, docker_image=IMAGE, launcher=LAUNCHER)
+        project.run_code_aster(mesh, "LoadCase", with_docker=True, docker_image=IMAGE, launcher=LAUNCHER)
         data = json.loads((project.folder_path / f"Model_{model.id()}.json").read_text())
-        constructor = CommandFileConstructor(data)
-        constructor.prepare()
-        analysis = Analysis(
-            constructor.data,
-            project.folder_path / f"{mesh['name']}_LC.rmed",
-            Path(paths["export_path"]).with_suffix(".mess"),
+        rows = project.read_results(
+            mesh, "LoadCase", ["Reactions", "Displacements", "SolutionEquilibrium", "LoadConversion"]
         )
+        analysis = Analysis(data, project.folder_path / f"{mesh['name']}_LC.rmed", rows)
         analysis.project, analysis.mesh = project, mesh
         assert len(analysis.reactions) == len(data["load_cases"])
         return analysis
@@ -154,9 +107,21 @@ def analyse(monkeypatch, tmp_path):
 
 
 def assert_balanced(analysis, applied):
-    """The reactions are opposite to the applied loads, case by case, to a millionth of the load."""
-    for reaction, load in zip(analysis.reactions, applied):
-        assert reaction == pytest.approx(-np.array(load, dtype=float), abs=1e-6 * np.linalg.norm(load))
+    """The reactions are opposite to the applied loads, case by case, to a millionth of the load. The run's two
+    checks agree: the IFC's own load totals are the applied loads and Code_Aster received them (load conversion),
+    and its residual is within a millionth (solution equilibrium)."""
+    equilibrium = [row for row in analysis.rows if row["result"] == "SolutionEquilibrium"]
+    conversion = [row for row in analysis.rows if row["result"] == "LoadConversion"]
+    assert len(equilibrium) == len(conversion) == len(applied)
+    for reaction, load, row, converted in zip(analysis.reactions, applied, equilibrium, conversion):
+        load = np.array(load, dtype=float)
+        assert reaction == pytest.approx(-load, abs=1e-6 * np.linalg.norm(load))
+        assert [row[f"applied_{k}"] for k in ("FX", "FY", "FZ")] == pytest.approx(load, abs=1e-6 * np.linalg.norm(load))
+        assert row["relative_force"] < 1e-6 and row["relative_moment"] < 1e-6
+        assert [converted[f"ifc_{k}"] for k in ("FX", "FY", "FZ")] == pytest.approx(
+            load, abs=1e-9 * np.linalg.norm(load)
+        )
+        assert converted["relative_force"] < 1e-6 and converted["relative_moment"] < 1e-6
 
 
 # Regression snapshots of the box at a 0.5 m mesh (Salome 9.13.0, Code_Aster 17.3.2): the largest roof deflection
@@ -238,6 +203,9 @@ def _navier_centre(a, q, d, terms=199):
 
 def test_a_simply_supported_plate_deflects_as_navier(shells, analyse):
     analysis = analyse(shells.plate(), "plate", 0.25)
+    # Four curve supports sharing their corners: each corner is written once.
+    analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Reactions"])
+    assert_reactions_written(analysis, "IfcStructuralCurveReaction")
     a, q, t = shells.PLATE_A, shells.PLATE_PRESSURE, shells.PLATE_T
     assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
     material = shells.CONCRETE
@@ -308,8 +276,27 @@ def test_a_frame_with_one_load_case_runs_and_writes_its_results(shells, analyse)
     expected = p * l**3 / (3 * e * i) + p * l**2 * h / (e * i) + p * h / (e * area)
     tip = np.argmin(np.linalg.norm(analysis.points - (l, 0.0, h), axis=1))
     assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=1e-6)
-    rows = analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Displacements"])
+    rows = analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Displacements", "Reactions"])
     assert rows
+    assert_reactions_written(analysis, "IfcStructuralPointReaction")
+
+
+def assert_reactions_written(analysis, entity):
+    """The reactions in the IFC file are those of read_results, one value per support point, none twice, written to
+    nine significant digits."""
+    ifc_file = analysis.project.file
+    written = ifc_file.by_type(entity)
+    assert written
+    values = []
+    for reaction in written:
+        load = reaction.AppliedLoad
+        values += list(load.Values) if load.is_a("IfcStructuralLoadConfiguration") else [load]
+    rows = [row for row in analysis.rows if row["result"] == "Reactions"]
+    assert len(values) == len(rows)
+    total = np.sum([[v.ForceX, v.ForceY, v.ForceZ] for v in values], axis=0)
+    expected = np.sum([[row["FX"], row["FY"], row["FZ"]] for row in rows], axis=0)
+    scale = np.sum(np.abs([[row["FX"], row["FY"], row["FZ"]] for row in rows]))
+    assert total == pytest.approx(expected, rel=0, abs=1e-9 * scale)
 
 
 def test_a_frame_hinged_at_its_knee_runs_and_shares_the_load(shells, analyse):
@@ -325,7 +312,38 @@ def test_a_frame_hinged_at_its_knee_runs_and_shares_the_load(shells, analyse):
     )
     assert_balanced(analysis, [(p, 0.0, 0.0), (2 * p, 0.0, 0.0)])
     i, area = side**4 / 12, side**2
-    knee = np.argmin(np.linalg.norm(analysis.points - (0.0, 0.0, h), axis=1))
-    for case, load in enumerate((p, 2 * p)):
+    # Read through Ifc2CA.read_results: the knee moves about 0.011 mm, which a rounding to 0.1 mm would lose.
+    for case, load in zip(("LC1", "LC2"), (p, 2 * p)):
+        (knee,) = [
+            row
+            for row in analysis.rows
+            if row["result"] == "Displacements" and row["case"] == case and row["item"] == "Column"
+            if math.dist((row["x"], row["y"], row["z"]), (0.0, 0.0, h)) < 1e-9
+        ]
         expected = load / (3 * e * i / h**3 + e * area / l)
-        assert analysis.displacements[case][knee, 0] == pytest.approx(expected, rel=1e-6)
+        assert expected < 1e-4
+        assert knee["DX"] == pytest.approx(expected, rel=1e-6)
+
+
+def test_inclined_cantilevers_carry_a_load_by_projected_length_on_their_horizontal_length(shells, analyse):
+    """A vertical load W per horizontal length on a member of length L rising at an angle a: W L cos(a), at 30, 45
+    and 60 degrees."""
+    analysis = analyse(shells.inclined_cantilevers(), "inclined", 0.5)
+    w, length = shells.INCLINE_LOAD, shells.INCLINE_LENGTH
+    total = sum(-w * length * math.cos(math.radians(angle)) for angle in shells.INCLINE_ANGLES)
+    assert_balanced(analysis, [(0.0, 0.0, total)])
+
+
+def test_a_tilted_panel_carries_a_pressure_by_projected_area_on_its_plan_area(shells, analyse):
+    """A vertical pressure q per plan area on a panel of area A rising at an angle a: q A cos(a)."""
+    analysis = analyse(shells.tilted_panel(), "tilted", 0.5)
+    area = shells.TILT_WIDTH * shells.TILT_DEPTH
+    assert_balanced(analysis, [(0.0, 0.0, -shells.TILT_PRESSURE * area * math.cos(math.radians(shells.TILT_ANGLE)))])
+
+
+def test_a_box_with_a_rigid_panel_at_sprung_joints_on_sprung_supports_balances(shells, analyse):
+    """One panel rigid to each joint, the other on the joint's springs, the base on springs: the reactions, read
+    support point by support point, balance the loads, through the springs to the ground."""
+    joint, support = shells.BOX_VARIANTS["js"]
+    analysis = analyse(shells.box(joint, support, first="none"), "box_js_rigid", 0.5)
+    assert_balanced(analysis, _box_loads(shells))

@@ -58,9 +58,23 @@ def test_several_load_cases_are_instants_of_one_function(portal_frame_path, tmp_
 def test_a_frame_with_several_load_cases_is_written_as_before(portal_frame_path, tmp_path):
     # A regression snapshot: fixtures/portal_frame_LC.comm is the command file that ifc2ca wrote for
     # portal_frame.ifc before single instants, ties written once, held connection nodes and edge springs
-    # (the parent of the change that added the file). None of those concerns this frame, so its file is unchanged.
-    expected = (Path(portal_frame_path).parent / "portal_frame_LC.comm").read_text()
-    assert _comm(portal_frame_path, tmp_path, "LC").replace("\r\n", "\n") == expected.replace("\r\n", "\n")
+    # (the parent of the change that added the file). None of those concerns this frame, so its file is unchanged
+    # but for the nodal forces and reactions computed and written since, the two lines replaced below.
+    expected = (Path(portal_frame_path).parent / "portal_frame_LC.comm").read_text().replace("\r\n", "\n")
+    for before, after in (
+        (
+            "    CONTRAINTE=('EFGE_NOEU', ),\n",
+            "    CONTRAINTE=('EFGE_NOEU', ),\n    FORCE=('FORC_NODA', 'REAC_NODA'),\n",
+        ),
+        (
+            '        NOM_CHAM=("DEPL", "EFGE_NOEU"),\n        NOM_CHAM_MED=("MODEL_DISP", "ELEMENT_FORCE"),\n',
+            '        NOM_CHAM=("DEPL", "EFGE_NOEU", "REAC_NODA", "FORC_NODA"),\n'
+            '        NOM_CHAM_MED=("MODEL_DISP", "ELEMENT_FORCE", "REACTIONS", "NODAL_FORCES"),\n',
+        ),
+    ):
+        assert expected.count(before) == 1
+        expected = expected.replace(before, after)
+    assert _comm(portal_frame_path, tmp_path, "LC").replace("\r\n", "\n") == expected
 
 
 def test_the_results_of_a_single_instant_are_read_by_the_field_name_alone():

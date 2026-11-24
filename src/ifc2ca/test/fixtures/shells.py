@@ -31,6 +31,8 @@ Units are m, N and Pa. A condition is written as a specification string:
 
 from __future__ import annotations
 
+import math
+
 import ifcopenshell
 import ifcopenshell.guid
 
@@ -293,7 +295,9 @@ class Builder:
         return connection
 
     def load_case(self, name, actions):
-        """actions: (item, kind, values) with kind "planar" (FX FY FZ in Pa, global) or "point" (FX FY FZ in N)."""
+        """actions: (item, kind, values) with kind "planar" (FX FY FZ in Pa, global), "line" (FX FY FZ in N / m,
+        global) or "point" (FX FY FZ in N); a fourth element "projected" gives a planar or line load per projected
+        area or length."""
         f = self.f
         case = f.create_entity(
             "IfcStructuralLoadCase",
@@ -315,7 +319,8 @@ class Builder:
         )
         f.create_entity("IfcRelAssignsToGroup", GlobalId=self.guid(), RelatedObjects=[group], RelatingGroup=case)
         related = []
-        for item, kind, (x, y, z) in actions:
+        for item, kind, (x, y, z), *how in actions:
+            length = "PROJECTED_LENGTH" if how == ["projected"] else "TRUE_LENGTH"
             if kind == "planar":
                 load = f.create_entity("IfcStructuralLoadPlanarForce", PlanarForceX=x, PlanarForceY=y, PlanarForceZ=z)
                 action = f.create_entity(
@@ -325,7 +330,19 @@ class Builder:
                     AppliedLoad=load,
                     GlobalOrLocal="GLOBAL_COORDS",
                     DestabilizingLoad=False,
-                    ProjectedOrTrue="TRUE_LENGTH",
+                    ProjectedOrTrue=length,
+                    PredefinedType="CONST",
+                )
+            elif kind == "line":
+                load = f.create_entity("IfcStructuralLoadLinearForce", LinearForceX=x, LinearForceY=y, LinearForceZ=z)
+                action = f.create_entity(
+                    "IfcStructuralLinearAction",
+                    GlobalId=self.guid(),
+                    Name=name,
+                    AppliedLoad=load,
+                    GlobalOrLocal="GLOBAL_COORDS",
+                    DestabilizingLoad=False,
+                    ProjectedOrTrue=length,
                     PredefinedType="CONST",
                 )
             else:
@@ -378,7 +395,9 @@ def _dof(spec: str):
     raise ValueError(f"Unknown condition {spec!r}")
 
 
-def box(joint: str, support: str, cases=("LC1", "LC2"), master: bool = True) -> ifcopenshell.file:
+def box(
+    joint: str, support: str, cases=("LC1", "LC2"), master: bool = True, first: str | None = None
+) -> ifcopenshell.file:
     """A closed box of four walls and a roof, joined along its eight edges and supported along the wall bases.
 
     Each joint is a curve connection related to its two panels. Where the joint condition releases a direction,
@@ -386,8 +405,9 @@ def box(joint: str, support: str, cases=("LC1", "LC2"), master: bool = True) -> 
     without a condition, and the second carries the joint condition. Otherwise, and always with master False, both
     carry it; a released direction is then reached by nothing. Each base support is a curve connection carrying
     the support condition, related to its wall without a condition (fully tied). LC1 is ROOF_PRESSURE down on the
-    roof, LC2 WALL_PRESSURE on the south wall."""
-    first = "none" if master and False in (_dof(joint) or []) else joint
+    roof, LC2 WALL_PRESSURE on the south wall. first, if given, is the first panel's condition at every joint."""
+    if first is None:
+        first = "none" if master and False in (_dof(joint) or []) else joint
     b = Builder(f"Box {joint} / {support}")
     X, Y, H = BOX_X, BOX_Y, BOX_H
     P = {
@@ -545,4 +565,44 @@ def hinged_frame(cases=("LC1",), beam_offset=0.0, column="none") -> ifcopenshell
     b.point_connection("Tip", (l, 0, h), "dof:t,t,t,t,f,f", [(beam, "none")])
     for i, case in enumerate(cases):
         b.load_case(case, [(knee, "point", (HINGE_LOAD * (i + 1), 0.0, 0.0))])
+    return b.finish()
+
+
+# Cantilevers rising at INCLINE_ANGLES degrees from the horizontal, side by side, each clamped at its foot and
+# carrying a vertical line load per length projected along the load, that is per horizontal length: one load
+# case. Each carries INCLINE_LOAD times its length times the cosine of its angle.
+INCLINE_ANGLES, INCLINE_LENGTH, INCLINE_SIDE, INCLINE_LOAD, INCLINE_SPACING = (30.0, 45.0, 60.0), 4.0, 0.3, 5.0e3, 2.0
+
+
+def inclined_cantilevers(angles=INCLINE_ANGLES, load=(0.0, 0.0, -INCLINE_LOAD)) -> ifcopenshell.file:
+    b = Builder("Inclined cantilevers")
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=INCLINE_SIDE, YDim=INCLINE_SIDE
+    )
+    actions = []
+    for i, angle in enumerate(angles):
+        y, a = i * INCLINE_SPACING, math.radians(angle)
+        foot, top = (0.0, y, 0.0), (INCLINE_LENGTH * math.cos(a), y, INCLINE_LENGTH * math.sin(a))
+        member = b.beam(f"Cantilever {angle:g}", foot, top, (0, 1, 0), profile)
+        b.point_connection(f"Foot {angle:g}", foot, "fixed", [(member, "none")])
+        b.point_connection(f"Top {angle:g}", top, "none", [(member, "none")])
+        actions.append((member, "line", load, "projected"))
+    b.load_case("LC1", actions)
+    return b.finish()
+
+
+# A panel rising at TILT_ANGLE degrees from the horizontal, clamped along its lower edge, under a vertical pressure
+# per area projected along the load, that is per plan area: one load case. It carries TILT_PRESSURE times its
+# area times the cosine of its angle.
+TILT_ANGLE, TILT_WIDTH, TILT_DEPTH, TILT_T, TILT_PRESSURE = 30.0, 2.0, 3.0, 0.2, 4.0e3
+
+
+def tilted_panel(angle=TILT_ANGLE) -> ifcopenshell.file:
+    b = Builder("Tilted panel")
+    a, w, d = math.radians(angle), TILT_WIDTH, TILT_DEPTH
+    rise = (0.0, d * math.cos(a), d * math.sin(a))
+    corners = [(0.0, 0.0, 0.0), (w, 0.0, 0.0), (w, *rise[1:]), (0.0, *rise[1:])]
+    panel = b.panel("Panel", corners, (0.0, -math.sin(a), math.cos(a)), (1, 0, 0), TILT_T)
+    b.curve_connection("Base", corners[0], corners[1], (0, 0, 1), "fixed", [(panel, "none")])
+    b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -TILT_PRESSURE), "projected")])
     return b.finish()
