@@ -12,7 +12,7 @@ into the IFC model as result groups per load case and load combination.
 ```
 python -m ifc2ca model.ifc info
 python -m ifc2ca model.ifc mesh --mesh-size 0.5 --salome /path/to/salome
-python -m ifc2ca model.ifc run --mesh Model_14_v0.5 --image <image with Code_Aster>
+python -m ifc2ca model.ifc run --mesh Model_14_v0.5
 python -m ifc2ca model.ifc results --mesh Model_14_v0.5 --fields InternalForces Displacements
 ```
 

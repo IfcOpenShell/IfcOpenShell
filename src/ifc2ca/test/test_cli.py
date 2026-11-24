@@ -60,13 +60,13 @@ def test_mesh_then_run_without_docker(ifc, capsys, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", run)
     assert main([ifc, "run", "--mesh", mesh["name"], "--target", "LoadCase", "--no-docker"]) == 0
-    assert calls == [["as_run", f"{mesh['name']}_LC.export"]]
-    run_aster = [ifc, "run", "--mesh", mesh["name"], "--target", "LoadCase", "--no-docker", "--launcher", "run_aster"]
-    assert main(run_aster) == 0
-    assert calls[1] == ["run_aster", f"{mesh['name']}_LC.export"]
+    assert calls == [["run_aster", f"{mesh['name']}_LC.export"]]
+    as_run = [ifc, "run", "--mesh", mesh["name"], "--target", "LoadCase", "--no-docker", "--launcher", "as_run"]
+    assert main(as_run) == 0
+    assert calls[1] == ["as_run", f"{mesh['name']}_LC.export"]
     status[0] = 1
     with pytest.raises(SystemExit, match="exit status 1"):
-        main(run_aster)
+        main(as_run)
 
 
 def test_unknown_model_and_mesh_are_refused(ifc):

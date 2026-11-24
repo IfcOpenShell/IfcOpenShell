@@ -1,5 +1,22 @@
 # A change log of the ifc2ca files
 
+## 24/11/26
+
+- Run Code_Aster by default in `simvia/code_aster:17.4.22` with its `run_aster` launcher, in place of `aethereng/ifc2ca` and `as_run`. In the container, `/opt/activate.sh` is sourced before the launcher where the image has it, as images built with Code_Aster's spack recipe need
+- Run with IfcOpenShell releases that lack `ifcopenshell.util.placement.get_placement`, such as 0.9.0.post1: ifc2ca reads placements through `ifc2ca.placement.get_placement`, which calls IfcOpenShell's function where it exists and reads the placement itself otherwise
+
+## 19/11/26
+
+- Fix a model with a single load case or a single load combination, which Code_Aster refused: its single instant is listed by value and its loads are constants. Models with several instants are written as before
+- Fix connections that meet at a point, such as three joints at a corner of a box or two supports and a joint at its base, which Code_Aster refused as redundant relations: where connections end, a tie or a restraint is written only when it adds a relation, as a spanning tree over the nodes there and the ground
+- Refuse a model whose connections leave directions of their nodes that no relation, restraint or spring reaches, such as a pinned joint between shells with both relationships released or a point connection hinged to all its members, a zero pivot to Code_Aster: ifc2ca names each connection and the directions; make one relationship rigid in those directions or give them a spring. `run --skip-connection-check` (`run_code_aster(check_connections=False)`) writes and runs such a model as it is, with a warning
+- Write the springs of curve connections to members, which were computed and left out: the Salome script joins each connection node to the member node at the same place with a zero-length segment, a discrete element in the axes of the relationship
+- Fix the springs of curve connections, to the ground or to members, which took the stiffness by length as the stiffness of each node: each node takes it times its tributary length, read from the mesh
+- Fix the results of a single load case or combination, which could not be written to IFC: a result field of one instant is read by its name alone, as meshlane gives it
+- Fix a model lying at one z, such as a slab, which Code_Aster refused when ifc2ca selected nodes around a point: the points of such a model are written in the plane
+- Add tests that mesh models with Salome and analyse them with Code_Aster, marked `codeaster`: a box of shells with pinned, fixed and sprung joints and supports, a simply supported plate, two panels at a right angle, walls on springs and a frame with one load case
+- `CommandFileConstructor.create_comm` takes the mesh file (`mesh_path`), and `CommandFileConstructor.prepare` plans the relations without writing. Behaviour change: for a model whose curve connections carry springs, `create_comm` without `mesh_path` now raises `ValueError`, where it wrote the stiffness by length at every node; a curve connection meshed with quadratic segments is refused by name
+
 ## 08/11/26
 
 - Breaking: elements are members in the API and the JSON (`get_members`, `parse_member`, `data["members"]`, `relating_member`, `related_members`), items where members and connections are handled together (`parse_item_loads`), and `model_id` is `structural_model_id`

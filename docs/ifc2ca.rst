@@ -21,12 +21,18 @@ Requirements
 
 - IfcOpenShell-Python, numpy, jinja2, meshlane and h5py (meshlane reads Code_Aster's MED result files).
 - `Salome <https://www.salome-platform.org>`_, to run the meshing script.
-- `Code_Aster <https://code-aster.org>`_, run directly or in a Docker image, with its ``as_run`` or ``run_aster``
-  launcher.
+- `Code_Aster <https://code-aster.org>`_, run directly or in a Docker image, with its ``run_aster`` or ``as_run``
+  launcher. The default image is ``simvia/code_aster:17.4.22``, which ``docker`` pulls on its first run.
 
 Each structural item needs a topology representation (``Vertex``, ``Edge`` or ``Face``), preferably
 in the ``Reference`` subcontext with the ``GRAPH_VIEW`` target view. Models that keep it in the top
 level ``Model`` context are read as well.
+
+Each connection needs every direction of its nodes reached by a member, a restraint or a spring. For
+example, at a hinge between a column and a beam, make the column's relationship to the connection rigid
+and release the rotations of the beam's only. If every relationship releases a rotation, nothing holds
+the connection's own rotation and Code_Aster cannot solve the model. ``run`` then stops before writing
+the command file and names each such connection and its free directions.
 
 Source installation
 -------------------
@@ -36,9 +42,9 @@ Source installation
 3. ``pip install /path/to/IfcOpenShell/src/ifc2ca``
 
 The last step installs Ifc2CA with numpy, jinja2, meshlane and h5py, and keeps the IfcOpenShell
-installed in the first step. Ifc2CA uses the IfcOpenShell API of the source tree it comes from, so
-install IfcOpenShell from the same branch: an older IfcOpenShell release can lack functions it calls,
-such as ``ifcopenshell.util.placement.get_placement``.
+installed in the first step. Ifc2CA was tested with IfcOpenShell built from the same branch and with
+the 0.9.0.post1 release from PyPI. That release lacks ``ifcopenshell.util.placement.get_placement``;
+where it is missing, ``ifc2ca.placement.get_placement`` reads the placement itself.
 
 Command line
 ------------
@@ -71,7 +77,7 @@ runs the commands in order:
 
     $ python -m ifc2ca model.ifc info
     $ python -m ifc2ca model.ifc mesh --mesh-size 0.5 --salome /path/to/salome
-    $ python -m ifc2ca model.ifc run --mesh Model_14_v0.5 --image <image with Code_Aster>
+    $ python -m ifc2ca model.ifc run --mesh Model_14_v0.5
     $ python -m ifc2ca model.ifc results --mesh Model_14_v0.5 --fields InternalForces Displacements
 
 The JSON, the scripts, the mesh and the result files are written to a folder next to the IFC file,
@@ -85,9 +91,12 @@ commands take. Their options:
 ``run``
     - ``--mesh NAME``: a mesh created by ``mesh``. Required.
     - ``--target``: ``Any`` (the default), ``LoadCase`` or ``LoadCombination``.
-    - ``--image IMAGE``: the Docker image with Code_Aster.
-    - ``--launcher NAME``: the Code_Aster launcher, ``as_run`` (the default) or ``run_aster``.
+    - ``--image IMAGE``: the Docker image with Code_Aster, ``simvia/code_aster:17.4.22`` by default. Where the
+      image has ``/opt/activate.sh``, as Code_Aster's spack-built images do, it is sourced before the launcher.
+    - ``--launcher NAME``: the Code_Aster launcher, ``run_aster`` (the default) or ``as_run``.
     - ``--no-docker``: call the launcher from the ``PATH`` in place of Docker.
+    - ``--skip-connection-check``: run a model whose connections leave directions free, reporting them as a
+      warning. Code_Aster then reports the model as singular.
 
 ``results``
     - ``--mesh NAME``: the mesh the results were computed on. Required.
@@ -108,7 +117,7 @@ Library
 
     ifc2ca.set_salome_path("/path/to/salome")
     mesh = ifc2ca.create_mesh(model, {"mesh_size": 0.5})
-    ifc2ca.run_code_aster(mesh, "Any", docker_image="<image with Code_Aster>")
+    ifc2ca.run_code_aster(mesh, "Any")
     ifc2ca.write_results_to_ifc(mesh, "Any", ["InternalForces", "Displacements"])
     ifc2ca.save()
 

@@ -391,6 +391,7 @@ class MODEL:
                     self.getGroupName(el["ref_id"]) + rel["conn_string"] + self.getGroupName(rel["related_connection"]),
                 )
                 rel["node"] = (bldMesh.GetIDSource(tempgroup.GetNodeIDs(), SMESH.NODE)).GetIDs()[0]
+                rel["nodes"] = list(tempgroup.GetNodeIDs())
                 if rel["eccentricity"]:
                     tempgroup = bldMesh.GroupOnGeom(
                         el["linkObjs"][j],
@@ -431,6 +432,7 @@ class MODEL:
             nodesId = bldMesh.GetIDSource(tempgroup.GetNodeIDs(), SMESH.NODE)
             tempgroup = bldMesh.Add0DElementsToAllNodes(nodesId, self.getGroupName(conn["ref_id"]))
             smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"] + "_0D"))
+            conn["nodes"] = list(nodesId.GetIDs())
             if conn["geometry_type"] == "Vertex":
                 conn["node"] = nodesId.GetIDs()[0]
             if conn["geometry_type"] == "Edge":
@@ -458,6 +460,26 @@ class MODEL:
                         grpName.Add([bldMesh.AddEdge([conn["node"], rel["node"]])])
                     else:
                         grpName.Add([bldMesh.AddEdge([rel["eccNode"], rel["node"]])])
+                condition = rel["appliedCondition"] or {}
+                if conn["geometry_type"] == "Edge" and any(
+                    isinstance(v, float) and v > 0 for v in condition.values()
+                ):
+                    # The springs of a curve connection to a member: a zero-length segment from each connection
+                    # node to the member node at the same place.
+                    name = self.getGroupName(el["ref_id"]) + "_1DS_" + self.getGroupName(rel["related_connection"])
+                    grpName = bldMesh.CreateEmptyGroup(SMESH.EDGE, name)
+                    smesh.SetName(grpName, name)
+                    places = {n: bldMesh.GetNodeXYZ(n) for n in conn["nodes"]}
+                    segments = []
+                    for node in rel["nodes"]:
+                        xyz = bldMesh.GetNodeXYZ(node)
+                        distance, nearest = min(
+                            (sum((a - b) ** 2 for a, b in zip(places[n], xyz)) ** 0.5, n) for n in places
+                        )
+                        if distance > tolLoc:
+                            print(f"NOTE: node {node} of {name} is {distance} from the nearest connection node")
+                        segments.append(bldMesh.AddEdge([nearest, node]))
+                    grpName.Add(segments)
 
         self.mesh = bldMesh
         self.meshNodes = bldMesh.GetNodesId()

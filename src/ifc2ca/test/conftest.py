@@ -31,16 +31,29 @@ FIXTURES = TEST_DIR / "fixtures"
 sys.path.insert(0, str(TEST_DIR.parent))
 
 
-def _load_generator():
-    spec = importlib.util.spec_from_file_location("ifc2ca_fixture_generator", FIXTURES / "generate.py")
+def pytest_configure(config):
+    config.addinivalue_line("markers", "codeaster: needs Salome and Code_Aster (see test_codeaster.py)")
+
+
+def _load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, FIXTURES / filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
+def _load_generator():
+    return _load("ifc2ca_fixture_generator", "generate.py")
+
+
 @pytest.fixture(scope="session")
 def generator():
     return _load_generator()
+
+
+@pytest.fixture(scope="session")
+def shells():
+    return _load("ifc2ca_fixture_shells", "shells.py")
 
 
 @pytest.fixture
