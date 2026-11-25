@@ -457,6 +457,9 @@ def get_area_vf(vertices: npt.NDArray[np.float64], faces: npt.NDArray[np.int32])
     :param faces: A list of faces, such as returned from get_faces.
     :return: The surface area.
     """
+    # The geometry library computes this in C++, when it has it.
+    if hasattr(ifcopenshell.ifcopenshell_wrapper, "mesh_area"):
+        return ifcopenshell.ifcopenshell_wrapper.mesh_area(np.ravel(vertices).tolist(), np.ravel(faces).tolist())
     # Calculate the triangle normal vectors
     v1 = vertices[faces[:, 1]] - vertices[faces[:, 0]]
     v2 = vertices[faces[:, 2]] - vertices[faces[:, 0]]
@@ -510,6 +513,10 @@ def get_side_area(
     """
     if direction is None:
         direction = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}[axis]
+
+    # The geometry library computes this in C++, when it has it.
+    if hasattr(geometry, "side_area"):
+        return geometry.side_area(*(float(d) for d in direction), float(angle))
 
     vertices = get_vertices(geometry)
     faces = get_faces(geometry)
@@ -640,6 +647,10 @@ def get_outer_surface_area(geometry: W.triangulation) -> float:
     :param geometry: Geometry output calculated by IfcOpenShell
     :return: The surface area.
     """
+    # The geometry library computes this in C++, when it has it.
+    if hasattr(geometry, "outer_surface_area"):
+        return geometry.outer_surface_area(tol)
+
     vertices = get_vertices(geometry)
     faces = get_faces(geometry)
 
@@ -666,6 +677,10 @@ def get_footprint_perimeter(geometry: W.triangulation) -> float:
     :param geometry: Geometry output calculated by IfcOpenShell
     :return: The perimeter length
     """
+    # The geometry library computes this in C++, when it has it.
+    if hasattr(geometry, "footprint_perimeter"):
+        return geometry.footprint_perimeter(tol)
+
     vertices = get_vertices(geometry)
     faces = get_faces(geometry)
 
@@ -766,6 +781,10 @@ def get_total_edge_length(geometry: W.triangulation) -> float:
     :param geometry: Geometry output calculated by IfcOpenShell
     :return: The total length of all edges in the geometry.
     """
+    # The geometry library computes this in C++, when it has it.
+    if hasattr(geometry, "total_edge_length"):
+        return geometry.total_edge_length()
+
     vertices = get_vertices(geometry)
     vertices = vertices[get_edges(geometry)]
     return np.linalg.norm(vertices[:, 1] - vertices[:, 0], axis=1).sum().item()
