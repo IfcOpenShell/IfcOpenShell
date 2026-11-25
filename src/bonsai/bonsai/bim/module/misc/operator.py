@@ -19,10 +19,8 @@
 from typing import TYPE_CHECKING, Literal, assert_never, get_args
 
 import bpy
-import ifcopenshell.util.geolocation
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
-import numpy as np
 from mathutils import Matrix
 
 import bonsai.core.geometry as core_geometry
@@ -307,7 +305,7 @@ class DrawSystemArrows(bpy.types.Operator, tool.Ifc.Operator):
 
             for port in tool.System.get_ports(element):
                 local_placement = ifcopenshell.util.placement.get_placement(port.ObjectPlacement)
-                m = self.get_absolute_matrix(local_placement)
+                m = tool.Georeference.apply_blender_offset(local_placement, unit_scale=1.0)
                 if port.FlowDirection == "SOURCE":
                     sources_current.append(m)
                 elif port.FlowDirection == "SINK":
@@ -338,21 +336,6 @@ class DrawSystemArrows(bpy.types.Operator, tool.Ifc.Operator):
                     polyline.points[0].co = (Matrix(sink).translation * unit_scale).to_4d()
                     polyline.points[1].co = (Matrix(source).translation * unit_scale).to_4d()
         tool.Blender.select_and_activate_single_object(context, curve)
-
-    def get_absolute_matrix(self, matrix):
-        props = tool.Georeference.get_georeference_props()
-        if props.has_blender_offset:
-            matrix = np.array(
-                ifcopenshell.util.geolocation.global2local(
-                    matrix,
-                    float(props.blender_offset_x),
-                    float(props.blender_offset_y),
-                    float(props.blender_offset_z),
-                    float(props.blender_x_axis_abscissa),
-                    float(props.blender_x_axis_ordinate),
-                )
-            )
-        return matrix
 
 
 class ConfirmQuickFavoriteOperator(bpy.types.Operator):

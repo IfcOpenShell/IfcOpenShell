@@ -2488,15 +2488,7 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
                     material_offset += len(ms)
 
                     matrix = np.frombuffer(shape.transformation_buffer).reshape((4, 4), order="F")
-                    if gprops.has_blender_offset:
-                        matrix = ifcopenshell.util.geolocation.global2local(
-                            matrix,
-                            float(gprops.blender_offset_x) * self.unit_scale,
-                            float(gprops.blender_offset_y) * self.unit_scale,
-                            float(gprops.blender_offset_z) * self.unit_scale,
-                            float(gprops.blender_x_axis_abscissa),
-                            float(gprops.blender_x_axis_ordinate),
-                        )
+                    matrix = tool.Georeference.apply_blender_offset(matrix, unit_scale=self.unit_scale)
                     vs = ifcopenshell.util.shape.get_vertices(shape.geometry)
                     vs = np.hstack((vs, np.ones((len(vs), 1))))
                     vs = (np.asmatrix(matrix) * np.asmatrix(vs).T).T.A
