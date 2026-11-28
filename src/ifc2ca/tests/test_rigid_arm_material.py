@@ -95,6 +95,20 @@ def test_rigid_arm_has_zero_density_and_keeps_its_stiffness(tmp_path):
     assert sections[group] == {"SECTION": "RECTANGLE", "CARA": ("HY", "HZ"), "VALE": (1.0, 1.0)}
 
 
+def test_rigid_arm_material_name_fits_legacy_code_aster(tmp_path):
+    commands = render_commands(tmp_path, eccentricity={"vector": [0.0, 0.0, 0.2]})
+    group = "beam_1DR_support"
+    assignments = keyword(commands["material"], "AFFE")
+    assert isinstance(assignments, ast.Tuple)
+    (concept,) = (
+        keyword(assignment, "MATER")
+        for assignment in assignments.elts
+        if isinstance(assignment, ast.Call) and group in ast.literal_eval(keyword(assignment, "GROUP_MA"))
+    )
+    assert isinstance(concept, ast.Name)
+    assert len(concept.id) <= 8, f"Code_Aster concept name exceeds eight characters: {concept.id}"
+
+
 def test_model_without_eccentricity_defines_only_member_material(tmp_path):
     commands = render_commands(tmp_path, eccentricity=None)
     materials = material_properties(commands)
