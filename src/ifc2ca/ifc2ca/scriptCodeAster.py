@@ -75,6 +75,16 @@ class CommandFileConstructor:
                 stiffnesses[i] = value
         return rows, tuple(stiffnesses)
 
+    def _mark_empty_edge_rows(self, edges, mesh):
+        """Mark each row of a curve connection's ties that holds no node: one left out at points where the line
+        has all its nodes, as a line of one segment between two points where connections end, whose ties there
+        hold both its nodes. Code_Aster refuses a tie of no node; such a row is not written. Without the mesh,
+        every row is written."""
+        for conn in edges:
+            nodes = len(mesh.point_sets.get(self.getGroupName(conn["ref_id"]), ())) if mesh is not None else None
+            for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]:
+                liaisons["empty"] = [nodes is not None and len(set(sans)) >= nodes for sans in liaisons["sans"]]
+
     def calculateConstraints(self, rel):
         gr1 = rel["groupName1"]
         gr2 = rel["groupName2"]
@@ -190,7 +200,15 @@ class CommandFileConstructor:
         needs_mesh = edge_springs or any(
             conn["geometry_type"] == "Edge" and any(k > 0 for k in conn["stiffnesses"]) for conn in connections
         )
-        spring_groups = plan_springs(data, meshlane.read(mesh_path, "med") if needs_mesh and mesh_path else None)
+        edges = [conn for conn in connections if conn["geometry_type"] == "Edge"]
+        left_out_at_ends = any(
+            any(liaisons["sans"])
+            for conn in edges
+            for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]
+        )
+        mesh = meshlane.read(mesh_path, "med") if mesh_path and (needs_mesh or left_out_at_ends) else None
+        spring_groups = plan_springs(data, mesh if needs_mesh else None)
+        self._mark_empty_edge_rows(edges, mesh)
         tolerance = model_tolerance(data)
 
         materials = data["db"]["materials"]

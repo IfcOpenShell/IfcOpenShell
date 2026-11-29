@@ -39,7 +39,7 @@ import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
 from . import ca2ifc
-from .connectivity import FreeConnectionsError, model_tolerance
+from .connectivity import FreeConnectionsError, coupling_split_points, model_tolerance
 from .placement import get_placement
 from .results import (
     EQUILIBRIUM_TOLERANCE,
@@ -1113,6 +1113,7 @@ class Ifc2CA:
             self.folder_path.mkdir()
 
         template = self.env.get_template("salome/scriptSalome.jinja")
+        split_points = coupling_split_points(data)
         mesh_name = f"Model_{structural_model_id}_v{parameters['mesh_size']}"
 
         med_path = self.folder_path / f"{mesh_name}.med"
@@ -1125,6 +1126,7 @@ class Ifc2CA:
             json_path=str(json_path.resolve()),
             med_path=str(med_path.resolve()),
             mesh_name=mesh_name,
+            split_points=json.dumps(split_points),
         )
 
         # Write the rendered script to the new location

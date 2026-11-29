@@ -167,3 +167,40 @@ def test_a_flat_model_gives_its_points_in_the_plane(shells, tmp_path):
     CommandFileConstructor(data).create_comm(tmp_path / "plate.comm", cases=["LC"])
     points = re.findall(r"POINT = \(([^)]*)\)", (tmp_path / "plate.comm").read_text())
     assert len(points) == 4 and all(len(p.split(",")) == 2 for p in points)
+
+
+class _Mesh:
+    """A mesh standing in for the MED file: every curve connection's node group holds the given number of nodes."""
+
+    def __init__(self, data, nodes):
+        constructor = CommandFileConstructor({})
+        self.point_sets = {
+            constructor.getGroupName(c["ref_id"]): list(range(nodes))
+            for c in data["connections"]
+            if c["geometry_type"] == "Edge"
+        }
+
+
+def _edge_rows(data):
+    for conn in data["connections"]:
+        if conn["geometry_type"] == "Edge":
+            yield conn["liaisons"]
+            for rel in conn["related_members"]:
+                yield rel["liaisons"]
+
+
+@pytest.mark.parametrize("nodes, written", [(2, False), (3, True), (None, True)])
+def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(shells, nodes, written):
+    """A joint of the box meshed as one segment has both its nodes at corners where ties are written: a row
+    left out at both corners holds no node, and is not written; with a node inside, or without the mesh, it is."""
+    project = Ifc2CA(ifc_file=shells.box(*shells.BOX_VARIANTS["ff"]))
+    data = project.parse_model(project.get_models()[0])
+    constructor = CommandFileConstructor(data)
+    constructor.prepare()
+    edges = [c for c in data["connections"] if c["geometry_type"] == "Edge"]
+    constructor._mark_empty_edge_rows(edges, None if nodes is None else _Mesh(data, nodes))
+    both_ends = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) == 2]
+    assert both_ends, "the precondition: some rows are left out at both ends of their joint"
+    assert all(rows["empty"][i] is not written for rows, i in both_ends)
+    others = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) < 2]
+    assert others and not any(rows["empty"][i] for rows, i in others)

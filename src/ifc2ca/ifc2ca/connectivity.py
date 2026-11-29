@@ -313,8 +313,66 @@ def _inside_edge(point, conn: dict, tolerance: float) -> bool:
     return np.linalg.norm(a + t * ab - point) <= tolerance
 
 
+def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
+    """The points inside each curve connection's line where the line, and the edges of the members it relates,
+    are split before meshing, by curve connection ref_id, in order along the line.
+
+    A member's partition puts a vertex wherever one of its other connections, or a corner of its own, lies on its
+    edge, and the edge is meshed piece by piece from those vertices. The connection's line and the other members'
+    edges along it are meshed the same way only if they are split at the same points, and their nodes are tied
+    pairwise. So each point of a related member that lies inside the line splits the line and every related
+    member's edge along it. So does every point where another connection ends inside the line, so that the line
+    has a node there for plan_ties to tie once."""
+    tolerance = model_tolerance(data)
+    connections = {conn["ref_id"]: conn for conn in data["connections"]}
+    ends = [p for conn in data["connections"] for p in _end_points(conn)]
+    candidates = {ref_id: list(ends) for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
+    relating = {ref_id: [] for ref_id in candidates}
+    for member in data["members"]:
+        for rel in member["connections"]:
+            if rel["related_connection"] in relating and not rel["eccentricity"]:
+                relating[rel["related_connection"]].append(member)
+    for ref_id, members in relating.items():
+        for member in members:
+            geometry = member["geometry"]
+            candidates[ref_id].extend(
+                tuple(p) for p in ([geometry] if member["geometry_type"] == "Vertex" else geometry)
+            )
+            for rel in member["connections"]:
+                if rel["eccentricity"]:
+                    candidates[ref_id].append(tuple(rel["eccentricity"]["point_on_member"]))
+    split = {}
+    for ref_id, points in candidates.items():
+        conn = connections[ref_id]
+        inside = _cluster(
+            [tuple(p) for p in _points_inside_edge(np.array(points, dtype=float), conn, tolerance)], tolerance
+        )
+        if inside:
+            a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+            inside.sort(key=lambda p: float(np.dot(np.subtract(p, a), b - a)))
+            split[ref_id] = [[float(x) for x in p] for p in inside]
+    return split
+
+
+def _points_inside_edge(points: np.ndarray, conn: dict, tolerance: float) -> np.ndarray:
+    """The rows of points that _inside_edge accepts for the connection, all at once."""
+    if not len(points):
+        return points
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    ab = b - a
+    length = float(np.linalg.norm(ab))
+    t = (points - a) @ ab / float(np.dot(ab, ab))
+    inside = (t * length > tolerance) & ((1 - t) * length > tolerance)
+    distance = np.linalg.norm(a + t[:, None] * ab - points, axis=1)
+    return points[inside & (distance <= tolerance)]
+
+
 def plan_ties(data: dict) -> list[dict]:
     """Mark the relations to leave out at the points where connections end, and return those points.
+
+    A curve connection that such a point lies inside takes part there as one ending there does: its line and the
+    edges of its members have a node at the point (coupling_split_points), and its relations there are tied once
+    with the others.
 
     Each returned point is {"name", "coordinates"} for a node group of the nodes at it. An edge relation left
     out at a point lists that group in its row's "sans"; a vertex relation left out has its row's "keep" False.
@@ -327,15 +385,8 @@ def plan_ties(data: dict) -> list[dict]:
             conn
             for conn in data["connections"]
             if any(np.linalg.norm(np.subtract(point, p)) <= tolerance for p in _end_points(conn))
+            or (conn["geometry_type"] == "Edge" and _inside_edge(point, conn, tolerance))
         ]
-        for conn in data["connections"]:
-            if conn["geometry_type"] == "Edge" and conn not in here and _inside_edge(point, conn, tolerance):
-                logger.warning(
-                    "Connection %s ends inside connection %s at %s: their ties there are not checked",
-                    [c["ref_id"] for c in here],
-                    conn["ref_id"],
-                    point,
-                )
 
         # Edges of the graph: (node a, node b, liaisons, row index, at a vertex), restraints first.
         edges = []

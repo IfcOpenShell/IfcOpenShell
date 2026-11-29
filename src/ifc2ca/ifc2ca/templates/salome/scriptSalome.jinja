@@ -36,6 +36,9 @@ json_path = r"{{ json_path }}"
 with open(json_path, "r") as f:
     data = json.load(f)
 
+# The points inside each curve connection where it and the members' edges along it are split (connectivity.py).
+split_points = json.loads(r"""{{ split_points }}""")
+
 
 class MODEL:
     def __init__(self):
@@ -203,12 +206,21 @@ class MODEL:
                         )
                     else:
                         print("Eccentricity defined for a %s geometry_type" % conn["geometry_type"])
-            el["partObj"] = self.makePartition([el["elemObj"]] + el["connObjs"], el["geometry_type"])
+            splits = [
+                self.makePoint(point)
+                for rel in el["connections"]
+                if not rel["eccentricity"]
+                for point in split_points.get(rel["related_connection"], [])
+            ]
+            el["partObj"] = self.makePartition([el["elemObj"]] + el["connObjs"] + splits, el["geometry_type"])
             el["elemObj"] = geompy.GetInPlace(el["partObj"], el["elemObj"], True)
             for j, rel in enumerate(el["connections"]):
                 el["connObjs"][j] = geompy.GetInPlace(el["partObj"], el["connObjs"][j], True)
         for conn in connections:
             conn["connObj"] = self.makeObject(conn["geometry"], conn["geometry_type"])
+            if conn["ref_id"] in split_points:
+                points = [self.makePoint(point) for point in split_points[conn["ref_id"]]]
+                conn["connObj"] = self.makePartition([conn["connObj"]] + points, "Edge")
 
         # Make assemble of Building Object
         bldObjs = []
