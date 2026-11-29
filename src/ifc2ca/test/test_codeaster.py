@@ -176,6 +176,15 @@ def test_the_box_runs_balances_and_deflects_as_measured(shells, analyse, variant
         assert roof < BOX_REFERENCES["ff"][0]
 
 
+@pytest.mark.parametrize("variant", ["pp", "ff"])
+def test_the_box_meshed_coarser_than_its_joints_runs_and_balances(shells, analyse, variant):
+    """At a mesh size longer than every edge, each joint is one segment between two corners where joints meet,
+    and the ties written at the corners hold all its nodes: its own ties are left out, where Code_Aster would
+    refuse a tie of no node."""
+    analysis = analyse(shells.box(*shells.BOX_VARIANTS[variant]), f"box_coarse_{variant}", 7.0)
+    assert_balanced(analysis, _box_loads(shells))
+
+
 @pytest.mark.parametrize(
     "joint, support, limit",
     [
@@ -231,6 +240,42 @@ def test_two_panels_at_a_right_angle_deflect_as_beams(shells, analyse, rotationa
     tip = np.isclose(analysis.points[:, 1], s) & np.isclose(analysis.points[:, 2], h)
     assert tip.sum() > 2
     assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
+
+
+def test_a_point_on_one_side_of_a_joint_splits_both_sides_alike(shells, analyse):
+    """A point connection on the wall's top edge, inside the joint's line, splits the wall's edge there. The
+    joint's line and the slab's edge are split at it too, so the three are meshed with the same nodes and tied
+    pairwise; the point carries nothing, so the slab deflects as without it."""
+    analysis = analyse(shells.l_panels(mark=True), "l_panels_mark", 0.25)
+    q, s, h, w, t, e = shells.L_PRESSURE, shells.L_SPAN, shells.L_HEIGHT, shells.L_WIDTH, shells.L_T, shells.STRIP["E"]
+    joint = analysis.nodes(CommandFileConstructor({}).getGroupName(_ref(analysis, "Joint")))
+    wall, slab = (analysis.nodes(analysis.group(member, "Joint")) for member in ("Wall", "Slab"))
+    assert len(joint) == len(wall) == len(slab)
+    mark = np.isclose(analysis.points[joint, 0], w / 3)
+    assert mark.sum() == 1, "the joint has a node at the point"
+    assert_balanced(analysis, [(0.0, 0.0, -q * s * w)])
+    d = e * t**3 / 12
+    moment = q * s**2 / 2
+    expected = q * s**4 / (8 * d) + moment * h / d * s + q * s * h / (e * t)
+    tip = np.isclose(analysis.points[:, 1], s) & np.isclose(analysis.points[:, 2], h)
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
+
+
+def test_walls_meeting_in_a_t_are_tied_once_where_lines_end_inside_others(shells, analyse):
+    """The cross wall's joints end inside the main wall's top joint and base: those lines have a node at each
+    such end, the ties there are written once, so Code_Aster finds no redundant one, and the slab's load comes
+    down through both walls."""
+    analysis = analyse(shells.t_walls(), "t_walls", 0.25)
+    q, s, w = shells.L_PRESSURE, shells.L_SPAN, shells.L_WIDTH
+    for name in ("Joint", "Base"):
+        line = analysis.nodes(CommandFileConstructor({}).getGroupName(_ref(analysis, name)))
+        meets = np.isclose(analysis.points[line, 0], shells.T_CROSS_X)
+        assert meets.sum() == 1, f"{name} has a node where the cross wall meets it"
+    assert_balanced(analysis, [(0.0, 0.0, -q * s * 2 * w)])
+
+
+def _ref(analysis, name):
+    return next(item["ref_id"] for item in analysis.data["connections"] if item["Name"] == name)
 
 
 def test_a_wall_settles_on_its_base_springs_by_their_length(shells, analyse):

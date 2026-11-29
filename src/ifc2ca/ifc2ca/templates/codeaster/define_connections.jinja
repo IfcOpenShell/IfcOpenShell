@@ -28,7 +28,7 @@ connection = AFFE_CHAR_MECA(
     {%- if edgeConnections %}
     LIAISON_GROUP = (
         {%- for conn in edgeConnections %}
-            {%- for i in range(len(conn.liaisons.coeffs)) %}
+            {%- for i in range(len(conn.liaisons.coeffs)) if not conn.liaisons.empty[i] %}
         _F(
             GROUP_NO_1 = {{ tuple([conn.liaisons.groupNames[0]]) }},
             GROUP_NO_2 = {{ tuple([conn.liaisons.groupNames[0]]) }},
@@ -43,7 +43,7 @@ connection = AFFE_CHAR_MECA(
         ),
             {%- endfor %}
             {%- for rel in conn.related_members %}
-                {%- for i in range(len(rel.liaisons.coeffs)) %}
+                {%- for i in range(len(rel.liaisons.coeffs)) if not rel.liaisons.empty[i] %}
         _F(
             GROUP_NO_1 = {{ tuple([rel.liaisons.groupNames[0]]) }},
             GROUP_NO_2 = {{ tuple([rel.liaisons.groupNames[3]]) }},

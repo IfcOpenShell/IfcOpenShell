@@ -1,5 +1,11 @@
 # A change log of the ifc2ca files
 
+## 29/11/26
+
+- Fix curve connections whose line has a point of a related member inside it, such as another connection ending on a joint between two slabs, which Code_Aster refused because the joint's nodes and the member's edge nodes did not pair up: the line and the edges of every member it relates are now split at those points before meshing, so they are meshed with the same nodes
+- Fix a curve connection meshed as one segment between two points where connections end, such as a short joint or any joint at a mesh size longer than it, which Code_Aster refused as a tie of no node: a tie row left out at points that hold all the line's nodes is not written, as the ties written at those points hold them
+- Fix connections that end inside a curve connection's line, such as a wall meeting another in a T, whose ties there were not checked and could be redundant: the line, and the edges of the members it relates, are split at every point where another connection ends inside it, and the relations there are written once, as where connections end
+
 ## 24/11/26
 
 - Read results straight from Code_Aster's result file, without writing IFC: `Ifc2CA.read_results` and `results --format csv|json`, one row per member, case and node, and per case and support point for reactions. CSV is written one file per field, each with its own columns, into the model's `_ifc2ca` folder and named as the run's files are, `<mesh>_<LC|COMB|LC_COMB>_<field>.csv`, so that the files of several models of one IFC file keep apart; `-o` names them otherwise, and `-o -` prints one field to standard output. JSON is one document per run beside them, `<mesh>_<LC|COMB|LC_COMB>_results.json`, nested by field, case and item keyed by its GlobalId, each column's values listed once in node order. Behaviour change: `results` writes CSV by default; `--format ifc` writes the results into the IFC file

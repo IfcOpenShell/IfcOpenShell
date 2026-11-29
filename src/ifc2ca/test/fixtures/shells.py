@@ -474,14 +474,41 @@ L_WIDTH, L_SPAN, L_HEIGHT, L_T, L_PRESSURE = 2.0, 3.0, 3.0, 0.2, 10.0e3
 STRIP = {"E": 30.0e9, "nu": 0.0, "rho": 2500.0}
 
 
-def l_panels(slab_condition: str = "fixed") -> ifcopenshell.file:
-    """The slab's relationship to the joint takes slab_condition; the wall's is fully tied."""
+def l_panels(slab_condition: str = "fixed", mark: bool = False) -> ifcopenshell.file:
+    """The slab's relationship to the joint takes slab_condition; the wall's is fully tied. With mark, the wall
+    also has a point connection on its top edge, a third of the way along the joint, tied to the wall alone: it
+    carries nothing, and puts a vertex inside the joint's line on the wall's side only."""
     b = Builder("Two panels at a right angle", material=STRIP)
     w, s, h = L_WIDTH, L_SPAN, L_HEIGHT
     wall = b.panel("Wall", [(0, 0, 0), (w, 0, 0), (w, 0, h), (0, 0, h)], (0, -1, 0), (1, 0, 0), L_T)
     slab = b.panel("Slab", [(0, 0, h), (w, 0, h), (w, s, h), (0, s, h)], (0, 0, 1), (1, 0, 0), L_T)
     b.curve_connection("Base", (0, 0, 0), (w, 0, 0), (0, 0, 1), "fixed", [(wall, "none")])
     b.curve_connection("Joint", (0, 0, h), (w, 0, h), (0, -1, 1), "none", [(wall, "none"), (slab, slab_condition)])
+    if mark:
+        b.point_connection("Mark", (w / 3, 0, h), "none", [(wall, "none")])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -L_PRESSURE))])
+    return b.finish()
+
+
+T_CROSS_X = 1.4  # not a multiple of the test's mesh size, so that only a split puts a node there
+
+
+def t_walls() -> ifcopenshell.file:
+    """A slab on a main wall along its front edge and on a cross wall under it at T_CROSS_X, the walls clamped at
+    their bases: the cross wall meets the main wall in a T. The cross wall's top joint, its base and its joint
+    with the main wall all end inside the main wall's top joint or its base, each line lying wholly on the
+    members it relates. Every relationship is fully tied."""
+    b = Builder("A slab on two walls in a T", material=STRIP)
+    s, h = L_SPAN, L_HEIGHT
+    x, w = T_CROSS_X, L_WIDTH
+    main = b.panel("Main", [(0, 0, 0), (2 * w, 0, 0), (2 * w, 0, h), (0, 0, h)], (0, -1, 0), (1, 0, 0), L_T)
+    cross = b.panel("Cross", [(x, 0, 0), (x, s, 0), (x, s, h), (x, 0, h)], (1, 0, 0), (0, 1, 0), L_T)
+    slab = b.panel("Slab", [(0, 0, h), (2 * w, 0, h), (2 * w, s, h), (0, s, h)], (0, 0, 1), (1, 0, 0), L_T)
+    b.curve_connection("Base", (0, 0, 0), (2 * w, 0, 0), (0, 0, 1), "fixed", [(main, "none")])
+    b.curve_connection("Cross base", (x, 0, 0), (x, s, 0), (0, 0, 1), "fixed", [(cross, "none")])
+    b.curve_connection("Joint", (0, 0, h), (2 * w, 0, h), (0, -1, 1), "none", [(main, "none"), (slab, "fixed")])
+    b.curve_connection("Cross top", (x, 0, h), (x, s, h), (1, 0, 1), "none", [(cross, "none"), (slab, "fixed")])
+    b.curve_connection("Corner", (x, 0, 0), (x, 0, h), (1, -1, 0), "none", [(main, "none"), (cross, "fixed")])
     b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -L_PRESSURE))])
     return b.finish()
 
