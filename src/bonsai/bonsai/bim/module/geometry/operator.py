@@ -16,8 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-import math
 from collections.abc import Sequence
+from math import radians, tau
 from time import time
 from typing import (
     TYPE_CHECKING,
@@ -3837,7 +3837,7 @@ class AddRevolvedAreaSolidItem(bpy.types.Operator, tool.Ifc.Operator):
         description="Name the new profile so other items can use it too. Leave it empty to keep it to this item",
     )
     angle: bpy.props.FloatProperty(
-        name="Angle", subtype="ANGLE", default=math.tau, min=math.radians(1), max=math.tau, step=1500
+        name="Angle", subtype="ANGLE", default=tau, min=radians(1), max=tau, step=1500
     )
 
     if TYPE_CHECKING:
@@ -3901,7 +3901,7 @@ class AddRevolvedAreaSolidItem(bpy.types.Operator, tool.Ifc.Operator):
         )
         angle_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "PLANEANGLEUNIT")
         # Blender stores the angle as a 32 bit float, so a full turn reads as a hair over 2 pi, which the kernel rejects
-        angle = math.tau if self.angle > math.tau - 1e-5 else self.angle
+        angle = tau if self.angle > tau - 1e-5 else self.angle
         item = ifc_file.createIfcRevolvedAreaSolid(profile, position, axis, angle / angle_scale)
 
         representation = tool.Geometry.get_active_representation(props.representation_obj)
