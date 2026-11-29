@@ -2798,10 +2798,17 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
                 obj.vertex_groups.remove(group)
 
     def is_unchanged_item_edit(self, obj: bpy.types.Object) -> bool:
-        """Compare against the checksum taken when the item entered edit mode."""
+        """Compare against the checksum taken when the item entered edit mode.
+
+        The checksum only covers vertices, edges and faces, so a profile's arc and circle markers are compared too:
+        marking a 3-point arc moves no vertex.
+        """
         assert isinstance(mesh := obj.data, bpy.types.Mesh)
         checksum = tool.Geometry.get_mesh_props(mesh).mesh_checksum
-        return bool(checksum) and checksum == tool.Geometry.get_mesh_checksum(mesh)
+        if not checksum or checksum != tool.Geometry.get_mesh_checksum(mesh):
+            return False
+        topology = mesh.get("bbim_profile_topology")
+        return topology is None or topology == tool.Model.get_profile_topology(obj)
 
     def validate_profile_edits(
         self, objs: list[bpy.types.Object], plans: dict[bpy.types.Object, tuple]
