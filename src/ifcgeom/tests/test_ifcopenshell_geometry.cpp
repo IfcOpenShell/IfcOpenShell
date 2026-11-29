@@ -279,6 +279,59 @@ ENDSEC;
 END-ISO-10303-21;
 )IFC";
 
+// A minimal IfcSectionedSolidHorizontal (IFC4X3_ADD2) on an IfcGradientCurve
+// whose vertical starts at 150 on a 400 long base curve and ends at 350: the
+// directrix's domain is [150, 350], so its length() is 200 but its end() is
+// 350. The 12 x 0.5 rectangle is placed at 150 and 350 and sweeps 200 along
+// +X. Before the fix make_loft() clamped the sweep to length() and built only
+// 150 to 200.
+constexpr const char* LATE_VERTICAL_SECTIONED_SOLID_SPF = R"IFC(ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0RYK8PV8D0ee9DDm77xcTZ',$,'T',$,$,$,$,(#6),$);
+#2=IFCCARTESIANPOINT((0.,0.,0.));
+#3=IFCDIRECTION((0.,0.,1.));
+#4=IFCDIRECTION((1.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#2,#3,#4);
+#6=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
+#7=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#6,$,.MODEL_VIEW.,$);
+#8=IFCCARTESIANPOINT((0.,0.));
+#9=IFCDIRECTION((1.,0.));
+#10=IFCVECTOR(#9,1.);
+#11=IFCLINE(#8,#10);
+#12=IFCAXIS2PLACEMENT2D(#8,#9);
+#13=IFCCURVESEGMENT(.CONTSAMEGRADIENTSAMECURVATURE.,#12,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(400.),#11);
+#14=IFCCARTESIANPOINT((400.,0.));
+#15=IFCAXIS2PLACEMENT2D(#14,#9);
+#16=IFCCURVESEGMENT(.DISCONTINUOUS.,#15,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(0.),#11);
+#17=IFCCOMPOSITECURVE((#13,#16),.F.);
+#18=IFCCARTESIANPOINT((150.,10.));
+#19=IFCDIRECTION((0.9999500037496876,0.009999500037496875));
+#20=IFCAXIS2PLACEMENT2D(#18,#19);
+#21=IFCCURVESEGMENT(.CONTSAMEGRADIENTSAMECURVATURE.,#20,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(200.0099997500125),#11);
+#22=IFCCARTESIANPOINT((350.,12.));
+#23=IFCAXIS2PLACEMENT2D(#22,#19);
+#24=IFCCURVESEGMENT(.DISCONTINUOUS.,#23,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(0.),#11);
+#25=IFCGRADIENTCURVE((#21,#24),.F.,#17,#23);
+#26=IFCCARTESIANPOINTLIST2D(((-6.,0.),(6.,0.),(6.,0.5),(-6.,0.5),(-6.,0.)),$);
+#27=IFCINDEXEDPOLYCURVE(#26,$,.F.);
+#28=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#27);
+#29=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(150.),$,$,$,#25);
+#30=IFCAXIS2PLACEMENTLINEAR(#29,$,$);
+#31=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(350.),$,$,$,#25);
+#32=IFCAXIS2PLACEMENTLINEAR(#31,$,$);
+#33=IFCSECTIONEDSOLIDHORIZONTAL(#25,(#28,#28),(#30,#32));
+#34=IFCBUILDINGELEMENTPROXY('3cWcr4$892GAeKwryhDILR',$,'pavement',$,$,$,#36,$,$);
+#35=IFCSHAPEREPRESENTATION(#7,'Body','AdvancedSweptSolid',(#33));
+#36=IFCPRODUCTDEFINITIONSHAPE($,$,(#35));
+ENDSEC;
+END-ISO-10303-21;
+)IFC";
+
 } // namespace
 
 TEST_CASE("IfcSectionedSolidHorizontal raked end cut does not log GEO 42", "[ifcgeom][infra-sweep]") {
@@ -298,6 +351,17 @@ TEST_CASE("IfcSectionedSolidHorizontal follows a non-axis-aligned directrix", "[
     // Plan projection is the top plus the bottom of the slab, 2 x width x length;
     // a collapsed sweep (the pre-fix behaviour) is nowhere near this.
     CHECK(result.projected_area_z == Catch::Approx(2.0 * 12.0 * 60.0).margin(2.0));
+}
+
+TEST_CASE("IfcSectionedSolidHorizontal sweeps to the end of a gradient curve starting past 0", "[ifcgeom][infra-sweep]") {
+    if (std::string(STRINGIFY(IfcSchema)) != "Ifc4x3_add2") {
+        SKIP("fixture is authored for IFC4X3_ADD2");
+    }
+    const auto result = convert_sectioned_solid(LATE_VERTICAL_SECTIONED_SOLID_SPF);
+    REQUIRE(result.produced_brep);
+    // The top plus the bottom of the slab over 150 to 350 (a 1 % grade), 2 x 12 x 200;
+    // clamped to length() it was 2 x 12 x 50.
+    CHECK(result.projected_area_z == Catch::Approx(2.0 * 12.0 * 200.0).margin(10.0));
 }
 
 TEST_CASE("IfcGeom C++ fixture creates walls below and above the void limit", "[ifcgeom][voids]") {
