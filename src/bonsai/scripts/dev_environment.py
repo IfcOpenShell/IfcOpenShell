@@ -142,6 +142,23 @@ if binaries_source is None:
 should_copy_binaries = binaries_source == "installed"
 
 
+def copy_binary(src: Path, dest: Path) -> None:
+    while True:
+        try:
+            shutil.copy(src, dest)
+            return
+        except PermissionError:
+            # On Windows a loaded binary can't be overwritten.
+            if ARGS.yes:
+                raise
+            print(
+                f"\nCan't overwrite '{dest}', it is probably in use.\n"
+                "Close the programs that may have loaded IfcOpenShell from the repo - e.g. Blender, "
+                "Python sessions, IDE language servers or MCP servers - and make sure their processes have exited."
+            )
+            input("Press Enter to retry or Ctrl-C to cancel...")
+
+
 def main() -> None:
     REPO_PATH = Path(ARGS.repo_path) if ARGS.repo_path else None
 
@@ -208,7 +225,7 @@ def main() -> None:
             # Never write through a symlink, as it may lead to binaries compiled locally.
             if dest.is_symlink():
                 dest.unlink()
-            shutil.copy(path, dest)
+            copy_binary(path, dest)
 
     print("Symlinking extension to the git repo...")
     # fmt: off
