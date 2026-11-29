@@ -31,6 +31,7 @@ if IN_BLENDER:
 # and then as a bonsai-package.
 IN_PACKAGE = __package__ == "bonsai"
 
+import importlib.util
 import platform
 import re
 import traceback
@@ -138,6 +139,14 @@ def get_debug_info(*, bonsai_failed_to_load: bool = False) -> dict[str, Any]:
     bonsai_path = None
     if bonsai_module and bonsai_module.__file__:
         bonsai_path = str(Path(bonsai_module.__file__).resolve().parent)
+    else:
+        # Bonsai failed before importing its package: say where it would load from.
+        try:
+            spec = importlib.util.find_spec("bonsai")
+            if spec and spec.origin:
+                bonsai_path = f"{Path(spec.origin).resolve().parent} (not imported)"
+        except Exception:
+            pass
 
     # All data here should be gettable even in case of `bpy.context` and `bpy.data` being inaccessible
     # and Bonsai completely failed to load.
