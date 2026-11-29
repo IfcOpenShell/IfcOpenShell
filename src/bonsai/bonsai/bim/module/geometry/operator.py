@@ -16,8 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-import math
 from collections.abc import Sequence
+from math import radians, tau
 from time import time
 from typing import (
     TYPE_CHECKING,
@@ -2891,9 +2891,9 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
             angle = mesh["bbim_revolve_angle"]
         if turn is not None:
             # The end stays where it is, so the sweep loses what the start gained
-            angle = (angle - turn) % math.tau
-            if angle < math.radians(0.01):
-                angle = math.tau
+            angle = (angle - turn) % tau
+            if angle < radians(0.01):
+                angle = tau
             self.revolve_turns[obj] = turn
         item.Angle = angle / ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get(), "PLANEANGLEUNIT")
         return True
