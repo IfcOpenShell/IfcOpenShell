@@ -38,6 +38,8 @@ with open(json_path, "r") as f:
 
 # The points inside each curve connection where it and the members' edges along it are split (connectivity.py).
 split_points = json.loads(r"""{{ split_points }}""")
+# The stretches where curve connections overlap, whose inside nodes are grouped (connectivity.line_stretches).
+stretches = json.loads(r"""{{ stretches }}""")
 
 
 class MODEL:
@@ -453,6 +455,35 @@ class MODEL:
             if conn["geometry_type"] == "Face":
                 tempgroup = bldMesh.GroupOnGeom(conn["connObj"], self.getGroupName(conn["ref_id"]), SMESH.FACE)
                 smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"]))
+
+        # The nodes strictly inside each stretch where curve connections overlap, of their lines and of their
+        # members' edges, grouped under the stretch's name: a relation repeated along the stretch is left out on them.
+        rels_of = {}
+        for el in members:
+            for rel in el["connections"]:
+                if not rel["eccentricity"]:
+                    rels_of.setdefault(rel["related_connection"], []).append(rel)
+        by_ref = {conn["ref_id"]: conn for conn in connections}
+        for stretch in stretches:
+            a, b = np.array(stretch["a"]), np.array(stretch["b"])
+            ab = b - a
+            length = float(np.linalg.norm(ab))
+            tol = stretch["tolerance"]
+            candidates = set()
+            for ref in stretch["connections"]:
+                candidates.update(by_ref[ref]["nodes"])
+                for rel in rels_of.get(ref, []):
+                    candidates.update(rel["nodes"])
+            inside = []
+            for node in sorted(candidates):
+                p = np.array(bldMesh.GetNodeXYZ(node))
+                t = float(np.dot(p - a, ab) / np.dot(ab, ab))
+                if t * length > tol and (1 - t) * length > tol and np.linalg.norm(a + t * ab - p) <= tol:
+                    inside.append(node)
+            if inside:
+                tempgroup = bldMesh.CreateEmptyGroup(SMESH.NODE, stretch["name"])
+                tempgroup.Add(inside)
+                smesh.SetName(tempgroup, stretch["name"])
 
         # create 1D SEG2 spring elements
         for el in members:

@@ -32,6 +32,7 @@ import ifcopenshell as ios
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.representation
+import ifcopenshell.util.unit
 
 # import ifcopenshell.util.shape
 import meshlane
@@ -39,7 +40,7 @@ import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
 from . import ca2ifc
-from .connectivity import FreeConnectionsError, coupling_split_points, model_tolerance
+from .connectivity import FreeConnectionsError, coupling_split_points, line_stretches, model_tolerance
 from .placement import get_placement
 from .results import (
     EQUILIBRIUM_TOLERANCE,
@@ -69,6 +70,25 @@ __all__ = ["IFC2JSONEncoder", "Ifc2CA", "Ifc2CAError"]
 
 class Ifc2CAError(Exception):
     pass
+
+
+# The acceleration of a load case's self-weight, in m/s2. IFC states none; this is the value engineering codes and
+# Etere use.
+GRAVITY = 9.81
+
+
+def _profile_area(profile: dict) -> float | None:
+    """The area of a parsed profile as the command file writes its section: its CrossSectionArea property, or the
+    area of a solid or hollow rectangle; None for another profile without that property."""
+    properties = profile.get("properties") or {}
+    if properties.get("CrossSectionArea") is not None:
+        return float(properties["CrossSectionArea"])
+    if profile["type"] == "IfcRectangleProfileDef" and profile["ProfileType"] == "AREA":
+        return float(profile["XDim"] * profile["YDim"])
+    if profile["type"] == "IfcRectangleHollowProfileDef" and profile["ProfileType"] == "AREA":
+        x, y, t = profile["XDim"], profile["YDim"], profile["WallThickness"]
+        return float(x * y - (x - 2 * t) * (y - 2 * t))
+    return None
 
 
 def _run_label(cases: list[str]) -> str:
@@ -846,6 +866,75 @@ class Ifc2CA:
                     data["loadsLC"]["FY"][iLC] += FY * load_group_coeff * load_case_coeff * force_projection_coeff
                     data["loadsLC"]["FZ"][iLC] += FZ * load_group_coeff * load_case_coeff * force_projection_coeff
 
+    @staticmethod
+    def _self_weight_coefficients(load_case: ios.entity_instance) -> np.ndarray | None:
+        """The load case's SelfWeightCoefficients times its coefficient, or None when it states no self-weight."""
+        coefficients = getattr(load_case, "SelfWeightCoefficients", None)
+        if not coefficients or not any(coefficients):
+            return None
+        case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
+        return np.array(coefficients, dtype=float) * case_coeff
+
+    def _gravity(self) -> float:
+        """Standard gravity, GRAVITY in m/s2, in the model's length unit per second squared."""
+        return GRAVITY / ifcopenshell.util.unit.calculate_unit_scale(self.file, "LENGTHUNIT")
+
+    def _weight_per_unit(self, member: dict) -> float:
+        """The weight of a member per length (a curve member: density times g times its section's area) or per
+        area (a surface member: density times g times its thickness), in model units. A member whose material
+        states no MassDensity, or whose profile no area ifc2ca reads, raises Ifc2CAError naming it."""
+        where = f"{member['ref_id'].replace('|', ' #')} '{member.get('Name') or ''}'"
+        material = member["material"]
+        psets = ifcopenshell.util.element.get_psets(material)
+        density = next((p["MassDensity"] for p in psets.values() if p.get("MassDensity") is not None), None)
+        if density is None:
+            raise Ifc2CAError(
+                f"{where}: its load cases state a self-weight, and its material {material.Name!r} states no "
+                "MassDensity. Give the material a MassDensity, or state no self-weight."
+            )
+        if member["geometry_type"] == "Edge":
+            area = _profile_area(self.parse_profile(member["profile"]))
+            if area is None:
+                raise Ifc2CAError(
+                    f"{where}: its load cases state a self-weight, and ifc2ca reads no area of its profile "
+                    f"{member['profile'].is_a()}. Give the profile a CrossSectionArea property."
+                )
+            return density * self._gravity() * area
+        return density * self._gravity() * member["Thickness"]
+
+    def _add_self_weight(self, members: list[dict], load_cases: list[ios.entity_instance]):
+        """Add the self-weight each load case states (its SelfWeightCoefficients, the share of the weight along
+        global x, y and z) to the loads of every member: a force per length along a curve member and a force per
+        area over a surface member, in global axes. Code_Aster takes these as the members' other distributed
+        loads are taken (FORCE_POUTRE, FORCE_COQUE), where PESANTEUR would add a second distributed load to beams
+        that also carry one, which it refuses."""
+        coefficients = [self._self_weight_coefficients(load_case) for load_case in load_cases]
+        if not any(c is not None for c in coefficients):
+            return
+        for member in members:
+            weight = self._weight_per_unit(member)
+            if member["loads"] is None:
+                keys = ("FX", "FY", "FZ", "MX", "MY", "MZ") if member["geometry_type"] == "Edge" else ("FX", "FY", "FZ")
+                member["loads"] = {
+                    "actions": [],
+                    "loadGroups": [],
+                    "loadsLC": {key: np.zeros(len(load_cases)) for key in keys},
+                    "loadsCOMB": {key: None for key in keys},
+                }
+            loads = member["loads"]
+            for key in ("FX", "FY", "FZ"):
+                if key not in loads["loadsLC"]:
+                    loads["loadsLC"][key] = np.zeros(len(load_cases))
+                    loads["loadsCOMB"][key] = None
+            for iLC, c in enumerate(coefficients):
+                if c is None:
+                    continue
+                for axis, key in enumerate(("FX", "FY", "FZ")):
+                    loads["loadsLC"][key][iLC] += weight * c[axis]
+            for key in [key for key, load in loads["loadsLC"].items() if np.max(np.abs(load)) == 0.0]:
+                del loads["loadsLC"][key]
+                del loads["loadsCOMB"][key]
+
     def parse_item_results(
         self,
         item: dict,
@@ -944,8 +1033,32 @@ class Ifc2CA:
                         logger.warning("Load conversion: %s is not counted in the IFC totals", self.get_ref_id(action))
                         continue
                     total += case_coeff * group_coeff * resultant
+            coefficients = self._self_weight_coefficients(load_case)
+            if coefficients is not None:
+                for item in items:
+                    if item["type"] in ("IfcStructuralCurveMember", "IfcStructuralSurfaceMember"):
+                        total += self._self_weight_resultant(item, coefficients)
             totals.append(total)
         return totals
+
+    def _self_weight_resultant(self, member: dict, coefficients: np.ndarray) -> np.ndarray:
+        """The self-weight of one member as the IFC states it: its weight per length or area times its length or
+        area, along the coefficients, at its middle or centroid; force and moment about the global origin."""
+        geometry = np.asarray(member["geometry"], dtype=float)
+        if member["geometry_type"] == "Edge":
+            size = float(np.linalg.norm(geometry[1] - geometry[0]))
+            where = geometry.mean(axis=0)
+        else:
+            first = geometry[0]
+            fan = [np.cross(a - first, b - first) / 2 for a, b in zip(geometry[1:-1], geometry[2:])]
+            area_vector = np.sum(fan, axis=0)
+            size = float(np.linalg.norm(area_vector))
+            normal = area_vector / size
+            weights = [float(t @ normal) for t in fan]
+            centres = [(first + a + b) / 3 for a, b in zip(geometry[1:-1], geometry[2:])]
+            where = sum(w * c for w, c in zip(weights, centres)) / sum(weights)
+        force = self._weight_per_unit(member) * size * coefficients
+        return np.concatenate([force, np.cross(where, force)])
 
     def get_combination_totals(self, load_combination: ios.entity_instance, load_cases, case_totals) -> np.ndarray:
         """The resultant of a load combination: its load cases' totals by their factors and its coefficient."""
@@ -1042,6 +1155,7 @@ class Ifc2CA:
                 load_group_ids=load_group_ids,
                 load_cases=load_cases,
             )
+        self._add_self_weight(members, load_cases)
         load_combinations = self.get_load_combinations(model=model)
         if len(load_combinations):
             self.parse_combination_loads(members + connections, load_combinations, load_case_ids)
@@ -1127,6 +1241,7 @@ class Ifc2CA:
             med_path=str(med_path.resolve()),
             mesh_name=mesh_name,
             split_points=json.dumps(split_points),
+            stretches=json.dumps(line_stretches(data)),
         )
 
         # Write the rendered script to the new location
