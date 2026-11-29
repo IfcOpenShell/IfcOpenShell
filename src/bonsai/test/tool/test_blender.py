@@ -203,6 +203,10 @@ class TestGetDebugInfo(NewFile):
         "bonsai_commit_hash",
         "bonsai_commit_date",
         "bonsai_git_branch",
+        "bonsai_path",
+        "ifcopenshell_version",
+        "ifcopenshell_path",
+        "ifcopenshell_wrapper",
         "last_actions",
         "last_error",
     }
