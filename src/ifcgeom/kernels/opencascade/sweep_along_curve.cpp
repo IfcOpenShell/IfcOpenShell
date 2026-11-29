@@ -200,7 +200,11 @@ bool open_cascade_kernel::convert(const taxonomy::sweep_along_curve::ptr scs, To
 		const TopoDS_Edge& edge = TopoDS::Edge(m.FindFromKey(v0).First());
 		double u0, u1;
 		Handle(Geom_Curve) crv = BRep_Tool::Curve(edge, u0, u1);
-		crv->D1(u0, directrix_origin, directrix_tangent);
+        const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+        crv->D1(reversed ? u1 : u0, directrix_origin, directrix_tangent);
+        if (reversed) {
+            directrix_tangent.Reverse();
+        }
 	}
 
 	if (is_plane && pln.Axis().Direction().IsNormal(directrix_tangent, 1.e-5) && directrix_on_plane) {
