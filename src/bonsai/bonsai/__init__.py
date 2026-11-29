@@ -116,37 +116,6 @@ def initialize_bbim_semver():
     bbim_semver["version"] = version_str
 
 
-def get_bonsai_version_info() -> str:
-    """Manifest version, plus the repo's VERSION file for unpackaged checkouts (manifest says 0.0.0)."""
-    version = bbim_semver["version"]
-    if version != "0.0.0":
-        return version
-    repo = next((p.parent for p in Path(__file__).resolve().parents if p.name == "src"), None)
-    if repo and (version_file := repo / "VERSION").is_file():
-        return f"{version} (unpackaged checkout, repo VERSION {version_file.read_text(encoding='utf-8').strip()})"
-    return f"{version} (unpackaged checkout)"
-
-
-def get_ifcopenshell_info() -> dict[str, Any]:
-    """Which ifcopenshell Python package and compiled wrapper are actually imported."""
-    info: dict[str, Any] = {"ifcopenshell_version": None, "ifcopenshell_path": None, "ifcopenshell_wrapper": None}
-    try:
-        import ifcopenshell
-    except Exception as e:
-        info["ifcopenshell_version"] = f"failed to import ({e})"
-        return info
-
-    info["ifcopenshell_version"] = f"{ifcopenshell.version} (core {ifcopenshell.version_core})"
-    # Resolved, so a dev symlink shows the repo it points at rather than the extensions folder.
-    info["ifcopenshell_path"] = str(Path(ifcopenshell.__file__).resolve().parent)
-    wrapper_module = sys.modules.get("ifcopenshell._ifcopenshell_wrapper")
-    if wrapper_module and getattr(wrapper_module, "__file__", None):
-        wrapper = Path(wrapper_module.__file__)
-        modified = datetime.fromtimestamp(wrapper.stat().st_mtime).isoformat(timespec="seconds")
-        info["ifcopenshell_wrapper"] = f"{wrapper.name} (modified {modified})"
-    return info
-
-
 def get_debug_info(*, bonsai_failed_to_load: bool = False) -> dict[str, Any]:
     import bpy
 
@@ -181,11 +150,11 @@ def get_debug_info(*, bonsai_failed_to_load: bool = False) -> dict[str, Any]:
         "processor": platform.processor(),
         "blender_version": bpy.app.version_string,
         "bonsai_version": bbim_version,
+        "bonsai_path": bonsai_path,
+        **ifcopenshell_info,
         "bonsai_commit_hash": get_last_commit_hash(),
         "bonsai_commit_date": get_last_commit_date(),
         "bonsai_git_branch": get_git_branch(),
-        "bonsai_path": bonsai_path,
-        **ifcopenshell_info,
         "last_actions": last_actions,
         "last_error": last_error,
     }
@@ -221,6 +190,37 @@ def get_debug_info(*, bonsai_failed_to_load: bool = False) -> dict[str, Any]:
         debug_info["model_info"] = f"unavailable ({e})"
 
     return debug_info
+
+
+def get_bonsai_version_info() -> str:
+    """Manifest version, plus the repo's VERSION file for unpackaged checkouts (manifest says 0.0.0)."""
+    version = bbim_semver["version"]
+    if version != "0.0.0":
+        return version
+    repo = next((p.parent for p in Path(__file__).resolve().parents if p.name == "src"), None)
+    if repo and (version_file := repo / "VERSION").is_file():
+        return f"{version} (unpackaged checkout, repo VERSION {version_file.read_text(encoding='utf-8').strip()})"
+    return f"{version} (unpackaged checkout)"
+
+
+def get_ifcopenshell_info() -> dict[str, Any]:
+    """Which ifcopenshell Python package and compiled wrapper are actually imported."""
+    info: dict[str, Any] = {"ifcopenshell_version": None, "ifcopenshell_path": None, "ifcopenshell_wrapper": None}
+    try:
+        import ifcopenshell
+    except Exception as e:
+        info["ifcopenshell_version"] = f"failed to import ({e})"
+        return info
+
+    info["ifcopenshell_version"] = f"{ifcopenshell.version} (core {ifcopenshell.version_core})"
+    # Resolved, so a dev symlink shows the repo it points at rather than the extensions folder.
+    info["ifcopenshell_path"] = str(Path(ifcopenshell.__file__).resolve().parent)
+    wrapper_module = sys.modules.get("ifcopenshell._ifcopenshell_wrapper")
+    if wrapper_module and getattr(wrapper_module, "__file__", None):
+        wrapper = Path(wrapper_module.__file__)
+        modified = datetime.fromtimestamp(wrapper.stat().st_mtime).isoformat(timespec="seconds")
+        info["ifcopenshell_wrapper"] = f"{wrapper.name} (modified {modified})"
+    return info
 
 
 def get_model_info() -> dict[str, Any]:
