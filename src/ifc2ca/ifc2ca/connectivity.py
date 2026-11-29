@@ -388,47 +388,7 @@ def plan_ties(data: dict) -> list[dict]:
             or (conn["geometry_type"] == "Edge" and _inside_edge(point, conn, tolerance))
         ]
 
-        # Edges of the graph: (node a, node b, liaisons, row index, at a vertex), restraints first.
-        edges = []
-        for conn in here:
-            liaisons = conn["liaisons"]
-            for i in range(len(liaisons["names"])):
-                edges.append((("conn", conn["ref_id"]), GROUND, liaisons, i, conn["geometry_type"] == "Vertex"))
-        for conn in here:
-            for rel in conn["related_members"]:
-                if rel["eccentricity"]:
-                    continue
-                liaisons = rel["liaisons"]
-                for i in range(len(liaisons["names"])):
-                    member, node = ("member", rel["relating_member"]), ("conn", conn["ref_id"])
-                    edges.append((member, node, liaisons, i, conn["geometry_type"] == "Vertex"))
-
-        dropped = []
-        for kind, names in _KINDS.items():
-            kind_edges = [e for e in edges if _kind(e[2]["names"][e[3]]) == kind]
-            # A relation is whole when its liaisons tie all three axes of the kind.
-            whole = [e for e in kind_edges if set(names) <= set(e[2]["names"])]
-            partial = [e for e in kind_edges if not set(names) <= set(e[2]["names"])]
-
-            joined = _UnionFind()
-            pairs = {}
-            for a, b, liaisons, i, at_vertex in whole:
-                key = (id(liaisons), a, b)
-                if key not in pairs:
-                    pairs[key] = joined.union(a, b)
-                if not pairs[key]:
-                    dropped.append((liaisons, i, at_vertex))
-
-            by_axis, axes = {}, []
-            for a, b, liaisons, i, at_vertex in partial:
-                axis = _axis_index(axes, liaisons["axes"][i])
-                if axis not in by_axis:
-                    by_axis[axis] = _UnionFind()
-                    for edge in whole:
-                        by_axis[axis].union(edge[0], edge[1])
-                if not by_axis[axis].union(a, b):
-                    dropped.append((liaisons, i, at_vertex))
-
+        dropped = _redundant(_relation_edges(here))
         if dropped:
             name = f"PT_{len(used) + 1}"
             used.append({"name": name, "coordinates": tuple(float(v) for v in point)})
@@ -440,3 +400,118 @@ def plan_ties(data: dict) -> list[dict]:
                     liaisons["sans"][i].append(name)
 
     return used
+
+
+def _relation_edges(here: list[dict]) -> list[tuple]:
+    """The relations of the connections as edges of a graph: (node a, node b, liaisons, row index, at a vertex),
+    restraints first."""
+    edges = []
+    for conn in here:
+        liaisons = conn["liaisons"]
+        for i in range(len(liaisons["names"])):
+            edges.append((("conn", conn["ref_id"]), GROUND, liaisons, i, conn["geometry_type"] == "Vertex"))
+    for conn in here:
+        for rel in conn["related_members"]:
+            if rel["eccentricity"]:
+                continue
+            liaisons = rel["liaisons"]
+            for i in range(len(liaisons["names"])):
+                member, node = ("member", rel["relating_member"]), ("conn", conn["ref_id"])
+                edges.append((member, node, liaisons, i, conn["geometry_type"] == "Vertex"))
+    return edges
+
+
+def _redundant(edges: list[tuple]) -> list[tuple]:
+    """The rows that a spanning forest of the edges leaves out, kind by kind: (liaisons, row index, at a vertex)."""
+    dropped = []
+    for kind, names in _KINDS.items():
+        kind_edges = [e for e in edges if _kind(e[2]["names"][e[3]]) == kind]
+        # A relation is whole when its liaisons tie all three axes of the kind.
+        whole = [e for e in kind_edges if set(names) <= set(e[2]["names"])]
+        partial = [e for e in kind_edges if not set(names) <= set(e[2]["names"])]
+
+        joined = _UnionFind()
+        pairs = {}
+        for a, b, liaisons, i, at_vertex in whole:
+            key = (id(liaisons), a, b)
+            if key not in pairs:
+                pairs[key] = joined.union(a, b)
+            if not pairs[key]:
+                dropped.append((liaisons, i, at_vertex))
+
+        by_axis, axes = {}, []
+        for a, b, liaisons, i, at_vertex in partial:
+            axis = _axis_index(axes, liaisons["axes"][i])
+            if axis not in by_axis:
+                by_axis[axis] = _UnionFind()
+                for edge in whole:
+                    by_axis[axis].union(edge[0], edge[1])
+            if not by_axis[axis].union(a, b):
+                dropped.append((liaisons, i, at_vertex))
+    return dropped
+
+
+def line_stretches(data: dict) -> list[dict]:
+    """The stretches of line where two curve connections or more overlap, between consecutive points where any of
+    them ends or is split (coupling_split_points), each {"name", "connections", "a", "b", "tolerance"}: the
+    connections' ref_ids and the stretch's ends. Their relations may close a loop along the whole stretch, such
+    as two walls tied to each other and each to the same slab; plan_line_ties ties them once there, on the nodes
+    strictly inside the stretch, which the Salome script groups under the stretch's name. The points between
+    stretches are tied by plan_ties."""
+    tolerance = model_tolerance(data)
+    split = coupling_split_points(data)
+    edges = sorted(
+        (conn for conn in data["connections"] if conn["geometry_type"] == "Edge"), key=lambda conn: conn["ref_id"]
+    )
+    lines = []  # (a, unit direction, connections)
+    for conn in edges:
+        a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+        u = (b - a) / np.linalg.norm(b - a)
+        for line in lines:
+            la, lu, members = line
+            if abs(abs(float(np.dot(u, lu))) - 1.0) <= 1e-9 and all(
+                np.linalg.norm((p - la) - np.dot(p - la, lu) * lu) <= tolerance for p in (a, b)
+            ):
+                members.append(conn)
+                break
+        else:
+            lines.append((a, u, [conn]))
+    stretches = []
+    for origin, u, members in lines:
+        if len(members) < 2:
+            continue
+
+        def along(p):
+            return float(np.dot(np.subtract(p, origin), u))
+
+        spans = [(conn, *sorted(along(p) for p in conn["geometry"])) for conn in members]
+        cuts = sorted({along(p) for conn in members for p in conn["geometry"] + split.get(conn["ref_id"], [])})
+        distinct = [cuts[0]]
+        for t in cuts[1:]:
+            if t - distinct[-1] > tolerance:
+                distinct.append(t)
+        for lo, hi in zip(distinct, distinct[1:]):
+            here = [conn["ref_id"] for conn, a, b in spans if a <= lo + tolerance and b >= hi - tolerance]
+            if len(here) >= 2:
+                stretches.append(
+                    {
+                        "name": f"ST_{len(stretches) + 1}",
+                        "connections": here,
+                        "a": [float(x) for x in origin + lo * u],
+                        "b": [float(x) for x in origin + hi * u],
+                        "tolerance": tolerance,
+                    }
+                )
+    return stretches
+
+
+def plan_line_ties(data: dict, stretches: list[dict], groups) -> None:
+    """Leave out, along each stretch whose node group the mesh holds, the relations that repeat others there: an
+    edge relation left out lists the stretch's group in its row's "sans". Requires the "liaisons" of each
+    connection and relationship, and runs after plan_ties."""
+    connections = {conn["ref_id"]: conn for conn in data["connections"]}
+    for stretch in stretches:
+        if stretch["name"] not in groups:
+            continue
+        for liaisons, i, _ in _redundant(_relation_edges([connections[ref] for ref in stretch["connections"]])):
+            liaisons["sans"][i].append(stretch["name"])

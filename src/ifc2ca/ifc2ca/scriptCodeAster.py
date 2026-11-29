@@ -21,6 +21,7 @@ import logging
 from pathlib import Path
 
 import meshlane
+import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
 from .connectivity import (
@@ -31,7 +32,9 @@ from .connectivity import (
     free_connections_report,
     has_springs,
     is_flat,
+    line_stretches,
     model_tolerance,
+    plan_line_ties,
     plan_springs,
     plan_ties,
 )
@@ -75,15 +78,34 @@ class CommandFileConstructor:
                 stiffnesses[i] = value
         return rows, tuple(stiffnesses)
 
-    def _mark_empty_edge_rows(self, edges, mesh):
-        """Mark each row of a curve connection's ties that holds no node: one left out at points where the line
-        has all its nodes, as a line of one segment between two points where connections end, whose ties there
-        hold both its nodes. Code_Aster refuses a tie of no node; such a row is not written. Without the mesh,
-        every row is written."""
+    def _mark_empty_edge_rows(self, edges, mesh, tie_points=(), tolerance=0.0):
+        """Mark each row of a curve connection's ties that holds no node: one left out at points and stretches
+        that hold all the line's nodes, as a line of one segment between two points where connections end, whose
+        ties there hold both its nodes. Code_Aster refuses a tie of no node; such a row is not written. Without
+        the mesh, every row is written."""
+        points = {point["name"]: np.array(point["coordinates"], dtype=float) for point in tie_points}
         for conn in edges:
-            nodes = len(mesh.point_sets.get(self.getGroupName(conn["ref_id"]), ())) if mesh is not None else None
+            nodes = None
+            if mesh is not None:
+                nodes = {int(n) for n in mesh.point_sets.get(self.getGroupName(conn["ref_id"]), ())}
             for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]:
-                liaisons["empty"] = [nodes is not None and len(set(sans)) >= nodes for sans in liaisons["sans"]]
+                liaisons["empty"] = [
+                    nodes is not None and nodes <= self._left_out(nodes, sans, mesh, points, tolerance)
+                    for sans in liaisons["sans"]
+                ]
+
+    @staticmethod
+    def _left_out(nodes, sans, mesh, points, tolerance):
+        """The nodes of the line that the row's SANS_GROUP_NO takes out: those at its points, within the radius
+        of their node groups, and those in its stretches' node groups."""
+        out = set()
+        for name in sans:
+            if name in points:
+                near = np.linalg.norm(mesh.points[sorted(nodes)] - points[name], axis=1) <= tolerance
+                out |= {n for n, hit in zip(sorted(nodes), near) if hit}
+            else:
+                out |= {int(n) for n in mesh.point_sets.get(name, ())}
+        return out
 
     def calculateConstraints(self, rel):
         gr1 = rel["groupName1"]
@@ -201,15 +223,19 @@ class CommandFileConstructor:
             conn["geometry_type"] == "Edge" and any(k > 0 for k in conn["stiffnesses"]) for conn in connections
         )
         edges = [conn for conn in connections if conn["geometry_type"] == "Edge"]
+        stretches = line_stretches(data)
         left_out_at_ends = any(
             any(liaisons["sans"])
             for conn in edges
             for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]
         )
-        mesh = meshlane.read(mesh_path, "med") if mesh_path and (needs_mesh or left_out_at_ends) else None
+        reads_mesh = needs_mesh or left_out_at_ends or stretches
+        mesh = meshlane.read(mesh_path, "med") if mesh_path and reads_mesh else None
+        if mesh is not None:
+            plan_line_ties(data, stretches, mesh.point_sets)
         spring_groups = plan_springs(data, mesh if needs_mesh else None)
-        self._mark_empty_edge_rows(edges, mesh)
         tolerance = model_tolerance(data)
+        self._mark_empty_edge_rows(edges, mesh, tie_points, tolerance)
 
         materials = data["db"]["materials"]
         for _, material in materials.items():

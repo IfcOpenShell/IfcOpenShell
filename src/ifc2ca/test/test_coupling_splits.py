@@ -30,7 +30,7 @@ import json
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import coupling_split_points
+from ifc2ca.connectivity import coupling_split_points, line_stretches
 
 
 def _data(ifc_file, tmp_path):
@@ -61,6 +61,23 @@ def test_the_box_has_nothing_to_split(shells, tmp_path):
     """The box's joints meet at their ends only."""
     data = _data(shells.box(*shells.BOX_VARIANTS["ff"]), tmp_path)[1]
     assert coupling_split_points(data) == {}
+
+
+def test_a_stretch_is_where_two_lines_or_more_overlap(shells, tmp_path):
+    """The walls' tie overlaps the slab's two over the first half of the line only."""
+    data = _data(shells.walls_loop(), tmp_path)[1]
+    stretches = line_stretches(data)
+    assert len(stretches) == 1
+    (stretch,) = stretches
+    names = {conn["ref_id"]: conn["Name"] for conn in data["connections"]}
+    assert sorted(names[ref] for ref in stretch["connections"]) == ["Slab lower", "Slab upper", "Walls"]
+    ends = sorted([stretch["a"], stretch["b"]])
+    assert ends == [pytest.approx([0.0, 0.0, shells.L_HEIGHT]), pytest.approx([shells.L_WIDTH, 0.0, shells.L_HEIGHT])]
+
+
+def test_models_with_no_overlapping_lines_have_no_stretch(shells, tmp_path):
+    for model in (shells.l_panels(), shells.box(*shells.BOX_VARIANTS["ff"]), shells.t_walls()):
+        assert line_stretches(_data(model, tmp_path)[1]) == []
 
 
 def test_the_salome_script_carries_the_split_points(shells, tmp_path):

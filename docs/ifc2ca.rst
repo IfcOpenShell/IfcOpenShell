@@ -44,6 +44,12 @@ connection they act on. A point load on a member, or a load with geometry of its
 before any file is written: put a point load on a point connection joined to the member, and split a
 member where a load acts on part of it.
 
+A load case's ``SelfWeightCoefficients`` load every member with its own weight, along the coefficients in
+global axes: a curve member by its density times g times its section's area per length, a surface member by
+its density times g times its thickness per area, with g = 9.81 m/s² in the model's length unit. They are
+written as the members' other distributed loads are, so that a beam carries one distributed load, which
+Code_Aster requires. A member whose material states no ``MassDensity`` is refused by name.
+
 Source installation
 -------------------
 
@@ -173,7 +179,8 @@ are kept either way. As a library, ``run_code_aster`` logs the same lines throug
   0)``. The IFC totals are read from the IFC apart from the conversion: point loads at their points, line loads
   as intensity times the member's length, or its length projected along the load for ``PROJECTED_LENGTH``,
   planar loads as intensity times the surface's area, or its projected area, local loads turned to global axes,
-  load groups and cases by their coefficients and combinations by their factors. It catches a load lost, added or
+  self-weight as each member's weight at its middle or centroid, load groups and cases by their coefficients and
+  combinations by their factors. It catches a load lost, added or
   scaled between the IFC and Code_Aster. It cannot see a load the IFC model itself states wrongly, nor an action
   on an item outside the model or in no load group, which neither side counts. ``--fields LoadConversion``
   gives the same per case as a row.

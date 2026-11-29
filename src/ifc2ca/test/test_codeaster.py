@@ -274,6 +274,47 @@ def test_walls_meeting_in_a_t_are_tied_once_where_lines_end_inside_others(shells
     assert_balanced(analysis, [(0.0, 0.0, -q * s * 2 * w)])
 
 
+def test_a_loop_of_ties_along_a_line_is_tied_once_and_solves_as_without_it(shells, analyse):
+    """Over the first half of the joint line the walls' tie repeats the slab's two: the repeated rows are left out
+    on the nodes inside that stretch, Code_Aster finds no redundant one, and the model deflects as the one whose
+    walls' tie covers the second half only."""
+    looped = analyse(shells.walls_loop(), "walls_loop", 0.25)
+    plain = analyse(shells.walls_loop(looped=False), "walls_plain", 0.25)
+    q, s, w = shells.L_PRESSURE, shells.L_SPAN, shells.L_WIDTH
+    # The reactions balance the load; the moment residual, 2.4e-6 of the load in both (the unloaded upper wall
+    # stands free on the joint), is the same in both to a millionth.
+    rows = []
+    for analysis in (looped, plain):
+        assert analysis.reactions[0] == pytest.approx((0.0, 0.0, q * s * w), abs=1e-6 * q * s * w)
+        (row,) = [row for row in analysis.rows if row["result"] == "SolutionEquilibrium"]
+        assert row["relative_force"] < 1e-6
+        rows.append(row)
+    assert rows[0]["relative_moment"] == pytest.approx(rows[1]["relative_moment"], rel=1e-6)
+    tips = []
+    for a in (looped, plain):
+        tip = np.nonzero(np.isclose(a.points[:, 1], s) & np.isclose(a.points[:, 2], shells.L_HEIGHT))[0]
+        tips.append(a.displacements[0][tip[np.argsort(a.points[tip, 0])], 2])
+    assert len(tips[0]) > 2
+    assert tips[0] == pytest.approx(tips[1], rel=1e-6)
+    assert looped.largest(0, 2) == pytest.approx(plain.largest(0, 2), rel=1e-6)
+
+
+def test_two_panels_at_a_right_angle_under_their_own_weight(shells, analyse):
+    """The load case states the self-weight, SelfWeightCoefficients (0, 0, -1): each panel carries rho g t per area
+    downwards. The slab is a cantilever under q = rho g t, and the wall also shortens under its own weight by
+    rho g h^2 / (2 E) at its top; the reactions carry the two panels' weight."""
+    analysis = analyse(shells.l_panels(self_weight=True), "l_panels_weight", 0.25)
+    s, h, w, t = shells.L_SPAN, shells.L_HEIGHT, shells.L_WIDTH, shells.L_T
+    e, rho, g = shells.STRIP["E"], shells.STRIP["rho"], 9.81
+    q = rho * g * t
+    assert_balanced(analysis, [(0.0, 0.0, -q * (s + h) * w)])
+    d = e * t**3 / 12
+    moment = q * s**2 / 2
+    expected = q * s**4 / (8 * d) + moment * h / d * s + q * s * h / (e * t) + rho * g * h**2 / (2 * e)
+    tip = np.isclose(analysis.points[:, 1], s) & np.isclose(analysis.points[:, 2], h)
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
+
+
 def _ref(analysis, name):
     return next(item["ref_id"] for item in analysis.data["connections"] if item["Name"] == name)
 

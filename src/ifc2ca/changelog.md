@@ -2,9 +2,12 @@
 
 ## 29/11/26
 
+- Read the self-weight a load case states, its `SelfWeightCoefficients`: every member carries its own weight along them, a curve member per length (density, g and its section's area) and a surface member per area (density, g and its thickness), with g = 9.81 m/s2 in the model's length unit, written as the members' other distributed loads; Code_Aster refuses gravity (`PESANTEUR`) beside another distributed load on a beam. The load conversion check counts the weight in the IFC's totals. A member whose material states no `MassDensity` is refused by name
+
 - Fix curve connections whose line has a point of a related member inside it, such as another connection ending on a joint between two slabs, which Code_Aster refused because the joint's nodes and the member's edge nodes did not pair up: the line and the edges of every member it relates are now split at those points before meshing, so they are meshed with the same nodes
 - Fix a curve connection meshed as one segment between two points where connections end, such as a short joint or any joint at a mesh size longer than it, which Code_Aster refused as a tie of no node: a tie row left out at points that hold all the line's nodes is not written, as the ties written at those points hold them
 - Fix connections that end inside a curve connection's line, such as a wall meeting another in a T, whose ties there were not checked and could be redundant: the line, and the edges of the members it relates, are split at every point where another connection ends inside it, and the relations there are written once, as where connections end
+- Fix curve connections that overlap along a stretch and tie their members in a loop there, such as two walls tied to each other and each to the same slab, which Code_Aster refused as redundant: the Salome script groups the nodes inside each stretch where lines overlap, and a relation that repeats others along the stretch is left out on them
 
 ## 24/11/26
 

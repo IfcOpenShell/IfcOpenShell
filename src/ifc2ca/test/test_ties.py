@@ -30,6 +30,7 @@ import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA
+from ifc2ca.connectivity import model_tolerance
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
@@ -170,15 +171,19 @@ def test_a_flat_model_gives_its_points_in_the_plane(shells, tmp_path):
 
 
 class _Mesh:
-    """A mesh standing in for the MED file: every curve connection's node group holds the given number of nodes."""
+    """A mesh standing in for the MED file: every curve connection's node group holds the given number of nodes,
+    evenly along its line from end to end."""
 
     def __init__(self, data, nodes):
         constructor = CommandFileConstructor({})
-        self.point_sets = {
-            constructor.getGroupName(c["ref_id"]): list(range(nodes))
-            for c in data["connections"]
-            if c["geometry_type"] == "Edge"
-        }
+        points, self.point_sets = [], {}
+        for c in data["connections"]:
+            if c["geometry_type"] == "Edge":
+                a, b = (np.array(p, dtype=float) for p in c["geometry"])
+                start = len(points)
+                points.extend(a + k / (nodes - 1) * (b - a) for k in range(nodes))
+                self.point_sets[constructor.getGroupName(c["ref_id"])] = list(range(start, len(points)))
+        self.points = np.array(points)
 
 
 def _edge_rows(data):
@@ -196,9 +201,10 @@ def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(s
     project = Ifc2CA(ifc_file=shells.box(*shells.BOX_VARIANTS["ff"]))
     data = project.parse_model(project.get_models()[0])
     constructor = CommandFileConstructor(data)
-    constructor.prepare()
+    tie_points = constructor.prepare()
     edges = [c for c in data["connections"] if c["geometry_type"] == "Edge"]
-    constructor._mark_empty_edge_rows(edges, None if nodes is None else _Mesh(data, nodes))
+    mesh = None if nodes is None else _Mesh(data, nodes)
+    constructor._mark_empty_edge_rows(edges, mesh, tie_points, model_tolerance(data))
     both_ends = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) == 2]
     assert both_ends, "the precondition: some rows are left out at both ends of their joint"
     assert all(rows["empty"][i] is not written for rows, i in both_ends)

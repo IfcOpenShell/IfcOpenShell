@@ -294,10 +294,10 @@ class Builder:
         self.items.append(connection)
         return connection
 
-    def load_case(self, name, actions):
+    def load_case(self, name, actions, self_weight=None):
         """actions: (item, kind, values) with kind "planar" (FX FY FZ in Pa, global), "line" (FX FY FZ in N / m,
         global) or "point" (FX FY FZ in N); a fourth element "projected" gives a planar or line load per projected
-        area or length."""
+        area or length. self_weight: the case's SelfWeightCoefficients, such as (0, 0, -1)."""
         f = self.f
         case = f.create_entity(
             "IfcStructuralLoadCase",
@@ -307,6 +307,7 @@ class Builder:
             ActionType="PERMANENT_G",
             ActionSource="DEAD_LOAD_G",
             Coefficient=1.0,
+            SelfWeightCoefficients=self_weight,
         )
         group = f.create_entity(
             "IfcStructuralLoadGroup",
@@ -362,7 +363,8 @@ class Builder:
                 RelatedStructuralActivity=action,
             )
             related.append(action)
-        f.create_entity("IfcRelAssignsToGroup", GlobalId=self.guid(), RelatedObjects=related, RelatingGroup=group)
+        if related:
+            f.create_entity("IfcRelAssignsToGroup", GlobalId=self.guid(), RelatedObjects=related, RelatingGroup=group)
         self.cases.append(case)
 
     def finish(self) -> ifcopenshell.file:
@@ -474,10 +476,11 @@ L_WIDTH, L_SPAN, L_HEIGHT, L_T, L_PRESSURE = 2.0, 3.0, 3.0, 0.2, 10.0e3
 STRIP = {"E": 30.0e9, "nu": 0.0, "rho": 2500.0}
 
 
-def l_panels(slab_condition: str = "fixed", mark: bool = False) -> ifcopenshell.file:
+def l_panels(slab_condition: str = "fixed", mark: bool = False, self_weight: bool = False) -> ifcopenshell.file:
     """The slab's relationship to the joint takes slab_condition; the wall's is fully tied. With mark, the wall
     also has a point connection on its top edge, a third of the way along the joint, tied to the wall alone: it
-    carries nothing, and puts a vertex inside the joint's line on the wall's side only."""
+    carries nothing, and puts a vertex inside the joint's line on the wall's side only. With self_weight, LC1 is
+    the panels' own weight, SelfWeightCoefficients (0, 0, -1), in place of the slab's pressure."""
     b = Builder("Two panels at a right angle", material=STRIP)
     w, s, h = L_WIDTH, L_SPAN, L_HEIGHT
     wall = b.panel("Wall", [(0, 0, 0), (w, 0, 0), (w, 0, h), (0, 0, h)], (0, -1, 0), (1, 0, 0), L_T)
@@ -486,6 +489,28 @@ def l_panels(slab_condition: str = "fixed", mark: bool = False) -> ifcopenshell.
     b.curve_connection("Joint", (0, 0, h), (w, 0, h), (0, -1, 1), "none", [(wall, "none"), (slab, slab_condition)])
     if mark:
         b.point_connection("Mark", (w / 3, 0, h), "none", [(wall, "none")])
+    if self_weight:
+        b.load_case("LC1", [], self_weight=(0.0, 0.0, -1.0))
+    else:
+        b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -L_PRESSURE))])
+    return b.finish()
+
+
+def walls_loop(looped: bool = True) -> ifcopenshell.file:
+    """A wall on a wall, the lower clamped at its base, and a slab tied to the top of the lower and the foot of the
+    upper over the first half of their joint line. Looped, the walls are also tied to each other along the whole
+    line, so over the first half each relation repeats the two others: a loop of ties along a stretch. Not looped,
+    the walls' tie covers the second half only, which the looped one is equivalent to, every tie being rigid."""
+    b = Builder("Two walls and a slab tied in a loop along a line", material=STRIP)
+    w, s, h = L_WIDTH, L_SPAN, L_HEIGHT
+    lower = b.panel("Lower", [(0, 0, 0), (2 * w, 0, 0), (2 * w, 0, h), (0, 0, h)], (0, -1, 0), (1, 0, 0), L_T)
+    upper = b.panel("Upper", [(0, 0, h), (2 * w, 0, h), (2 * w, 0, 2 * h), (0, 0, 2 * h)], (0, -1, 0), (1, 0, 0), L_T)
+    slab = b.panel("Slab", [(0, 0, h), (w, 0, h), (w, s, h), (0, s, h)], (0, 0, 1), (1, 0, 0), L_T)
+    b.curve_connection("Base", (0, 0, 0), (2 * w, 0, 0), (0, 0, 1), "fixed", [(lower, "none")])
+    start = 0 if looped else w
+    b.curve_connection("Walls", (start, 0, h), (2 * w, 0, h), (0, -1, 0), "none", [(lower, "none"), (upper, "fixed")])
+    b.curve_connection("Slab lower", (0, 0, h), (w, 0, h), (0, -1, 1), "none", [(lower, "none"), (slab, "fixed")])
+    b.curve_connection("Slab upper", (0, 0, h), (w, 0, h), (0, -1, 1), "none", [(upper, "none"), (slab, "fixed")])
     b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -L_PRESSURE))])
     return b.finish()
 
