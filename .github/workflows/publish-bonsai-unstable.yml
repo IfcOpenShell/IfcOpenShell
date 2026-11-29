@@ -55,9 +55,21 @@ jobs:
         VERSION=$(sed -E 's/[[:alpha:]]+[0-9]+$//' VERSION)
         TAG="bonsai-$VERSION-alpha$(date +'%y%m%d%H%M')"
         echo "tag=$TAG" >> $GITHUB_OUTPUT
+        # The compiled IfcOpenShell binaries come from the build pinned in the Makefile, not from this commit
+        BUILD_COMMIT=$(sed -n 's/^BUILD_COMMIT:=//p' src/ifcopenshell-python/Makefile)
+        REPO="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+        cat > notes.md <<EOF
+        See README in https://github.com/IfcOpenShell/bonsai_unstable_repo/ on how to setup autoupdates for daily Bonsai builds.
+
+        **Source:** [\`${GITHUB_SHA::7}\`]($REPO/commit/$GITHUB_SHA)
+        **IfcOpenShell binaries** (geometry kernel and \`ifcopenshell_wrapper\`) built from: [\`$BUILD_COMMIT\`]($REPO/commit/$BUILD_COMMIT)
+        **Changes since that build, not in the bundled binaries:** [$BUILD_COMMIT...${GITHUB_SHA::7}]($REPO/compare/$BUILD_COMMIT...$GITHUB_SHA)
+
+        To check an installed build, in Blender's Python console: \`import ifcopenshell.ifcopenshell_wrapper as W; W.version()\`
+        EOF
         gh release view "$TAG" || gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG (unstable)" \
           --prerelease \
-          --notes "See README in https://github.com/IfcOpenShell/bonsai_unstable_repo/ on how to setup autoupdates for daily Bonsai builds."
+          --notes-file notes.md
 
   build:
     needs: release
