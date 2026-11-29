@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+import math
 from collections.abc import Sequence
 from time import time
 from typing import (
@@ -2472,6 +2473,7 @@ class OverrideModeSetEdit(bpy.types.Operator, tool.Ifc.Operator):
         item = tool.Geometry.get_active_representation(obj)
         assert item
         element = tool.Ifc.get_entity(tool.Geometry.get_geometry_props().representation_obj)
+        solid_co = None
         if tool.Geometry.is_meshlike_item(item):
             tool.Geometry.dissolve_triangulated_edges(obj)
             assert isinstance(mesh := obj.data, bpy.types.Mesh)
@@ -2488,6 +2490,11 @@ class OverrideModeSetEdit(bpy.types.Operator, tool.Ifc.Operator):
             return None
         elif item.is_a("IfcSweptAreaSolid"):
             tool.Geometry.sync_item_positions()
+            if item.is_a("IfcRevolvedAreaSolid") and isinstance(obj.data, bpy.types.Mesh) and obj.data.vertices:
+                # The solid as drawn, in the item's frame, before the profile replaces it
+                solid_co = np.empty(len(obj.data.vertices) * 3)
+                obj.data.vertices.foreach_get("co", solid_co)
+                solid_co = solid_co.reshape(-1, 3)
             res = tool.Model.import_profile((profile := item.SweptArea), obj=obj)
             if res is None:
                 self.report(
@@ -2510,6 +2517,8 @@ class OverrideModeSetEdit(bpy.types.Operator, tool.Ifc.Operator):
             mesh["bbim_profile_co"] = [c for v in mesh.vertices for c in v.co]
             if item.is_a("IfcExtrudedAreaSolid"):
                 tool.Model.add_extrusion_handle(obj, item)
+            elif item.is_a("IfcRevolvedAreaSolid") and item.Axis:
+                tool.Model.add_revolve_handle(obj, item, solid_co)
             mesh["bbim_profile_topology"] = tool.Model.get_profile_topology(obj)
         # So leaving edit mode can tell an untouched profile from an edited one
         tool.Geometry.get_mesh_props(mesh).mesh_checksum = tool.Geometry.get_mesh_checksum(mesh)
@@ -2689,6 +2698,10 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
             else:
                 changed_objs.append(obj)
 
+        self.profile_moves: dict[bpy.types.Object, npt.NDArray[np.float64]] = {}
+        self.revolve_turns: dict[bpy.types.Object, float] = {}
+        self.revolve_axes: dict[bpy.types.Object, tuple] = {}
+        self.revolve_motions: dict[bpy.types.Object, npt.NDArray[np.float64]] = {}
         plans = {obj: plan for obj in changed_objs if (plan := self.plan_profile_edit(obj))}
         if error := self.validate_profile_edits(changed_objs, plans):
             self.show_error(context, error)
@@ -2701,7 +2714,13 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
         is_moved = False
         is_extruded = False
         for obj, (offset, state, extrusion) in plans.items():
+            is_extruded |= self.edit_revolve(obj, offset, self.profile_moves.get(obj))  # Before the move shifts it
             is_moved |= self.move_item_with_profile(obj, offset)
+            if (motion := self.revolve_motions.get(obj)) is not None:
+                # The axis edge turned or lifted the whole revolve, profile and all
+                obj.matrix_world = obj.matrix_world @ Matrix(motion.tolist())
+                is_moved = True
+            is_moved |= self.turn_revolve_start(obj)
             is_extruded |= self.edit_extrusion(obj, extrusion)
             if state != "RESHAPED":
                 changed_objs.remove(obj)
@@ -2751,7 +2770,38 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
         handle_co = co[handles[0]] if handles else None
         is_locked = tool.Geometry.get_geometry_props().is_extrusion_direction_locked
         is_topology_changed = mesh.get("bbim_profile_topology") != tool.Model.get_profile_topology(obj)
-        return tool.Model.plan_profile_edit(mesh, co[is_profile], handle_co, is_locked, is_topology_changed)
+        offset, state, extrusion = tool.Model.plan_profile_edit(
+            mesh, co[is_profile], handle_co, is_locked, is_topology_changed
+        )
+        if item.is_a("IfcRevolvedAreaSolid") and (axis_indices := tool.Model.get_revolve_axis_indices(obj)):
+            motion = tool.Model.get_revolve_axis_motion(mesh, co[axis_indices[0]], co[axis_indices[1]])
+            if motion is not None and hasattr(self, "revolve_motions"):
+                self.revolve_motions[obj] = motion
+            if tool.Model.is_turning_motion(motion):
+                original = mesh.get("bbim_profile_co")
+                if original is not None and len(original) == co[is_profile].size:
+                    original = np.array(original, dtype=float).reshape(-1, 3)
+                    turned = (motion @ np.c_[original, np.ones(len(original))].T).T[:, :3]
+                    if np.allclose(turned, co[is_profile], atol=1e-5):
+                        return np.zeros(3), "UNCHANGED", extrusion  # The profile turned with the axis
+                return offset, state, extrusion
+        if item.is_a("IfcRevolvedAreaSolid") and state == "MOVED" and not self.is_axis_moved_by(obj, co, offset):
+            # Moving a revolved profile within its plane changes its distance from the axis, a reshape. Only the
+            # move out of its plane moves the item, unless the axis edge moved with the profile.
+            if hasattr(self, "profile_moves"):
+                self.profile_moves[obj] = offset
+            offset, state = np.array([0.0, 0.0, offset[2]]), "RESHAPED"
+        return offset, state, extrusion
+
+    def is_axis_moved_by(
+        self, obj: bpy.types.Object, co: npt.NDArray[np.float64], offset: npt.NDArray[np.float64]
+    ) -> bool:
+        """Whether a revolved profile's axis edge moved by ``offset``, along with the whole profile."""
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        if not (indices := tool.Model.get_revolve_axis_indices(obj)) or "bbim_revolve_axis_ends" not in mesh:
+            return False
+        ends = np.array(mesh["bbim_revolve_axis_ends"], dtype=float).reshape(2, 3)
+        return bool(np.allclose(co[indices] - ends, offset, atol=1e-6))
 
     def move_item_with_profile(self, obj: bpy.types.Object, offset: npt.NDArray[np.float64]) -> bool:
         """Move ``obj`` by ``offset`` in its own frame, keeping its mesh in place.
@@ -2788,10 +2838,122 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
             ifcopenshell.util.element.remove_deep2(ifc_file, old_entity)
         return True
 
+    def edit_revolve(
+        self,
+        obj: bpy.types.Object,
+        offset: npt.NDArray[np.float64],
+        profile_move: Union[npt.NDArray[np.float64], None] = None,
+    ) -> bool:
+        """Set a revolved solid's angle from where its handles were dragged. Call before the profile's move.
+
+        Dragging the end handle sets where the sweep ends. Dragging the start handle turns where it starts, keeping
+        the end where it is: the turn is kept in ``self.revolve_turns``, for ``turn_revolve_start`` to apply to the
+        item's Position after the profile's move.
+
+        :param offset: The move of the item's Position, which moves its axis too.
+        :param profile_move: The whole profile's move within its plane, which leaves the axis where it is.
+
+        :return: ``True`` if the IFC changed.
+        """
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        end, start = tool.Model.get_revolve_handle_indices(obj)
+        if "bbim_revolve_axis" not in mesh or end is None:
+            return False
+        co = np.empty(len(mesh.vertices) * 3)
+        mesh.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        is_profile = np.ones(len(co), dtype=bool)
+        is_profile[sorted(tool.Model.get_extrusion_handle_indices(obj))] = False
+        item = tool.Geometry.get_active_representation(obj)
+        assert item
+        moved_axis = None
+        is_turned = tool.Model.is_turning_motion(getattr(self, "revolve_motions", {}).get(obj))
+        if (
+            not is_turned
+            and (axis_indices := tool.Model.get_revolve_axis_indices(obj))
+            and "bbim_revolve_axis_ends" in mesh
+        ):
+            live = tool.Model.get_live_revolve_axis(mesh, co[axis_indices[0]], co[axis_indices[1]], offset)
+            stored = np.array(mesh["bbim_revolve_axis"], dtype=float)
+            if live and not tool.Model.is_same_line(live, (stored[:3] + offset, stored[3:])):
+                moved_axis = live
+                self.edit_revolve_axis(item, mesh, live, offset)
+                self.revolve_axes[obj] = (live[0] - offset, live[1])  # In the frame after the profile's move
+        motion = getattr(self, "revolve_motions", {}).get(obj)
+        angle = turn = None
+        if not tool.Model.is_carried_by(mesh["bbim_revolve_handle"], co[end], motion):
+            angle = tool.Model.get_revolve_angle(mesh, co[is_profile], co[end], offset, profile_move, moved_axis)
+        if start is not None and not tool.Model.is_carried_by(mesh["bbim_revolve_start"], co[start], motion):
+            turn = tool.Model.get_revolve_turn(mesh, co[start], offset, profile_move, moved_axis)
+        if angle is None and turn is None:
+            return moved_axis is not None
+        if angle is None:
+            angle = mesh["bbim_revolve_angle"]
+        if turn is not None:
+            # The end stays where it is, so the sweep loses what the start gained
+            angle = (angle - turn) % math.tau
+            if angle < math.radians(0.01):
+                angle = math.tau
+            self.revolve_turns[obj] = turn
+        item.Angle = angle / ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get(), "PLANEANGLEUNIT")
+        return True
+
+    def edit_revolve_axis(
+        self,
+        item: ifcopenshell.entity_instance,
+        mesh: bpy.types.Mesh,
+        axis: tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]],
+        offset: npt.NDArray[np.float64],
+    ) -> None:
+        """Write a moved axis edge to a revolved item's Axis, relative to its Position after the profile's move."""
+        ifc_file = tool.Ifc.get()
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
+        point, direction = axis
+        # The point on the new axis nearest the old axis location, so a slide along the axis changes nothing
+        old = np.array(mesh["bbim_revolve_axis"][:3], dtype=float) + offset
+        location = point + ((old - point) @ direction) * direction - offset
+        ifc_direction = direction * mesh["bbim_revolve_axis_sign"]
+        old_axis = item.Axis
+        item.Axis = ifc_file.createIfcAxis1Placement(
+            ifc_file.createIfcCartesianPoint((location / unit_scale).tolist()),
+            ifc_file.createIfcDirection(ifc_direction.tolist()),
+        )
+        if old_axis and not ifc_file.get_total_inverses(old_axis):
+            ifcopenshell.util.element.remove_deep2(ifc_file, old_axis)
+
+    def turn_revolve_start(self, obj: bpy.types.Object) -> bool:
+        """Turn a revolved item's Position about its axis by the start handle's turn, taking the profile with it.
+
+        Call after the profile's move, then ``tool.Geometry.sync_item_positions`` to write the Position.
+
+        :return: ``True`` if it turned.
+        """
+        if (turn := getattr(self, "revolve_turns", {}).get(obj)) is None:
+            return False
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        axis = np.array(mesh["bbim_revolve_axis"], dtype=float)
+        axis_point, axis_direction = self.revolve_axes.get(obj, (axis[:3], axis[3:]))
+        point = Vector(np.asarray(axis_point).tolist())
+        rotation = Matrix.Rotation(turn, 4, Vector(np.asarray(axis_direction).tolist()))
+        rotation = Matrix.Translation(point) @ rotation @ Matrix.Translation(-point)
+        obj.matrix_world = obj.matrix_world @ rotation  # The mesh is in the item's frame, so it turns too
+        return True
+
     def clear_profile_edit(self, obj: bpy.types.Object) -> None:
         """Remove what Tab in stored on a profile to compare against."""
         if isinstance(mesh := obj.data, bpy.types.Mesh):
-            for key in ("bbim_profile_co", "bbim_profile_topology", "bbim_extrusion_vector", "bbim_extrusion_handle"):
+            for key in (
+                "bbim_profile_co",
+                "bbim_profile_topology",
+                "bbim_extrusion_vector",
+                "bbim_extrusion_handle",
+                "bbim_revolve_axis",
+                "bbim_revolve_angle",
+                "bbim_revolve_handle",
+                "bbim_revolve_start",
+                "bbim_revolve_axis_ends",
+                "bbim_revolve_axis_sign",
+            ):
                 mesh.pop(key, None)
         for group in list(obj.vertex_groups):
             if tool.Model.EXTRUSION_HANDLE_GROUP in group.name:
@@ -2822,12 +2984,15 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
         swept_areas: dict[int, str] = {}
         shared: list[str] = []
         flat: list[str] = []
+        crossing: list[str] = []
         for obj in objs:
             item = tool.Geometry.get_active_representation(obj)
             assert item
             plan = plans.get(obj)
             if plan and plan[2] is not None and not tool.Model.is_valid_extrusion(obj.data, plan[2]):
                 flat.append(obj.name)
+            if item.is_a("IfcRevolvedAreaSolid") and self.is_profile_across_axis(obj):
+                crossing.append(obj.name)
             if plan and plan[1] != "RESHAPED":
                 continue  # The profile itself isn't rewritten
             if item.is_a("IfcSweptAreaSolid"):
@@ -2849,7 +3014,7 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
             if not is_valid:
                 invalid.append(obj.name)
 
-        if invalid and not flat and len(objs) == 1:
+        if invalid and not flat and not crossing and len(objs) == 1:
             return "INVALID PROFILE"
         messages = []
         if invalid:
@@ -2858,7 +3023,30 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
             messages.append(f"These items share a profile, so edit them one at a time: {'; '.join(shared)}")
         if flat:
             messages.append(f"The extrusion handle can't reach or cross the profile: {', '.join(flat)}")
+        if crossing:
+            messages.append(f"A revolved profile can't cross its axis: {', '.join(crossing)}")
         return "\n".join(messages) or None
+
+    def is_profile_across_axis(self, obj: bpy.types.Object) -> bool:
+        """Whether a revolved profile now lies on both sides of its axis, which can't be revolved. Touching is fine."""
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        if "bbim_revolve_axis" not in mesh:
+            return False
+        handles = tool.Model.get_extrusion_handle_indices(obj)
+        co = np.array([v.co[:] for v in mesh.vertices if v.index not in handles], dtype=float)
+        if not len(co):
+            return False
+        axis = np.array(mesh["bbim_revolve_axis"], dtype=float)
+        point, direction = axis[:3], axis[3:]
+        if indices := tool.Model.get_revolve_axis_indices(obj):
+            ends = (mesh.vertices[indices[0]].co, mesh.vertices[indices[1]].co)
+            if tool.Model.is_turning_motion(tool.Model.get_revolve_axis_motion(mesh, *ends)):
+                return False  # The whole revolve turns with its axis, keeping the profile where it was relative to it
+            live = tool.Model.get_live_revolve_axis(mesh, *ends)
+            point, direction = live or (point, direction)
+        across = np.cross((0.0, 0.0, 1.0), direction)  # In the profile's plane, square to the axis
+        side = (co[:, :2] - point[:2]) @ across[:2]
+        return bool(side.min() < -1e-6 and side.max() > 1e-6)
 
     def show_error(self, context: bpy.types.Context, error: str) -> None:
         if bpy.app.background:
