@@ -159,6 +159,25 @@ def copy_binary(src: Path, dest: Path) -> None:
             input("Press Enter to retry or Ctrl-C to cancel...")
 
 
+def download(url: str, filepath: Path) -> None:
+    # Download next to the target first, so a dropped connection can't leave a truncated file behind.
+    tmp_path = filepath.with_name(filepath.name + ".part")
+    while True:
+        try:
+            urllib.request.urlretrieve(url, tmp_path)
+            tmp_path.replace(filepath)
+            return
+        except OSError as e:
+            tmp_path.unlink(missing_ok=True)
+            if filepath.exists():
+                print(f"Failed to download {url} ({e}), keeping the existing '{filepath}'.")
+                return
+            if ARGS.yes:
+                raise
+            print(f"\nFailed to download {url} ({e}).")
+            input("Press Enter to retry or Ctrl-C to cancel...")
+
+
 def main() -> None:
     REPO_PATH = Path(ARGS.repo_path) if ARGS.repo_path else None
 
@@ -279,7 +298,7 @@ def main() -> None:
 
     for url, filepath in downloads:
         print(f"Downloading {url} -> {filepath}")
-        urllib.request.urlretrieve(url, filepath)
+        download(url, filepath)
 
     print("Dev environment is all set!!")
     if not ARGS.yes:
