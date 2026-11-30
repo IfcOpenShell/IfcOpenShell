@@ -171,6 +171,18 @@ export class EntityInstance extends IfcOpenshellInstance {
     }
     this.setArgument(typeof nameOrIndex === 'number' ? nameOrIndex : this.getArgumentIndex(nameOrIndex), value);
   }
+
+  /** The open File that contains this entity, or null. */
+  override file(): File | null {
+    return File.byPointer(this.filePointer());
+  }
+
+  /** Set an attribute by index, recording the edit in the transaction of its file, if any. */
+  override setArgument(index: number, value: AttributeValueType): void {
+    const transaction = this.file()?.transaction;
+    if (transaction) transaction.storeEdit(this, index, value);
+    super.setArgument(index, value);
+  }
 }
 
 /**
