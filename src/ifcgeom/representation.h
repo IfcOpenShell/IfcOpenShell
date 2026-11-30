@@ -24,6 +24,7 @@
 #include "../ifcgeom/conversion_result.h"
 
 #include <map>
+#include <optional>
 
 namespace ifcopenshell::geom {
 
@@ -95,11 +96,15 @@ namespace ifcopenshell::geom {
 		};
 
 		class triangulation : public representation {
+		public:
+			typedef std::pair<int, int> edge;
+			typedef std::map<int, std::vector<int>> vertex_to_edge_map;
+			typedef std::map<edge, std::vector<int>> edge_to_face_map;
+
 		private:
 			// A tuple of <item, material, x, y, z> to store as a key in a map.
 			typedef typename std::tuple<int, int, double, double, double> vertex_key;
 			typedef std::map<vertex_key, int> vertex_key_map;
-			typedef std::pair<int, int> edge;
 
 			std::vector<double> verts_;
 
@@ -116,17 +121,29 @@ namespace ifcopenshell::geom {
 			std::vector<ifcopenshell::geom::taxonomy::style::ptr> materials_;
 			std::vector<int> item_ids_;
 			std::vector<int> edges_item_ids_;
+			int dimensionality_;
 			// Translation subtracted from every vertex by rebase_vertices_(), in the same units as verts().
 			std::vector<double> rebase_offset_{0.0, 0.0, 0.0};
 			size_t weld_offset_;
 			vertex_key_map welds;
+			mutable std::optional<vertex_to_edge_map> vertex_to_edges_;
+			mutable std::optional<edge_to_face_map> edge_to_faces_;
 
 			void rebase_vertices_();
 
 			triangulation(const ifcopenshell::geom::settings& settings, const std::string& entity,  const std::string& id)
 				: representation(settings, entity, id)
+				, dimensionality_(-1)
 				, weld_offset_(0)
 				{}
+
+			void invalidate_vertex_to_edges() {
+				vertex_to_edges_.reset();
+			}
+
+			void invalidate_edge_to_faces() {
+				edge_to_faces_.reset();
+			}
 
 		public:
 			const std::vector<double>& verts() const { return verts_; }
@@ -141,6 +158,9 @@ namespace ifcopenshell::geom {
 			const std::vector<ifcopenshell::geom::taxonomy::style::ptr>& materials() const { return materials_; }
 			const std::vector<int>& item_ids() const { return item_ids_; }
 			const std::vector<int>& edges_item_ids() const { return edges_item_ids_; }
+			int dimensionality() const { return dimensionality_; }
+			const vertex_to_edge_map& vertex_to_edges() const;
+			const edge_to_face_map& edge_to_faces() const;
 			const std::vector<double>& rebase_offset() const { return rebase_offset_; }
 
 			triangulation(const native& shape_model);
@@ -160,7 +180,9 @@ namespace ifcopenshell::geom {
                 const std::vector<int>& edges_item_ids)
                 : representation(settings, entity, id), verts_(verts), faces_(faces), edges_(edges),
 					normals_(normals), uvs_(uvs), material_ids_(material_ids), materials_(materials),
-					item_ids_(item_ids), edges_item_ids_(edges_item_ids), weld_offset_(0)
+					item_ids_(item_ids), edges_item_ids_(edges_item_ids),
+					dimensionality_(!faces.empty() ? 2 : (!edges.empty() ? 1 : (!verts.empty() ? 0 : -1))),
+					weld_offset_(verts.size() / 3)
 			{}
 
 			virtual ~triangulation() {}
@@ -174,6 +196,15 @@ namespace ifcopenshell::geom {
 			/// Welds vertices that belong to different faces
 			int addVertex(int item_index, int material_index, double X, double Y, double Z);
 
+			/// Extracts and remaps primitives of the requested topological dimension. The caller owns the result.
+			triangulation* extract(int dimensionality, const std::vector<int>& indices) const;
+
+			/// Decomposes edges or faces into angularly connected components. The caller owns the results.
+			std::vector<triangulation*> angular_decomposition(double max_angle_d = 10.) const;
+
+			/// Extracts all edges incident to exactly one face. The caller owns the result.
+			triangulation* face_boundary() const;
+
 			void addNormal(double X, double Y, double Z) {
 				normals_.push_back(X);
 				normals_.push_back(Y);
@@ -181,6 +212,8 @@ namespace ifcopenshell::geom {
 			}
 
 			void addFace(int item_id, int style, int i0, int i1, int i2) {
+				dimensionality_ = 2;
+				invalidate_edge_to_faces();
 				faces_.push_back(i0);
 				faces_.push_back(i1);
 				faces_.push_back(i2);
@@ -190,6 +223,8 @@ namespace ifcopenshell::geom {
 			}
 
 			void addFace(int item_id, int style, const std::vector<int>& outer_bound) {
+				dimensionality_ = 2;
+				invalidate_edge_to_faces();
 				polyhedral_faces_without_holes_.push_back(outer_bound);
 
 				item_ids_.push_back(item_id);
@@ -197,6 +232,8 @@ namespace ifcopenshell::geom {
 			}
 
 			void addFace(int item_id, int style, const std::vector<std::vector<int>>& bounds) {
+				dimensionality_ = 2;
+				invalidate_edge_to_faces();
 				polyhedral_faces_with_holes_.push_back(bounds);
 
 				item_ids_.push_back(item_id);
@@ -204,6 +241,10 @@ namespace ifcopenshell::geom {
 			}
 
 			void addEdge(int item_id, int style, int i0, int i1) {
+				if (dimensionality_ < 1) {
+					dimensionality_ = 1;
+				}
+				invalidate_vertex_to_edges();
 				edges_.push_back(i0);
 				edges_.push_back(i1);
 
@@ -212,6 +253,10 @@ namespace ifcopenshell::geom {
 			}
 
 			void registerEdge(int item_id, int i0, int i1) {
+				if (dimensionality_ < 1) {
+					dimensionality_ = 1;
+				}
+				invalidate_vertex_to_edges();
 				edges_.push_back(i0);
 				edges_.push_back(i1);
 				edges_item_ids_.push_back(item_id);

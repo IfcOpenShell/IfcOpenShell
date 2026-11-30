@@ -96,10 +96,10 @@ TEST_CASE("Wire incidence is lazy, invalidated, and used by signed angular decom
     geometry->addEdge(30, 3, 2, 3);
 
     REQUIRE(geometry->dimensionality() == 1);
-    REQUIRE(geometry->v2e().at(3) == std::vector<int>{2});
+    REQUIRE(geometry->vertex_to_edges().at(3) == std::vector<int>{2});
 
     geometry->addEdge(40, 4, 3, 2);
-    REQUIRE(geometry->v2e().at(3) == std::vector<int>{2, 3});
+    REQUIRE(geometry->vertex_to_edges().at(3) == std::vector<int>{2, 3});
 
     std::unique_ptr<triangulation> edge(geometry->extract(1, {1}));
     REQUIRE(edge->dimensionality() == 1);
@@ -154,9 +154,9 @@ TEST_CASE("Face decomposition uses signed normals", "[ifcgeom][triangulation]") 
     add_vertex(*geometry, 0., 1.);
     add_vertex(*geometry, 1., 1.);
     geometry->addFace(10, 1, 0, 1, 2);
-    REQUIRE(geometry->e2f().at(triangulation::edge(1, 2)) == std::vector<int>{0});
+    REQUIRE(geometry->edge_to_faces().at(triangulation::edge(1, 2)) == std::vector<int>{0});
     geometry->addFace(20, 2, 1, 2, 3);
-    REQUIRE(geometry->e2f().at(triangulation::edge(1, 2)) == std::vector<int>{0, 1});
+    REQUIRE(geometry->edge_to_faces().at(triangulation::edge(1, 2)) == std::vector<int>{0, 1});
 
     auto components = take_ownership(geometry->angular_decomposition(1.));
     REQUIRE(components.size() == 2);
@@ -175,7 +175,7 @@ TEST_CASE("Face boundary includes holes and excludes shared edges", "[ifcgeom][t
         add_vertex(*geometry, 3., 1.);
         geometry->addFace(42, 5, std::vector<std::vector<int>>{{0, 1, 2, 3}, {4, 5, 6, 7}});
 
-        std::unique_ptr<triangulation> boundary(geometry->boundary());
+        std::unique_ptr<triangulation> boundary(geometry->face_boundary());
         REQUIRE(boundary->dimensionality() == 1);
         REQUIRE(boundary->edges().size() == 16);
         REQUIRE(boundary->verts().size() == 24);
@@ -185,9 +185,9 @@ TEST_CASE("Face boundary includes holes and excludes shared edges", "[ifcgeom][t
 
     SECTION("Shared polygon edge") {
         auto geometry = adjacent_quads(false);
-        REQUIRE(geometry->e2f().at(triangulation::edge(1, 4)) == std::vector<int>{0, 1});
+        REQUIRE(geometry->edge_to_faces().at(triangulation::edge(1, 4)) == std::vector<int>{0, 1});
 
-        std::unique_ptr<triangulation> boundary(geometry->boundary());
+        std::unique_ptr<triangulation> boundary(geometry->face_boundary());
         REQUIRE(boundary->edges().size() == 12);
         REQUIRE(boundary->verts().size() == 18);
     }

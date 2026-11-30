@@ -355,6 +355,41 @@ GEOMETRY_WITH_BACKREF(ifcopenshell::geom::native_element)
 CREATE_VECTOR_TYPEMAP_IN(ifcopenshell::geom::taxonomy::style::ptr, MATERIALS, style);
 
 %include "../ifcgeom/element.h"
+
+%ignore ifcopenshell::geom::triangulation::vertex_to_edges;
+%ignore ifcopenshell::geom::triangulation::edge_to_faces;
+%newobject ifcopenshell::geom::triangulation::extract;
+%newobject ifcopenshell::geom::triangulation::angular_decomposition;
+%newobject ifcopenshell::geom::triangulation::face_boundary;
+
+%typemap(out) std::vector<ifcopenshell::geom::triangulation*> {
+	std::vector<ifcopenshell::geom::triangulation*>& triangulations = $1;
+	$result = PyList_New(static_cast<Py_ssize_t>(triangulations.size()));
+	if (!$result) {
+		for (auto* triangulation : triangulations) {
+			delete triangulation;
+		}
+		SWIG_fail;
+	}
+	for (std::size_t i = 0; i < triangulations.size(); ++i) {
+		std::shared_ptr<ifcopenshell::geom::triangulation>* holder = triangulations[i]
+			? new std::shared_ptr<ifcopenshell::geom::triangulation>(triangulations[i])
+			: nullptr;
+		PyObject* item = SWIG_NewPointerObj(
+			SWIG_as_voidptr(holder),
+			SWIGTYPE_p_std__shared_ptrT_ifcopenshell__geom__triangulation_t,
+			0 | SWIG_POINTER_OWN);
+		if (!item) {
+			for (std::size_t j = i; j < triangulations.size(); ++j) {
+				delete triangulations[j];
+			}
+			Py_DECREF($result);
+			SWIG_fail;
+		}
+		PyList_SET_ITEM($result, static_cast<Py_ssize_t>(i), item);
+	}
+}
+
 %include "../ifcgeom/representation.h"
 %ignore ifcopenshell::geom::iterator::get;
 %ignore ifcopenshell::geom::iterator::get_native;
@@ -815,6 +850,45 @@ struct shape_rtti : public boost::static_visitor<PyObject*>
 %}
 
 %extend ifcopenshell::geom::triangulation {
+	PyObject* vertex_to_edges_dict() const {
+		PyObject* result = PyDict_New();
+		if (!result) {
+			return nullptr;
+		}
+		for (const auto& entry : self->vertex_to_edges()) {
+			PyObject* key = PyLong_FromLong(entry.first);
+			PyObject* value = pythonize_vector(entry.second);
+			if (!key || !value || PyDict_SetItem(result, key, value) != 0) {
+				Py_XDECREF(key);
+				Py_XDECREF(value);
+				Py_DECREF(result);
+				return nullptr;
+			}
+			Py_DECREF(key);
+			Py_DECREF(value);
+		}
+		return result;
+	}
+
+	PyObject* edge_to_faces_dict() const {
+		PyObject* result = PyDict_New();
+		if (!result) {
+			return nullptr;
+		}
+		for (const auto& entry : self->edge_to_faces()) {
+			PyObject* key = Py_BuildValue("(ii)", entry.first.first, entry.first.second);
+			PyObject* value = pythonize_vector(entry.second);
+			if (!key || !value || PyDict_SetItem(result, key, value) != 0) {
+				Py_XDECREF(key);
+				Py_XDECREF(value);
+				Py_DECREF(result);
+				return nullptr;
+			}
+			Py_DECREF(key);
+			Py_DECREF(value);
+		}
+		return result;
+	}
 
 	std::pair<const char*, size_t> faces_buffer() const {
 		return vector_to_buffer(self->faces());
@@ -889,6 +963,9 @@ struct shape_rtti : public boost::static_visitor<PyObject*>
         item_ids = property(item_ids)
         uvs = property(uvs)
         edges_item_ids = property(edges_item_ids)
+        dimensionality = property(dimensionality)
+        vertex_to_edges = property(vertex_to_edges_dict)
+        edge_to_faces = property(edge_to_faces_dict)
         rebase_offset = property(rebase_offset)
 
         faces_buffer = property(faces_buffer)
