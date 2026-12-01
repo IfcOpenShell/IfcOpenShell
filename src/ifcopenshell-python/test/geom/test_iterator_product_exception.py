@@ -1,6 +1,5 @@
 # This file was generated with the assistance of an AI coding tool.
 
-import json
 
 import pytest
 
@@ -60,7 +59,7 @@ END-ISO-10303-21;
 """
     )
     settings = ifcopenshell.geom.settings()
-    settings.set('no-parallel-mapping', no_parallel_mapping)
+    settings.set("no-parallel-mapping", no_parallel_mapping)
     logger = ifcopenshell.logger()
     logger.output_format(logger.FMT_INMEMORY)
     iterator = ifcopenshell.geom.iterator(settings, model, num_threads=num_threads, logger=logger)
