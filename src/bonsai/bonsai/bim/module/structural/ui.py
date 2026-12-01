@@ -479,6 +479,12 @@ class BIM_PT_structural_analysis_models(Panel):
         if current_model := StructuralAnalysisModelsData.data["current_model"]:
             self.layout.label(text=f"Current Model: {current_model['name']}", icon="RADIOBUT_ON")
 
+        if total := StructuralAnalysisModelsData.data["total_items_in_no_model"]:
+            row = self.layout.row(align=True)
+            row.label(text=f"{total} Structural Items in No Model", icon="ERROR")
+            op = row.operator("bim.select_structural_analysis_model_items", text="", icon="RESTRICT_SELECT_OFF")
+            op.structural_analysis_model = 0
+
         if self.props.is_editing:
             self.layout.template_list(
                 "BIM_UL_structural_analysis_models",
@@ -537,6 +543,8 @@ class BIM_UL_structural_analysis_models(UIList):
                 )
                 op.structural_analysis_model = item.ifc_definition_id
             row.label(text=item.name)
+            op = row.operator("bim.select_structural_analysis_model_items", text="", icon="RESTRICT_SELECT_OFF")
+            op.structural_analysis_model = item.ifc_definition_id
 
             if data.active_structural_analysis_model_id == item.ifc_definition_id:
                 row.operator("bim.edit_structural_analysis_model", text="", icon="CHECKMARK")

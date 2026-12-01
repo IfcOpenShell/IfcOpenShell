@@ -323,6 +323,7 @@ class StructuralAnalysisModelsData:
             "total_models": cls.total_models(),
             "active_model_ids": cls.active_model_ids(),
             "current_model": cls.current_model(),
+            "total_items_in_no_model": cls.total_items_in_no_model(),
             "models": cls.models(),
             "buildings": cls.buildings(),
             "served_buildings": cls.served_buildings(),
@@ -355,6 +356,10 @@ class StructuralAnalysisModelsData:
     @classmethod
     def total_models(cls):
         return len(tool.Ifc.get().by_type("IfcStructuralAnalysisModel"))
+
+    @classmethod
+    def total_items_in_no_model(cls) -> int:
+        return len(tool.Structural.get_items_in_no_model())
 
     @classmethod
     def models(cls):

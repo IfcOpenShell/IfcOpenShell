@@ -129,6 +129,42 @@ class TestAddCurveItem(NewFile):
         assert tool.Ifc.get().by_type("IfcStructuralCurveMember")
 
 
+class TestSelectStructuralAnalysisModelItems(NewFile):
+    def add_member(self):
+        props = tool.Root.get_root_props()
+        props.ifc_product, props.ifc_class, props.representation_template = (
+            "IfcStructuralItem",
+            "IfcStructuralCurveMember",
+            "EDGE",
+        )
+        bpy.ops.bim.add_element(skip_dialog=True)
+        return tool.Ifc.get_entity(bpy.context.active_object)
+
+    def deselect(self):
+        for obj in bpy.data.objects:
+            obj.select_set(False)
+
+    def selected(self):
+        return {tool.Ifc.get_entity(o) for o in bpy.data.objects if o.select_get()}
+
+    def test_selecting_the_items_of_a_model_or_of_none(self):
+        bpy.ops.bim.create_project()
+        in_model, in_none = self.add_member(), self.add_member()
+        ifc_file = tool.Ifc.get()
+        model = ifcopenshell.api.structural.add_structural_analysis_model(ifc_file)
+        ifcopenshell.api.structural.assign_structural_analysis_model(
+            ifc_file, products=[in_model], structural_analysis_model=model
+        )
+
+        self.deselect()
+        bpy.ops.bim.select_structural_analysis_model_items(structural_analysis_model=model.id())
+        assert self.selected() == {in_model}
+
+        self.deselect()
+        bpy.ops.bim.select_structural_analysis_model_items(structural_analysis_model=0)
+        assert self.selected() == {in_none}
+
+
 class TestLoadStructuralLoads(NewFile):
     def test_unused_only(self):
         ifc = ifcopenshell.file(schema="IFC4")

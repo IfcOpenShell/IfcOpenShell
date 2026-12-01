@@ -342,6 +342,34 @@ class SetCurrentStructuralAnalysisModel(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class SelectStructuralAnalysisModelItems(bpy.types.Operator):
+    bl_idname = "bim.select_structural_analysis_model_items"
+    bl_label = "Select Structural Analysis Model Items"
+    bl_options = {"REGISTER", "UNDO"}
+    structural_analysis_model: bpy.props.IntProperty(
+        name="Structural Analysis Model",
+        description="The model whose items to select, or 0 for the structural items in no model",
+    )
+
+    if TYPE_CHECKING:
+        structural_analysis_model: int
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.structural_analysis_model:
+            return "Select the structural items of this structural analysis model"
+        return "Select the structural items that no structural analysis model groups, so no analysis includes"
+
+    def execute(self, context):
+        if self.structural_analysis_model:
+            model = tool.Ifc.get().by_id(self.structural_analysis_model)
+            items = ifcopenshell.util.structural.get_model_items(model)
+        else:
+            items = tool.Structural.get_items_in_no_model()
+        tool.Spatial.select_products(items)
+        return {"FINISHED"}
+
+
 class AddStructuralItem(bpy.types.Operator):
     bl_idname = "bim.add_structural_item"
     bl_label = "Add Structural Item"
