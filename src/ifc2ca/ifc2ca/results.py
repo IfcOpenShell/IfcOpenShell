@@ -28,8 +28,9 @@ A support's reaction at a point is the sum of the constraint forces (REAC_NODA) 
 point, where the ties between a connection's node and the members' nodes cancel and the restraints to the ground
 remain, less the internal force (FORC_NODA) of the springs to the ground at the support's own connection nodes:
 a sprung support reacts through its spring. Points shared by two supports, such as a corner, are one row naming
-both. Not covered: a support joined to a member with an eccentricity, whose rigid link reaches another point, and
-a support whose relationship to a member carries springs, whose force is then counted with the ground springs.
+both. A support joined to a member with an eccentricity also adds the nodes at the member's end of the rigid link,
+moved to the support point, so that the link's ties cancel as the ones at the point do. Not covered: a support
+whose relationship to a member carries springs, whose force is then counted with the ground springs.
 """
 
 from __future__ import annotations
@@ -82,9 +83,16 @@ def member_rows(result, data: dict, scope: str, field: str) -> list[dict]:
 
 
 def support_points(result, data: dict, tolerance: float) -> list[dict]:
-    """The points where supports are, each with the supports there, all mesh nodes at the point, and the
-    supports' own connection nodes there."""
+    """The points where supports are, each with the supports there, all mesh nodes at the point, the supports' own
+    connection nodes there, and the far ends of the supports' eccentric links: the nodes at each end and its offset
+    from the point."""
     points = np.asarray(result.points, dtype=float)
+    links = {}
+    for member in data["members"]:
+        for rel in member["connections"]:
+            if rel["eccentricity"]:
+                end = getGroupName(rel["related_connection"]) + "_0DC_" + getGroupName(member["ref_id"])
+                links.setdefault(rel["related_connection"], []).append(end)
     found = []
     for conn in data["connections"]:
         if not conn.get("appliedCondition"):
@@ -97,10 +105,16 @@ def support_points(result, data: dict, tolerance: float) -> list[dict]:
             point = next((p for p in found if np.linalg.norm(p["coordinates"] - place) <= tolerance), None)
             if point is None:
                 nodes = np.flatnonzero(np.linalg.norm(points - place, axis=1) <= tolerance).tolist()
-                point = {"coordinates": place, "supports": [], "nodes": nodes, "support_nodes": []}
+                point = {"coordinates": place, "supports": [], "nodes": nodes, "support_nodes": [], "link_ends": []}
                 found.append(point)
             if conn not in point["supports"]:
                 point["supports"].append(conn)
+                for end in links.get(conn["ref_id"], []):
+                    if end not in result.point_sets:
+                        raise ValueError(f"The result file has no node group {end} for {conn['ref_id']}")
+                    far = points[np.asarray(result.point_sets[end])[0]]
+                    at = np.flatnonzero(np.linalg.norm(points - far, axis=1) <= tolerance).tolist()
+                    point["link_ends"].append({"nodes": at, "offset": far - place})
             # Two supports meeting at a point can share a node; its spring counts once.
             if node not in point["support_nodes"]:
                 point["support_nodes"].append(node)
@@ -120,6 +134,10 @@ def reaction_rows(result, data: dict, scope: str, tolerance: float) -> list[dict
         internal = np.asarray(result.point_data[force_label], dtype=float)
         for point in points:
             value = constraint[point["nodes"], :6].sum(axis=0) - internal[point["support_nodes"], :6].sum(axis=0)
+            for end in point["link_ends"]:
+                force = constraint[end["nodes"], :3].sum(axis=0)
+                value[:3] += force
+                value[3:] += constraint[end["nodes"], 3:6].sum(axis=0) + np.cross(end["offset"], force)
             row = {
                 "result": "Reactions",
                 "case": case["Name"],

@@ -138,6 +138,39 @@ def test_reading_only_the_support_nodes_misses_the_ties():
     assert origin["FX"] != pytest.approx(reactions[1, 0] - SPRING)
 
 
+def test_a_support_with_an_eccentric_member_counts_the_far_end_of_its_link():
+    # A fixed point at the origin (node 0) joined to a beam whose end is 1 above it (node 2) by a rigid link
+    # ending at node 1. The ground holds node 0 with GROUND in x; the link carries LINK in x from node 1 to node 0
+    # with the moment that balances it, and node 1 is tied to the beam's end with TIE.
+    support = {"geometry_type": "Vertex", "appliedCondition": {"Name": "fixed"}, "Name": "Base", "GlobalId": "A"}
+    data = {
+        "load_cases": [{"Name": "LC1"}],
+        "load_combinations": [],
+        "members": [
+            {
+                "ref_id": "IfcStructuralCurveMember|30",
+                "connections": [
+                    {"related_connection": "IfcStructuralPointConnection|20", "eccentricity": {"point_on_member": 0}}
+                ],
+            }
+        ],
+        "connections": [{**support, "ref_id": "IfcStructuralPointConnection|20"}],
+    }
+    link = 5.0
+    reactions, forces = np.zeros((3, 6)), np.zeros((3, 6))
+    reactions[0, 0], reactions[0, 4] = GROUND + link, link
+    reactions[1, 0] = -link + TIE
+    reactions[2, 0] = -TIE
+    result = meshlane.Mesh(
+        np.array([[0, 0, 0], [0, 0, 1], [0, 0, 1]], dtype=float),
+        [],
+        point_data={"REACTIONS": reactions, "NODAL_FORCES": forces},
+        point_sets={"PC_20": np.array([0]), "PC_20_0DC_CM_30": np.array([1])},
+    )
+    (row,) = results.reaction_rows(result, data, "LC", tolerance=1e-9)
+    assert [row[k] for k in results.REACTIONS] == pytest.approx([GROUND, 0.0, 0.0, 0.0, 0.0, 0.0])
+
+
 def test_member_values_are_not_rounded():
     member = {
         "ref_id": "IfcStructuralCurveMember|1",
