@@ -593,6 +593,16 @@ class TestScale:
             "height": pytest.approx(1.1),
         }
 
+    def test_scales_a_gap_given_per_side(self):
+        system = {"members": [{"name": "Front", "kind": "INFILL", "thickness": 19.0, "gap": {"left": -17.5, "top": 3}}]}
+        (front,) = subject.scale_system(system, 0.001)["members"]
+        assert front["gap"] == {"left": pytest.approx(-0.0175), "top": pytest.approx(0.003)}
+
+    def test_keeps_a_member_bound(self):
+        system = {"members": [{"name": "Post", "kind": "V", "at_ends": True, "top": {"member": "Rail"}}]}
+        (post,) = subject.scale_system(system, 0.001)["members"]
+        assert post["top"] == {"member": "Rail"}
+
     def test_scales_the_module(self):
         system = {"default_module": 600.0, "members": []}
         assert subject.scale_system(system, 0.001)["default_module"] == pytest.approx(0.6)

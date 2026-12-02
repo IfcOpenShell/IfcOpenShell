@@ -370,6 +370,8 @@ def _scale_length(value: Any, factor: float) -> Any:
         return value * factor
     if isinstance(value, list):
         return [_scale_length(v, factor) for v in value]
+    if isinstance(value, dict):  # an infill's {"left": ..., "right": ...} gap
+        return {k: _scale_length(v, factor) for k, v in value.items()}
     return value
 
 
