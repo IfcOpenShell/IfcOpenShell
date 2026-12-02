@@ -172,11 +172,16 @@ std::unique_ptr<ifcopenshell::geom::kernels::abstract_kernel> ifcopenshell::geom
 		}
 	}
 
-	if (!registry.has(geometry_library_lower)) {
-		load_kernel_plugin(registry, geometry_library_lower);
-	}
-	if (registry.has(geometry_library_lower)) {
-		return registry.create(geometry_library_lower, file, settings, logger);
+	{
+		// Loading a kernel plugin inserts into the registry, which another
+		// thread could be reading; hybrid kernels take the same mutex.
+		std::lock_guard<std::mutex> lock(hybrid_component_mutex);
+		if (!registry.has(geometry_library_lower)) {
+			load_kernel_plugin(registry, geometry_library_lower);
+		}
+		if (registry.has(geometry_library_lower)) {
+			return registry.create(geometry_library_lower, file, settings, logger);
+		}
 	}
 
 	if (geometry_library_lower.rfind("hybrid-", 0) == 0) {

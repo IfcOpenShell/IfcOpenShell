@@ -5,6 +5,8 @@
 
 #include <boost/algorithm/string/case_conv.hpp>
 
+#include <mutex>
+
 namespace {
 	std::string mapping_key(const std::string& schema_name) {
 		return boost::to_lower_copy(schema_name);
@@ -29,15 +31,23 @@ bool ifcopenshell::geom::impl::mapping_registry::has(const std::string& schema_n
 
 ifcopenshell::geom::abstract_mapping* ifcopenshell::geom::impl::mapping_registry::construct(ifcopenshell::file* file, ifcopenshell::geom::settings& settings, ifcopenshell::logger& log) {
 	const std::string schema_name_lower = boost::to_lower_copy(file->schema()->name());
-	auto it = entries_.find(schema_name_lower);
-	if (it == entries_.end()) {
-		load_mapping_plugin(*this, file->schema()->name());
-		it = entries_.find(schema_name_lower);
+	mapping_fn fn;
+	{
+		// Loading a mapping plugin inserts an entry and only then sets its
+		// function: another thread could find it empty in between.
+		static std::mutex load_mutex;
+		std::lock_guard<std::mutex> lock(load_mutex);
+		auto it = entries_.find(schema_name_lower);
+		if (it == entries_.end()) {
+			load_mapping_plugin(*this, file->schema()->name());
+			it = entries_.find(schema_name_lower);
+		}
+		if (it == entries_.end()) {
+			throw ifcopenshell::exception("No geometry mapping registered for " + schema_name_lower);
+		}
+		fn = it->second.fn_;
 	}
-	if (it == entries_.end()) {
-		throw ifcopenshell::exception("No geometry mapping registered for " + schema_name_lower);
-	}
-	auto new_mapping = it->second.fn_(file, settings, log);
+	auto new_mapping = fn(file, settings, log);
 	try {
 		new_mapping->initialize_settings();
 	} catch (const std::exception& e) {
