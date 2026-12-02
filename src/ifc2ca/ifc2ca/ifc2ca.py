@@ -876,8 +876,14 @@ class Ifc2CA:
         return np.array(coefficients, dtype=float) * case_coeff
 
     def _gravity(self) -> float:
-        """Standard gravity, GRAVITY in m/s2, in the model's length unit per second squared."""
-        return GRAVITY / ifcopenshell.util.unit.calculate_unit_scale(self.file, "LENGTHUNIT")
+        """The weight of one mass unit in force units: GRAVITY times the mass unit in kg over the force unit in N.
+        Density times this times an area (or a thickness) is then a force per length (or per area) in the model's
+        units, whatever its length unit; an undeclared mass or force unit is the SI kilogram or newton."""
+        kilograms = 1.0
+        if ifcopenshell.util.unit.get_project_unit(self.file, "MASSUNIT") is not None:
+            kilograms = ifcopenshell.util.unit.calculate_unit_scale(self.file, "MASSUNIT") / 1000.0  # given in grams
+        newtons = ifcopenshell.util.unit.calculate_unit_scale(self.file, "FORCEUNIT")
+        return GRAVITY * kilograms / newtons
 
     def _weight_per_unit(self, member: dict) -> float:
         """The weight of a member per length (a curve member: density times g times its section's area) or per
