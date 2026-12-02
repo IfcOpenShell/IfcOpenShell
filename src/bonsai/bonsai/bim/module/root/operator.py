@@ -26,6 +26,7 @@ import ifcopenshell.api.geometry
 import ifcopenshell.api.material
 import ifcopenshell.api.pset
 import ifcopenshell.api.root
+import ifcopenshell.api.structural
 import ifcopenshell.util.element
 import ifcopenshell.util.representation
 import ifcopenshell.util.schema
@@ -282,14 +283,7 @@ class AssignClass(bpy.types.Operator, tool.Ifc.Operator):
                 )
                 continue
 
-            if (
-                self.should_add_representation
-                and not is_structural
-                and isinstance(obj.data, bpy.types.Mesh)
-                and obj.data.polygons
-            ):
-                # Export mesh as tesselation.
-
+            def apply_modifiers_and_scale() -> None:
                 def ensure_single_user_mesh(mesh: bpy.types.Mesh) -> None:
                     if mesh.users == 1:
                         return
@@ -303,15 +297,8 @@ class AssignClass(bpy.types.Operator, tool.Ifc.Operator):
                 # Apply geometry.
                 if obj.modifiers:
                     ensure_single_user_mesh(obj.data)
-                    # In older Blender versions 'object.convert'
-                    # still requires object to be both selected and active.
-                    is_old_blender = bpy.app.version < (4, 4, 0)
                     with context.temp_override(selected_editable_objects=[obj]):
-                        if is_old_blender:
-                            tool.Blender.set_active_object(obj)
                         bpy.ops.object.convert(target="MESH")
-                        if is_old_blender:
-                            tool.Blender.clear_objects_selection()
 
                 # Apply scale.
                 if obj.scale != (1, 1, 1):
@@ -323,6 +310,47 @@ class AssignClass(bpy.types.Operator, tool.Ifc.Operator):
                     if is_negative and bpy.app.version >= (5, 1, 0):
                         for polygon in obj.data.polygons:
                             polygon.flip()
+
+            if (
+                self.should_add_representation
+                and is_structural
+                and isinstance(obj.data, bpy.types.Mesh)
+                and obj.data.vertices
+            ):
+                # A structural item's mesh is its topology: a vertex, an edge or a face.
+                apply_modifiers_and_scale()
+                try:
+                    representation = tool.Structural.add_mesh_topology_representation(obj, ifc_class)
+                except ValueError as e:
+                    self.report({"ERROR"}, f"Object '{obj.name}' {e}.")
+                    continue
+                element = core.assign_class(
+                    tool.Ifc,
+                    tool.Collector,
+                    tool.Root,
+                    obj=obj,
+                    ifc_class=ifc_class,
+                    predefined_type=predefined_type,
+                    should_add_representation=False,
+                )
+                ifcopenshell.api.geometry.assign_representation(tool.Ifc.get(), element, representation)
+                if (edge := representation.Items[0]).is_a("IfcEdge"):
+                    # A curve item's Axis is mandatory since IFC4.
+                    start, end = (v.VertexGeometry.Coordinates for v in (edge.EdgeStart, edge.EdgeEnd))
+                    tool.Structural.turn_axis_off_edge(element, start, end)
+                bonsai.core.geometry.switch_representation(
+                    tool.Ifc, tool.Geometry, obj=obj, representation=representation
+                )
+                # The topology is in the object's own coordinates, so its placement must be there with it.
+                bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+            elif (
+                self.should_add_representation
+                and not is_structural
+                and isinstance(obj.data, bpy.types.Mesh)
+                and obj.data.polygons
+            ):
+                # Export mesh as tesselation.
+                apply_modifiers_and_scale()
 
                 if tool.Geometry.mesh_has_loose_geometry(obj.data):
                     self.report(
@@ -376,6 +404,9 @@ class AssignClass(bpy.types.Operator, tool.Ifc.Operator):
                     tool.Geometry.reload_representation(obj)
                 elif obj.data is not None:
                     new_obj = tool.Geometry.recreate_object_with_data(obj, None)
+
+            if is_structural:
+                tool.Structural.assign_to_current_structural_analysis_model(element)
 
             # Accomodate existing importers to Blender from other formats that set custom props
             if self.props_to_pset:
@@ -548,6 +579,10 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             ifc_context = int(props.contexts or "0") or None
             if ifc_context:
                 ifc_context = tool.Ifc.get().by_id(ifc_context)
+        if representation_template in ("VERTEX", "EDGE", "FACE"):
+            # Structural items' topology is labelled 'Reference', as IfcStructuralItem requires.
+            tool.Structural.ensure_representation_contexts()
+            ifc_context = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Reference", "GRAPH_VIEW")
 
         if representation_template in (
             "EMPTY",
@@ -574,6 +609,8 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             should_add_representation=False,
         )
         element.Description = props.description or None
+        if element.is_a("IfcStructuralItem"):
+            tool.Structural.assign_to_current_structural_analysis_model(element)
 
         if representation_template == "EMTPY" or not ifc_context:
             pass
@@ -808,6 +845,13 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             end = Vector((1, 0, 0)) / unit_scale
             representation = builder.get_representation(ifc_context, [builder.edge(end=end)])
             ifcopenshell.api.geometry.assign_representation(tool.Ifc.get(), element, representation)
+            is_curve_item = element.is_a("IfcStructuralCurveMember") or element.is_a("IfcStructuralCurveConnection")
+            if is_curve_item and tool.Ifc.get_schema() != "IFC2X3":
+                # Its Axis is mandatory since IFC4 (IFC2X3 has none): the default local z, square to the edge.
+                axis = tool.Structural.get_default_item_axes(end).col[2]
+                ifcopenshell.api.structural.edit_structural_item_axis(
+                    tool.Ifc.get(), structural_item=element, axis=tuple(axis)
+                )
             bonsai.core.geometry.switch_representation(
                 tool.Ifc,
                 tool.Geometry,
@@ -818,7 +862,8 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             builder = ifcopenshell.util.shape_builder.ShapeBuilder(tool.Ifc.get())
             unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
             points = [Vector(p) / unit_scale for p in ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0))]
-            representation = builder.get_representation(ifc_context, [builder.face(points)])
+            # Structural surface items need an IfcFaceSurface, whose plane gives their local axes.
+            representation = builder.get_representation(ifc_context, [builder.face_surface(points)])
             ifcopenshell.api.geometry.assign_representation(tool.Ifc.get(), element, representation)
             bonsai.core.geometry.switch_representation(
                 tool.Ifc,

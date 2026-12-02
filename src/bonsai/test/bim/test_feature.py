@@ -1762,6 +1762,41 @@ def the_object_name_has_a_vert_at_location_relative_to_the_model_origin_at_map_c
     assert_vert_at_map_coordinates(obj, vert, coordinates)
 
 
+@then(
+    parsers.parse(
+        'the object "{name}" is at "{location}" relative to the object "{other}" at map coordinates "{coordinates}"'
+    )
+)
+def the_object_name_is_at_location_relative_to_the_object_other_at_map_coordinates(name, location, other, coordinates):
+    """For models shifted onto a vert and turned to project north at once.
+
+    The vert the model landed on turns with it, so Blender locations are only
+    meaningful against another object that moved the same way.
+    """
+    obj = the_object_name_exists(name)
+    offset = obj.location - the_object_name_exists(other).location
+    assert (offset - Vector([float(co) for co in location.split(",")])).length < 0.05, (
+        f"Object is at {offset} relative to {other} instead of {location}"
+    )
+    assert_vert_at_map_coordinates(obj, obj.matrix_world.translation, coordinates)
+
+
+@then(
+    parsers.parse(
+        'the object "{name}" has a vert at "{location}" relative to the object "{other}" at map coordinates "{coordinates}"'
+    )
+)
+def the_object_name_has_a_vert_at_location_relative_to_the_object_other_at_map_coordinates(
+    name, location, other, coordinates
+):
+    obj = the_object_name_exists(name)
+    target = Vector([float(co) for co in location.split(",")]) + the_object_name_exists(other).location
+    verts = get_world_verts(obj)
+    vert = next((v for v in verts if (v - target).length < 0.001), None)
+    assert vert is not None, f"No vert found at {location} relative to {other}: {verts}"
+    assert_vert_at_map_coordinates(obj, vert, coordinates)
+
+
 @then(parsers.parse('the object "{name}" has its origin on a vertex'))
 def the_object_name_has_its_origin_on_a_vertex(name):
     """Far away geometry is shifted onto one of its own verts, which keeps the
