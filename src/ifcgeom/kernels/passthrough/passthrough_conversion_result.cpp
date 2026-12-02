@@ -144,15 +144,21 @@ namespace {
 				continue;
 			}
 			auto part_matrix = part.matrix ? part.matrix->ccomponents() : Eigen::Matrix4d::Identity();
+			const Eigen::Matrix4d total = external * part_matrix;
+			// A mirroring placement turns the faces inside out, so their
+			// vertex order is reversed to point outwards again.
+			const bool mirrored = total.block<3, 3>(0, 0).determinant() < 0.;
 			for (const auto& face : part.shell->children) {
 				if (!face_points(face, points)) {
 					continue;
 				}
-                auto total = external * part_matrix;
 				std::vector<int> indices;
 				indices.reserve(points.size());
 				for (const auto& point : points) {
 					indices.push_back(add_vertex(mesh, transform_point(total, point)));
+				}
+				if (mirrored) {
+					std::reverse(indices.begin(), indices.end());
 				}
 				add_face(mesh, indices);
 			}

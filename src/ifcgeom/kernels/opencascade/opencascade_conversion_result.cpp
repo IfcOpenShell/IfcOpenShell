@@ -85,6 +85,11 @@ void ifcopenshell::geom::open_cascade_shape::triangulate(ifcopenshell::geom::set
 		);
 	}
 
+	// A mirroring placement turns the faces inside out, so the triangles are
+	// wound the other way to point outwards again. The normals are transformed
+	// with the vertices and already point outwards.
+	const bool mirrored = rotation_matrix && rotation_matrix->Determinant() < 0.;
+
 	// When welding vertices, vertex coords will be shared among faces so we need to per-shape set
 	// to keep track of which edges were already emitted.
 	std::set<std::pair<int, int>> emitted_edges;
@@ -189,7 +194,7 @@ void ifcopenshell::geom::open_cascade_shape::triangulate(ifcopenshell::geom::set
 
 			for (int i = 1; i <= tri->NbTriangles(); ++i) {
 				int n1, n2, n3;
-				if (face.Orientation() == TopAbs_REVERSED)
+				if ((face.Orientation() == TopAbs_REVERSED) != mirrored)
 					tri->Triangle(i).Get(n3, n2, n1);
 				else tri->Triangle(i).Get(n1, n2, n3);
 
