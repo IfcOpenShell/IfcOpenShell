@@ -1,6 +1,7 @@
 #include "cgal_conversion_result.h"
 #include "cgal_kernel.h"
 
+#include <CGAL/Polygon_mesh_processing/orientation.h>
 #include <CGAL/Polygon_mesh_processing/repair.h>
 #include <CGAL/Polygon_mesh_processing/self_intersections.h>
 #include "cgal_profile.h"
@@ -406,6 +407,12 @@ void ifcopenshell::geom::cgal_shape::triangulate(ifcopenshell::geom::settings se
 		// Apply transformation
 		for (auto &vertex : shape_to_use->vertex_handles()) {
 			vertex->point() = vertex->point().transform(trsf);
+		}
+
+		// A mirroring placement turns the faces inside out, so their
+		// orientation is reversed to point outwards again.
+		if (m.block<3, 3>(0, 0).determinant() < 0.) {
+			CGAL::Polygon_mesh_processing::reverse_face_orientations(*shape_to_use);
 		}
 	}
 
