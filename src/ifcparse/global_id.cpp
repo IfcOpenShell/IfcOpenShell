@@ -28,6 +28,7 @@
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <boost/version.hpp>
+#include <mutex>
 #include <vector>
 
 static const char* chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
@@ -93,10 +94,14 @@ void expand(const std::string& s, std::vector<unsigned char>& v) {
 #else
     static boost::uuids::basic_random_generator<boost::mt19937> gen;
 #endif
+static std::mutex gen_mutex;
 
 ifcopenshell::global_id::global_id(logger& logger) {
     (void)logger;
-    uuid_data_ = gen();
+    {
+        std::lock_guard<std::mutex> lock(gen_mutex);
+        uuid_data_ = gen();
+    }
     std::vector<unsigned char> v(uuid_data_.size());
     std::copy(uuid_data_.begin(), uuid_data_.end(), v.begin());
     string_data_ = compress(v.data());

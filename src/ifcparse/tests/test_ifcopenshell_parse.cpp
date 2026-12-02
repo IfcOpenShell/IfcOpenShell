@@ -11,12 +11,15 @@
 #include <functional>
 #include <ifcparse/exception.h>
 #include <ifcparse/file.h>
+#include <ifcparse/global_id.h>
 #include <ifcparse/parse.h>
 #include <map>
+#include <set>
 #include <plugin/plugin.h>
 #include <random>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
@@ -968,4 +971,26 @@ TEST_CASE("Every written REAL reads back as the same double", "[ifcparse][real]"
     }
     INFO("first REAL that does not read back: " << first_mismatch);
     CHECK(mismatches == 0);
+}
+
+TEST_CASE("GlobalIds generated on several threads at once are unique", "[ifcparse][global_id]") {
+    const size_t threads = 8;
+    const size_t each = 10000;
+    std::vector<std::vector<std::string>> generated(threads);
+    std::vector<std::thread> workers;
+    for (size_t t = 0; t < threads; ++t) {
+        workers.emplace_back([&generated, t, each] {
+            for (size_t i = 0; i < each; ++i) {
+                generated[t].push_back((std::string)ifcopenshell::global_id());
+            }
+        });
+    }
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    std::set<std::string> unique;
+    for (const auto& ids : generated) {
+        unique.insert(ids.begin(), ids.end());
+    }
+    CHECK(unique.size() == threads * each);
 }
