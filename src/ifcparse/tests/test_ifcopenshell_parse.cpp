@@ -1,6 +1,7 @@
 // This file was generated with the assistance of an AI coding tool.
 
 #include <catch2/catch_test_macros.hpp>
+#include <boost/dynamic_bitset.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
 #include <cstdint>
@@ -967,5 +968,57 @@ TEST_CASE("Every written REAL reads back as the same double", "[ifcparse][real]"
         }
     }
     INFO("first REAL that does not read back: " << first_mismatch);
+    CHECK(mismatches == 0);
+}
+
+TEST_CASE("BINARY values skip the unused bits of their first hex digit", "[ifcparse][binary]") {
+    std::string contents =
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');"
+        "FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"
+        "#1=IFCBLOBTEXTURE(.T.,.T.,$,$,$,'PNG',\"22D\");"
+        "#2=IFCBLOBTEXTURE(.T.,.T.,$,$,$,'PNG',\"31\");"
+        "#3=IFCBLOBTEXTURE(.T.,.T.,$,$,$,'PNG',\"15\");"
+        "#4=IFCBLOBTEXTURE(.T.,.T.,$,$,$,'PNG',\"0AB\");"
+        "ENDSEC;END-ISO-10303-21;";
+    ifcopenshell::file file((void*)contents.data(), (int)contents.size());
+    REQUIRE(file.good());
+    const std::vector<std::pair<int, std::string>> expected{{1, "101101"}, {2, "1"}, {3, "101"}, {4, "10101011"}};
+    for (const auto& e : expected) {
+        const boost::dynamic_bitset<> bits = file.instance_by_id(e.first).get_attribute_value(6);
+        CHECK(bits == boost::dynamic_bitset<>(e.second));
+    }
+}
+
+TEST_CASE("Every written BINARY reads back as the same bits", "[ifcparse][binary]") {
+    std::vector<boost::dynamic_bitset<>> values;
+    for (size_t length = 1; length <= 12; ++length) {
+        for (unsigned long value = 0; value < (1ul << length); ++value) {
+            values.emplace_back(length, value);
+        }
+    }
+    std::string written;
+    {
+        ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"));
+        const auto* declaration = file.schema()->declaration_by_name("IfcBlobTexture");
+        for (const auto& value : values) {
+            auto texture = file.create(declaration);
+            texture.set_attribute_value(0, true);
+            texture.set_attribute_value(1, true);
+            texture.set_attribute_value(5, std::string("PNG"));
+            texture.set_attribute_value(6, value);
+        }
+        std::ostringstream out;
+        out << file;
+        written = out.str();
+    }
+    ifcopenshell::file file((void*)written.data(), (int)written.size());
+    REQUIRE(file.good());
+    const auto textures = file.instances_by_type("IfcBlobTexture");
+    REQUIRE(textures.size() == values.size());
+    size_t mismatches = 0;
+    for (size_t i = 0; i < values.size(); ++i) {
+        const boost::dynamic_bitset<> bits = textures[i].get_attribute_value(6);
+        mismatches += bits != values[i];
+    }
     CHECK(mismatches == 0);
 }

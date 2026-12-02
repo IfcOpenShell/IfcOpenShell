@@ -178,11 +178,17 @@ boost::dynamic_bitset<> binary_from_text(const std::string& str) {
     ++it;
     unsigned i = (str.size() - 1) * 4 - n;
     boost::dynamic_bitset<> bitset(i);
+    // The n unused bits are the high-order bits of the first hex digit.
+    unsigned skip = n;
 
     for (; it != str.end(); ++it) {
         const std::string::value_type& c = *it;
         int value = (c < 'A') ? (c - '0') : (c - 'A' + 10);
         for (unsigned j = 0; j < 4; ++j) {
+            if (skip > 0) {
+                --skip;
+                continue;
+            }
             if (i-- == 0) {
                 break;
             }
