@@ -2113,6 +2113,60 @@ polyhedron_builder::polyhedron_builder(std::list<cgal_face>* face_list, logger& 
 // @todo shouldn't we just always use polygon_soup_to_polygon_mesh instead of the incremental builder?
 #include <CGAL/Polygon_mesh_processing/polygon_soup_to_polygon_mesh.h>
 
+namespace {
+	// orient_to_bound_a_volume() requires a triangle mesh. On polygonal faces
+	// it judges the whole mesh by a single corner of one face, and turns a
+	// correctly oriented mesh inside out when that corner is reflex or
+	// collinear, as on the caps of an extruded concave profile. The
+	// orientation is therefore decided on a triangulated copy and carried back
+	// to the polygonal mesh, which keeps its faces and original edges.
+	void orient_polygon_mesh_to_bound_a_volume(cgal_polyhedron& mesh) {
+		namespace PMP = CGAL::Polygon_mesh_processing;
+		if (CGAL::is_triangle_mesh(mesh)) {
+			PMP::orient_to_bound_a_volume(mesh);
+			return;
+		}
+		cgal_polyhedron triangulated(mesh);
+		if (!PMP::triangulate_faces(triangulated)) {
+			// Nothing better to go on than the polygonal judgement.
+			PMP::orient_to_bound_a_volume(mesh);
+			return;
+		}
+		PMP::orient_to_bound_a_volume(triangulated);
+
+		// Copying a polyhedron keeps its halfedges in order and triangulating
+		// only appends new ones, so the n-th halfedge of the copy is the n-th
+		// halfedge of the mesh. Reversing a face swaps the ends of its
+		// halfedges, so a face whose halfedge points at the other end in the
+		// copy has been reversed there. Should the halfedges not line up
+		// after all, the polygonal judgement is all there is.
+		std::vector<cgal_polyhedron::Facet_handle> reversed;
+		auto t = triangulated.halfedges_begin();
+		for (auto h = mesh.halfedges_begin(); h != mesh.halfedges_end(); ++h, ++t) {
+			if (t == triangulated.halfedges_end()) {
+				PMP::orient_to_bound_a_volume(mesh);
+				return;
+			}
+			const auto& from = h->opposite()->vertex()->point();
+			const auto& to = h->vertex()->point();
+			const bool same = t->vertex()->point() == to && t->opposite()->vertex()->point() == from;
+			const bool swapped = t->vertex()->point() == from && t->opposite()->vertex()->point() == to;
+			if (!same && !swapped) {
+				PMP::orient_to_bound_a_volume(mesh);
+				return;
+			}
+			if (swapped && !same && !h->is_border() && h->facet()->halfedge() == h) {
+				reversed.push_back(h->facet());
+			}
+		}
+		// orient_to_bound_a_volume() reverses whole connected components, so
+		// these faces make up whole components of the mesh too.
+		if (!reversed.empty()) {
+			PMP::reverse_face_orientations(reversed, mesh);
+		}
+	}
+}
+
 void polyhedron_builder::operator()(CGAL::Polyhedron_3<kernel_>::HalfedgeDS &hds) {
 	// std::list<kernel_::Point_3> points;
 	std::map<kernel_::Point_3, size_t> points;
@@ -2229,7 +2283,7 @@ void polyhedron_builder::operator()(CGAL::Polyhedron_3<kernel_>::HalfedgeDS &hds
 	CGAL::Polygon_mesh_processing::polygon_soup_to_polygon_mesh(unique_points_as_vector, facet_vertices, *from_soup);
 
 	if (CGAL::is_closed(*from_soup)) {
-		CGAL::Polygon_mesh_processing::orient_to_bound_a_volume(*from_soup);
+		orient_polygon_mesh_to_bound_a_volume(*from_soup);
 	}
 
 	return;
