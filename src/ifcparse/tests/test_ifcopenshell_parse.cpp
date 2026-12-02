@@ -969,3 +969,12 @@ TEST_CASE("Every written REAL reads back as the same double", "[ifcparse][real]"
     INFO("first REAL that does not read back: " << first_mismatch);
     CHECK(mismatches == 0);
 }
+
+TEST_CASE("Plug-in search paths may contain characters outside the code page", "[ifcparse][plugin]") {
+    ifcopenshell::plugin::manager manager;
+    // U+5EFA U+7BC9, which code pages such as Windows-1252 can't represent.
+    const std::filesystem::path path(L"\u5EFA\u7BC9");
+    CHECK_NOTHROW(manager.add_search_path(path));
+    REQUIRE(manager.search_paths().size() == 1);
+    CHECK(manager.search_paths().front() == path);
+}
