@@ -46,7 +46,8 @@ member where a load acts on part of it.
 
 A load case's ``SelfWeightCoefficients`` load every member with its own weight, along the coefficients in
 global axes: a curve member by its density times g times its section's area per length, a surface member by
-its density times g times its thickness per area, with g = 9.81 m/s² in the model's length unit. They are
+its density times g times its thickness per area, with g = 9.81 m/s² taken as the weight of the model's mass
+unit in its force unit, so that a model in inches, pounds and pound-force is weighed as one in metres. They are
 written as the members' other distributed loads are, so that a beam carries one distributed load, which
 Code_Aster requires. A member whose material states no ``MassDensity`` is refused by name.
 

@@ -20,9 +20,11 @@
 
 """A load case's SelfWeightCoefficients load every member with its own weight: per length along a curve member,
 density times g times the section's area, and per area over a surface member, density times g times its
-thickness, along the coefficients in global axes, with g = 9.81 m/s2 in the model's length unit. The load
-conversion check counts the weight in the IFC's own totals. The analysis is checked in test_codeaster.py."""
+thickness, along the coefficients in global axes, with g = 9.81 m/s2 taken as the weight of the model's mass unit
+in its force unit. The load conversion check counts the weight in the IFC's own totals. The analysis is checked in
+test_codeaster.py."""
 
+import ifcopenshell.api.unit
 import pytest
 
 from ifc2ca import Ifc2CA
@@ -68,12 +70,57 @@ def test_a_beam_carries_its_weight_per_length(shells):
     assert loads["FZ"] == [pytest.approx(-shells.CONCRETE["rho"] * GRAVITY * 0.3 * 0.5)]
 
 
-def test_g_is_taken_in_the_models_length_unit(shells):
+def _with_units(ifc_file, **units):
+    """Replace the file's units of the given types (LENGTHUNIT=..., one entity each) in its unit assignment."""
+    (assignment,) = ifc_file.by_type("IfcUnitAssignment")
+    assignment.Units = [u for u in assignment.Units if u.UnitType not in units] + list(units.values())
+    return ifc_file
+
+
+def _si(ifc_file, unit_type, name, prefix=None):
+    return ifc_file.create_entity("IfcSIUnit", UnitType=unit_type, Prefix=prefix, Name=name)
+
+
+def test_g_does_not_depend_on_the_length_unit(shells):
+    # Millimetres with kilograms and newtons: a kilogram weighs g newtons, so the weight per area is rho g t in
+    # N per square millimetre whatever the length unit.
     ifc_file = shells.l_panels(self_weight=True)
-    length = next(u for u in ifc_file.by_type("IfcSIUnit") if u.UnitType == "LENGTHUNIT")
-    length.Prefix = "MILLI"
+    _with_units(ifc_file, LENGTHUNIT=_si(ifc_file, "LENGTHUNIT", "METRE", "MILLI"))
+    loads = _by_name(_parse(ifc_file), "Slab")["loads"]["loadsLC"]
+    assert loads["FZ"] == [pytest.approx(-shells.STRIP["rho"] * GRAVITY * shells.L_T)]
+
+
+def test_a_tonne_weighs_1000_g_newtons(shells):
+    # Millimetres, tonnes and newtons, as structural models often are.
+    ifc_file = shells.l_panels(self_weight=True)
+    _with_units(
+        ifc_file,
+        LENGTHUNIT=_si(ifc_file, "LENGTHUNIT", "METRE", "MILLI"),
+        MASSUNIT=_si(ifc_file, "MASSUNIT", "GRAM", "MEGA"),
+    )
     loads = _by_name(_parse(ifc_file), "Slab")["loads"]["loadsLC"]
     assert loads["FZ"] == [pytest.approx(-shells.STRIP["rho"] * GRAVITY * 1000 * shells.L_T)]
+
+
+def test_a_pound_weighs_a_pound_force(shells):
+    # Inches, pounds and pound-force: a pound weighs g times its kilograms over the newtons of a pound-force, one
+    # pound-force to three digits, so a beam weighs its density times its area in pound-force per inch. The
+    # factors are the ones the file states (IfcOpenShell's pound is 0.454 kg).
+    b = shells.Builder("An imperial beam under its own weight")
+    profile = b.f.create_entity("IfcRectangleProfileDef", ProfileType="AREA", ProfileName="R", XDim=6.0, YDim=12.0)
+    beam = b.beam("Beam", (0, 0, 0), (120, 0, 0), (0, 0, 1), profile)
+    b.point_connection("Fixed", (0, 0, 0), "fixed", [(beam, "none")])
+    b.load_case("LC1", [], self_weight=(0.0, 0.0, -1.0))
+    ifc_file = b.finish()
+    units = {
+        name: ifcopenshell.api.unit.add_conversion_based_unit(ifc_file, name=name) for name in ("inch", "pound", "lbf")
+    }
+    _with_units(ifc_file, LENGTHUNIT=units["inch"], MASSUNIT=units["pound"], FORCEUNIT=units["lbf"])
+    loads = _by_name(_parse(ifc_file), "Beam")["loads"]["loadsLC"]
+    kilograms, newtons = (units[n].ConversionFactor.ValueComponent.wrappedValue for n in ("pound", "lbf"))
+    pound_weighs = GRAVITY * kilograms / newtons
+    assert pound_weighs == pytest.approx(1.0, abs=2e-3)
+    assert loads["FZ"] == [pytest.approx(-shells.CONCRETE["rho"] * pound_weighs * 6.0 * 12.0)]
 
 
 def test_a_case_without_self_weight_adds_none(shells):
