@@ -385,8 +385,9 @@ def scale_system(data: dict[str, Any], factor: float) -> dict[str, Any]:
     :return: The scaled copy.
     """
     result = dict(data)
-    if "default_height" in result:
-        result["default_height"] = _scale_length(result["default_height"], factor)
+    for key in ("default_height", "default_module"):
+        if key in result:
+            result[key] = _scale_length(result[key], factor)
     members = []
     for member in data.get("members", []):
         member = dict(member)
@@ -407,17 +408,16 @@ def scale_system(data: dict[str, Any], factor: float) -> dict[str, Any]:
 
 
 def scale_guide(guide: dict[str, Any], factor: float) -> dict[str, Any]:
-    """A copy of an occurrence's guide JSON (path and height) with its lengths multiplied by ``factor``.
+    """A copy of an occurrence's guide JSON (path, height and module) with its lengths multiplied by ``factor``.
 
-    :param guide: The guide's JSON data, with ``verts`` and ``height``.
+    :param guide: The guide's JSON data, with ``verts``, ``height`` and optionally ``module``.
     :param factor: The source file's unit scale divided by the target file's.
     :return: The scaled copy.
     """
     result = dict(guide)
-    if "verts" in result:
-        result["verts"] = _scale_length(result["verts"], factor)
-    if "height" in result:
-        result["height"] = _scale_length(result["height"], factor)
+    for key in ("verts", "height", "module"):
+        if key in result:
+            result[key] = _scale_length(result[key], factor)
     return result
 
 

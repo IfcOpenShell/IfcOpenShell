@@ -867,6 +867,7 @@ class BIM_PT_framing(bpy.types.Panel):
             if preview_error := get_preview_error(tool.Ifc.get_entity(obj)):
                 layout.label(text=preview_error, icon="ERROR")
             layout.prop(props, "height")
+            layout.prop(props, "module")
             layout.prop(props, "scope")
             row = layout.row()
             row.template_list("BIM_UL_framing_entries", "", props, "entries", props, "active_entry_index", rows=5)

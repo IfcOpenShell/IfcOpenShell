@@ -205,6 +205,7 @@ def update_framing_preview(obj: bpy.types.Object) -> None:
             voids=_preview_voids.get_or_compute(
                 (element.id(), str(guide)), lambda: get_framing_voids(element, guide["verts"], closed)
             ),
+            module=props.module / unit_scale or None,
         )
         mesh = compute_framing_mesh(items, profile_meshes)
     except FramingError as e:
@@ -271,6 +272,13 @@ def write_framing_pset(product: ifcopenshell.entity_instance, **properties: Opti
 def get_constituent_set(product: ifcopenshell.entity_instance) -> Optional[ifcopenshell.entity_instance]:
     material = ifcopenshell.util.element.get_material(product, should_skip_usage=True)
     return material if material and material.is_a("IfcMaterialConstituentSet") else None
+
+
+def get_module(system: dict[str, Any], guide: dict[str, Any]) -> Optional[float]:
+    """The module length an occurrence repeats its system at: its own, else its type's default.
+
+    ``None`` (or 0) lays the system out once along the whole path."""
+    return guide.get("module", system.get("default_module")) or None
 
 
 def default_guide(height: float, unit_scale: float) -> dict[str, Any]:
@@ -378,6 +386,7 @@ def regenerate_framing(obj: bpy.types.Object) -> bool:
             part_of_product=element.Representation,
             constituent_set=get_constituent_set(element),
             voids=voids,
+            module=get_module(system, guide),
         )
     except FramingError as e:
         _errors[element.id()] = str(e)
@@ -694,6 +703,7 @@ def _load_props(obj: bpy.types.Object) -> None:
 
     guide = read_guide(element) if not element.is_a("IfcTypeObject") else {}
     props.height = guide.get("height", system.get("default_height", 1.1 / unit_scale)) * unit_scale
+    props.module = (get_module(system, guide) or 0.0) * unit_scale
     props.scope = system.get("scope", "SEGMENT")
     props.active_entry_index = min(props.active_entry_index, max(len(props.entries) - 1, 0))
 
@@ -941,14 +951,24 @@ class FinishEditingFraming(bpy.types.Operator, tool.Ifc.Operator):
         except FramingError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
+        module = props.module / unit_scale
         if element.is_a("IfcTypeObject"):
-            # On a type, the height is what new occurrences start with.
+            # On a type, the height and module are what new occurrences start with.
             system["default_height"] = props.height / unit_scale
+            if module > 0:
+                system["default_module"] = module
+            else:
+                system.pop("default_module", None)
         write_framing_pset(owner, Data=system)
         sync_constituents(owner, materials_from_props(props))
         if not element.is_a("IfcTypeObject"):
             guide = read_guide(element) or default_guide(props.height / unit_scale, unit_scale)
             guide["height"] = props.height / unit_scale
+            # An occurrence keeps its own module only where it differs from its type's.
+            if abs(module - (system.get("default_module") or 0.0)) > 1e-9:
+                guide["module"] = module
+            else:
+                guide.pop("module", None)
             write_framing_pset(element, Guide=guide)
         props.is_editing = False
         errors = regenerate_system_users(owner)
@@ -1420,6 +1440,7 @@ def framing_ghost(
             height=height / unit_scale if height else system.get("default_height", 1.1 / unit_scale),
             profile_points={name: points_ for name, (points_, _) in profile_meshes.items()},
             scope=system.get("scope", "SEGMENT"),
+            module=system.get("default_module") or None,
         )
         mesh = compute_framing_mesh(items, profile_meshes)
     except FramingError:

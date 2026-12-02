@@ -191,6 +191,74 @@ RECTANGLE_TRIANGLES = np.array(((0, 1, 2), (0, 2, 3)))
 RAILING_MESHES = {name: (points, RECTANGLE_TRIANGLES) for name, points in RAILING_POINTS.items()}
 
 
+def cabinet_system() -> dict:
+    """One module: a side flush at each end, a rail between them and a front over both."""
+    return {
+        "members": [
+            {"name": "Side", "kind": "V", "at_ends": True, "flush": True, "profile": {"id": 0, "name": "Side"}},
+            {"name": "Rail", "kind": "H", "v": 0.5, "breaks_at": ["Side"], "profile": {"id": 0, "name": "Rail"}},
+            {"name": "Front", "kind": "INFILL", "thickness": 0.02, "gap": {"left": 0.002, "right": 0.002}},
+        ]
+    }
+
+
+CABINET_POINTS = {"Side": rectangle_points(0.02, 0.5), "Rail": rectangle_points(0.1, 0.02)}
+
+
+class TestModules:
+    def compute(self, guide, module, **kwargs):
+        return compute_framing_geometry(
+            system=cabinet_system(), guide=guide, height=0.9, profile_points=CABINET_POINTS, module=module, **kwargs
+        )
+
+    def entries(self, items, name):
+        return [i for i in items if i.entry == name]
+
+    def test_the_system_repeats_every_module(self):
+        items = self.compute(((0.0, 0.0, 0.0), (1.8, 0.0, 0.0)), 0.6)
+        sides = [round(float(i.origin[0]), 6) for i in self.entries(items, "Side")]
+        # Each module has its own sides, flush with its ends, so two stand back to back at a joint.
+        assert sides == [0.01, 0.59, 0.61, 1.19, 1.21, 1.79]
+        rails = self.entries(items, "Rail")
+        assert [round(float(r.origin[0]), 6) for r in rails] == [0.02, 0.62, 1.22]
+        assert all(r.length == pytest.approx(0.56) for r in rails)
+        fronts = self.entries(items, "Front")
+        assert [round(float(p.origin[0]), 6) for p in fronts] == [0.002, 0.602, 1.202]
+        assert all(p.width == pytest.approx(0.596) for p in fronts)
+
+    def test_only_whole_modules_are_built(self):
+        items = self.compute(((0.0, 0.0, 0.0), (1.7, 0.0, 0.0)), 0.6)
+        assert len(self.entries(items, "Side")) == 4
+        assert len(self.entries(items, "Front")) == 2
+        assert max(float(i.origin[0]) for i in items) < 1.2
+
+    def test_a_path_exactly_whole_modules_long_keeps_its_last_module(self):
+        # Floating point must not drop the last module of 3 x 0.1.
+        items = self.compute(((0.0, 0.0, 0.0), (0.30000000000000004, 0.0, 0.0)), 0.1)
+        assert len(self.entries(items, "Front")) == 3
+
+    def test_modules_restart_at_each_segment(self):
+        items = self.compute(((0.0, 0.0, 0.0), (1.3, 0.0, 0.0), (1.3, 0.7, 0.0)), 0.6)
+        fronts = self.entries(items, "Front")
+        assert len(fronts) == 3
+        assert np.allclose(fronts[2].direction, (0, 1, 0))
+        assert np.allclose(fronts[2].origin[:2], (1.3, 0.002))
+
+    def test_no_module_lays_out_once(self):
+        guide = ((0.0, 0.0, 0.0), (1.8, 0.0, 0.0))
+        assert len(self.entries(self.compute(guide, None), "Front")) == 1
+        assert len(self.entries(self.compute(guide, 0.0), "Front")) == 1
+
+    def test_a_path_shorter_than_a_module_is_rejected(self):
+        with pytest.raises(FramingError, match="shorter than one module"):
+            self.compute(((0.0, 0.0, 0.0), (0.5, 0.0, 0.0)), 0.6)
+
+    def test_openings_are_rejected(self):
+        void = Void(0.1, 0.3, 0.1, 0.5)
+        with pytest.raises(FramingError, match="Openings"):
+            self.compute(((0.0, 0.0, 0.0), (1.8, 0.0, 0.0)), 0.6, voids=(void,))
+
+
 class TestComputeFramingMesh:
     def mesh(self, guide=((0.0, 0.0, 0.0), (3.0, 0.0, 0.0)), system=None):
         items = compute_framing_geometry(

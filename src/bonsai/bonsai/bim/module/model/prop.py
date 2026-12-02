@@ -2053,6 +2053,15 @@ class BIMFramingProperties(PropertyGroup):
         ],
         default="SEGMENT",
     )
+    module: bpy.props.FloatProperty(
+        update=update_framing_preview,
+        name="Module Width",
+        description="Repeat the system every this length along the path, building only whole modules "
+        "(for example a run of cabinets). 0 lays it out once along the whole path",
+        default=0.0,
+        min=0.0,
+        subtype="DISTANCE",
+    )
 
     if TYPE_CHECKING:
         is_editing: bool
@@ -2061,6 +2070,7 @@ class BIMFramingProperties(PropertyGroup):
         active_entry_index: int
         height: float
         scope: Literal["SEGMENT", "PATH"]
+        module: float
 
 
 class BIMRoofProperties(PropertyGroup):

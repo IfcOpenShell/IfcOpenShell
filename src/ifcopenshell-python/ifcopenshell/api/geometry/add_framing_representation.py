@@ -901,6 +901,20 @@ def get_framing_voids(
     return tuple(voids)
 
 
+def _module_guides(guide: SequenceOfVectors, closed: bool, module: float) -> list[list[np.ndarray]]:
+    """The start and end points of every whole module along the path, segment by segment.
+
+    Modules are measured in plan from each segment's start, as ``u`` is; a segment's
+    remainder holds none."""
+    guide_map = _GuideMap(guide, closed)
+    result = []
+    for i, (start, length) in enumerate(zip(guide_map.starts, guide_map.lengths)):
+        for k in range(int(np.floor(length / module + TOLERANCE))):
+            u = float(start) + k * module
+            result.append([guide_map.point_at(u, i), guide_map.point_at(u + module, i)])
+    return result
+
+
 def compute_framing_geometry(
     *,
     system: dict[str, Any],
@@ -910,11 +924,18 @@ def compute_framing_geometry(
     closed: bool = False,
     scope: SpacingScope = "SEGMENT",
     voids: tuple[ifcopenshell.util.framing.Void, ...] = (),
+    module: Optional[float] = None,
 ) -> list[FramingItem]:
     """Lay out a framing system and place each member and panel in 3D.
 
     Pure geometry, so it can drive a viewport preview as well as the IFC writer. All
     values are in project units.
+
+    With a ``module``, the system describes one module, such as one cabinet in a run of
+    cabinets. Each straight segment of the path holds as many whole modules as fit, from
+    its start, and each is laid out as if it were a path one module long, so members at
+    its ends stand at every module boundary. What is left of a segment stays empty, so
+    only whole modules are built.
 
     :param system: The framing system's JSON data, with a ``members`` list.
     :param guide: The guide path's points. Members are laid out along it, and ``v`` is
@@ -924,9 +945,28 @@ def compute_framing_geometry(
         profile, see :func:`get_profile_points`.
     :param closed: Whether the guide path loops back to its first point.
     :param scope: See :func:`ifcopenshell.util.framing.solve`.
-    :param voids: Rough openings to frame, see :func:`get_framing_voids`.
-    :return: Items in the order of the system's entries.
+    :param voids: Rough openings to frame, see :func:`get_framing_voids`. Not
+        supported with a ``module``.
+    :param module: The length of one module along the path, or ``None`` (or 0) to lay
+        the system out once along the whole path.
+    :return: Items in the order of the system's entries, module by module.
     """
+    if module:
+        if module <= TOLERANCE:
+            raise FramingError("The module length must be greater than zero.")
+        if voids:
+            raise FramingError("Openings cannot be framed in a system of modules.")
+        modules = _module_guides(guide, closed, module)
+        if not modules:
+            raise FramingError(f"The path is shorter than one module ({module:g}).")
+        items: list[FramingItem] = []
+        for module_guide in modules:
+            items.extend(
+                compute_framing_geometry(
+                    system=system, guide=module_guide, height=height, profile_points=profile_points
+                )
+            )
+        return items
     entries = ifcopenshell.util.framing.parse_system(system)
     data = {m["name"]: m for m in system["members"]}
     guide_map = _GuideMap(guide, closed)
@@ -1053,6 +1093,7 @@ def add_framing_representation(
     part_of_product: Optional[ifcopenshell.entity_instance] = None,
     constituent_set: Optional[ifcopenshell.entity_instance] = None,
     voids: tuple[ifcopenshell.util.framing.Void, ...] = (),
+    module: Optional[float] = None,
 ) -> ifcopenshell.entity_instance:
     """Create a body representation for a framing system laid along a guide path.
 
@@ -1086,6 +1127,8 @@ def add_framing_representation(
     :param voids: Rough openings to frame, see :func:`get_framing_voids`. The
         element's IfcOpeningElements still cut its body as usual, including members
         that are not cut by them.
+    :param module: Repeat the system every ``module`` along the path, see
+        :func:`compute_framing_geometry`.
     :return: IfcShapeRepresentation for the framing system.
     """
     profiles: dict[str, ifcopenshell.entity_instance] = {}
@@ -1109,6 +1152,7 @@ def add_framing_representation(
         closed=closed,
         scope=scope,
         voids=voids,
+        module=module,
     )
 
     builder = ShapeBuilder(file)

@@ -593,6 +593,12 @@ class TestScale:
             "height": pytest.approx(1.1),
         }
 
+    def test_scales_the_module(self):
+        system = {"default_module": 600.0, "members": []}
+        assert subject.scale_system(system, 0.001)["default_module"] == pytest.approx(0.6)
+        guide = {"verts": [[0.0, 0.0, 0.0], [1800.0, 0.0, 0.0]], "height": 870.0, "module": 450.0}
+        assert subject.scale_guide(guide, 0.001)["module"] == pytest.approx(0.45)
+
 
 def solve(members, segments=(3.0,), height=1.1, extents=None, voids=()):
     return subject.solve(
