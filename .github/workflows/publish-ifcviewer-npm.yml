@@ -1,0 +1,88 @@
+# This file was generated with the assistance of an AI coding tool.
+
+name: Publish IfcViewer npm
+
+# Builds src/ifcviewer-web and publishes it as the `ifcviewer` npm package:
+# the wasm, its Emscripten glue and ifcviewer.js, side by side in dist/.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, for example 0.9.1. Defaults to the version in package.json.'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Stage the package and run npm publish --dry-run, without uploading'
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: publish-ifcviewer-npm
+  cancel-in-progress: false
+
+jobs:
+  upstream-only:
+    runs-on: ubuntu-latest
+    if: |
+      github.repository == 'IfcOpenShell/IfcOpenShell'
+    steps:
+      - name: Set env
+        run: echo ok go
+
+  build:
+    needs: upstream-only
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-ifcviewer-web.yml # zizmor: ignore[self-repository] the ./ form is the documented reusable-workflow call
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Required for npm trusted publishing and provenance attestations.
+      id-token: write
+    env:
+      PACKAGE_DIR: src/ifcviewer-web/npm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Download IfcViewer Web
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ifcviewer-web
+          path: build-web
+
+      - name: Set the version
+        if: inputs.version != ''
+        working-directory: ${{ env.PACKAGE_DIR }}
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Stage the package
+        working-directory: ${{ env.PACKAGE_DIR }}
+        run: npm run stage
+
+      - name: Publish
+        working-directory: ${{ env.PACKAGE_DIR }}
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --dry-run --access public
+          else
+            npm publish --provenance --access public
+          fi
