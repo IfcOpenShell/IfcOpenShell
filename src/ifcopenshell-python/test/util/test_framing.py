@@ -472,6 +472,26 @@ class TestInfill:
         assert panels[1].u_start - panels[0].u_end == pytest.approx(0.01)
         assert panels[-1].u_end == pytest.approx(5.0)
 
+    def test_infill_count_splits_every_bay_into_that_many_panels(self):
+        # A pair of doors: two panels at any width, however narrow or wide.
+        for length in (0.3, 0.6, 1.2, 3.0):
+            entries = subject.parse_system({"members": [{"name": "Door", "kind": "INFILL", "count": 2, "joint": 0.003}]})
+            panels = subject.solve(entries, [length], 1.0).infills
+            assert len(panels) == 2
+            assert panels[0].u_end - panels[0].u_start == pytest.approx((length - 0.003) / 2)
+            assert panels[1].u_start - panels[0].u_end == pytest.approx(0.003)
+
+    def test_infill_count_overrides_max_width(self):
+        entries = subject.parse_system(
+            {"members": [{"name": "Door", "kind": "INFILL", "count": 2, "max_width": 0.5, "joint": 0.0}]}
+        )
+        assert len(subject.solve(entries, [3.0], 1.0).infills) == 2
+
+    def test_infill_count_must_be_a_positive_whole_number(self):
+        for count in (0, -1, 1.5, True):
+            with pytest.raises(subject.FramingError, match="count"):
+                subject.parse_system({"members": [{"name": "Door", "kind": "INFILL", "count": count}]})
+
     def test_infill_breaks_at_members_it_is_not_between(self):
         # Pickets fill the post bays but never stand at a post, so glass between pickets
         # would run straight past the middle post unless it breaks there.

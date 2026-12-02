@@ -683,6 +683,7 @@ def _load_props(obj: bpy.types.Object) -> None:
         gap = member.get("gap", 0.0)
         entry.gap = (gap if isinstance(gap, (int, float)) else gap.get("left", 0.0)) * unit_scale
         entry.max_width = (member.get("max_width") or 0.0) * unit_scale
+        entry.count = member.get("count") or 0
         entry.joint = member.get("joint", 0.0) * unit_scale
         entry.rotation = member.get("rotation", 0.0)
         entry.offset = member.get("offset", 0.0) * unit_scale
@@ -778,8 +779,11 @@ def system_from_props(props, previous: dict[str, Any]) -> dict[str, Any]:
         if entry.kind == "INFILL":
             member["thickness"] = entry.thickness / unit_scale
             member["gap"] = entry.gap / unit_scale
-            if entry.max_width > 0:
+            if entry.count > 0:
+                member["count"] = entry.count
+            elif entry.max_width > 0:
                 member["max_width"] = entry.max_width / unit_scale
+            if entry.count > 0 or entry.max_width > 0:
                 member["joint"] = entry.joint / unit_scale
         else:
             if entry.profile and entry.profile != "0":

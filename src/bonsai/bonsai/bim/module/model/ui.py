@@ -814,8 +814,10 @@ def draw_framing_entry(layout: bpy.types.UILayout, props, entry) -> None:
         _draw_framing_bound(box, props, entry, "bottom", "Bottom")
         box.prop(entry, "thickness")
         box.prop(entry, "gap")
-        box.prop(entry, "max_width")
-        if entry.max_width > 0:
+        box.prop(entry, "count")
+        if entry.count == 0:
+            box.prop(entry, "max_width")
+        if entry.count > 0 or entry.max_width > 0:
             box.prop(entry, "joint")
 
 

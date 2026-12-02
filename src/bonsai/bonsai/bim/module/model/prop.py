@@ -1904,6 +1904,14 @@ class BIMFramingEntry(PropertyGroup):
         subtype="DISTANCE",
         description="Split wide bays. 0 to not split",
     )
+    count: bpy.props.IntProperty(
+        update=update_framing_preview,
+        name="Count",
+        default=0,
+        min=0,
+        description="Always split each bay into this many equal panels, whatever its width (e.g. 2 for a pair "
+        "of doors). Overrides Max Width. 0 to not use it",
+    )
     joint: bpy.props.FloatProperty(
         update=update_framing_preview, name="Joint", default=0.0, min=0.0, subtype="DISTANCE"
     )
@@ -2023,6 +2031,7 @@ class BIMFramingEntry(PropertyGroup):
         thickness: float
         gap: float
         max_width: float
+        count: int
         joint: float
         profile: str
         rotation: float

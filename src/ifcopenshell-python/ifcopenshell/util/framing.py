@@ -210,6 +210,9 @@ class InfillEntry:
     between: Optional[str] = None
     gap: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # left, right, bottom, top
     max_width: Optional[float] = None
+    # Always this many equal panels in each bay, whatever its width (e.g. a pair of doors).
+    # Overrides max_width.
+    count: Optional[int] = None
     joint: float = 0.0
     # Panels stack in each gap between the rows of this horizontal entry.
     within: Optional[str] = None
@@ -530,6 +533,9 @@ def _parse_entry(item: dict[str, Any], name: str) -> Entry:
         max_width = item.get("max_width")
         if max_width is not None and max_width <= 0:
             raise FramingError(f"Infill {name!r} needs a positive max_width.")
+        count = item.get("count")
+        if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 1):
+            raise FramingError(f"Infill {name!r} needs a whole number of 1 or more for count.")
         return InfillEntry(
             name=name,
             bottom=_parse_bound(item.get("bottom", "BASE"), name),
@@ -538,6 +544,7 @@ def _parse_entry(item: dict[str, Any], name: str) -> Entry:
             between=item.get("between"),
             gap=_parse_gap(item.get("gap", 0.0), name),
             max_width=max_width,
+            count=count,
             joint=float(item.get("joint", 0.0)),
             within=item.get("within"),
             breaks_at=tuple(item.get("breaks_at", ())),
@@ -1587,7 +1594,9 @@ def _solve_infill(
             ]
             rows = _subtract_intervals(v_start, v_end, cuts)
         n = 1
-        if entry.max_width:
+        if entry.count:
+            n = entry.count
+        elif entry.max_width:
             n = max(1, math.ceil((width + entry.joint) / (entry.max_width + entry.joint) - TOLERANCE))
         panel_width = (width - (n - 1) * entry.joint) / n
         if panel_width <= TOLERANCE:
