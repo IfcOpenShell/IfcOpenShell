@@ -1,0 +1,70 @@
+Treat planar faces that lie within tolerance of each other as tangent
+
+IntTools_FaceFace::PerformPlanes only reports two planes as tangent below
+an angle of 1e-8 rad. For faces that are flush within tolerance but meet at
+a few microradians (typical for coordinates carrying sub-micron noise) it
+builds a section line whose tangential tolerance is tol / sin(angle), i.e.
+metres. BOPAlgo_PaveFiller then uses that tolerance as a snapping radius
+for vertices and commits it to shared edges, producing valid-looking solids
+with vertex tolerances of several metres that break every later boolean.
+
+If every corner of one face's parametric bounds lies within the
+intersection tolerance of the other plane, the faces coincide over their
+whole common domain and are reported as tangent, exactly as mathematically
+identical planes already are.
+
+See https://github.com/IfcOpenShell/IfcOpenShell/issues/1948
+This patch was generated with the assistance of an AI coding tool.
+
+--- a/src/IntTools/IntTools_FaceFace.cxx
++++ b/src/IntTools/IntTools_FaceFace.cxx
+@@ -2201,6 +2201,30 @@
+   return bRes;
+ }
+ //=======================================================================
++//function : IsFaceWithinPlaneTolerance
++//purpose  : Returns true if the whole parametric domain of the planar face
++//           theS lies within the distance theTol of the plane thePln.
++//=======================================================================
++static Standard_Boolean IsFaceWithinPlaneTolerance(const Handle(GeomAdaptor_Surface)& theS,
++                                                   const gp_Pln& thePln,
++                                                   const Standard_Real theTol)
++{
++  const Standard_Real aU[2] = { theS->FirstUParameter(), theS->LastUParameter() };
++  const Standard_Real aV[2] = { theS->FirstVParameter(), theS->LastVParameter() };
++  for (Standard_Integer i = 0; i < 2; ++i) {
++    for (Standard_Integer j = 0; j < 2; ++j) {
++      if (Precision::IsInfinite(aU[i]) || Precision::IsInfinite(aV[j])) {
++        return Standard_False;
++      }
++      if (thePln.Distance(theS->Value(aU[i], aV[j])) > theTol) {
++        return Standard_False;
++      }
++    }
++  }
++  return Standard_True;
++}
++
++//=======================================================================
+ //function : PerformPlanes
+ //purpose  : 
+ //=======================================================================
+@@ -2239,6 +2263,18 @@
+     return;
+   }
+ 
++  // Planes meeting at a very small angle: if one face lies entirely within
++  // the intersection tolerance of the other plane, the two faces coincide
++  // over their whole common domain and the intersection line cannot be
++  // located within it (its tangential tolerance would exceed the extent of
++  // the faces). Treat such faces as tangent instead of building a section
++  // curve from the noise.
++  if (IsFaceWithinPlaneTolerance(theS2, aPln1, TolTang) ||
++      IsFaceWithinPlaneTolerance(theS1, aPln2, TolTang)) {
++    theTangentFaces = Standard_True;
++    return;
++  }
++
+   gp_Lin aLin = aPlnInter.Line(1);
+ 
+   ProjLib_Plane aProj;
