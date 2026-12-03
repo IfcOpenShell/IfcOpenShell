@@ -689,6 +689,9 @@ if(BUILD_IFCGEOM)
     # CGAL::CGAL target already has dependencies resolved.
     if(WITH_CGAL)
         set(CGAL_LIBRARIES CGAL::CGAL)
+        if(WASM_BUILD)
+            add_compile_definitions(CGAL_ALWAYS_ROUND_TO_NEAREST)
+        endif()
     endif()
 
     add_subdirectory(../src/ifcgeom ifcgeom)

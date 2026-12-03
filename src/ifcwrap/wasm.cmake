@@ -67,6 +67,7 @@ function(ifcopenshell_configure_wasm_main TARGET ENVIRONMENT OUTPUT_NAME)
             "SHELL:-Wl,--export=__wasm_longjmp"
             "SHELL:-Wl,--export=__wasm_setjmp"
             "SHELL:-Wl,--export=isspace"
+            "SHELL:-Wl,--export=nextafter"
             "SHELL:-sSUPPORT_LONGJMP=wasm"
             "${IFCOPENSHELL_WASM_LINK_OPTIMIZATION}"
     )
