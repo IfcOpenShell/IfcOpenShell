@@ -1471,7 +1471,8 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 	}
 	if (!success) {
 		if (allow_retry) {
-			return boolean_operation(settings, a, b, op, result, new_fuzziness);
+			// Restart with all operands, `b` is assigned b_remainder_3d when processing (partially in 2d)
+			return boolean_operation(settings, a_input, b_input, op, result, new_fuzziness);
 		} else {
 			std::ostringstream message;
 			message << "No longer attempting boolean operation with higher fuzziness: next fuzziness=" << new_fuzziness
