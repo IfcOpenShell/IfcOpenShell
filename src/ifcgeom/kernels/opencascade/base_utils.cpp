@@ -166,7 +166,7 @@ bool ifcopenshell::geom::util::is_manifold(const TopoDS_Shape& a) {
 				// the cylindrical volume around the edge. We do this by sampling the edge at several points.
 
 				//                     void
-				// 
+				//
 				// ----------------------o----------------------
 				//                      / \
 				//       mass          /   \   mass
@@ -197,7 +197,7 @@ bool ifcopenshell::geom::util::is_manifold(const TopoDS_Shape& a) {
                         tolerance = std::max(tolerance, std::max(BRep_Tool::Tolerance(use.edge), BRep_Tool::Tolerance(use.face)));
                     }
                     for (size_t j = 0; j < incident.size(); ++j) {
-                        
+
 						// At these points along the edge mass we construct planes perpendicular to the edge tangent
 						// and intersect them with the incident faces - resulting in edges.
 
@@ -214,7 +214,7 @@ bool ifcopenshell::geom::util::is_manifold(const TopoDS_Shape& a) {
                             if (geometry.IsNull() || !std::isfinite(first) || !std::isfinite(last) || first >= last) {
                                 continue;
                             }
-							
+
 							// We retain the number of sections that originate or end from the edge station.
 							for (double endpoint : {first, last}) {
                                 gp_Pnt endpoint_point;
