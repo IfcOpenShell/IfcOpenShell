@@ -1792,6 +1792,80 @@ class CreateDrawing(bpy.types.Operator):
             obj_cache[guid] = obj
             return obj
 
+        mesh_cache = {}
+
+        def get_mesh_data(guid, obj):
+            """World-space vertices, edges and vertex AABB of a mesh object, cached per element."""
+            data = mesh_cache.get(guid)
+            if data is not None:
+                return data
+            mat = obj.matrix_world
+            verts = [mat @ v.co for v in obj.data.vertices]
+            co = np.array(verts, dtype=np.float64).reshape(-1, 3)
+            edges = np.empty(len(obj.data.edges) * 2, dtype=np.int32)
+            obj.data.edges.foreach_get("vertices", edges)
+            edges = edges.reshape(-1, 2)
+            data = {"verts": verts, "co": co, "edges": edges}
+            if len(co):
+                data["lo"], data["hi"] = co.min(axis=0), co.max(axis=0)
+            mesh_cache[guid] = data
+            return data
+
+        def points_near_box(mesh, other, tol):
+            """Vertices of mesh within tol of other's vertex AABB; only these can be within tol of other."""
+            if "lo" not in mesh or "lo" not in other:
+                return mesh["co"][:0]
+            co = mesh["co"]
+            inside = np.all((co >= other["lo"] - tol) & (co <= other["hi"] + tol), axis=1)
+            return co[inside]
+
+        # Caps the size of the (points x targets) arrays in the chunked distance checks.
+        CHUNK_ELEMENTS = 500_000
+
+        def vertex_near_vertex(mesh_a, mesh_b, tol):
+            """True if any vertex of mesh_a is within tol of any vertex of mesh_b."""
+            pts_a = points_near_box(mesh_a, mesh_b, tol)
+            pts_b = points_near_box(mesh_b, mesh_a, tol)
+            if not len(pts_a) or not len(pts_b):
+                return False
+            tol_sq = tol * tol
+            chunk = max(1, CHUNK_ELEMENTS // len(pts_b))
+            for start in range(0, len(pts_a), chunk):
+                diff = pts_a[start : start + chunk, None, :] - pts_b[None, :, :]
+                if ((diff * diff).sum(axis=2) < tol_sq).any():
+                    return True
+            return False
+
+        def vertex_near_edges(mesh, other, tol):
+            """True if any vertex of mesh is within tol of any edge of other."""
+            if not len(other["edges"]):
+                return False
+            pts = points_near_box(mesh, other, tol)
+            if not len(pts):
+                return False
+            a = other["co"][other["edges"][:, 0]]
+            b = other["co"][other["edges"][:, 1]]
+            # Only edges whose bounding box comes within tol of the candidate points can match.
+            pts_lo, pts_hi = pts.min(axis=0) - tol, pts.max(axis=0) + tol
+            keep = np.all(np.minimum(a, b) <= pts_hi, axis=1) & np.all(np.maximum(a, b) >= pts_lo, axis=1)
+            a, b = a[keep], b[keep]
+            if not len(a):
+                return False
+            ab = b - a
+            len_sq = (ab * ab).sum(axis=1)
+            degenerate = len_sq < 1e-12
+            safe_len_sq = np.where(degenerate, 1.0, len_sq)
+            tol_sq = tol * tol
+            chunk = max(1, CHUNK_ELEMENTS // len(a))
+            for start in range(0, len(pts), chunk):
+                ap = pts[start : start + chunk, None, :] - a[None, :, :]
+                t = np.clip((ap * ab[None, :, :]).sum(axis=2) / safe_len_sq[None, :], 0.0, 1.0)
+                t = np.where(degenerate[None, :], 0.0, t)
+                d = ap - t[:, :, None] * ab[None, :, :]
+                if ((d * d).sum(axis=2) < tol_sq).any():
+                    return True
+            return False
+
         adjacency_cache = {}
 
         def are_coplanar_and_adjacent(guid_a, guid_b, tol=0.01):
@@ -1828,32 +1902,15 @@ class CreateDrawing(bpy.types.Operator):
             # Vertex-to-edge handles containment (inner element's corners lie
             # on edges of outer element, never at its corner vertices).
             tol_sq = tol * tol
-
-            def point_to_seg_dist_sq(p, a, b):
-                ab = b - a
-                len_sq = ab.length_squared
-                if len_sq < 1e-12:
-                    return (p - a).length_squared
-                t = max(0.0, min(1.0, (p - a).dot(ab) / len_sq))
-                return (p - (a + t * ab)).length_squared
-
-            def vertex_near_edges(verts, obj, tol_sq):
-                mat = obj.matrix_world
-                for v in verts:
-                    for edge in obj.data.edges:
-                        v0 = mat @ obj.data.vertices[edge.vertices[0]].co
-                        v1 = mat @ obj.data.vertices[edge.vertices[1]].co
-                        if point_to_seg_dist_sq(v, v0, v1) < tol_sq:
-                            return True
-                return False
-
-            verts_a = [obj_a.matrix_world @ v.co for v in obj_a.data.vertices]
-            verts_b = [obj_b.matrix_world @ v.co for v in obj_b.data.vertices]
+            mesh_a = get_mesh_data(guid_a, obj_a)
+            mesh_b = get_mesh_data(guid_b, obj_b)
+            verts_a = mesh_a["verts"]
+            verts_b = mesh_b["verts"]
             # Fast vertex-vertex check first
-            has_shared = any((va - vb).length_squared < tol_sq for va in verts_a for vb in verts_b)
+            has_shared = vertex_near_vertex(mesh_a, mesh_b, tol)
             if not has_shared:
                 # Slower vertex-on-edge check for containment cases
-                has_shared = vertex_near_edges(verts_b, obj_a, tol_sq) or vertex_near_edges(verts_a, obj_b, tol_sq)
+                has_shared = vertex_near_edges(mesh_b, mesh_a, tol) or vertex_near_edges(mesh_a, mesh_b, tol)
             if not has_shared:
                 adjacency_cache[key] = False
                 return False
