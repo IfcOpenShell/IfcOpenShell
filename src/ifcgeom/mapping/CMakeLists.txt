@@ -46,6 +46,13 @@ foreach(schema ${SCHEMA_VERSIONS})
     ifcopenshell_wasm_plugin_link_options(geometry_mapping_ifc${schema} ifcopenshell_register_mapping_plugin_v1)
 
     set(schema_plugin_library parse_schema_ifc${schema})
+    if(WASM_BUILD AND NOT BUILD_IFCPYTHON)
+        # The standalone runtime's loader loads schema:ifc${schema} first (the
+        # DEPENDS above) and resolves its symbols globally. A dylink dependency
+        # would make it look for ifcopenshell_parse_schema_ifc${schema}.so as a
+        # file by that name, which it never writes, so the load would fail.
+        set(schema_plugin_library)
+    endif()
 
     ifcopenshell_wasm_plugin_target_link(geometry_mapping_ifc${schema}
         MAIN_TARGETS IfcGeom IfcParse
