@@ -8,7 +8,7 @@ export const manifest = {
   },
   "kernel": {
     "cgal": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_cgal.wasm", import.meta.url).href },
-    "cgalsimple": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_cgalsimple.wasm", import.meta.url).href },
+    "cgal-simple": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_cgalsimple.wasm", import.meta.url).href },
     "opencascade": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_opencascade.wasm", import.meta.url).href },
     "manifold": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_manifold.wasm", import.meta.url).href },
     "passthrough": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_passthrough.wasm", import.meta.url).href },

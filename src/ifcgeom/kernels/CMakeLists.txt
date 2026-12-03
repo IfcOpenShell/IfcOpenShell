@@ -71,7 +71,7 @@ foreach(kernel ${GEOMETRY_KERNELS})
             ifcopenshell_wasm_configure_plugin_target(
                 ${KERNEL_TARGET_SIMPLE}
                 KIND kernel
-                ID "cgalsimple"
+                ID "cgal-simple"
                 SYMBOL_ID "cgalsimple"
                 EXPORT_SYMBOL "ifcopenshell_emscripten_register_kernel_cgalsimple"
             )
