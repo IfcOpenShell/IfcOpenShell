@@ -1904,7 +1904,9 @@ class BIMFramingEntry(PropertyGroup):
         subtype="DISTANCE",
         description="Split wide bays. 0 to not split",
     )
-    count: bpy.props.IntProperty(
+    # Not "count": that is the COUNT spacing of vertical and horizontal entries, and a
+    # second definition in this class would replace it.
+    panel_count: bpy.props.IntProperty(
         update=update_framing_preview,
         name="Count",
         default=0,
@@ -2031,7 +2033,7 @@ class BIMFramingEntry(PropertyGroup):
         thickness: float
         gap: float
         max_width: float
-        count: int
+        panel_count: int
         joint: float
         profile: str
         rotation: float
