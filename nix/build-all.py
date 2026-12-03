@@ -1402,6 +1402,11 @@ if "occ" in targets:
     elif OCCT_VERSION >= "7.7.2":
         occt_args.append("-DBUILD_MODULE_DETools=OFF")
 
+    # Nearly coplanar planar faces produce section lines with metre-scale tangential
+    # tolerances that the pave filler commits to vertices (#1948). Verified against 7.8.1.
+    if "7.8" <= OCCT_VERSION < "7.9":
+        patches.append("./patches/occt/nearly-coplanar-faces-are-tangent.patch")
+
     if WASM:
         patches.append("./patches/occt/no_em_js.patch")
     if NATIVE_WASM:
