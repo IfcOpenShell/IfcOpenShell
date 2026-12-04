@@ -6664,7 +6664,7 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
         return {"RUNNING_MODAL"}
 
 
-def _face_score_for_cam(dot_abs: float, cam_is_plan: bool) -> float:
+def _face_score_for_cam(dot_abs: float, cam_is_plan: bool, prefer_facing: bool = False) -> float:
     """Score how 'useful' a face is for snapping given the camera orientation.
 
     Prefer faces whose normals are *perpendicular* to the camera direction
@@ -6676,10 +6676,18 @@ def _face_score_for_cam(dot_abs: float, cam_is_plan: bool) -> float:
     by the score < 0.5 gate in the callers.  The cam_is_plan parameter is kept
     for future use (e.g. Blender orthographic NUM1/NUM3/NUM7 views).
 
+    With *prefer_facing* the preference is inverted (score = |dot|): faces
+    parallel to the camera plane win, e.g. the slab top a PLAN_LEVEL tags.
+
     TODO: extend to Blender's orthographic side-views (NUM1/NUM3/NUM7) which
     use region_data.view_matrix rather than scene.camera.
     """
-    return 1.0 - dot_abs
+    return dot_abs if prefer_facing else 1.0 - dot_abs
+
+
+# Annotation types whose anchor belongs on a face parallel to the camera plane
+# rather than on one seen edge-on.
+_CAMERA_FACING_TYPES = frozenset(("PLAN_LEVEL",))
 
 
 def _prefer_perp_face_index(
@@ -6687,6 +6695,7 @@ def _prefer_perp_face_index(
     hit_world: "Vector",
     current_index: "Optional[int]",
     world_matrix=None,
+    prefer_facing: bool = False,
 ) -> "Optional[int]":
     """Return the polygon index best suited for snapping near *hit_world*.
 
@@ -6713,7 +6722,7 @@ def _prefer_perp_face_index(
     if current_index is not None and current_index < len(obj.data.polygons):
         current_n = (mx3 @ obj.data.polygons[current_index].normal).normalized()
         current_dot = abs(current_n.dot(cam_view))
-        current_score = _face_score_for_cam(current_dot, cam_is_plan)
+        current_score = _face_score_for_cam(current_dot, cam_is_plan, prefer_facing)
         if current_score > 0.5:
             return current_index
 
@@ -6721,7 +6730,7 @@ def _prefer_perp_face_index(
     best_score = -1.0
     for i, poly in enumerate(obj.data.polygons):
         n_world = (mx3 @ poly.normal).normalized()
-        score = _face_score_for_cam(abs(n_world.dot(cam_view)), cam_is_plan)
+        score = _face_score_for_cam(abs(n_world.dot(cam_view)), cam_is_plan, prefer_facing)
         if score < 0.5:
             continue
         dist = (mx @ poly.center - hit_world).length
@@ -7289,6 +7298,13 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
         except Exception:
             return None
 
+    def _prefers_camera_facing_faces(self) -> bool:
+        """True when the annotation being placed or edited anchors to camera-facing faces."""
+        ptype = getattr(self, "_create_object_type", None)
+        if not ptype and getattr(self, "_annotation", None):
+            ptype = ifcopenshell.util.element.get_predefined_type(self._annotation)
+        return ptype in _CAMERA_FACING_TYPES
+
     def _compute_candidates(self, context, coord):
         """Cast a ray from *coord* and return a ranked list of hit candidates.
 
@@ -7315,6 +7331,7 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
         # TODO: extend to Blender's orthographic side-views (NUM1/NUM3/NUM7).
         _face_cam_view = None
         _face_cam_is_plan = False
+        _prefer_facing = self._prefers_camera_facing_faces()
         if self._snap_mode == "FACE":
             _cam = bpy.context.scene.camera
             if _cam:
@@ -7326,7 +7343,7 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
             if _face_cam_view is None:
                 return True
             dot = abs(normal_w.dot(_face_cam_view))
-            return _face_score_for_cam(dot, _face_cam_is_plan) > 0.5
+            return _face_score_for_cam(dot, _face_cam_is_plan, _prefer_facing) > 0.5
 
         # Scene-BVH pierce-through: O(log N) vs the previous O(N) per-object loop.
         # Each iteration steps past the last hit surface to reach the next object.
@@ -7356,7 +7373,7 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
             # In FACE mode use the exact hit face; _prefer_perp_face_index is only
             # needed for VERTEX/EDGE profile snapping.
             if self._snap_mode != "FACE":
-                fi = _prefer_perp_face_index(ifc_obj, loc_w, fi, world_matrix=mx)
+                fi = _prefer_perp_face_index(ifc_obj, loc_w, fi, world_matrix=mx, prefer_facing=_prefer_facing)
             normal = (
                 (mx.to_3x3() @ ifc_obj.data.polygons[fi].normal).normalized()
                 if fi is not None
@@ -7422,7 +7439,7 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             loc_w = mx @ loc_l
             if self._snap_mode != "FACE":
-                fi = _prefer_perp_face_index(ifc_obj, loc_w, fi, world_matrix=mx)
+                fi = _prefer_perp_face_index(ifc_obj, loc_w, fi, world_matrix=mx, prefer_facing=_prefer_facing)
             normal = (mx.to_3x3() @ ifc_obj.data.polygons[fi].normal).normalized() if fi is not None else (mx.to_3x3() @ nrm_l).normalized()
             if not _face_perp_ok(normal):
                 continue
