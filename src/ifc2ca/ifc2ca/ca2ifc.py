@@ -19,14 +19,29 @@
 import itertools
 
 import ifcopenshell as ios
-import meshio
+import meshlane
 import numpy as np
 
 flatten = itertools.chain.from_iterable
 
+# Results written to IFC, CSV and JSON keep this many significant digits: a change of 5e-10 of each value at most,
+# far below the millionth of the load the run's checks allow, in shorter files. Ifc2CA.read_results returns every
+# digit.
+WRITTEN_DIGITS = 9
 
-def get_element_data(model, name, element):
-    if element["geometry_type"] == "Edge":
+
+def written(value):
+    """A float to WRITTEN_DIGITS significant digits; each item of a list or tuple likewise. Anything else, such as an
+    integer node number or a name, as it is."""
+    if isinstance(value, (list, tuple)):
+        return type(value)(written(v) for v in value)
+    if isinstance(value, float):
+        return float(f"{value:.{WRITTEN_DIGITS}g}")
+    return value
+
+
+def get_item_data(model, name, item):
+    if item["geometry_type"] == "Edge":
         cell_tags, cell_block = None, None
         for i, cell_block in enumerate(model.cells):
             if cell_block.type == "line":
@@ -45,11 +60,9 @@ def get_element_data(model, name, element):
                     break
 
         points = list(set(flatten([cell_block.data[c] for c in rows])))
-        points.sort(key=lambda p: np.linalg.norm(model.points[p] - np.array(element["origin"])))
-        coords = [np.round(model.points[p], 4).tolist() for p in points]
-        local_coords = [
-            [float(round(np.linalg.norm(model.points[p] - np.array(element["origin"])), 4))] for p in points
-        ]
+        points.sort(key=lambda p: np.linalg.norm(model.points[p] - np.array(item["origin"])))
+        coords = [model.points[p].tolist() for p in points]
+        local_coords = [[float(np.linalg.norm(model.points[p] - np.array(item["origin"])))] for p in points]
 
         return {
             "name": name,
@@ -58,10 +71,10 @@ def get_element_data(model, name, element):
             "local_coords": local_coords,
         }
 
-    elif element["geometry_type"] == "Face":
+    elif item["geometry_type"] == "Face":
         triangle_cell_tags = None
         quad_cell_tags = None
-        points, cell_block = None, None
+        points, cell_block = [], None
         for i, cell_block in enumerate(model.cells):
             if cell_block.type == "triangle":
                 triangle_cell_tags = model.cell_data["cell_tags"][i]
@@ -109,10 +122,7 @@ def get_element_data(model, name, element):
         points.sort()
         coords = [model.points[p].tolist() for p in points]
         local_coords = [
-            np.round(np.array(element["orientation"]).dot(model.points[p] - np.array(element["origin"])), 4).tolist()[
-                :2
-            ]
-            for p in points
+            np.array(item["orientation"]).dot(model.points[p] - np.array(item["origin"])).tolist()[:2] for p in points
         ]
 
         return {
@@ -123,83 +133,212 @@ def get_element_data(model, name, element):
         }
 
 
-def get_element_result_data(model, field_label, name, element, field_type):
-    points = get_element_data(model, name, element)["points"]
+def get_item_result_data(model, field_label, name, item, field_type):
+    points = get_item_data(model, name, item)["points"]
     if field_type == "InternalForces":
-        if element["geometry_type"] == "Edge":
+        if item["geometry_type"] == "Edge":
             return {
-                "N": [round(model.point_data[field_label][p][0], 4) for p in points],
-                "VY": [round(model.point_data[field_label][p][1], 4) for p in points],
-                "VZ": [round(model.point_data[field_label][p][2], 4) for p in points],
-                "MT": [round(model.point_data[field_label][p][3], 4) for p in points],
-                "MFY": [round(model.point_data[field_label][p][4], 4) for p in points],
-                "MFZ": [round(model.point_data[field_label][p][5], 4) for p in points],
+                "N": [float(model.point_data[field_label][p][0]) for p in points],
+                "VY": [float(model.point_data[field_label][p][1]) for p in points],
+                "VZ": [float(model.point_data[field_label][p][2]) for p in points],
+                "MT": [float(model.point_data[field_label][p][3]) for p in points],
+                "MFY": [float(model.point_data[field_label][p][4]) for p in points],
+                "MFZ": [float(model.point_data[field_label][p][5]) for p in points],
             }
 
-        elif element["geometry_type"] == "Face":
+        elif item["geometry_type"] == "Face":
             if len(model.point_data[field_label][points[0]]) == 8:
                 offset = 0
             elif len(model.point_data[field_label][points[0]]) == 14:
                 offset = 6
             else:
                 assert False, (
-                    f"Internal force field with {len(model.point_data[field_label][points[0]])} field values for {field_label} and {element['Name']} "
+                    f"Internal force field with {len(model.point_data[field_label][points[0]])} field values for {field_label} and {item['Name']} "
                 )
 
             return {
-                "NXX": [round(model.point_data[field_label][p][offset + 0], 4) for p in points],
-                "NYY": [round(model.point_data[field_label][p][offset + 1], 4) for p in points],
-                "NXY": [round(model.point_data[field_label][p][offset + 2], 4) for p in points],
-                "MXX": [round(model.point_data[field_label][p][offset + 3], 4) for p in points],
-                "MYY": [round(model.point_data[field_label][p][offset + 4], 4) for p in points],
-                "MXY": [round(model.point_data[field_label][p][offset + 5], 4) for p in points],
-                "QX": [round(model.point_data[field_label][p][offset + 6], 4) for p in points],
-                "QY": [round(model.point_data[field_label][p][offset + 7], 4) for p in points],
+                "NXX": [float(model.point_data[field_label][p][offset + 0]) for p in points],
+                "NYY": [float(model.point_data[field_label][p][offset + 1]) for p in points],
+                "NXY": [float(model.point_data[field_label][p][offset + 2]) for p in points],
+                "MXX": [float(model.point_data[field_label][p][offset + 3]) for p in points],
+                "MYY": [float(model.point_data[field_label][p][offset + 4]) for p in points],
+                "MXY": [float(model.point_data[field_label][p][offset + 5]) for p in points],
+                "QX": [float(model.point_data[field_label][p][offset + 6]) for p in points],
+                "QY": [float(model.point_data[field_label][p][offset + 7]) for p in points],
             }
 
     if field_type == "Displacements":
         return {
-            "DX": [round(model.point_data[field_label][p][0], 4) for p in points],
-            "DY": [round(model.point_data[field_label][p][1], 4) for p in points],
-            "DZ": [round(model.point_data[field_label][p][2], 4) for p in points],
-            "DRX": [round(model.point_data[field_label][p][3], 4) for p in points],
-            "DRY": [round(model.point_data[field_label][p][4], 4) for p in points],
-            "DRZ": [round(model.point_data[field_label][p][5], 4) for p in points],
+            "DX": [float(model.point_data[field_label][p][0]) for p in points],
+            "DY": [float(model.point_data[field_label][p][1]) for p in points],
+            "DZ": [float(model.point_data[field_label][p][2]) for p in points],
+            "DRX": [float(model.point_data[field_label][p][3]) for p in points],
+            "DRY": [float(model.point_data[field_label][p][4]) for p in points],
+            "DRZ": [float(model.point_data[field_label][p][5]) for p in points],
         }
 
 
 def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, data):
     if not rmed_path.exists():
         print(f"Med file with results not found for case_instant: {global_case}")
-        return
+        return []
 
-    result = meshio.read(rmed_path, "med")
+    result = meshlane.read(rmed_path, "med")
+    parsed_data = []
     if global_case == "LC":
         model_cases = data["load_cases"]
     elif global_case == "COMB":
         model_cases = data["load_combinations"]
     else:
         assert False, global_case
+
+    # Get or create result cases to store result groups
+    result_cases = [{} for _ in model_cases]
+    for iCase, case_instance in enumerate(model_cases):
+        caseInstance = ifc_file.by_id(case_instance["id"])
+        if caseInstance.SourceOfResultGroup:
+            result_cases[iCase]["case_instance"] = caseInstance.SourceOfResultGroup[0]
+            result_cases[iCase]["assignment"] = result_cases[iCase]["case_instance"].IsGroupedBy
+        else:
+            result_cases[iCase]["case_instance"] = ifc_file.create_entity(
+                "IfcStructuralResultGroup",
+                **{
+                    "GlobalId": ios.guid.new(),
+                    "Name": "Results for " + case_instance["Name"],
+                    "TheoryType": "FIRST_ORDER_THEORY",
+                    "ResultForLoadGroup": ifc_file.by_id(case_instance["id"]),
+                    "IsLinear": True,
+                },
+            )
+
+            result_cases[iCase]["assignment"] = ifc_file.create_entity(
+                "IfcRelAssignsToGroup",
+                **{
+                    "GlobalId": ios.guid.new(),
+                    "RelatedObjects": [],
+                    "RelatingGroup": result_cases[iCase]["case_instance"],
+                },
+            )
+
+            if ifc_model.HasResults:
+                ifc_model.HasResults += tuple([result_cases[iCase]["case_instance"]])
+            else:
+                ifc_model.HasResults = tuple([result_cases[iCase]["case_instance"]])
+
     for field in field_types:
         if field == "InternalForces":
-            _parsed_data = internal_forces_to_ifc(ifc_file, ifc_model, result, model_cases, data["elements"])
+            parsed_data = parsed_data + internal_forces_to_ifc(
+                ifc_file, result, model_cases, result_cases, data["members"]
+            )
         elif field == "Displacements":
-            _parsed_data = displacements_to_ifc(ifc_file, ifc_model, result, model_cases, data["elements"])
+            parsed_data = parsed_data + displacements_to_ifc(
+                ifc_file, result, model_cases, result_cases, data["members"]
+            )
+        elif field == "Reactions":
+            parsed_data = parsed_data + reactions_to_ifc(ifc_file, result, model_cases, result_cases, data, global_case)
+
+    return parsed_data
 
 
-def internal_forces_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
+def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, scope):
+    """One reaction per support connection and case, in global axes: an IfcStructuralPointReaction at a point
+    support, an IfcStructuralCurveReaction along a curve support with one value per support point. A point shared
+    by two supports is written with the first of them. Returns the rows of results.reaction_rows."""
+    from .connectivity import model_tolerance
+    from .results import REACTIONS, reaction_rows, support_points
+
+    tolerance = model_tolerance(data)
+    rows = reaction_rows(result, data, scope, tolerance)
+    points = support_points(result, data, tolerance)
+    owner = {id(point): point["supports"][0] for point in points}
+    for i_case, case_instance in enumerate(model_cases):
+        group = ifc_file.create_entity(
+            "IfcStructuralResultGroup",
+            GlobalId=ios.guid.new(),
+            ObjectType="SUPPORT_REACTION",
+            Name="Reactions for " + case_instance["Name"],
+            TheoryType="FIRST_ORDER_THEORY",
+            IsLinear=True,
+        )
+        assignment = ifc_file.create_entity(
+            "IfcRelAssignsToGroup", GlobalId=ios.guid.new(), RelatedObjects=[], RelatingGroup=group
+        )
+        result_root_cases[i_case]["assignment"].RelatedObjects += (group,)
+        case_rows = rows[i_case * len(points) : (i_case + 1) * len(points)]
+        for conn in data["connections"]:
+            mine = [(point, row) for point, row in zip(points, case_rows) if owner[id(point)] is conn]
+            if not mine:
+                continue
+            name = f"Reactions for {case_instance['Name']} on {conn['Name']}"
+            loads = [
+                ifc_file.create_entity(
+                    "IfcStructuralLoadSingleForce",
+                    Name=name,
+                    **dict(
+                        zip(
+                            ("ForceX", "ForceY", "ForceZ", "MomentX", "MomentY", "MomentZ"),
+                            (written(row[k]) for k in REACTIONS),
+                        )
+                    ),
+                )
+                for _, row in mine
+            ]
+            if conn["geometry_type"] == "Vertex":
+                reaction = ifc_file.create_entity(
+                    "IfcStructuralPointReaction",
+                    GlobalId=ios.guid.new(),
+                    Name=name,
+                    GlobalOrLocal="GLOBAL_COORDS",
+                    AppliedLoad=loads[0],
+                )
+            else:
+                start = np.array(conn["geometry"][0], dtype=float)
+                reaction = ifc_file.create_entity(
+                    "IfcStructuralCurveReaction",
+                    GlobalId=ios.guid.new(),
+                    Name=name,
+                    GlobalOrLocal="GLOBAL_COORDS",
+                    PredefinedType="DISCRETE",
+                    AppliedLoad=ifc_file.create_entity(
+                        "IfcStructuralLoadConfiguration",
+                        Name=name,
+                        Values=loads,
+                        Locations=[
+                            (written(float(np.linalg.norm(point["coordinates"] - start))),) for point, _ in mine
+                        ],
+                    ),
+                )
+            assignment.RelatedObjects += (reaction,)
+            ifc_file.create_entity(
+                "IfcRelConnectsStructuralActivity",
+                GlobalId=ios.guid.new(),
+                RelatingElement=ifc_file.by_id(conn["id"]),
+                RelatedStructuralActivity=reaction,
+            )
+    return rows
+
+
+def field_labels(result, name, count):
+    """The labels of a result field, one per instant. A field of a single instant is read without its index."""
+    labels = [f"{name}[{i}] - {i + 1}" for i in range(count)]
+    if count == 1 and labels[0] not in result.point_data and name in result.point_data:
+        return [name]
+    return labels
+
+
+def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, items):
     result_cases = [dict() for _ in model_cases]
-    field_cases = [f"ELEMENT_FORCE[{i}] - {i + 1}" for i in range(len(result_cases))]
+    field_cases = field_labels(result, "ELEMENT_FORCE", len(result_cases))
 
     # Create Result Groups for load case_instance combinations
     for iCase, case_instance in enumerate(model_cases):
         result_cases[iCase]["case_instance"] = ifc_file.create_entity(
             "IfcStructuralResultGroup",
             **{
+                "ObjectType": "INTERNAL_FORCE",
                 "GlobalId": ios.guid.new(),
                 "Name": "Internal Forces for " + case_instance["Name"],
                 "TheoryType": "FIRST_ORDER_THEORY",
-                "ResultForLoadGroup": ifc_file.by_id(case_instance["id"]),
                 "IsLinear": True,
             },
         )
@@ -213,21 +352,20 @@ def internal_forces_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
             },
         )
 
-    if ifc_model.HasResults:
-        ifc_model.HasResults += tuple([result["case_instance"] for result in result_cases])
-    else:
-        ifc_model.HasResults = tuple([result["case_instance"] for result in result_cases])
+        result_root_cases[iCase]["assignment"].RelatedObjects += (result_cases[iCase]["case_instance"],)
 
     data = []
-    for _, element in enumerate(elements):
-        group_name = getGroupName(element["ref_id"])
-        name = element["Name"]
-        info = get_element_data(result, group_name, element)
+    for _, item in enumerate(items):
+        group_name = getGroupName(item["ref_id"])
+        name = item["Name"]
+        info = get_item_data(result, group_name, item)
         assert len(info["coords"]) >= 2
+        info["local_coords"] = written(info["local_coords"])
         for iCase, field_case in enumerate(field_cases):
-            forces = get_element_result_data(result, field_case, group_name, element, field_type="InternalForces")
+            forces = get_item_result_data(result, field_case, group_name, item, field_type="InternalForces")
+            forces = {key: written(values) for key, values in forces.items()}
             reaction = ifc_file.create_entity(
-                "IfcStructuralCurveReaction" if element["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
+                "IfcStructuralCurveReaction" if item["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
                 **{
                     "GlobalId": ios.guid.new(),
                     "Name": "Internal Forces for " + model_cases[iCase]["Name"] + f" on {name}",
@@ -242,7 +380,7 @@ def internal_forces_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
                 "IfcRelConnectsStructuralActivity",
                 **{
                     "GlobalId": ios.guid.new(),
-                    "RelatingElement": ifc_file.by_id(element["id"]),
+                    "RelatingElement": ifc_file.by_id(item["id"]),
                     "RelatedStructuralActivity": reaction,
                 },
             )
@@ -256,7 +394,7 @@ def internal_forces_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
                 },
             )
 
-            if element["geometry_type"] == "Edge":
+            if item["geometry_type"] == "Edge":
                 for iNode, node in enumerate(info["coords"]):
                     location = f"({node[0]}, {node[1]}, {node[2]})"
                     distance = info["local_coords"][iNode][0]
@@ -284,7 +422,7 @@ def internal_forces_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
                     )
                     reaction.AppliedLoad.Values += (pointValue,)
 
-            elif element["geometry_type"] == "Face":
+            elif item["geometry_type"] == "Face":
                 for iNode, node in enumerate(info["coords"]):
                     location = f"({node[0]}, {node[1]}, {node[2]})"
                     distance = tuple(info["local_coords"][iNode])
@@ -315,19 +453,19 @@ def internal_forces_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
     return data
 
 
-def displacements_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
+def displacements_to_ifc(ifc_file, result, model_cases, result_root_cases, items):
     result_cases = [dict() for _ in model_cases]
-    field_cases = [f"MODEL_DISP[{i}] - {i + 1}" for i in range(len(result_cases))]
+    field_cases = field_labels(result, "MODEL_DISP", len(result_cases))
 
     # Create Result Groups for load case_instance combinations
     for iCase, case_instance in enumerate(model_cases):
         result_cases[iCase]["case_instance"] = ifc_file.create_entity(
             "IfcStructuralResultGroup",
             **{
+                "ObjectType": "GLOBAL_DISPLACEMENT",
                 "GlobalId": ios.guid.new(),
                 "Name": "Global Displacements for " + case_instance["Name"],
                 "TheoryType": "FIRST_ORDER_THEORY",
-                "ResultForLoadGroup": ifc_file.by_id(case_instance["id"]),
                 "IsLinear": True,
             },
         )
@@ -341,28 +479,24 @@ def displacements_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
             },
         )
 
-    if ifc_model.HasResults:
-        ifc_model.HasResults += tuple([result["case_instance"] for result in result_cases])
-    else:
-        ifc_model.HasResults = tuple([result["case_instance"] for result in result_cases])
+        result_root_cases[iCase]["assignment"].RelatedObjects += (result_cases[iCase]["case_instance"],)
 
     data = []
-    for _, element in enumerate(elements):
-        group_name = getGroupName(element["ref_id"])
-        name = element["Name"]
-        info = get_element_data(result, group_name, element)
+    for _, item in enumerate(items):
+        group_name = getGroupName(item["ref_id"])
+        name = item["Name"]
+        info = get_item_data(result, group_name, item)
         assert len(info["coords"]) >= 2
+        info["local_coords"] = written(info["local_coords"])
         for iCase, case_instance in enumerate(field_cases):
-            displacements = get_element_result_data(
-                result, case_instance, group_name, element, field_type="Displacements"
-            )
+            displacements = get_item_result_data(result, case_instance, group_name, item, field_type="Displacements")
+            displacements = {key: written(values) for key, values in displacements.items()}
             reaction = ifc_file.create_entity(
-                "IfcStructuralCurveReaction" if element["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
+                "IfcStructuralCurveReaction" if item["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
                 **{
                     "GlobalId": ios.guid.new(),
                     "Name": "Global Displacements for " + model_cases[iCase]["Name"] + f" on {name}",
-                    # "AppliedLoad": load["ifcLoad"],
-                    "GlobalOrLocal": "LOCAL_COORDS",
+                    "GlobalOrLocal": "GLOBAL_COORDS",
                     "PredefinedType": "DISCRETE",
                 },
             )
@@ -372,7 +506,7 @@ def displacements_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
                 "IfcRelConnectsStructuralActivity",
                 **{
                     "GlobalId": ios.guid.new(),
-                    "RelatingElement": ifc_file.by_id(element["id"]),
+                    "RelatingElement": ifc_file.by_id(item["id"]),
                     "RelatedStructuralActivity": reaction,
                 },
             )
@@ -386,7 +520,7 @@ def displacements_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
                 },
             )
 
-            if element["geometry_type"] == "Edge":
+            if item["geometry_type"] == "Edge":
                 for iNode, node in enumerate(info["coords"]):
                     location = f"({node[0]}, {node[1]}, {node[2]})"
                     distance = info["local_coords"][iNode][0]
@@ -416,7 +550,7 @@ def displacements_to_ifc(ifc_file, ifc_model, result, model_cases, elements):
                     )
                     reaction.AppliedLoad.Values += (pointValue,)
 
-            elif element["geometry_type"] == "Face":
+            elif item["geometry_type"] == "Face":
                 for iNode, node in enumerate(info["coords"]):
                     location = f"({node[0]}, {node[1]}, {node[2]})"
                     distance = tuple(info["local_coords"][iNode])

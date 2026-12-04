@@ -1,0 +1,517 @@
+# Ifc2CA - IFC Code_Aster utility
+# Copyright (C) 2026 Ioannis P. Christovasilis <ipc@aethereng.com>
+#
+# This file is part of Ifc2CA.
+#
+# Ifc2CA is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Ifc2CA is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
+
+# This file was generated with the assistance of an AI coding tool.
+
+"""Relations between the nodes of members, connections and the ground, written once each.
+
+Each member and each connection is meshed with its own nodes. A member is tied to a connection node by node,
+along the axes of their relationship, and a connection with an applied condition is restrained to the ground
+along its own axes. Along a connection those ties form a star around each connection node. Where connections
+meet, at a corner shared by several joints or by two supports, the ties close a loop, and the last relation of
+the loop repeats what the others already impose. Code_Aster refuses a redundant relation.
+
+So at each point where connections end, the ties and restraints are taken as edges of a graph over the nodes at
+that point and the ground, and an edge is kept only when it joins two parts not yet joined, as a spanning tree
+does. Translations and rotations are separate graphs. A relation on all three axes of a kind is taken whole;
+a relation on fewer axes is taken axis by axis, against the whole relations and the others along the same
+axis. Relations along different axes that only together repeat a kept one are not detected.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+DOF_NAMES = ("dx", "dy", "dz", "drx", "dry", "drz")
+_KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
+
+# Points closer than this fraction of the model's extent are the same point.
+RELATIVE_TOLERANCE = 1e-6
+
+GROUND = ("ground",)
+
+
+def _dofs(name: str) -> tuple[str, str, str]:
+    return ("DX", "DY", "DZ") if name in _KINDS["T"] else ("DRX", "DRY", "DRZ")
+
+
+def _kind(name: str) -> str:
+    return "T" if name in _KINDS["T"] else "R"
+
+
+class _UnionFind:
+    def __init__(self):
+        self.parent = {}
+
+    def find(self, node):
+        self.parent.setdefault(node, node)
+        while self.parent[node] != node:
+            self.parent[node] = self.parent[self.parent[node]]
+            node = self.parent[node]
+        return node
+
+    def union(self, a, b) -> bool:
+        """Join the parts of a and b. False if they were joined already."""
+        root_a, root_b = self.find(a), self.find(b)
+        if root_a == root_b:
+            return False
+        self.parent[root_b] = root_a
+        return True
+
+
+def _axis_index(axes: list, axis) -> int:
+    """The index of the axis in a list of unit axes, either sense, appending it when it is new. Two axes are the
+    same when their directions differ by less than about 1e-4 radians (their cosine is within 5e-9 of one)."""
+    v = np.asarray(axis, dtype=float)
+    v = v / np.linalg.norm(v)
+    for i, known in enumerate(axes):
+        if abs(float(np.dot(known, v))) >= 1 - 5e-9:
+            return i
+    axes.append(v)
+    return len(axes) - 1
+
+
+def model_tolerance(data: dict) -> float:
+    points = []
+    for item in data["members"] + data["connections"]:
+        geometry = item["geometry"]
+        points.extend([geometry] if item["geometry_type"] == "Vertex" else geometry)
+    points = np.array(points, dtype=float)
+    extent = float(np.linalg.norm(points.max(axis=0) - points.min(axis=0))) if len(points) else 1.0
+    return RELATIVE_TOLERANCE * max(extent, 1.0)
+
+
+def _complement(axes: list) -> list[tuple]:
+    """Unit vectors spanning the directions orthogonal to all the given ones."""
+    if not axes:
+        return [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+    _, singular, rows = np.linalg.svd(np.array(axes, dtype=float))
+    rank = int(np.sum(singular > 1e-9 * singular[0]))
+    return [tuple(float(v) if abs(v) > 1e-12 else 0.0 for v in row) for row in rows[rank:]]
+
+
+class FreeConnectionsError(ValueError):
+    """Connections leave directions of their nodes that nothing reaches: Code_Aster cannot solve the model."""
+
+
+def find_free_directions(data: dict, written_springs) -> None:
+    """The directions of connection nodes that no relation, restraint or spring reaches.
+
+    A joint whose relationships all release a rotation leaves the rotation of its own nodes connected to nothing,
+    a zero pivot to Code_Aster. Each connection gets "free_directions": a list of (dofs, direction) pairs, empty
+    where every direction is reached. written_springs(rel) tells whether the springs of a relationship are
+    written to the model."""
+    for conn in data["connections"]:
+        if conn["geometry_type"] not in ("Vertex", "Edge"):
+            conn["free_directions"] = []
+            continue
+        reached = {"T": [], "R": []}
+        liaisons = conn["liaisons"]
+        for name, axis in zip(liaisons["names"], liaisons["axes"]):
+            reached[_kind(name)].append(axis)
+        for i, stiffness in enumerate(conn["stiffnesses"]):
+            if stiffness > 0:
+                reached[_kind(DOF_NAMES[i])].append(conn["orientation"][i % 3])
+        for rel in conn["related_members"]:
+            if rel["eccentricity"]:
+                # Unified with the connection node on all six degrees of freedom.
+                reached["T"].extend(np.eye(3).tolist())
+                reached["R"].extend(np.eye(3).tolist())
+                continue
+            for name, axis in zip(rel["liaisons"]["names"], rel["liaisons"]["axes"]):
+                reached[_kind(name)].append(axis)
+            if written_springs(rel):
+                for i, stiffness in enumerate(rel["stiffnesses"]):
+                    if stiffness > 0:
+                        reached[_kind(DOF_NAMES[i])].append(rel["orientation"][i % 3])
+        conn["free_directions"] = [
+            (_dofs(_KINDS[kind][0]), direction) for kind in ("T", "R") for direction in _complement(reached[kind])
+        ]
+
+
+def _direction_name(direction) -> str:
+    """x, y or z for a global axis, the components otherwise."""
+    for name, axis in zip("xyz", np.eye(3)):
+        if abs(abs(float(np.dot(direction, axis))) - 1.0) < 1e-9:
+            return name
+    return "(" + ", ".join(f"{float(v):.4g}" for v in direction) + ")"
+
+
+def free_connections_report(data: dict) -> list[str]:
+    """One line per connection that leaves directions free, naming them and what to change. Empty if none does."""
+    lines = []
+    for conn in data["connections"]:
+        free = conn.get("free_directions") or []
+        if not free:
+            continue
+        parts = []
+        for dofs, kind in ((("DX", "DY", "DZ"), "translations along"), (("DRX", "DRY", "DRZ"), "rotations about")):
+            names = [_direction_name(direction) for d, direction in free if tuple(d) == dofs]
+            if names:
+                parts.append(f"{kind} {', '.join(names)}")
+        lines.append(
+            f"{conn['ref_id'].replace('|', ' #')} '{conn.get('Name') or ''}': {' and '.join(parts)} reach no member, restraint or "
+            "spring. Make one of its relationships rigid in these directions, or give them a spring."
+        )
+    return lines
+
+
+def has_springs(condition) -> bool:
+    return bool(condition) and any(isinstance(v, float) and v > 0 for v in condition.values())
+
+
+def _cells(mesh, group: str) -> list[list[int]]:
+    """The node indices of each cell of a group of the mesh."""
+    if group not in mesh.cell_sets:
+        raise ValueError(f"The mesh has no cell group {group}")
+    return [cell for block, indices in zip(mesh.cells, mesh.cell_sets[group]) for cell in block.data[indices].tolist()]
+
+
+def _tributary_lengths(mesh, edge_group: str) -> dict[int, float]:
+    """Each node of the segments of a group, with half the length of each segment it ends. Segments of two nodes
+    only: a quadratic mesh, whose segments have three, is refused."""
+    lengths = {}
+    for cell in _cells(mesh, edge_group):
+        if len(cell) != 2:
+            raise ValueError(
+                f"The connection {edge_group} is meshed with segments of {len(cell)} nodes; the tributary length of "
+                "its nodes is defined for segments of two nodes only"
+            )
+        half = float(np.linalg.norm(mesh.points[cell[0]] - mesh.points[cell[1]])) / 2
+        for node in cell:
+            lengths[node] = lengths.get(node, 0.0) + half
+    return lengths
+
+
+def plan_springs(data: dict, mesh) -> list[dict]:
+    """Discrete springs of curve connections, each with the stiffness of the length it stands for.
+
+    A stiffness by length on a curve connection, to the ground or between the connection and a member, is
+    applied at each node of the connection times the node's tributary length, half the length of each
+    segment of the connection the node ends. The lengths are read from the mesh, the cells of a spring
+    group taking the length of their connection node. The cells whose length differs from the most common
+    one, usually those at the ends, get groups of their own.
+
+    Sets "springs" on each curve connection and each relationship to one, a list of (cell group, six
+    stiffnesses), and returns the groups to define in the command file: {"name", "coordinates"} for the
+    cells near a point, then {"name", "intersec"} and {"name", "diffe"} built from them."""
+    tolerance = model_tolerance(data)
+    points, groups, counter = [], [], [0]
+
+    def point_group(coordinates):
+        for point in points:
+            if np.linalg.norm(np.subtract(point["coordinates"], coordinates)) <= tolerance:
+                return point["name"]
+        points.append({"name": f"TP_{len(points) + 1}", "coordinates": tuple(float(v) for v in coordinates)})
+        return points[-1]["name"]
+
+    def split(group, lengths_of_cells, stiffnesses):
+        """(group, stiffnesses times length) entries for the cells of a group, by tributary length."""
+        # Lengths equal to a billionth of the longest are the same, whatever the model's unit of length.
+        largest = max(lengths_of_cells.values())
+        keys = {cell: round(length / largest, 9) for cell, length in lengths_of_cells.items()}
+        common_key = max(set(keys.values()), key=list(keys.values()).count)
+        common = next(length for cell, length in lengths_of_cells.items() if keys[cell] == common_key)
+        entries, apart = [], []
+        for cell, length in lengths_of_cells.items():
+            if keys[cell] != common_key:
+                counter[0] += 1
+                name = f"TK_{counter[0]}"
+                groups.append({"name": name, "intersec": (point_group(mesh.points[cell[0]]), group)})
+                entries.append((name, tuple(k * length for k in stiffnesses)))
+                apart.append(name)
+        if apart:
+            counter[0] += 1
+            name = f"TK_{counter[0]}"
+            groups.append({"name": name, "diffe": (group, *apart)})
+            entries.append((name, tuple(k * common for k in stiffnesses)))
+        else:
+            entries.append((group, tuple(k * common for k in stiffnesses)))
+        return entries
+
+    for conn in data["connections"]:
+        if conn["geometry_type"] != "Edge":
+            continue
+        group = conn["groupName"]
+        if any(k > 0 for k in conn["stiffnesses"]):
+            if mesh is None:
+                raise ValueError(
+                    f"The springs of {conn['ref_id']} need the mesh, for the length of each node: give create_comm its mesh_path"
+                )
+            lengths = _tributary_lengths(mesh, group)
+            cells = {tuple(c): lengths[c[0]] for c in _cells(mesh, group + "_0D")}
+            conn["springs"] = split(group + "_0D", cells, conn["stiffnesses"])
+        else:
+            conn["springs"] = [(group + "_0D", conn["stiffnesses"])]
+        for rel in conn["related_members"]:
+            rel["springs"] = []
+            if rel["springGroupName"]:
+                if mesh is None:
+                    raise ValueError(
+                        f"The springs of {rel['ref_id']} need the mesh, for the length of each node: give create_comm its mesh_path"
+                    )
+                lengths = _tributary_lengths(mesh, group)
+                cells = {}
+                for cell in _cells(mesh, rel["springGroupName"]):
+                    node = next(n for n in cell if n in lengths)
+                    cells[tuple(cell)] = lengths[node]
+                rel["springs"] = split(rel["springGroupName"], cells, rel["stiffnesses"])
+    return points + groups
+
+
+def is_flat(data: dict) -> bool:
+    """Whether all the model lies at one z. Code_Aster then takes the mesh as plane, and a point as (x, y)."""
+    zs = []
+    for item in data["members"] + data["connections"]:
+        geometry = item["geometry"]
+        zs.extend([geometry[2]] if item["geometry_type"] == "Vertex" else [p[2] for p in geometry])
+    return bool(zs) and max(zs) - min(zs) <= model_tolerance(data)
+
+
+def _end_points(conn: dict) -> list:
+    if conn["geometry_type"] == "Vertex":
+        return [tuple(conn["geometry"])]
+    if conn["geometry_type"] == "Edge":
+        return [tuple(conn["geometry"][0]), tuple(conn["geometry"][1])]
+    return []
+
+
+def _cluster(points: list[tuple], tolerance: float) -> list[tuple]:
+    """Distinct points among the given ones, in order of first appearance."""
+    distinct = []
+    for point in points:
+        if not any(np.linalg.norm(np.subtract(point, other)) <= tolerance for other in distinct):
+            distinct.append(point)
+    return distinct
+
+
+def _inside_edge(point, conn: dict, tolerance: float) -> bool:
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    ab = b - a
+    t = float(np.dot(np.subtract(point, a), ab) / np.dot(ab, ab))
+    if t * np.linalg.norm(ab) <= tolerance or (1 - t) * np.linalg.norm(ab) <= tolerance:
+        return False
+    return np.linalg.norm(a + t * ab - point) <= tolerance
+
+
+def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
+    """The points inside each curve connection's line where the line, and the edges of the members it relates,
+    are split before meshing, by curve connection ref_id, in order along the line.
+
+    A member's partition puts a vertex wherever one of its other connections, or a corner of its own, lies on its
+    edge, and the edge is meshed piece by piece from those vertices. The connection's line and the other members'
+    edges along it are meshed the same way only if they are split at the same points, and their nodes are tied
+    pairwise. So each point of a related member that lies inside the line splits the line and every related
+    member's edge along it. So does every point where another connection ends inside the line, so that the line
+    has a node there for plan_ties to tie once."""
+    tolerance = model_tolerance(data)
+    connections = {conn["ref_id"]: conn for conn in data["connections"]}
+    ends = [p for conn in data["connections"] for p in _end_points(conn)]
+    candidates = {ref_id: list(ends) for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
+    relating = {ref_id: [] for ref_id in candidates}
+    for member in data["members"]:
+        for rel in member["connections"]:
+            if rel["related_connection"] in relating and not rel["eccentricity"]:
+                relating[rel["related_connection"]].append(member)
+    for ref_id, members in relating.items():
+        for member in members:
+            geometry = member["geometry"]
+            candidates[ref_id].extend(
+                tuple(p) for p in ([geometry] if member["geometry_type"] == "Vertex" else geometry)
+            )
+            for rel in member["connections"]:
+                if rel["eccentricity"]:
+                    candidates[ref_id].append(tuple(rel["eccentricity"]["point_on_member"]))
+    split = {}
+    for ref_id, points in candidates.items():
+        conn = connections[ref_id]
+        inside = _cluster(
+            [tuple(p) for p in _points_inside_edge(np.array(points, dtype=float), conn, tolerance)], tolerance
+        )
+        if inside:
+            a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+            inside.sort(key=lambda p: float(np.dot(np.subtract(p, a), b - a)))
+            split[ref_id] = [[float(x) for x in p] for p in inside]
+    return split
+
+
+def _points_inside_edge(points: np.ndarray, conn: dict, tolerance: float) -> np.ndarray:
+    """The rows of points that _inside_edge accepts for the connection, all at once."""
+    if not len(points):
+        return points
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    ab = b - a
+    length = float(np.linalg.norm(ab))
+    t = (points - a) @ ab / float(np.dot(ab, ab))
+    inside = (t * length > tolerance) & ((1 - t) * length > tolerance)
+    distance = np.linalg.norm(a + t[:, None] * ab - points, axis=1)
+    return points[inside & (distance <= tolerance)]
+
+
+def plan_ties(data: dict) -> list[dict]:
+    """Mark the relations to leave out at the points where connections end, and return those points.
+
+    A curve connection that such a point lies inside takes part there as one ending there does: its line and the
+    edges of its members have a node at the point (coupling_split_points), and its relations there are tied once
+    with the others.
+
+    Each returned point is {"name", "coordinates"} for a node group of the nodes at it. An edge relation left
+    out at a point lists that group in its row's "sans"; a vertex relation left out has its row's "keep" False.
+    Requires the "liaisons" of each connection and relationship (scriptCodeAster.CommandFileConstructor)."""
+    tolerance = model_tolerance(data)
+    points = _cluster([p for conn in data["connections"] for p in _end_points(conn)], tolerance)
+    used = []
+    for point in points:
+        here = [
+            conn
+            for conn in data["connections"]
+            if any(np.linalg.norm(np.subtract(point, p)) <= tolerance for p in _end_points(conn))
+            or (conn["geometry_type"] == "Edge" and _inside_edge(point, conn, tolerance))
+        ]
+
+        dropped = _redundant(_relation_edges(here))
+        if dropped:
+            name = f"PT_{len(used) + 1}"
+            used.append({"name": name, "coordinates": tuple(float(v) for v in point)})
+            for liaisons, i, at_vertex in dropped:
+                # A vertex relation exists only at its point; an edge relation is left out at this point only.
+                if at_vertex:
+                    liaisons["keep"][i] = False
+                else:
+                    liaisons["sans"][i].append(name)
+
+    return used
+
+
+def _relation_edges(here: list[dict]) -> list[tuple]:
+    """The relations of the connections as edges of a graph: (node a, node b, liaisons, row index, at a vertex),
+    restraints first."""
+    edges = []
+    for conn in here:
+        liaisons = conn["liaisons"]
+        for i in range(len(liaisons["names"])):
+            edges.append((("conn", conn["ref_id"]), GROUND, liaisons, i, conn["geometry_type"] == "Vertex"))
+    for conn in here:
+        for rel in conn["related_members"]:
+            if rel["eccentricity"]:
+                continue
+            liaisons = rel["liaisons"]
+            for i in range(len(liaisons["names"])):
+                member, node = ("member", rel["relating_member"]), ("conn", conn["ref_id"])
+                edges.append((member, node, liaisons, i, conn["geometry_type"] == "Vertex"))
+    return edges
+
+
+def _redundant(edges: list[tuple]) -> list[tuple]:
+    """The rows that a spanning forest of the edges leaves out, kind by kind: (liaisons, row index, at a vertex)."""
+    dropped = []
+    for kind, names in _KINDS.items():
+        kind_edges = [e for e in edges if _kind(e[2]["names"][e[3]]) == kind]
+        # A relation is whole when its liaisons tie all three axes of the kind.
+        whole = [e for e in kind_edges if set(names) <= set(e[2]["names"])]
+        partial = [e for e in kind_edges if not set(names) <= set(e[2]["names"])]
+
+        joined = _UnionFind()
+        pairs = {}
+        for a, b, liaisons, i, at_vertex in whole:
+            key = (id(liaisons), a, b)
+            if key not in pairs:
+                pairs[key] = joined.union(a, b)
+            if not pairs[key]:
+                dropped.append((liaisons, i, at_vertex))
+
+        by_axis, axes = {}, []
+        for a, b, liaisons, i, at_vertex in partial:
+            axis = _axis_index(axes, liaisons["axes"][i])
+            if axis not in by_axis:
+                by_axis[axis] = _UnionFind()
+                for edge in whole:
+                    by_axis[axis].union(edge[0], edge[1])
+            if not by_axis[axis].union(a, b):
+                dropped.append((liaisons, i, at_vertex))
+    return dropped
+
+
+def line_stretches(data: dict) -> list[dict]:
+    """The stretches of line where two curve connections or more overlap, between consecutive points where any of
+    them ends or is split (coupling_split_points), each {"name", "connections", "a", "b", "tolerance"}: the
+    connections' ref_ids and the stretch's ends. Their relations may close a loop along the whole stretch, such
+    as two walls tied to each other and each to the same slab; plan_line_ties ties them once there, on the nodes
+    strictly inside the stretch, which the Salome script groups under the stretch's name. The points between
+    stretches are tied by plan_ties."""
+    tolerance = model_tolerance(data)
+    split = coupling_split_points(data)
+    edges = sorted(
+        (conn for conn in data["connections"] if conn["geometry_type"] == "Edge"), key=lambda conn: conn["ref_id"]
+    )
+    lines = []  # (a, unit direction, connections)
+    for conn in edges:
+        a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+        u = (b - a) / np.linalg.norm(b - a)
+        for line in lines:
+            la, lu, members = line
+            if abs(abs(float(np.dot(u, lu))) - 1.0) <= 1e-9 and all(
+                np.linalg.norm((p - la) - np.dot(p - la, lu) * lu) <= tolerance for p in (a, b)
+            ):
+                members.append(conn)
+                break
+        else:
+            lines.append((a, u, [conn]))
+    stretches = []
+    for origin, u, members in lines:
+        if len(members) < 2:
+            continue
+
+        def along(p):
+            return float(np.dot(np.subtract(p, origin), u))
+
+        spans = [(conn, *sorted(along(p) for p in conn["geometry"])) for conn in members]
+        cuts = sorted({along(p) for conn in members for p in conn["geometry"] + split.get(conn["ref_id"], [])})
+        distinct = [cuts[0]]
+        for t in cuts[1:]:
+            if t - distinct[-1] > tolerance:
+                distinct.append(t)
+        for lo, hi in zip(distinct, distinct[1:]):
+            here = [conn["ref_id"] for conn, a, b in spans if a <= lo + tolerance and b >= hi - tolerance]
+            if len(here) >= 2:
+                stretches.append(
+                    {
+                        "name": f"ST_{len(stretches) + 1}",
+                        "connections": here,
+                        "a": [float(x) for x in origin + lo * u],
+                        "b": [float(x) for x in origin + hi * u],
+                        "tolerance": tolerance,
+                    }
+                )
+    return stretches
+
+
+def plan_line_ties(data: dict, stretches: list[dict], groups) -> None:
+    """Leave out, along each stretch whose node group the mesh holds, the relations that repeat others there: an
+    edge relation left out lists the stretch's group in its row's "sans". Requires the "liaisons" of each
+    connection and relationship, and runs after plan_ties."""
+    connections = {conn["ref_id"]: conn for conn in data["connections"]}
+    for stretch in stretches:
+        if stretch["name"] not in groups:
+            continue
+        for liaisons, i, _ in _redundant(_relation_edges([connections[ref] for ref in stretch["connections"]])):
+            liaisons["sans"][i].append(stretch["name"])

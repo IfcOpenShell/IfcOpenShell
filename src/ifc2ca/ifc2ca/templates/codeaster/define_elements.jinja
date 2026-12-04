@@ -60,7 +60,7 @@ element = AFFE_CARA_ELEM(
             REPERE = 'LOCAL'
         ),
         {%- if includeZeroLength1DSprings %}
-        {%- for rel in conn.related_elements %}
+        {%- for rel in conn.related_members %}
         _F(
             GROUP_MA = {{ tuple([rel.springGroupName]) }},
             CARA = 'K_TR_D_L',
@@ -71,12 +71,24 @@ element = AFFE_CARA_ELEM(
         {%- endif %}
         {%- endfor %}
         {%- for conn in edgeConnections %}
+        {%- for group, stiffnesses in conn.springs %}
         _F(
-            GROUP_MA = {{ tuple([getGroupName(conn.ref_id) + "_0D"]) }},
+            GROUP_MA = {{ tuple([group]) }},
             CARA = 'K_TR_D_N',
-            VALE = {{ conn.stiffnesses }},
+            VALE = {{ stiffnesses }},
             REPERE = 'LOCAL'
         ),
+        {%- endfor %}
+        {%- for rel in conn.related_members %}
+        {%- for group, stiffnesses in rel.springs %}
+        _F(
+            GROUP_MA = {{ tuple([group]) }},
+            CARA = 'K_TR_D_L',
+            VALE = {{ stiffnesses }},
+            REPERE = 'LOCAL'
+        ),
+        {%- endfor %}
+        {%- endfor %}
         {%- endfor %}
     ),
     ORIENTATION = (
@@ -94,7 +106,7 @@ element = AFFE_CARA_ELEM(
             VALE = {{ tuple(conn.orientation[0] + conn.orientation[1]) }}
         ),
         {%- if includeZeroLength1DSprings %}
-        {%- for rel in conn.related_elements %}
+        {%- for rel in conn.related_members %}
         _F(
             GROUP_MA = {{ tuple([rel.springGroupName]) }},
             CARA = 'VECT_X_Y',
@@ -109,6 +121,13 @@ element = AFFE_CARA_ELEM(
             CARA = 'VECT_X_Y',
             VALE = {{ tuple(conn.orientation[0] + conn.orientation[1]) }}
         ),
+        {%- for rel in conn.related_members if rel.springGroupName %}
+        _F(
+            GROUP_MA = {{ tuple([rel.springGroupName]) }},
+            CARA = 'VECT_X_Y',
+            VALE = {{ tuple(rel.orientation[0] + rel.orientation[1]) }}
+        ),
+        {%- endfor %}
         {%- endfor %}
     ),
 )
