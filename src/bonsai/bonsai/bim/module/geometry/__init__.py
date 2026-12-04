@@ -28,6 +28,7 @@ classes = (
     operator.AddMeshlikeItem,
     operator.AddRepresentation,
     operator.AddSweptAreaSolidItem,
+    operator.AddRevolvedAreaSolidItem,
     operator.AssignRepresentationLayer,
     operator.CopyRepresentation,
     operator.DirectProfileEdit,
