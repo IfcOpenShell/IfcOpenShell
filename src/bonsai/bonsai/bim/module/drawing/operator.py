@@ -7345,11 +7345,34 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
             dot = abs(normal_w.dot(_face_cam_view))
             return _face_score_for_cam(dot, _face_cam_is_plan, _prefer_facing) > 0.5
 
+        # Looking through the drawing camera, only snap to what it can see. An
+        # orthographic ray starts far behind the view (see _unproject_coord), so
+        # without this, elements behind the camera or past its far clip win.
+        _clip = None
+        _scene_cam = context.scene.camera
+        if _scene_cam and self._rv3d and self._rv3d.view_perspective == "CAMERA":
+            _clip_dir = (_scene_cam.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
+            _clip = (_scene_cam.matrix_world.translation.copy(), _clip_dir,
+                     _scene_cam.data.clip_start, _scene_cam.data.clip_end)
+
+        def _in_clip(loc_w):
+            if _clip is None:
+                return True
+            depth = (loc_w - _clip[0]).dot(_clip[1])
+            return _clip[2] <= depth <= _clip[3]
+
         # Scene-BVH pierce-through: O(log N) vs the previous O(N) per-object loop.
         # Each iteration steps past the last hit surface to reach the next object.
         direct: list = []
         ray_hit_objs: set = set()   # all IFC objects the ray passed through (any face)
         ray_origin = Vector(origin)
+        if _clip is not None:
+            # Start at the near clip plane so hidden-behind-camera hits don't use up the loop.
+            _along = direction.dot(_clip[1])
+            if _along > 1e-6:
+                _depth0 = (ray_origin - _clip[0]).dot(_clip[1])
+                if _depth0 < _clip[2]:
+                    ray_origin = ray_origin + direction * ((_clip[2] - _depth0) / _along)
         _EPS = 1e-4
 
         for _ in range(8):
@@ -7359,6 +7382,10 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
             if not result:
                 break
             ray_origin = loc_w + direction * _EPS
+            if not _in_clip(loc_w):
+                if (loc_w - _clip[0]).dot(_clip[1]) > _clip[3]:
+                    break  # past the far clip plane; nothing further along is visible
+                continue
             ifc_obj = getattr(hit_obj_eval, "original", hit_obj_eval)
             if ifc_obj == self._annotation_obj:
                 continue
@@ -7438,6 +7465,8 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
             if not found:
                 continue
             loc_w = mx @ loc_l
+            if not _in_clip(loc_w):
+                continue
             if self._snap_mode != "FACE":
                 fi = _prefer_perp_face_index(ifc_obj, loc_w, fi, world_matrix=mx, prefer_facing=_prefer_facing)
             normal = (mx.to_3x3() @ ifc_obj.data.polygons[fi].normal).normalized() if fi is not None else (mx.to_3x3() @ nrm_l).normalized()
