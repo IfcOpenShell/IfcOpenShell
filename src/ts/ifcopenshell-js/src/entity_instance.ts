@@ -3,6 +3,7 @@
 import { IfcOpenshellInstance } from '@ifcopenshell/wasm/api';
 import type { AttributeValueType as NativeAttributeValueType } from '@ifcopenshell/wasm/api';
 import { IfcOpenShellError } from './init.js';
+import { File } from './file.js';
 
 /** Values decoded by the native WASM attribute typemap. */
 export type AttributeValueType = NativeAttributeValueType<EntityInstance>;
@@ -149,6 +150,18 @@ export class EntityInstance extends IfcOpenshellInstance {
       throw new IfcOpenShellError(`Cannot set inverse attribute ${nameOrIndex}`);
     }
     this.setArgument(typeof nameOrIndex === 'number' ? nameOrIndex : this.getArgumentIndex(nameOrIndex), value);
+  }
+
+  /** The open File that contains this entity, or null. */
+  override file(): File | null {
+    return File.byPointer(this.filePointer());
+  }
+
+  /** Set an attribute by index, recording the edit in the transaction of its file, if any. */
+  override setArgument(index: number, value: AttributeValueType): void {
+    const transaction = this.file()?.transaction;
+    if (transaction) transaction.storeEdit(this, index, value);
+    super.setArgument(index, value);
   }
 }
 
