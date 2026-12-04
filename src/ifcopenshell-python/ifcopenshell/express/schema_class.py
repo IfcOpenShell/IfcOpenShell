@@ -137,6 +137,8 @@ class string_pool:
 
 
 class EarlyBoundCodeWriter:
+    STATEMENTS_PER_FUNCTION = 200
+
     def __init__(self, schema_name):
         self.strings = string_pool(lambda i: "strings[%d]" % i)
         self.schema_name = schema_name
@@ -146,9 +148,10 @@ class EarlyBoundCodeWriter:
             "",
             '#include "../../ifcparse/schema.h"',
             '#include "../../ifcparse/schemas/%(schema_name_title)s.h"' % self.__dict__,
+            "#include <iterator>",
             "#include <string>",
+            "#include <vector>",
             "",
-            "using namespace std::string_literals;",
             "using namespace ifcopenshell;",
             "",
         ]
@@ -192,8 +195,8 @@ class EarlyBoundCodeWriter:
         # #endif
         #         """
         #         )
-        self.statements.append("ifcopenshell::schema_definition* %s_populate_schema() {" % self.schema_name.upper())
         self.statements.append("{string_pool_placeholder}")
+        self.populate_start = len(self.statements)
 
     def typedef(self, name, declared_type):
         schema_name = self.schema_name.upper()
@@ -307,6 +310,25 @@ class EarlyBoundCodeWriter:
 
         declarations = ",".join(_())
         schema_name_ref = self.strings.append(schema_name)
+
+        # One function per chunk of statements: a single function with every statement is
+        # too large for WebAssembly engines, which then need about 1 GB to compile it.
+        body = self.statements[self.populate_start :]
+        del self.statements[self.populate_start :]
+        chunks = [body[i : i + self.STATEMENTS_PER_FUNCTION] for i in range(0, len(body), self.STATEMENTS_PER_FUNCTION)]
+        for i, chunk in enumerate(chunks):
+            self.statements.append(
+                "static void %(schema_name)s_populate_schema_%(i)d(const std::vector<std::string>& strings) {" % locals()
+            )
+            self.statements.extend(chunk)
+            self.statements.append("}")
+            self.statements.append("")
+        self.statements.append("ifcopenshell::schema_definition* %s_populate_schema() {" % schema_name)
+        self.statements.append(
+            "    const std::vector<std::string> strings(std::begin(string_literals), std::end(string_literals));"
+        )
+        for i in range(len(chunks)):
+            self.statements.append("    %(schema_name)s_populate_schema_%(i)d(strings);" % locals())
         self.statements.append("    return new schema_definition(%(schema_name_ref)s, {%(declarations)s});" % locals())
         self.statements.append("}")
 
@@ -374,8 +396,8 @@ class EarlyBoundCodeWriter:
 
         ""
         self.statements[self.statements.index("{string_pool_placeholder}")] = """
-const std::string strings[] = {%s};
-""" % ",".join(map(lambda s: '"%s"s' % s, self.strings))
+static const char* const string_literals[] = {%s};
+""" % ",".join(map(lambda s: '"%s"' % s, self.strings))
 
     def __str__(self):
         return "\n".join(self.statements)
