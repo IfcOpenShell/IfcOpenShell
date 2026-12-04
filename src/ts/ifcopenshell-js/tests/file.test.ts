@@ -314,4 +314,22 @@ END-ISO-10303-21;`;
     expect(() => integer.set(0, 1.5)).toThrow();
     expect(() => integer.set(0, 1n << 63n)).toThrow();
   });
+
+  it('opens asynchronously into a file used synchronously', async () => {
+    const bytes = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCWALL('0abcdefghijklmnopqrst1',$,'A',$,$,$,$,$,$);
+#2=IFCWALL('0abcdefghijklmnopqrst2',$,'B',$,$,$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;`);
+    using file = await ifcopenshell.openAsync(bytes, 'walls.ifc');
+    expect(file.byType('IfcWall').map((wall) => wall.Name)).toEqual(['A', 'B']);
+    expect(file.byGuid('0abcdefghijklmnopqrst2').Name).toBe('B');
+    await expect(ifcopenshell.openAsync(new TextEncoder().encode('not ifc'))).rejects.toThrow();
+  });
 });

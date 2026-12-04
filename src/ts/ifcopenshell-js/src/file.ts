@@ -45,6 +45,20 @@ export class File extends IfcOpenshellFile {
     return new File(handle);
   }
 
+  /**
+   * As {@link open}, after yielding to the event loop, so a page can update before the parse.
+   * The parse itself runs on the calling thread; for work off the main thread, call {@link open}
+   * in a worker.
+   */
+  static async openAsync(
+    bytes: Uint8Array | ArrayBuffer,
+    filename?: string,
+    options: OpenOptions = {},
+  ): Promise<File> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return File.open(bytes, filename, options);
+  }
+
   get maxId(): number {
     return this.getMaxId();
   }
@@ -156,4 +170,9 @@ class EntityInstanceSet extends Set<EntityInstance> {
 /** Parse IFC bytes after explicitly loading their schema plugin. */
 export function open(bytes: Uint8Array | ArrayBuffer, filename?: string, options?: OpenOptions): File {
   return File.open(bytes, filename, options);
+}
+
+/** As {@link open}, after yielding to the event loop; see {@link File.openAsync}. */
+export function openAsync(bytes: Uint8Array | ArrayBuffer, filename?: string, options?: OpenOptions): Promise<File> {
+  return File.openAsync(bytes, filename, options);
 }
