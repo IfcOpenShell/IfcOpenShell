@@ -19,7 +19,7 @@ PROFILE = [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (6.0, 4.0), (6.0, 8.0), (0.0, 8
 HEIGHT = 4.5
 VOLUME = (10.0 * 4.0 + 6.0 * 4.0) * HEIGHT
 
-LIBRARIES = ["opencascade", "cgal", "cgal-simple", "hybrid-cgal-simple-opencascade"]
+LIBRARIES = ["opencascade", "cgal", "cgal-simple", "hybrid-cgal-simple-opencascade", "manifold"]
 
 # (Axis1, Axis2, Axis3, Scale, Scale2, Scale3) of the mapping target; the first is not a mirror.
 # Scale3 defaults to Scale, so the last one reflects all three axes.
