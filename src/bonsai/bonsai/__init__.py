@@ -275,6 +275,11 @@ if IN_BLENDER:
             bonsai.bim.unregister()
 
     except:
+        # Blender re-enables an updated extension before it reinstalls the extension's
+        # wheels, so the first load after an install or update can find a dependency
+        # such as ifcopenshell missing. Restarting Blender loads it.
+        load_error = sys.exc_info()[1]
+        missing_module = load_error.name if isinstance(load_error, ModuleNotFoundError) else None
 
         def show_scene_properties() -> None:
             # By default in Blender object properties are selected.
@@ -295,6 +300,11 @@ if IN_BLENDER:
         print(last_error)
         print(format_debug_info(get_debug_info()))
         print("\nFATAL ERROR: Unable to load Bonsai")
+        if missing_module:
+            print(
+                f"Python module '{missing_module}' was not found. "
+                "If you just installed or updated Bonsai, restart Blender."
+            )
 
         class BIM_PT_fatal_error(bpy.types.Panel):
             bl_label = "Bonsai Fatal Error"
@@ -309,6 +319,11 @@ if IN_BLENDER:
                 layout = self.layout
                 layout.alert = True
                 layout.label(text="Bonsai could not load.", icon="ERROR")
+                if missing_module:
+                    box = layout.box()
+                    box.label(text="Just installed or updated Bonsai?", icon="INFO")
+                    box.label(text="Restart Blender. Its dependencies may not")
+                    box.label(text=f"have been installed yet ('{missing_module}' is missing).")
                 if info["os"] == "Windows":
                     layout.operator("wm.console_toggle", text="View the console for full logs.", icon="CONSOLE")
                 else:

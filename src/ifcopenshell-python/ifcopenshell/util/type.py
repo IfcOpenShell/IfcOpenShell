@@ -97,24 +97,29 @@ def get_applicable_schema_types(
 
     # Check for both direct and inherited WRs.
     # e.g. IfcWallStandardCase has none of its own and takes IfcWall's
+    # The WR tests with IN TYPEOF, so subtypes of the named type class also satisfy it.
     for ancestor in [declaration] + ancestors:
         if ancestor.name() in rules:
-            return [rules[ancestor.name()]]
+            type_declaration = schema.declaration_by_name(rules[ancestor.name()])
+            return [d.name() for d in ifcopenshell.util.schema.get_subtypes(type_declaration)]
 
     # Try to guess via name
     types = []
     for type_declaration in get_same_named_types(schema, occurrence_class):
         types.extend([d.name() for d in ifcopenshell.util.schema.get_subtypes(type_declaration)])
+
+    # Nothing forbids the nearest concrete typed ancestor either, e.g.
+    # IfcDistributionElementType for an IfcFlowTerminal. The kernel's
+    # IfcTypeObject and IfcTypeProduct are only a last resort.
+    for ancestor in ancestors:
+        generic_types = [d.name() for d in get_same_named_types(schema, ancestor.name()) if not d.is_abstract()]
+        if not generic_types:
+            continue
+        if not types or ancestor.name() not in ("IfcObject", "IfcProduct"):
+            types.extend(generic_types)
+        break
     if types:
         return types
-
-    # Still can't find anything? Find the nearest concrete typed ancestor.
-    for ancestor in ancestors:
-        for type_declaration in get_same_named_types(schema, ancestor.name()):
-            if not type_declaration.is_abstract():
-                types.append(type_declaration.name())
-        if types:
-            return types
 
     assert False, f"could not find matching type for {occurrence_class}"
 

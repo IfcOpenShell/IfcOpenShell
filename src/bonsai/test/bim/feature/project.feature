@@ -306,7 +306,9 @@ Scenario: Load project elements - manual offset of cartesian points
 Scenario: Load project elements - auto offset of object placements
     Given an empty Blender session
     When I press "bim.load_project(filepath='{cwd}/test/files/auto-geolocation.ifc')"
-    Then the object "IfcPlate/1780 x 270 PRECAST WALL" is at "0,0,0"
+    Then "scene.BIMGeoreferenceProperties.has_blender_offset" is "True"
+    And the model origin is on an object vertex
+    And the object "IfcPlate/1780 x 270 PRECAST WALL" has a vertex at "0,0,0"
 
 Scenario: Load project elements - auto offset of cartesian points
     Given an empty Blender session
@@ -319,7 +321,8 @@ Scenario: Load project elements - all georeferencing coordinate situations - dis
     # is comes from the geometry kernel and has changed before, so these assert
     # that the origin is on a vert rather than which one, and name verts rather
     # than origins. In automatic mode the model origin is picked the same way
-    # and everything moves with it, so there they are relative to it.
+    # and everything moves with it, so there they are relative to it. When a far
+    # site also turns the model to project north, they are relative to the site.
     Given an empty Blender session
     And I press "bim.load_project(filepath='{cwd}/test/files/geolocation.ifc', is_advanced=True)"
     When I set "scene.BIMProjectProperties.false_origin_mode" to "DISABLED"
@@ -444,30 +447,26 @@ Scenario: Load project elements - all georeferencing coordinate situations with 
     When I set "scene.BIMProjectProperties.distance_limit" to "5"
     And I press "bim.load_project_elements"
     Then "scene.BIMGeoreferenceProperties.has_blender_offset" is "True"
-    And "scene.BIMGeoreferenceProperties.model_origin" is "0.0,10000.0,0.0"
-    And "scene.BIMGeoreferenceProperties.blender_offset_x" is "0.0"
-    And "scene.BIMGeoreferenceProperties.blender_offset_y" is "10000.0"
-    And "scene.BIMGeoreferenceProperties.blender_offset_z" is "0.0"
-    And the object "IfcSite/My Site" is at "0,0,0"
-    And the object "IfcBuilding/My Building" is at "0,0,0"
-    And the object "IfcBuildingStorey/My Storey" is at "0,0,0"
-    And the object "IfcActuator/A" is at "7,3,0"
-    And the object "IfcActuator/B" is at "6,1,0"
-    And the object "IfcActuator/C" is at "0,0,0"
+    And the model origin is on an object vertex
+    And the object "IfcBuilding/My Building" is at "0,0,0" relative to the object "IfcSite/My Site" at map coordinates "0,10000,0"
+    And the object "IfcBuildingStorey/My Storey" is at "0,0,0" relative to the object "IfcSite/My Site" at map coordinates "0,10000,0"
+    And the object "IfcActuator/A" is at "7,3,0" relative to the object "IfcSite/My Site" at map coordinates "5985.024,14709.511,0"
+    And the object "IfcActuator/B" is at "6,1,0" relative to the object "IfcSite/My Site" at map coordinates "5536.736,12518.84,0"
+    And the object "IfcActuator/C" is at "0,0,0" relative to the object "IfcSite/My Site" at map coordinates "0,10000,0"
     And the object "IfcActuator/D" has its origin on a vertex
-    And the object "IfcActuator/D" has a vert at "13,4,-1" at map coordinates "11521.758,17228.35,-1000"
-    And the object "IfcActuator/D" has a vert at "15,2,1" at map coordinates "13971.246,15814.136,1000"
-    And the object "IfcActuator/E" is at "6,3,0"
-    And the object "IfcActuator/F" is at "3,3,0"
+    And the object "IfcActuator/D" has a vert at "13,4,-1" relative to the object "IfcSite/My Site" at map coordinates "11521.758,17228.35,-1000"
+    And the object "IfcActuator/D" has a vert at "15,2,1" relative to the object "IfcSite/My Site" at map coordinates "13971.246,15814.136,1000"
+    And the object "IfcActuator/E" is at "6,3,0" relative to the object "IfcSite/My Site" at map coordinates "5019.098,14450.692,0"
+    And the object "IfcActuator/F" is at "3,3,0" relative to the object "IfcSite/My Site" at map coordinates "2121.32,13674.235,0"
     And the object "IfcActuator/G" has its origin on a vertex
-    And the object "IfcActuator/G" has a vert at "15,6,-1" at map coordinates "12935.975,19677.841,-1000"
-    And the object "IfcActuator/G" has a vert at "17,4,1" at map coordinates "15385.465,18263.627,1000"
-    And the object "IfcActuator/H" is at "9,2,0"
-    And the object "IfcActuator/I" is at "3,3,0"
+    And the object "IfcActuator/G" has a vert at "15,6,-1" relative to the object "IfcSite/My Site" at map coordinates "12935.975,19677.841,-1000"
+    And the object "IfcActuator/G" has a vert at "17,4,1" relative to the object "IfcSite/My Site" at map coordinates "15385.465,18263.627,1000"
+    And the object "IfcActuator/H" is at "9,2,0" relative to the object "IfcSite/My Site" at map coordinates "8175.694,14261.223,0"
+    And the object "IfcActuator/I" is at "3,3,0" relative to the object "IfcSite/My Site" at map coordinates "2121.32,13674.235,0"
     And the object "IfcActuator/J" has its origin on a vertex
-    And the object "IfcActuator/J" has a vert at "11,3,-1" at map coordinates "9848.726,15744.786,-1000"
-    And the object "IfcActuator/J" has a vert at "13,1,1" at map coordinates "12298.216,14330.573,1000"
-    And the object "IfcActuator/K" is at "10,0,0"
+    And the object "IfcActuator/J" has a vert at "11,3,-1" relative to the object "IfcSite/My Site" at map coordinates "9848.726,15744.786,-1000"
+    And the object "IfcActuator/J" has a vert at "13,1,1" relative to the object "IfcSite/My Site" at map coordinates "12298.216,14330.573,1000"
+    And the object "IfcActuator/K" is at "10,0,0" relative to the object "IfcSite/My Site" at map coordinates "9659.258,12588.19,0"
 
 Scenario: Load project elements - all georeferencing coordinate situations with an offset site - manual false origin mode
     Given an empty Blender session
@@ -661,30 +660,26 @@ Scenario: Load project elements - all georeferencing coordinate situations with 
     When I set "scene.BIMProjectProperties.distance_limit" to "5"
     And I press "bim.load_project_elements"
     Then "scene.BIMGeoreferenceProperties.has_blender_offset" is "True"
-    And "scene.BIMGeoreferenceProperties.model_origin" is "15000.0,10000.0,0.0"
-    And "scene.BIMGeoreferenceProperties.blender_offset_x" is "0.0"
-    And "scene.BIMGeoreferenceProperties.blender_offset_y" is "10000.0"
-    And "scene.BIMGeoreferenceProperties.blender_offset_z" is "0.0"
-    And the object "IfcSite/My Site" is at "0,0,0"
-    And the object "IfcBuilding/My Building" is at "0,0,0"
-    And the object "IfcBuildingStorey/My Storey" is at "0,0,0"
-    And the object "IfcActuator/A" is at "7,3,0"
-    And the object "IfcActuator/B" is at "6,1,0"
-    And the object "IfcActuator/C" is at "0,0,0"
+    And the model origin is on an object vertex
+    And the object "IfcBuilding/My Building" is at "0,0,0" relative to the object "IfcSite/My Site" at map coordinates "15000,10000,0"
+    And the object "IfcBuildingStorey/My Storey" is at "0,0,0" relative to the object "IfcSite/My Site" at map coordinates "15000,10000,0"
+    And the object "IfcActuator/A" is at "7,3,0" relative to the object "IfcSite/My Site" at map coordinates "20985.024,14709.511,0"
+    And the object "IfcActuator/B" is at "6,1,0" relative to the object "IfcSite/My Site" at map coordinates "20536.736,12518.84,0"
+    And the object "IfcActuator/C" is at "0,0,0" relative to the object "IfcSite/My Site" at map coordinates "15000,10000,0"
     And the object "IfcActuator/D" has its origin on a vertex
-    And the object "IfcActuator/D" has a vert at "13,4,-1" at map coordinates "26521.758,17228.35,-1000"
-    And the object "IfcActuator/D" has a vert at "15,2,1" at map coordinates "28971.246,15814.136,1000"
-    And the object "IfcActuator/E" is at "6,3,0"
-    And the object "IfcActuator/F" is at "3,3,0"
+    And the object "IfcActuator/D" has a vert at "13,4,-1" relative to the object "IfcSite/My Site" at map coordinates "26521.758,17228.35,-1000"
+    And the object "IfcActuator/D" has a vert at "15,2,1" relative to the object "IfcSite/My Site" at map coordinates "28971.246,15814.136,1000"
+    And the object "IfcActuator/E" is at "6,3,0" relative to the object "IfcSite/My Site" at map coordinates "20019.098,14450.692,0"
+    And the object "IfcActuator/F" is at "3,3,0" relative to the object "IfcSite/My Site" at map coordinates "17121.32,13674.235,0"
     And the object "IfcActuator/G" has its origin on a vertex
-    And the object "IfcActuator/G" has a vert at "15,6,-1" at map coordinates "27935.975,19677.841,-1000"
-    And the object "IfcActuator/G" has a vert at "17,4,1" at map coordinates "30385.465,18263.627,1000"
-    And the object "IfcActuator/H" is at "9,2,0"
-    And the object "IfcActuator/I" is at "3,3,0"
+    And the object "IfcActuator/G" has a vert at "15,6,-1" relative to the object "IfcSite/My Site" at map coordinates "27935.975,19677.841,-1000"
+    And the object "IfcActuator/G" has a vert at "17,4,1" relative to the object "IfcSite/My Site" at map coordinates "30385.465,18263.627,1000"
+    And the object "IfcActuator/H" is at "9,2,0" relative to the object "IfcSite/My Site" at map coordinates "23175.694,14261.223,0"
+    And the object "IfcActuator/I" is at "3,3,0" relative to the object "IfcSite/My Site" at map coordinates "17121.32,13674.235,0"
     And the object "IfcActuator/J" has its origin on a vertex
-    And the object "IfcActuator/J" has a vert at "11,3,-1" at map coordinates "24848.726,15744.786,-1000"
-    And the object "IfcActuator/J" has a vert at "13,1,1" at map coordinates "27298.216,14330.573,1000"
-    And the object "IfcActuator/K" is at "10,0,0"
+    And the object "IfcActuator/J" has a vert at "11,3,-1" relative to the object "IfcSite/My Site" at map coordinates "24848.726,15744.786,-1000"
+    And the object "IfcActuator/J" has a vert at "13,1,1" relative to the object "IfcSite/My Site" at map coordinates "27298.216,14330.573,1000"
+    And the object "IfcActuator/K" is at "10,0,0" relative to the object "IfcSite/My Site" at map coordinates "24659.258,12588.19,0"
 
 Scenario: Load project elements - all georeferencing coordinate situations with map conversion and an offset site - manual false origin mode
     Given an empty Blender session
@@ -838,9 +833,9 @@ Scenario: Link IFC - from an empty Blender session - automatic false origin mode
     Then the object "Col:IfcProject/geolocation-unit1.ifc:Chunk" exists
     And the object "Col:IfcProject/geolocation-unit2.ifc:Chunk" exists
     And the object "Col:IfcProject/geolocation-unit3.ifc:Chunk" exists
-    And the object "Col:IfcProject/geolocation-unit1.ifc:Chunk" has a vertex at "7.294,-5.366,-1"
-    And the object "Col:IfcProject/geolocation-unit2.ifc:Chunk" has a vertex at "7.294,-5.366,-1"
-    And the object "Col:IfcProject/geolocation-unit3.ifc:Chunk" has a vertex at "7.294,-5.366,-1"
+    And the object "Col:IfcProject/geolocation-unit1.ifc:Chunk" has a vertex at "0,0,0"
+    And the object "Col:IfcProject/geolocation-unit2.ifc:Chunk" has a vertex at "0,0,0"
+    And the object "Col:IfcProject/geolocation-unit3.ifc:Chunk" has a vertex at "0,0,0"
 
 Scenario: Toggle link visibility - wireframe mode
     Given an empty IFC project

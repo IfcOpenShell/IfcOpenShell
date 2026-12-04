@@ -231,6 +231,18 @@ class TestAssignTypeSchemaRules(test.bootstrap.IFC4):
         with pytest.raises(TypeError, match=r"IfcTypeProduct cannot type IfcStair"):
             ifcopenshell.api.type.assign_type(self.file, related_objects=[stair], relating_type=generic_type)
 
+    def test_generic_distribution_type_types_a_flow_terminal(self):
+        terminal = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcFlowTerminal")
+        generic_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcDistributionElementType")
+        ifcopenshell.api.type.assign_type(self.file, related_objects=[terminal], relating_type=generic_type)
+        assert ifcopenshell.util.element.get_type(terminal) == generic_type
+
+    def test_generic_distribution_type_cannot_type_an_occurrence_with_a_rule(self):
+        air_terminal = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcAirTerminal")
+        generic_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcDistributionElementType")
+        with pytest.raises(TypeError, match=r"IfcDistributionElementType cannot type IfcAirTerminal"):
+            ifcopenshell.api.type.assign_type(self.file, related_objects=[air_terminal], relating_type=generic_type)
+
     def test_assigning_a_process_type(self):
         task = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcTask")
         task_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcTaskType")
