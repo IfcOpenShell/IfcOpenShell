@@ -1,0 +1,42 @@
+# This file was generated with the assistance of an AI coding tool.
+from types import SimpleNamespace
+
+import bpy
+import ifcopenshell
+import ifcopenshell.api.root
+from mathutils import Matrix
+
+from bonsai.core.numbering_settings import NumberingSettings
+from bonsai.tool import numbering
+
+
+def test_scope_filters_objects_before_deduplicating(monkeypatch):
+    model = ifcopenshell.file(schema="IFC4")
+    door = ifcopenshell.api.root.create_entity(model, ifc_class="IfcDoor")
+    wall = ifcopenshell.api.root.create_entity(model, ifc_class="IfcWall")
+
+    def obj(name, x):
+        return SimpleNamespace(name_full=name, matrix_world=Matrix.Translation((x, 0, 0)), bound_box=None)
+
+    first, selected, excluded = obj("A", 0), obj("B", 2), obj("C", 4)
+    entities = {id(first): door, id(selected): door, id(excluded): wall}
+    monkeypatch.setattr(numbering.tool.Ifc, "get", lambda: model)
+    monkeypatch.setattr(numbering.tool.Ifc, "get_entity", lambda obj: entities.get(id(obj)))
+    monkeypatch.setattr(numbering.tool.Project.Link, "is_linked_element", lambda obj: False)
+    context = SimpleNamespace(scene=SimpleNamespace(objects=[first, selected, excluded]), selected_objects=[selected])
+    scope = numbering.collect_scope(context, NumberingSettings(selected_types=("IfcDoor",), selected_toggle=True))
+    assert [item.step_id for item in scope.items] == [door.id()]
+    assert scope.items[0].position_mm == (2000, 0, 0)
+    assert scope.outside_ids == ()
+    assert numbering.get_class_counts(context, NumberingSettings(selected_types=(), selected_toggle=True)) == {
+        "IfcDoor": 1
+    }
+
+
+def test_equal_height_storeys_are_ordered_by_guid():
+    model = ifcopenshell.file(schema="IFC4")
+    first = ifcopenshell.api.root.create_entity(model, ifc_class="IfcBuildingStorey", name="Level")
+    second = ifcopenshell.api.root.create_entity(model, ifc_class="IfcBuildingStorey", name="Level")
+    first.GlobalId, second.GlobalId = "2VvHcvJH09fxaj3Ms0tOaB", "1VvHcvJH09fxaj3Ms0tOaB"
+    assert numbering.get_storey_indices(model, {first.id(): 7}) == {second.id(): 0, first.id(): 7}
+    assert bpy.app.background
