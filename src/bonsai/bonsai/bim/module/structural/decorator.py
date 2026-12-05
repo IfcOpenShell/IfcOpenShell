@@ -143,22 +143,25 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
 
     @classmethod
     def pick(cls, region: bpy.types.Region, rv3d: bpy.types.RegionView3D, x: float, y: float) -> Union[dict, None]:
-        """Get the pickable arrow nearest the region coordinates x and y, if one is within a few pixels"""
+        """Get the pickable load nearest the region coordinates x and y, if one is within a few pixels"""
         mouse = Vector((x, y))
         best, best_distance = None, 10.0
         for pickable in cls.pickables:
             if not cls.is_visible(cls.shader_info[pickable["info"]]):
                 continue
-            tail = location_3d_to_region_2d(region, rv3d, Vector(pickable["tail"]))
-            tip = location_3d_to_region_2d(region, rv3d, Vector(pickable["tip"]))
-            if tail is None or tip is None or not (tip - tail).length:
-                continue
-            along = max(0.0, min(1.0, (mouse - tail).dot(tip - tail) / (tip - tail).length_squared))
-            if along * (tip - tail).length < 15:
-                continue  # Leave the tail, where the loaded point is, free for selecting it.
-            distance = (tail + (tip - tail) * along - mouse).length
-            if distance < best_distance:
-                best, best_distance = pickable, distance
+            # An arrow is one segment; a drawing of several lines, as a line or area load's outline, is picked along
+            # any of them.
+            for start, end in pickable.get("segments") or [(pickable["tail"], pickable["tip"])]:
+                tail = location_3d_to_region_2d(region, rv3d, Vector(start))
+                tip = location_3d_to_region_2d(region, rv3d, Vector(end))
+                if tail is None or tip is None or not (tip - tail).length:
+                    continue
+                along = max(0.0, min(1.0, (mouse - tail).dot(tip - tail) / (tip - tail).length_squared))
+                if along * (tip - tail).length < 15 and not pickable.get("anywhere"):
+                    continue  # Leave the tail, where the loaded point is, free for selecting it.
+                distance = (tail + (tip - tail) * along - mouse).length
+                if distance < best_distance:
+                    best, best_distance = pickable, distance
         return best
 
     def __call__(self) -> None:
