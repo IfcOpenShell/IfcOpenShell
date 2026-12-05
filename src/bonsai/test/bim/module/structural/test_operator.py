@@ -177,7 +177,7 @@ class TestLoadStructuralLoads(NewFile):
         assert sorted(obj.name for obj in bpy.context.selected_objects) == ["A", "B"]
         assert bpy.context.view_layer.objects.active in (objects["A"], objects["B"])
         props.active_structural_load_index = names.index("Unused")
-        assert not bpy.context.selected_objects
+        assert sorted(obj.name for obj in bpy.context.selected_objects) == ["A", "B"]  # Kept, as nothing to select.
         bpy.ops.bim.select_structural_load_items(index=names.index("Shared"))
         assert sorted(obj.name for obj in bpy.context.selected_objects) == ["A", "B"]
         objects["C"].select_set(True)  # Clicked again, the same load selects its items again.

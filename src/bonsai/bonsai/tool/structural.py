@@ -343,7 +343,8 @@ class Structural(bonsai.core.tool.Structural):
 
     @classmethod
     def select_load_items(cls, load: ifcopenshell.entity_instance) -> None:
-        """Select the objects of the structural items a load is applied to, in place of the current selection"""
+        """Select the objects of the structural items a load is applied to, in place of the current selection.
+        A load applied to none leaves the selection as it is."""
         context = bpy.context
         view_layer = context.view_layer
         objects = [
@@ -351,7 +352,8 @@ class Structural(bonsai.core.tool.Structural):
             for item in cls.get_load_items(load)
             if (obj := tool.Ifc.get_object(item)) and view_layer.objects.get(obj.name)
         ]
-        tool.Blender.set_objects_selection(context, objects[0] if objects else None, objects)
+        if objects:
+            tool.Blender.set_objects_selection(context, objects[0], objects)
 
     @classmethod
     def get_group_activities(
