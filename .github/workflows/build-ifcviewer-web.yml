@@ -1,0 +1,116 @@
+# This file was generated with the assistance of an AI coding tool.
+
+name: Build IfcViewer Web
+
+# Emscripten build of src/ifcviewer-web. This does not use nix/build-all.py:
+# the web viewer links IfcViewerCore only (no Qt, OpenCASCADE or IfcGeom), so
+# it needs emsdk and the header-only Eigen and nothing else. The publish
+# workflow for the `ifcviewer` npm package calls this workflow.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Read pinned toolchain versions
+        id: pins
+        # emsdk is pinned in nix/sources.lock.json and Eigen in nix/build-all.py,
+        # the same versions that the native WASM build uses.
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          lock = json.loads(Path("nix/sources.lock.json").read_text())
+          eigen = re.search(r'EIGEN_VERSION = "([^"]+)"', Path("nix/build-all.py").read_text())
+          if not eigen:
+              raise SystemExit("EIGEN_VERSION not found in nix/build-all.py")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"emsdk={lock['emsdk']['version']}\n")
+              fh.write(f"eigen={eigen.group(1)}\n")
+          PY
+
+      - name: Cache emsdk
+        uses: actions/cache@v6.1.0
+        id: emsdk-cache
+        with:
+          path: ${{ runner.temp }}/emsdk
+          key: emsdk-${{ steps.pins.outputs.emsdk }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install emsdk
+        if: steps.emsdk-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        env:
+          EMSDK_VERSION: ${{ steps.pins.outputs.emsdk }}
+        run: |
+          git clone https://github.com/emscripten-core/emsdk.git
+          cd emsdk
+          ./emsdk install "$EMSDK_VERSION"
+          ./emsdk activate "$EMSDK_VERSION"
+
+      - name: Cache Eigen
+        uses: actions/cache@v6.1.0
+        id: eigen-cache
+        with:
+          path: ${{ runner.temp }}/eigen-install
+          key: eigen-${{ steps.pins.outputs.eigen }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Eigen
+        if: steps.eigen-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        env:
+          EIGEN_VERSION: ${{ steps.pins.outputs.eigen }}
+        run: |
+          curl -fsSL -o eigen.tar.gz "https://gitlab.com/libeigen/eigen/-/archive/${EIGEN_VERSION}/eigen-${EIGEN_VERSION}.tar.gz"
+          tar -xzf eigen.tar.gz
+          cmake -S "eigen-${EIGEN_VERSION}" -B eigen-build -G Ninja \
+            -DCMAKE_INSTALL_PREFIX="${RUNNER_TEMP}/eigen-install" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build eigen-build --target install
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2.24
+        with:
+          key: ifcviewer-web-${{ runner.os }}-${{ runner.arch }}
+          install: binary
+
+      - name: Configure and build
+        env:
+          EM_COMPILER_WRAPPER: ccache
+        run: |
+          source "${RUNNER_TEMP}/emsdk/emsdk_env.sh"
+          emcmake cmake -S src/ifcviewer-web -B build-web -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEigen3_DIR="${RUNNER_TEMP}/eigen-install/share/eigen3/cmake"
+          cmake --build build-web
+          ls -lh build-web/IfcViewerWeb.js build-web/IfcViewerWeb.wasm build-web/ifcviewer.js
+
+      - name: Upload IfcViewer Web
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ifcviewer-web
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            build-web/IfcViewerWeb.js
+            build-web/IfcViewerWeb.wasm
+            build-web/ifcviewer.js
+            build-web/index.html
+            build-web/embedded.html
+            build-web/scripting.html
+            build-web/IfcViewerWeb.html
