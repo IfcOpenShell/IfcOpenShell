@@ -88,7 +88,7 @@ function(add_geometry_serializer_plugin target output_name)
 endfunction()
 
 if(WITH_ROCKSDB)
-    add_document_serializer_plugin(document_serializer_rdb "document.rdb" SOURCES document_rdb_plugin.cpp rocks_db_serializer.cpp LIBRARIES ${IFCOPENSHELL_ROCKSDB_TARGET})
+    add_document_serializer_plugin(document_serializer_rdb "document.rdb" SOURCES document_rdb_plugin.cpp rocks_db_serializer.cpp LIBRARIES ${IFCOPENSHELL_ROCKSDB_TARGETS})
     # Still not fully a plugin and ifcwrap depends on it directly.
     install(TARGETS document_serializer_rdb EXPORT ${IFCOPENSHELL_EXPORT_TARGETS})
 endif()
