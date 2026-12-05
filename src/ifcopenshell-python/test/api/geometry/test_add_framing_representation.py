@@ -1054,6 +1054,12 @@ class TestInlineVertex:
         assert guide.leg(0) == (0, 0)
         assert _GuideMap(self.GUIDE, False).leg(1) == (0, 1)
 
+    def test_a_loop_turns_where_it_closes(self):
+        # Started mid-edge, the loop carries straight on where it closes; started at a corner, it turns.
+        mid_edge = [(1.5, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 2.0, 0.0), (0.0, 2.0, 0.0), (0.0, 0.0, 0.0)]
+        assert _GuideMap(mid_edge, True).turn(0) == pytest.approx(0.0)
+        assert _GuideMap(mid_edge[1:], True).turn(0) == pytest.approx(np.pi / 2)
+
     def test_a_plumb_cut_on_it_is_plain(self):
         guide = _GuideMap(self.GUIDE, False)
         points = rectangle_points(0.1, 0.05)

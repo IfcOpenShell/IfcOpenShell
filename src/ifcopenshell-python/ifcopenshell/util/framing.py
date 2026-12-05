@@ -765,8 +765,8 @@ def solve(
         way of a jamb are left out. Jambs, heads and sills come from the entries with a
         ``void_role``. Without them, jambs default to the end vertical's profile, the
         head to the highest horizontal's and the sill to the lowest one's.
-    :param turns: How far the path turns at each vertex between segments, in radians.
-        Square corners are assumed without them. At an inline vertex, one with no turn,
+    :param turns: How far the path turns at each vertex between segments, in radians, and
+        for a closed path optionally where it closes, last. Square corners are assumed without them. At an inline vertex, one with no turn,
         ``at_corners`` members still stand and bays still split, but the segments either side
         are one leg: openings span them, and the members there are not corner members.
     """
@@ -814,6 +814,7 @@ def solve(
     bounds_by_entry = {e.name: [b["member"] for b in (e.bottom, e.top) if isinstance(b, dict)] for e in verticals}
 
     def held(name: str, u: float) -> bool:
+        u = guide.wrap(u)
         return all(any(a - TOLERANCE <= u <= b + TOLERANCE for a, b in runs[n]) for n in bounds_by_entry[name])
 
     layout.verticals = [m for m in layout.verticals if held(m.entry, m.u)]
@@ -1001,7 +1002,7 @@ def solve(
                 continue
             cuts = []
             for h in layout.horizontals:
-                if h.entry in names and h.u_start - TOLERANCE <= m.u <= h.u_end + TOLERANCE:
+                if h.entry in names and h.u_start - TOLERANCE <= guide.wrap(m.u) <= h.u_end + TOLERANCE:
                     lo, hi = extents.get(h.entry, (0.0, 0.0))
                     if h.v + hi > m.v_start + TOLERANCE and h.v + lo < m.v_end - TOLERANCE:
                         cuts.append((h.v + lo, h.v + hi))
@@ -1067,6 +1068,8 @@ class _Guide:
         self.closed = closed
         # At each vertex between segments, how far the path turns. Square if not known.
         self.turns = list(turns) if turns else [math.pi / 2] * (len(segment_lengths) - 1)
+        # Where a loop closes, one more turn may follow. Square if not known.
+        self.closing_turn = self.turns.pop() if closed and len(self.turns) == len(segment_lengths) else math.pi / 2
         self.starts: list[float] = []
         total = 0.0
         for length in segment_lengths:
@@ -1080,6 +1083,11 @@ class _Guide:
             if u < end - TOLERANCE:
                 return i
         return len(self.ends) - 1
+
+    def wrap(self, u: float) -> float:
+        """``u`` on the path. Where a loop closes at a butt corner, the first leg's member
+        stands past the end, on the last segment extended."""
+        return u - self.length if self.closed and u > self.length + TOLERANCE else u
 
     def corners(self) -> list[float]:
         corners = self.starts[1:]
@@ -1097,7 +1105,7 @@ class _Guide:
         for s, t in zip(self.starts[1:], self.turns):
             if abs(s - corner) <= TOLERANCE:
                 return t
-        return math.pi / 2  # where a loop closes
+        return self.closing_turn
 
     def leg(self, segment: int) -> tuple[int, int]:
         """The first and last segments of the straight run holding ``segment``."""
@@ -1338,17 +1346,26 @@ def _butt_corner(
     lateral: dict[str, tuple[float, float]],
 ) -> Optional[list[tuple[float, int]]]:
     """An entry's two members at a butt corner: the first leg's, flush with the second leg's
-    outer face, and the second leg's, against the first leg's inner face. None for a member
-    centred on the corner, or at the start of a loop."""
+    outer face, and the second leg's, against the first leg's inner face. At the start of a
+    loop the first leg is the last segment. None for a member centred on the corner."""
     if not entry.butt_corners:
         return None
-    segment = next((i for i, s in enumerate(guide.starts) if i > 0 and abs(s - corner) <= TOLERANCE), None)
     half = max((abs(x) for x in lateral.get(entry.name, (0.0, 0.0))), default=0.0)
-    if segment is None or half <= TOLERANCE or guide.is_inline(corner):
+    if half <= TOLERANCE:
+        return None
+    lo, hi = extents.get(entry.name, (0.0, 0.0))
+    if guide.closed and corner <= TOLERANCE:
+        # Where a loop closes, the last segment is the first leg. Its member stands past the
+        # end of the path, on the last segment extended.
+        if abs(guide.turn_at(0.0)) <= INLINE_TURN:
+            return None
+        reach = half / max(abs(math.sin(guide.turn_at(0.0))), 0.2)
+        return [(guide.length + reach - hi, len(guide.starts) - 1), (reach - lo, 0)]
+    segment = next((i for i, s in enumerate(guide.starts) if i > 0 and abs(s - corner) <= TOLERANCE), None)
+    if segment is None or guide.is_inline(corner):
         return None
     # Along either leg, the other leg's face is this far past the corner.
     reach = half / max(abs(math.sin(guide.turns[segment - 1])), 0.2)
-    lo, hi = extents.get(entry.name, (0.0, 0.0))
     # The first leg's member stands past the corner in u, on its own leg extended.
     return [(corner + reach - hi, segment - 1), (corner + reach - lo, segment)]
 
@@ -1423,7 +1440,13 @@ def _solve_vertical_positions(
                 if not _near(u, paired):
                     parents.append((u, *_parent_extent(name, u, guide, extents, lateral)))
             for c, ((first, _), (second, _)) in pairs.items():
-                parents.append((c, first + lo - c, second + hi - c))
+                if guide.closed and c <= TOLERANCE:
+                    # Where a loop closes, the first leg's bay ends at the path's end, the
+                    # second's starts at its start.
+                    parents.append((guide.length, first + lo - guide.length, 0.0))
+                    parents.append((0.0, 0.0, second + hi))
+                else:
+                    parents.append((c, first + lo - c, second + hi - c))
 
         def faces(u: float) -> Optional[tuple[float, float]]:
             # Where parents of several entries share a position, the widest one bounds the bay.

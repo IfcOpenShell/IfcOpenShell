@@ -190,7 +190,7 @@ class _GuideMap:
 
     def plan_turn(self, segment: int) -> float:
         """How far the path turns in plan at the start of ``segment``, in radians."""
-        before, after = self.direction(segment - 1), self.direction(segment)
+        before, after = self.direction((segment - 1) % len(self.lengths)), self.direction(segment)
         return float(np.arctan2(abs(np.cross(before, after)[2]), before @ after))
 
     def turn(self, segment: int) -> float:
@@ -995,7 +995,7 @@ def compute_framing_geometry(
         extents=extents,
         lateral=lateral,
         voids=voids,
-        turns=[guide_map.turn(i) for i in range(1, len(guide_map.lengths))],
+        turns=[guide_map.turn(i) for i in range(1, len(guide_map.lengths))] + ([guide_map.turn(0)] if closed else []),
     )
 
     items: list[FramingItem] = []

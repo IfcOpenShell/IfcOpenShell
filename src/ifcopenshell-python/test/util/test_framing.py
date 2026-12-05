@@ -1726,7 +1726,7 @@ class TestCornerMembers:
 
 
 class TestButtCorners:
-    def layout(self, turn=math.pi / 2):
+    def layout(self, turn=math.pi / 2, segments=(3.0, 3.0), closed=False):
         members = [
             {"name": "Post", "kind": "V", "at_corners": True, "butt_corners": True},
             {"name": "Stud", "kind": "V", "within": "Post", "spacing": {"mode": "FIXED", "value": 0.5}},
@@ -1734,7 +1734,8 @@ class TestButtCorners:
         entries = subject.parse_system({"members": members})
         # 0.04 along the path, 0.14 through the wall.
         extents, lateral = {"Post": (-0.02, 0.02), "Stud": (-0.02, 0.02)}, {"Post": (-0.07, 0.07)}
-        return subject.solve(entries, [3.0, 3.0], 1.0, extents=extents, lateral=lateral, turns=[turn])
+        turns = [turn] * (len(segments) if closed else len(segments) - 1)
+        return subject.solve(entries, list(segments), 1.0, closed=closed, extents=extents, lateral=lateral, turns=turns)
 
     def test_the_first_leg_runs_through_and_the_second_butts_into_it(self):
         posts = sorted((m.u, m.address[0]) for m in self.layout().by_entry("Post"))
@@ -1754,6 +1755,55 @@ class TestButtCorners:
     def test_an_open_corner_reaches_further(self):
         posts = sorted(m.u for m in self.layout(math.pi / 4).by_entry("Post"))
         assert posts[0] == pytest.approx(3.0 + 0.07 / math.sin(math.pi / 4) - 0.02)
+
+    def test_a_loop_butts_where_it_closes(self):
+        posts = sorted((m.u, m.address[0]) for m in self.layout(segments=(3.0,) * 4, closed=True).by_entry("Post"))
+        # Two posts at every corner. Where the loop closes the last leg runs through: its post
+        # stands past the path's end, on the last segment extended, and the first leg's
+        # post stands against its inner face.
+        assert len(posts) == 8
+        assert posts[0] == (pytest.approx(0.09), 0)
+        assert posts[-1] == (pytest.approx(12.05), 3)
+
+    def test_a_loop_spaces_from_its_posts_where_it_closes(self):
+        layout = self.layout(segments=(3.0,) * 4, closed=True)
+        first = [m.u for m in layout.by_entry("Stud") if m.address[0] == 0]
+        last = [m.u for m in layout.by_entry("Stud") if m.address[0] == 3]
+        # The first leg's bay starts at its post's outer face at 0.11, the last leg's runs to
+        # its post's inner face at 12.03, past the path's end.
+        assert min(first) > 0.11
+        assert 11.0 < max(last) < 12.03
+
+    def test_a_loop_keeps_its_closing_post_where_rails_hold_it(self):
+        members = [
+            {"name": "Plate", "kind": "H", "v": "BASE"},
+            {"name": "Post", "kind": "V", "at_corners": True, "butt_corners": True, "bottom": {"member": "Plate"}},
+        ]
+        entries = subject.parse_system({"members": members})
+        extents, lateral = {"Post": (-0.02, 0.02)}, {"Post": (-0.07, 0.07)}
+        layout = subject.solve(entries, [3.0] * 4, 1.0, closed=True, extents=extents, lateral=lateral)
+        assert max(m.u for m in layout.by_entry("Post")) == pytest.approx(12.05)
+
+    def test_a_loop_closing_straight_on_keeps_a_centred_post(self):
+        # Started mid-edge, the loop carries straight on where it closes: one post, centred.
+        entries = subject.parse_system(
+            {"members": [{"name": "Post", "kind": "V", "at_corners": True, "butt_corners": True}]}
+        )
+        extents, lateral = {"Post": (-0.02, 0.02)}, {"Post": (-0.07, 0.07)}
+        turns = [math.pi / 2] * 4 + [0.0]
+        layout = subject.solve(
+            entries, [1.5, 2.0, 3.0, 2.0, 1.5], 1.0, closed=True, extents=extents, lateral=lateral, turns=turns
+        )
+        posts = sorted(m.u for m in layout.by_entry("Post"))
+        assert len(posts) == 9
+        assert posts[0] == pytest.approx(0.0)
+        assert posts[-1] < 10.0 - 0.02
+
+    def test_a_loop_takes_its_closing_turn(self):
+        layout = self.layout(math.pi / 4, segments=(3.0,) * 4, closed=True)
+        posts = sorted((m.u, m.address[0]) for m in layout.by_entry("Post"))
+        # The turn passed for where the loop closes sets how far past the end the post stands.
+        assert posts[-1] == (pytest.approx(12.0 + 0.07 / math.sin(math.pi / 4) - 0.02), 3)
 
 
 class TestCornerMembersAndOpenings:

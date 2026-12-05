@@ -221,7 +221,10 @@ the corner.
 - Children's `within` bays see the pair as one parent at the corner, with faces at those
   members' inner and outer faces. So the first leg's bay runs past the vertex, and the
   writer places verticals with `point_at(u, segment)`.
-- Not at a loop's start corner.
+- At a loop's start corner the last segment is the first leg: its member stands past the
+  path's end, at `length + reach - hi`, and `_Guide.wrap` maps it back where rails hold
+  or break it. The writer passes the turn there as the last of `turns`; where the loop
+  carries straight on, as when it starts mid-edge, the member stays centred.
 - Known: rails that break at butt-corner members are cut in u, which past the vertex is
   the next leg's.
 
