@@ -403,6 +403,7 @@ class ShaderInfo:
             bm.verts.ensure_lookup_table()
             bm.faces.ensure_lookup_table()
 
+            outline = []
             for v in bm.verts:
                 p1 = np.array(mat @ v.co)
                 positions.append(p1)
@@ -415,6 +416,7 @@ class ShaderInfo:
                     continue
                 indices.append((2 * e.verts[0].index, 2 * e.verts[0].index + 1, 2 * e.verts[1].index))
                 indices.append((2 * e.verts[0].index + 1, 2 * e.verts[1].index, 2 * e.verts[1].index + 1))
+                outline.append((positions[2 * e.verts[0].index + 1], positions[2 * e.verts[1].index + 1]))
             for p in bm.faces:
                 indices.append((2 * p.verts[0].index + 1, 2 * p.verts[1].index + 1, 2 * p.verts[2].index + 1))
             bmesh.ops.dissolve_limit(bm, angle_limit=0.01, verts=bm.verts, edges=bm.edges)
@@ -436,6 +438,9 @@ class ShaderInfo:
                     "uniforms": [["color", (0.2, 0, 1, 1)], ["spacing", 0.2]],
                 }
             )
+            # The drawing is of the loads' sum, so it can be clicked to edit a load only when it is of one.
+            if len(activity_list) == 1:
+                self.add_load_pickable(activity_list[0][0], outline)
 
     def get_planar_loads_values(
         self,
@@ -936,6 +941,7 @@ class ShaderInfo:
         color = []
         info = []
         maxforce = 0
+        line_load_pickables: list[tuple[dict, list[tuple[Vector, Vector]]]] = []
 
         list_of_curve_members = self.curve_members
         for value in list_of_curve_members.values():
@@ -1064,6 +1070,14 @@ class ShaderInfo:
                     unit = self.linear_moment_unit
                     shader = self.shader.new("DISTRIBUTED MOMENT")
 
+                # The applied load this drawing is of, if it is of one: each drawn on its own is, by its index in the
+                # member's list; a sum is only when the member has one.
+                if ":" in key:
+                    picked_activity = activity_list[int(key.split(":")[1])][0]
+                else:
+                    picked_activity = activity_list[0][0] if len(activity_list) == 1 else None
+                outline = self.get_line_load_outline(linear_loads[key], start_co, x_axis, direction, member_length)
+
                 counter = 0
                 for i in range(len(polyline) - 1):
                     current = Vector(polyline[i] + [0])
@@ -1133,6 +1147,9 @@ class ShaderInfo:
                             "uniforms": [["color", color_axis], ["spacing", 0.2], ["maxload", maxforce]],
                         }
                     )
+                    if picked_activity:
+                        # Its outline is scaled once the largest load drawn is known, below.
+                        line_load_pickables.append((self.add_load_pickable(picked_activity, []), outline))
                 position = []
                 sin_quad_lin = []
                 coords_for_shader = []
@@ -1142,6 +1159,46 @@ class ShaderInfo:
                     if uniform[0] == "maxload":
                         uniform[1] = maxforce
                         break
+        # Line loads are picked along their outline, where their values are labelled, at the scale of the largest.
+        for pickable, outline in line_load_pickables:
+            points = [base - offset / maxforce for base, offset in outline] if maxforce else []
+            pickable["segments"] = list(zip(points[:-1], points[1:]))
+            if points:
+                pickable["tail"], pickable["tip"] = points[0], points[-1]
+
+    def add_load_pickable(self, activity: ifcopenshell.entity_instance, segments: list) -> dict:
+        """Make the drawing just added pickable as its applied load, along segments, anywhere on them: hovered, it
+        highlights, and clicked, it opens Edit Structural Load, as a point force's arrow does"""
+        start, end = segments[0] if segments else (np.zeros(3), np.zeros(3))
+        pickable = {"activity": activity.id(), "info": len(self.info) - 1, "segments": segments}
+        pickable |= {"tail": start, "tip": end, "anywhere": True}
+        self.pickables.append(pickable)
+        return pickable
+
+    def get_line_load_outline(
+        self,
+        load: LoadByDirection,
+        start: Vector,
+        x_axis: Vector,
+        direction: Vector,
+        member_length: float,
+        steps: int = 16,
+    ) -> list[tuple[Vector, Vector]]:
+        """Points along a line load's drawing, which spans its polyline, where its values are labelled: each a point
+        on the member, and the offset from it to the load's edge before scaling, as the labels are placed"""
+        polyline = load["polyline"]
+        if not polyline:
+            return []
+        first, last = float(polyline[0][0]), float(polyline[-1][0])
+        xs = sorted({float(x) for x, _ in polyline} | {first + (last - first) * i / steps for i in range(steps + 1)})
+        outline = []
+        for x in xs:
+            value = float(np.interp(x, [p[0] for p in polyline], [p[1] for p in polyline]))
+            t = x / member_length if member_length else 0.0
+            func = sin(t * 3.1416) * load["sinus"] + (-4.0 * t * t + 4.0 * t) * load["quadratic"]
+            func += load["constant"] + value
+            outline.append((start + x_axis * x, direction * func))
+        return outline
 
     def get_temperature_loads(self) -> None:
         props = tool.Structural.get_structural_props()
