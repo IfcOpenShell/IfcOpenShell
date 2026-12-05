@@ -416,6 +416,9 @@ if (WITH_ROCKSDB)
     # See https://github.com/facebook/rocksdb/issues/981.
     if(TARGET RocksDB::rocksdb)
         set(IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET RocksDB::rocksdb)
+    # rocksdb provides no way to disable static build, unless patching the source cmake files
+    # So in practice shared rocksdb is only reachable on systems that did the patching,
+    # e.g. rocksdb package on Fedora.
     elseif(TARGET RocksDB::rocksdb-shared)
         set(IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET RocksDB::rocksdb-shared)
     else()
