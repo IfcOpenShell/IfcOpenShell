@@ -409,31 +409,34 @@ if (WITH_ROCKSDB)
     # RocksDBConfigVersion.cmake only accepts a compatible version within the same major version.
     check_min_version(RocksDB "${RocksDB_VERSION}" "${ROCKSDB_MIN_VERSION}")
     add_library(IFCOPENSHELL_RocksDB INTERFACE)
-    set(IFCOPENSHELL_ROCKSDB_TARGET IFCOPENSHELL_RocksDB)
+    set(IFCOPENSHELL_ROCKSDB_TARGETS IFCOPENSHELL_RocksDB)
     set(ROCKSDB_LIBRARIES "IFCOPENSHELL_RocksDB")
     target_compile_definitions(IFCOPENSHELL_RocksDB INTERFACE IFOPSH_WITH_ROCKSDB)
     set(SWIG_DEFINES ${SWIG_DEFINES} -DIFOPSH_WITH_ROCKSDB)
     # See https://github.com/facebook/rocksdb/issues/981.
+    set(ROCKSDB_LIBRARY_TYPE "")
     if(TARGET RocksDB::rocksdb)
         set(IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET RocksDB::rocksdb)
+        set(ROCKSDB_LIBRARY_TYPE "STATIC")
     # rocksdb provides no way to disable static build, unless patching the source cmake files
     # So in practice shared rocksdb is only reachable on systems that did the patching,
     # e.g. rocksdb package on Fedora.
     elseif(TARGET RocksDB::rocksdb-shared)
         set(IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET RocksDB::rocksdb-shared)
+        set(ROCKSDB_LIBRARY_TYPE "SHARED")
     else()
         message(FATAL_ERROR "RocksDB found but neither RocksDB::rocksdb nor RocksDB::rocksdb-shared target exists")
     endif()
     avoid_debug_imported_config_fallback(${IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET})
     target_link_libraries(IFCOPENSHELL_RocksDB INTERFACE ${IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET})
 
-    if (WITH_ZSTD)
-        # @todo do we actually need the zstd include dir or rather just pass
-        # the libzstd.a along with the rocksdb library when needed and feature
-        # detect based on rocksdb API?
+    # In ifcparse we just check zstd support on rocksdb and don't use zstd itself directly.
+    # So zstd is only needed when rocksdb is static, otherwise it's already compiled into rocksdb.
+    if (WITH_ZSTD AND ROCKSDB_LIBRARY_TYPE STREQUAL "STATIC")
         # Same exact-major-version caveat as RocksDB above.
         find_package(zstd CONFIG REQUIRED)
         message(STATUS "zstd: found at '${zstd_DIR}'.")
+        list(APPEND IFCOPENSHELL_ROCKSDB_TARGETS zstd::libzstd_static)
         check_min_version(zstd "${zstd_VERSION}" "${ZSTD_MIN_VERSION}")
     endif()
 
