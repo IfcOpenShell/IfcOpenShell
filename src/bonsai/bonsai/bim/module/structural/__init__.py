@@ -29,6 +29,7 @@ classes = (
     operator.RemoveStructuralAnalysisModel,
     operator.AssignStructuralAnalysisModel,
     operator.SetCurrentStructuralAnalysisModel,
+    operator.SelectStructuralAnalysisModelItems,
     operator.AddStructuralItem,
     operator.ConnectStructuralItems,
     operator.AddStructuralSupport,

@@ -477,6 +477,12 @@ class Structural(bonsai.core.tool.Structural):
         return model in ifcopenshell.util.structural.get_analysis_models(element)
 
     @classmethod
+    def get_items_in_no_model(cls) -> list[ifcopenshell.entity_instance]:
+        """The structural items that no structural analysis model groups, so no analysis includes"""
+        items = tool.Ifc.get().by_type("IfcStructuralItem")
+        return [i for i in items if not ifcopenshell.util.structural.get_analysis_models(i)]
+
+    @classmethod
     def get_current_structural_analysis_model(cls) -> Union[ifcopenshell.entity_instance, None]:
         """Get the model that new structural items and load cases are assigned to.
 
