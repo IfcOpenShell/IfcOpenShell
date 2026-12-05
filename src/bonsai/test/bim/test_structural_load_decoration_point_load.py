@@ -160,6 +160,27 @@ class TestPointForcesArePickable(NewIfc):
         with mock.patch.object(ShaderInfo, "point_force_drawers", [lambda *args: False]):
             assert len(self.draw().info) == drawn
 
+    def test_a_drawer_that_fails_leaves_bonsais_drawing(self):
+        self.apply_forces((300.0, 400.0), (-200.0, 0.0))
+        tool.Structural.get_structural_props().force_display = "BOTH"
+        drawn = len(self.draw().info)
+
+        def drawer(builder, forces, activity_ids, location, axes, scale, size):
+            builder.add_force_arrow(location, location + forces[0] * scale, (1, 1, 1, 1), "", size)
+            raise ValueError("An add-on's bug")
+
+        with mock.patch.object(ShaderInfo, "point_force_drawers", [drawer]):
+            assert len(self.draw().info) == drawn  # Without the arrow it drew before failing.
+
+    def test_a_removed_display_choice_draws_as_both(self):
+        self.apply_forces((300.0, 400.0), (-200.0, 0.0))
+        props = tool.Structural.get_structural_props()
+        props.force_display = "BOTH"
+        drawn = len(self.draw().info)
+        props["force_display"] = 3  # As a .blend saved with Tip to Tail holds it, matching no choice now.
+        assert props.force_display == ""
+        assert len(self.draw().info) == drawn
+
     def test_the_components_of_a_resultant_of_several_forces_are_not_pickable(self):
         self.apply_forces((300.0, 400.0), (-200.0, 0.0))
         tool.Structural.get_structural_props().force_display = "BOTH"

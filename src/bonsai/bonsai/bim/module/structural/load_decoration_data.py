@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
+import traceback
 from collections.abc import Callable, Iterable
 from math import sin
 from typing import Literal, TypedDict, Union
@@ -162,7 +163,8 @@ class ShaderInfo:
     #   activities: the id of the applied load each force is, or 0, to pass to add_force_arrow so it can be picked;
     #   location: the point; axes: a matrix whose columns are the X, Y and Z axes shown, global or the item's own;
     #   scale: Blender length per unit of force; size: the longest arrow's length, which heads and dashes suit.
-    # One that returns True has drawn them, and Bonsai draws nothing more there. Of the builder, a drawer may use
+    # One that returns True has drawn them, and Bonsai draws nothing more there. One that raises is reported, what
+    # it drew is taken away, and the next drawer, or Bonsai, draws them instead. Of the builder, a drawer may use
     # add_force_arrow, add_dashed_line, get_label_side, force_unit, and text_info, a list of labels each a dict of
     # "position", "text", "color" and "away", the direction the label keeps to from its position.
     point_force_drawers: list[Callable[..., bool]] = []
@@ -635,13 +637,20 @@ class ShaderInfo:
 
         axes = rotation if props.reference_frame == "LOCAL_COORDS" else np.eye(3)
         for drawer in self.point_force_drawers:
-            if drawer(self, forces, activities, location, axes, scale, size):
-                return
+            drawn = len(self.info), len(self.text_info), len(self.pickables)
+            try:
+                if drawer(self, forces, activities, location, axes, scale, size):
+                    return
+            except Exception:
+                # An add-on's error is its own: what it drew is taken away, and the loads are drawn without it.
+                traceback.print_exc()
+                del self.info[drawn[0] :], self.text_info[drawn[1] :], self.pickables[drawn[2] :]
 
         values = axes.T @ resultant
         axis_colors = [(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)]
         components = [(values[j] * axes[:, j], axis_colors[j]) for j in range(3) if abs(values[j]) > 1e-9]
-        mode = props.force_display
+        # A choice since removed, saved in a .blend, reads as none: drawn as the default.
+        mode = props.force_display or "BOTH"
         if mode == "RESULTANT":
             vectors, show_resultant = [], True
         else:
