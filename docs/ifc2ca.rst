@@ -1,5 +1,226 @@
 Ifc2CA
 ======
 
-Ifc2CA converts IFC models to FEM structural analytical models to be used in
-Code_Aster.
+Ifc2CA converts IFC structural analysis models to FEM structural analytical models to be used in
+Code_Aster, runs the analysis, and reads its results.
+
+It reads an ``IfcStructuralAnalysisModel``: its curve and surface members, their materials and
+profiles, the point, curve and surface connections with their boundary conditions, and the actions
+grouped in load groups, load cases and load combinations. From these it writes:
+
+- a JSON description of the analytical model;
+- a Salome script that builds the geometry and the mesh;
+- the Code_Aster command (``.comm``) and export files.
+
+After Code_Aster has run, Ifc2CA checks the run (the load conversion and the solution equilibrium,
+below) and reads its displacements, internal forces and support reactions as tables, in CSV or JSON.
+They can also be written into the IFC model: one ``IfcStructuralResultGroup`` per load case or load
+combination, holding one group per result type, holding ``IfcStructuralCurveReaction`` and
+``IfcStructuralSurfaceReaction`` entities, and for support reactions ``IfcStructuralPointReaction`` at a
+point support and ``IfcStructuralCurveReaction`` along a curve support.
+
+Requirements
+------------
+
+- IfcOpenShell-Python, numpy, jinja2, meshlane and h5py (meshlane reads Code_Aster's MED result files).
+- `Salome <https://www.salome-platform.org>`_, to run the meshing script.
+- `Code_Aster <https://code-aster.org>`_, run directly or in a Docker image, with its ``run_aster`` or ``as_run``
+  launcher. The default image is ``simvia/code_aster:17.4.22``, which ``docker`` pulls on its first run.
+
+Each structural item needs a topology representation (``Vertex``, ``Edge`` or ``Face``), preferably
+in the ``Reference`` subcontext with the ``GRAPH_VIEW`` target view. Models that keep it in the top
+level ``Model`` context are read as well.
+
+Each connection needs every direction of its nodes reached by a member, a restraint or a spring. For
+example, at a hinge between a column and a beam, make the column's relationship to the connection rigid
+and release the rotations of the beam's only. If every relationship releases a rotation, nothing holds
+the connection's own rotation and Code_Aster cannot solve the model. ``run`` then stops before writing
+the command file and names each such connection and its free directions. ``run --skip-connection-check``
+writes and runs the model as it is, with the report as a warning; Code_Aster then stops on the singular
+matrix.
+
+Point loads are read on point connections, and line and planar loads over the whole of the member or
+connection they act on. A point load on a member, or a load with geometry of its own, is refused by name
+before any file is written: put a point load on a point connection joined to the member, and split a
+member where a load acts on part of it.
+
+A load case's ``SelfWeightCoefficients`` load every member with its own weight, along the coefficients in
+global axes: a curve member by its density times g times its section's area per length, a surface member by
+its density times g times its thickness per area, with g = 9.81 m/s² taken as the weight of the model's mass
+unit in its force unit, so that a model in inches, pounds and pound-force is weighed as one in metres. They are
+written as the members' other distributed loads are, so that a beam carries one distributed load, which
+Code_Aster requires. A member whose material states no ``MassDensity`` is refused by name.
+
+Source installation
+-------------------
+
+1. :doc:`Install IfcOpenShell <ifcopenshell-python/installation>`
+2. `Clone the source code <https://github.com/IfcOpenShell/IfcOpenShell/tree/v0.9.0/src/ifc2ca>`_.
+3. ``pip install /path/to/IfcOpenShell/src/ifc2ca``
+
+The last step installs Ifc2CA with numpy, jinja2, meshlane and h5py, and keeps the IfcOpenShell
+installed in the first step. Ifc2CA was tested with IfcOpenShell built from the same branch and with
+the 0.9.0.post1 release from PyPI. That release lacks ``ifcopenshell.util.placement.get_placement``;
+where it is missing, ``ifc2ca.placement.get_placement`` reads the placement itself.
+
+Command line
+------------
+
+.. code-block:: text
+
+    $ python -m ifc2ca -h
+    usage: ifc2ca [-h] [-m MODEL] ifc {info,parse,mesh,run,results} ...
+
+    Convert IFC structural analysis models to Code_Aster and read the results
+
+    positional arguments:
+      ifc                   The IFC file
+      {info,parse,mesh,run,results}
+        info                Summarise the structural analysis models
+        parse               Write the model as JSON
+        mesh                Write the Salome meshing script, and run it if Salome is given
+        run                 Write the Code_Aster command and export files and run Code_Aster
+        results             Write Code_Aster results as CSV tables or a JSON document, or into the IFC file
+
+    options:
+      -h, --help            show this help message and exit
+      -m MODEL, --model MODEL
+                            GlobalId of the structural analysis model, if the file has several
+
+Each command has its own help, for example ``python -m ifc2ca model.ifc run -h``. A full analysis
+runs the commands in order:
+
+.. code-block:: console
+
+    $ python -m ifc2ca model.ifc info
+    $ python -m ifc2ca model.ifc mesh --mesh-size 0.5 --salome /path/to/salome
+    $ python -m ifc2ca model.ifc run --mesh Model_14_v0.5
+    $ python -m ifc2ca model.ifc results --mesh Model_14_v0.5 --fields Displacements Reactions
+
+The JSON, the scripts, the mesh and the result files are written to a folder next to the IFC file, named after
+it with an ``_ifc2ca`` suffix. The mesh command prints the mesh name that the later commands take. The last
+command writes one CSV file per field into the same folder, named as the run's files are, by the mesh name, the
+run label and the field: for a model with load cases only, ``Model_14_v0.5_LC_Displacements.csv`` and
+``Model_14_v0.5_LC_Reactions.csv``. The run label is ``LC`` for load cases, ``COMB`` for load combinations and
+``LC_COMB`` for both, as ``--target`` selects them. Each model of an IFC file has mesh names of its own, so the
+files of several models keep apart in the one folder. The commands' options:
+
+``parse``
+    - ``-o FILE``: the JSON file to write. Without it, the JSON is printed to standard output.
+
+``mesh``
+    - ``--mesh-size SIZE``: the target element size, in model length units. Required.
+    - ``--salome PATH``: the Salome launcher. Without it, the meshing script is written but not run.
+
+``run``
+    - ``--mesh NAME``: a mesh created by ``mesh``. Required.
+    - ``--target``: ``Any`` (the default), ``LoadCase`` or ``LoadCombination``.
+    - ``--image IMAGE``: the Docker image with Code_Aster, ``simvia/code_aster:17.4.22`` by default. Where the
+      image has ``/opt/activate.sh``, as Code_Aster's spack-built images do, it is sourced before the launcher.
+    - ``--launcher NAME``: the Code_Aster launcher, ``run_aster`` (the default) or ``as_run``.
+    - ``--no-docker``: call the launcher from the ``PATH`` in place of Docker.
+    - ``--skip-connection-check``: run a model whose connections leave directions free, reporting them as a
+      warning. Code_Aster then reports the model as singular.
+
+``results``
+    - ``--mesh NAME``: the mesh the results were computed on. Required.
+    - ``--target``: as for ``run``.
+    - ``--fields``: any of ``InternalForces`` (the default), ``Displacements``, ``Reactions`` and, for ``csv``
+      and ``json``, ``LoadConversion`` and ``SolutionEquilibrium``.
+    - ``--format``: ``csv`` (the default) and ``json`` write the results read from Code_Aster's result file,
+      and leave the IFC file as it is. ``csv`` writes a table per field, one file each with its own columns;
+      ``json`` writes one document for the run, nested by field, case and item (below). Each file written is
+      printed with its number of rows. ``ifc`` writes the results into the IFC file.
+    - ``-o FILE``: the file to write. Without it, ``csv`` and ``json`` are written into the ``_ifc2ca``
+      folder, named as above: ``Model_14_v0.5_LC_Displacements.csv`` for a field, ``Model_14_v0.5_LC_results.json``
+      for the document. ``ifc`` overwrites the input file. With several fields, ``-o results.csv`` writes
+      ``results_Displacements.csv``, ``results_Reactions.csv`` and so on. ``-o -`` prints the document, or one
+      ``csv`` field, to standard output, and refuses several ``csv`` fields.
+
+The table has one row per member, load case or combination, and node of the member for displacements
+(``DX`` to ``DRZ``, global axes) and internal forces (curve members ``N``, ``VY``, ``VZ``, ``MT``, ``MFY``,
+``MFZ``; surface members ``NXX``, ``NYY``, ``NXY``, ``MXX``, ``MYY``, ``MXY``), with the node's position.
+Reactions have one row per case and support point, ``FX`` to ``MZ`` in global axes: the forces the supports
+apply to the structure, the ground restraints and the forces of the springs to the ground. A point where two
+supports meet is one row naming both. Values are written to CSV, JSON and IFC with nine significant digits, a
+change of 5e-10 of each value at most, in shorter files; ``Ifc2CA.read_results`` returns them as
+Code_Aster computed them, with every digit.
+
+The JSON document holds the same values, nested by field, then case, then item. An item is keyed by its
+``GlobalId`` and holds its name under ``item`` and each column once, as the list of its values in the order of
+the rows, which for a member is the order of its nodes. A check has no item: under its case are its values.
+The file has no indentation; shortened, and broken into lines here:
+
+.. code-block:: text
+
+    {"InternalForces": {"LC1": {"1X9hJNEW16neephvIt_lyG": {"item": "Wall S", "node": [0, 1, ...],
+        "x": [0.0, 0.0, ...], ..., "MYY": [-9.7999823, -0.555713652, ...], ...}, ...}},
+     "SolutionEquilibrium": {"LC1": {"applied_FX": 0.0, ..., "relative_force": 1.37273083e-13, ...}}}
+
+so that, in Python:
+
+.. code-block:: python
+
+    data = json.load(open("Model_14_v0.5_LC_results.json"))
+    wall = data["InternalForces"]["LC1"]["1X9hJNEW16neephvIt_lyG"]
+    wall["MYY"][i]  # MYY at the wall's node wall["node"][i], at (wall["x"][i], wall["y"][i], wall["z"][i])
+    data["SolutionEquilibrium"]["LC1"]["relative_force"]
+
+A point where two supports meet is keyed by both ``GlobalId`` values, as its row names them. Rows the document
+cannot keep apart are refused, for example an item without a ``GlobalId`` or two names under one.
+``ifc2ca.results.nested_rows`` builds the document from the rows of ``read_results``.
+
+Two checks tell whether a run can be trusted. After every run, ``run`` prints one line per check and case on
+standard error, as a warning naming the case when a difference is above a millionth of the load; the results
+are kept either way. As a library, ``run_code_aster`` logs the same lines through Python's ``logging``, at
+``INFO`` and ``WARNING``. Both checks give forces and moments about the global origin, in global axes.
+
+- **Load conversion**: the load totals the IFC model states against the loads Code_Aster received, for example
+  ``Load conversion LC1: IFC (0, 0, -240000), received (0, 0, -240000), difference 0 of the load (moments
+  0)``. The IFC totals are read from the IFC apart from the conversion: point loads at their points, line loads
+  as intensity times the member's length, or its length projected along the load for ``PROJECTED_LENGTH``,
+  planar loads as intensity times the surface's area, or its projected area, local loads turned to global axes,
+  self-weight as each member's weight at its middle or centroid, load groups and cases by their coefficients and
+  combinations by their factors. It catches a load lost, added or
+  scaled between the IFC and Code_Aster. It cannot see a load the IFC model itself states wrongly, nor an action
+  on an item outside the model or in no load group, which neither side counts. ``--fields LoadConversion``
+  gives the same per case as a row.
+- **Solution equilibrium**: the support reactions against the loads Code_Aster received, for example
+  ``Solution equilibrium LC1: applied (0, 0, -240000), reactions (0, 0, 240000), residual 1.4e-13 of the load
+  (moments 6.3e-14)``. It catches a restraint or spring that no support holds, and a solve out of equilibrium.
+  It cannot see a load lost in the conversion, which is missing from both of its sides: the load conversion
+  check does. ``--fields SolutionEquilibrium`` gives the same per case as a row.
+
+Library
+-------
+
+.. code-block:: python
+
+    from ifc2ca import Ifc2CA
+
+    ifc2ca = Ifc2CA("/path/to/model.ifc")
+    model = ifc2ca.get_models()[0]
+    data = ifc2ca.parse_model(model)
+
+    ifc2ca.set_salome_path("/path/to/salome")
+    mesh = ifc2ca.create_mesh(model, {"mesh_size": 0.5})
+    ifc2ca.run_code_aster(mesh, "Any")
+    rows = ifc2ca.read_results(mesh, "Any", ["Displacements", "Reactions", "LoadConversion", "SolutionEquilibrium"])
+
+    # Optionally, the results written into the IFC model, and read back from it.
+    ifc2ca.write_results_to_ifc(mesh, "Any", ["InternalForces", "Displacements", "Reactions"])
+    ifc2ca.save()
+    results = ifc2ca.parse_model_results(model, result_type="INTERNAL_FORCE")
+
+``Ifc2CA`` also accepts an open file, ``Ifc2CA(ifc_file=ifcopenshell.open(path))``.
+
+.. seealso::
+
+   For more information on how to use Ifc2CA as a library, check out the :doc:`API
+   reference <autoapi/ifc2ca/index>`.
+
+Analysis models
+---------------
+
+Example analysis models with their input and output files are in the `analysis-models
+<https://github.com/IfcOpenShell/analysis-models>`_ repository.

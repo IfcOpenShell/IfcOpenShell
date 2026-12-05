@@ -1,0 +1,35 @@
+# STEP: READ MED FILE
+mesh = LIRE_MAILLAGE(FORMAT="MED", UNITE=20)
+{%- if tie_points %}
+
+# The nodes at each point where a relation is left out, as a tie there would repeat the others
+mesh = DEFI_GROUP(
+    reuse = mesh,
+    MAILLAGE = mesh,
+    CREA_GROUP_NO = (
+        {%- for point in tie_points %}
+        _F(NOM = '{{ point.name }}', OPTION = 'ENV_SPHERE', POINT = {{ xyz(point.coordinates) }}, RAYON = {{ tolerance }}, PRECISION = {{ tolerance }}),
+        {%- endfor %}
+    ),
+)
+{%- endif %}
+{%- if spring_groups %}
+
+# The springs whose nodes stand for another length than the most common one of their connection
+mesh = DEFI_GROUP(
+    reuse = mesh,
+    MAILLAGE = mesh,
+    CREA_GROUP_MA = (
+        {%- for group in spring_groups %}
+        {%- if group.coordinates %}
+        _F(NOM = '{{ group.name }}', OPTION = 'SPHERE', POINT = {{ xyz(group.coordinates) }}, RAYON = {{ tolerance }}),
+        {%- elif group.intersec %}
+        _F(NOM = '{{ group.name }}', INTERSEC = {{ group.intersec }}),
+        {%- else %}
+        _F(NOM = '{{ group.name }}', DIFFE = {{ group.diffe }}),
+        {%- endif %}
+        {%- endfor %}
+    ),
+)
+{%- endif %}
+{{"\n"}}
