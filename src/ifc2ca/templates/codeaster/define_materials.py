@@ -8,6 +8,17 @@
     )
 )
 {% endfor %}
+{%- if rigidLinkGroupNames %}
+{%- set properties = (materials.values() | first).properties %}
+# Keep the rigid arms' elastic stiffness without adding self-weight.
+mat_arm = DEFI_MATERIAU(
+    ELAS = _F(
+        E = {{ properties.YoungModulus }},
+        NU = {{ properties.PoissonRatio }},
+        RHO = 0.0
+    )
+)
+{% endif %}
 material = AFFE_MATERIAU(
     MAILLAGE = mesh,
     AFFE = (
@@ -20,7 +31,7 @@ material = AFFE_MATERIAU(
         {%- if rigidLinkGroupNames %}
         _F(
             GROUP_MA = {{ rigidLinkGroupNames }},
-            MATER = {{ "mat_0" }},
+            MATER = mat_arm,
         ),
         {%- endif %}
     )
