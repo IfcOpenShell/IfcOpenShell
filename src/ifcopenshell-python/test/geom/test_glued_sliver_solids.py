@@ -76,26 +76,38 @@ def flat_cut_volume():
 
 
 @pytest.mark.parametrize("tilt", [0.35, 0.1])
-def test_tilted_half_space_leaves_no_glued_sliver_347(tilt):
+def test_tilted_half_space_reports_the_glued_sliver_347(tilt):
     # The wedge between the tilted lateral face and the slab side is at most 0.3 mm thick.
     # OCCT merges its base onto the edge of the slab and returns it as a separate solid
-    # sharing that edge, which the mesh shows as edges with four faces.
+    # sharing that edge, which the mesh shows as an edge with four faces. By default the
+    # result is kept as it is; its volume is still that of the lowered slab.
     model, slab = lowered_slab(tilt)
     geometry = ifcopenshell.geom.create_shape(
         ifcopenshell.geom.settings(), slab, geometry_library="opencascade"
     ).geometry
+    counts = faces_per_edge(geometry)
+    assert counts.max() == 4
+    assert ifcopenshell.util.shape.get_volume(geometry) == pytest.approx(flat_cut_volume(), rel=1e-3)
+
+
+@pytest.mark.parametrize("tilt", [0.35, 0.1])
+def test_eliminate_slivers_removes_the_glued_sliver_347(tilt):
+    model, slab = lowered_slab(tilt)
+    settings = ifcopenshell.geom.settings()
+    settings.set("eliminate-slivers", True)
+    geometry = ifcopenshell.geom.create_shape(settings, slab, geometry_library="opencascade").geometry
     assert np.all(faces_per_edge(geometry) == 2)
     assert ifcopenshell.util.shape.get_volume(geometry) == pytest.approx(flat_cut_volume(), rel=1e-3)
     assert ifcopenshell.util.shape.get_area(geometry) == pytest.approx(flat_cut_area(), rel=1e-3)
 
 
-def test_parallel_half_space_keeps_the_ledge():
+def test_eliminate_slivers_keeps_the_ledge():
     # With the lateral faces parallel to the sides, 0.2 mm inside them, the two ledges
     # along the long sides are real geometry attached to the body and must stay.
     model, slab = lowered_slab(0.0, inset=0.2)
-    geometry = ifcopenshell.geom.create_shape(
-        ifcopenshell.geom.settings(), slab, geometry_library="opencascade"
-    ).geometry
+    settings = ifcopenshell.geom.settings()
+    settings.set("eliminate-slivers", True)
+    geometry = ifcopenshell.geom.create_shape(settings, slab, geometry_library="opencascade").geometry
     assert np.all(faces_per_edge(geometry) == 2)
     # The inner faces of the ledges, and the long sides back at their full height.
     ledge_faces = 4.0 * LENGTH * CUT / 1e6
