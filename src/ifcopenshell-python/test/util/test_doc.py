@@ -18,7 +18,6 @@
 
 import json
 
-import ifcopenshell
 import ifcopenshell.util.doc as subject
 import test.bootstrap
 
@@ -28,18 +27,28 @@ class TestDoc(test.bootstrap.IFC4):
         schema_dir = tmp_path / "schema"
         schema_dir.mkdir()
 
+        def _ent(desc, attrs=None, ptypes=None):
+            data = {
+                "description": desc,
+                "spec_url": "https://example.invalid/spec",
+                "attributes": attrs or {},
+            }
+            if ptypes:
+                data["predefined_types"] = ptypes
+            return data
+
         entities_data = {
-            "IfcRoot": {
-                "description": "Root entity.",
-                "spec_url": "https://example.invalid/IfcRoot",
-                "attributes": {"GlobalId": "Unique identifier."},
-            },
-            "IfcWall": {
-                "description": "A vertical construction element.",
-                "spec_url": "https://example.invalid/IfcWall",
-                "attributes": {"Name": "Wall name."},
-                "predefined_types": {"SOLIDWALL": "Solid masonry or concrete wall."},
-            },
+            "IfcRoot": _ent("Root entity.", {"GlobalId": "Unique identifier."}),
+            "IfcObjectDefinition": _ent("Object definition."),
+            "IfcObject": _ent("Object."),
+            "IfcProduct": _ent("Product."),
+            "IfcElement": _ent("Element."),
+            "IfcBuildingElement": _ent("Building element."),
+            "IfcWall": _ent(
+                "A vertical construction element.",
+                {"Name": "Wall name."},
+                {"SOLIDWALL": "Solid masonry or concrete wall."},
+            ),
         }
         props_data = {
             "Pset_WallCommon": {
