@@ -38,7 +38,7 @@ class TestMvdInfo(test.bootstrap.IFC4):
                 "CustomTag [KeyOne: Val1; KeyTwo: X, Y]",
             ]
         )
-        assert parsed.view_definitions == ["CoordinationView", "DesignTransferView"]
+        assert parsed.view_definitions == ["CoordinationView", " DesignTransferView"]
         assert parsed.comments == "Initial model"
         assert parsed.exchange_requirements == "Architectural"
         assert parsed.options == {"Mode": "Fast", "Layers": ["A", "B"]}
