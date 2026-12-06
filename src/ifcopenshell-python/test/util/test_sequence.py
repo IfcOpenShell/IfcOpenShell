@@ -135,8 +135,11 @@ class TestSequence(test.bootstrap.IFC4):
         )
         work_time.RecurrencePattern = recurrence
 
-        ifcopenshell.api.sequence.assign_work_calendar(
-            ifc_file, work_calendar=calendar, product=task
+        ifc_file.create_entity(
+            "IfcRelAssignsToControl",
+            GlobalId=ifcopenshell.guid.new(),
+            RelatedObjects=[task],
+            RelatingControl=calendar,
         )
         assert subject.get_calendar(task) == calendar
         assert subject.derive_calendar(task) == calendar
