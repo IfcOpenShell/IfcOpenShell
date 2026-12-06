@@ -112,6 +112,9 @@ class TestResource(test.bootstrap.IFC4):
 
     def test_cost_parent_cost_and_quantity(self):
         ifc_file = ifcopenshell.file(schema="IFC4")
+        ifcopenshell.api.root.create_entity(
+            ifc_file, ifc_class="IfcProject", name="Project"
+        )
         ifcopenshell.api.unit.assign_unit(
             ifc_file, length={"is_metric": True, "raw": "METERS"}
         )
