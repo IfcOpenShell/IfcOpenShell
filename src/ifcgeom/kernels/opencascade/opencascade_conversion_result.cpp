@@ -2,6 +2,9 @@
 
 #include <TopoDS.hxx>
 #include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom_SphericalSurface.hxx>
@@ -118,11 +121,79 @@ void ifcopenshell::geom::open_cascade_shape::triangulate(ifcopenshell::geom::set
 		}
 	}
 
+	// The mesher stores every face's nodes in that face's own location frame (BRepMesh_ShapeTool::AddInFace
+	// pre-multiplies them by the inverse location), so a node of a vertex or edge shared by two faces with
+	// different locations comes back a few ulps apart when each is transformed by its own location. The
+	// faces of a boolean result are such a mix: the untouched faces keep the operand's placement, the rebuilt
+	// ones are in place. The mesher also records which nodes are the same: every edge carries a
+	// Poly_PolygonOnTriangulation per adjacent face, the node indices of the one shared discretisation of
+	// that edge. When welding, nodes are identified through those polygons first, by topology, so that
+	// coordinates only decide for nodes the topology does not relate.
+	TopTools_IndexedMapOfShape face_map;
+	std::vector<int> node_base, node_parent, node_vertex;
+	const bool weld = settings.get<settings::WeldVertices>().get();
+	auto node_root = [&node_parent](int n) {
+		while (node_parent[n] != n) {
+			node_parent[n] = node_parent[node_parent[n]];
+			n = node_parent[n];
+		}
+		return n;
+	};
+	if (weld) {
+		TopExp::MapShapes(shape_, TopAbs_FACE, face_map);
+		node_base.assign(face_map.Extent() + 1, 0);
+		int num_nodes = 0;
+		for (int f = 1; f <= face_map.Extent(); ++f) {
+			TopLoc_Location loc;
+			const Handle(Poly_Triangulation)& tri = BRep_Tool::Triangulation(TopoDS::Face(face_map(f)), loc);
+			node_base[f] = num_nodes;
+			num_nodes += tri.IsNull() ? 0 : tri->NbNodes();
+		}
+		node_parent.resize(num_nodes);
+		for (int n = 0; n < num_nodes; ++n) {
+			node_parent[n] = n;
+		}
+		node_vertex.assign(num_nodes, -1);
+		TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
+		TopExp::MapShapesAndAncestors(shape_, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+		for (int e = 1; e <= edge_faces.Extent(); ++e) {
+			const TopoDS_Edge& edge = TopoDS::Edge(edge_faces.FindKey(e));
+			int first_face = 0;
+			Handle(Poly_PolygonOnTriangulation) first_polygon;
+			for (TopTools_ListIteratorOfListOfShape it(edge_faces(e)); it.More(); it.Next()) {
+				const int f = face_map.FindIndex(it.Value());
+				TopLoc_Location loc;
+				const Handle(Poly_Triangulation)& tri = BRep_Tool::Triangulation(TopoDS::Face(face_map(f)), loc);
+				if (tri.IsNull()) {
+					continue;
+				}
+				Handle(Poly_PolygonOnTriangulation) polygon = BRep_Tool::PolygonOnTriangulation(edge, tri, loc);
+				if (polygon.IsNull()) {
+					continue;
+				}
+				if (first_polygon.IsNull()) {
+					first_face = f;
+					first_polygon = polygon;
+				} else if (polygon->NbNodes() == first_polygon->NbNodes()) {
+					// both polygons follow the edge's parameter direction
+					for (int i = 1; i <= polygon->NbNodes(); ++i) {
+						const int a = node_root(node_base[first_face] + first_polygon->Nodes()(i) - 1);
+						const int b = node_root(node_base[f] + polygon->Nodes()(i) - 1);
+						if (a != b) {
+							node_parent[a] = b;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	// Iterates over the faces of the shape
 	int num_faces = 0;
 	TopExp_Explorer exp;
 	for (exp.Init(shape_, TopAbs_FACE); exp.More(); exp.Next(), ++num_faces) {
 		TopoDS_Face face = TopoDS::Face(exp.Current());
+		const int face_index = weld ? face_map.FindIndex(face) : 0;
 
 		size_t num_bounds = 0;
 		for (TopoDS_Iterator it(face); it.More(); it.Next(), ++num_bounds) {}
@@ -157,7 +228,15 @@ void ifcopenshell::geom::open_cascade_shape::triangulate(ifcopenshell::geom::set
 				coords.push_back(tri->Node(i).Transformed(loc).XYZ());
 				taxonomy_transform(place.components_, *coords.rbegin());
 				const gp_XYZ& last = *coords.rbegin();
-				dict[i] = t->addVertex(item_id, surface_style_id, last.X(), last.Y(), last.Z());
+				const int root = weld ? node_root(node_base[face_index] + i - 1) : -1;
+				if (root >= 0 && node_vertex[root] >= 0) {
+					dict[i] = node_vertex[root];
+				} else {
+					dict[i] = t->addVertex(item_id, surface_style_id, last.X(), last.Y(), last.Z());
+					if (root >= 0) {
+						node_vertex[root] = dict[i];
+					}
+				}
 
 				if (calculate_normals) {
 					const gp_Pnt2d& uv = tri->UVNode(i);
