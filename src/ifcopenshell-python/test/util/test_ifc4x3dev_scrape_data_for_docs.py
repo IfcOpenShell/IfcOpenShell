@@ -18,10 +18,70 @@
 
 import importlib
 import json
+import re
 import sys
 import types
 
 import pytest
+
+
+class _StubNode:
+    def __init__(self, tag_name="", text="", attrs=None, children=None):
+        self.name = tag_name
+        self.text = text
+        self.attrs = attrs or {}
+        self._children = children if children is not None else []
+        self._next_siblings = []
+
+    def append(self, node):
+        self._children.append(node)
+
+    def find_next_siblings(self):
+        return list(self._next_siblings)
+
+    def find(self, tag_name):
+        for child in self._children:
+            if child.name == tag_name:
+                return child
+            found = child.find(tag_name)
+            if found is not None:
+                return found
+        return None
+
+    def __str__(self):
+        if not self.name:
+            return "".join(str(c) for c in self._children) or self.text
+        inner = "".join(str(c) for c in self._children) or self.text
+        return f"<{self.name}>{inner}</{self.name}>"
+
+
+class _StubSoup(_StubNode):
+    def __init__(self, markup="", features=None):
+        super().__init__(tag_name="", text="")
+        self._parsed_h3 = []
+        if markup:
+            self._parse(markup)
+
+    def _parse(self, markup):
+        tokens = re.findall(r"<h3>(.*?)</h3>|<p>(.*?)</p>", markup, flags=re.S)
+        nodes = []
+        for h3_txt, p_txt in tokens:
+            if h3_txt:
+                node = _StubNode(tag_name="h3", text=h3_txt)
+                nodes.append(node)
+                self._parsed_h3.append(node)
+            elif p_txt:
+                p_node = _StubNode(tag_name="p", text=p_txt)
+                p_container = _StubNode(tag_name="", text="", children=[p_node])
+                nodes.append(p_container)
+        for idx, node in enumerate(nodes):
+            node._next_siblings = nodes[idx + 1 :]
+            self._children.append(node)
+
+    def findAll(self, tag_name):
+        if tag_name == "h3":
+            return list(self._parsed_h3)
+        return []
 
 
 def _load_subject(monkeypatch):
@@ -33,6 +93,11 @@ def _load_subject(monkeypatch):
         attributes=[]
     )
     monkeypatch.setitem(sys.modules, "server", server_mod)
+
+    bs4_mod = types.ModuleType("bs4")
+    bs4_mod.BeautifulSoup = _StubSoup
+    monkeypatch.setitem(sys.modules, "bs4", bs4_mod)
+
     sys.modules.pop("ifcopenshell.util.ifc4x3dev_scrape_data_for_docs", None)
     return importlib.import_module("ifcopenshell.util.ifc4x3dev_scrape_data_for_docs")
 
