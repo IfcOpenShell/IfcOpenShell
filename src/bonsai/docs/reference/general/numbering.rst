@@ -7,6 +7,11 @@ Open an IFC project, select the objects you want to number or name in the 3D
 Viewport, and choose **Object > IFC Naming and Numbering…**. The dialog has
 three steps.
 
+You can also open it from a field. While editing an object's attributes or
+one of its property sets, click the numbering button beside a text attribute
+or text property. The dialog opens on the **Numbering** step with that field
+as the destination.
+
 1. **Elements** starts with the IFC objects that were selected when the
    dialog opened. Review the counts and narrow the scope in the scrollable
    IFC class list. **Structural Only** includes elements with a true
