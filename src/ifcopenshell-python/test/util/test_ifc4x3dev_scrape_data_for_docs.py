@@ -180,7 +180,7 @@ class TestIfc4x3DevScrapeDataForDocs:
             subject, "resource_documentation_builder", lambda resource: builder
         )
         attrs = subject.get_attributes_json("IfcWall")
-        assert [a["name"] for a in attrs] == ["PredefinedType", "PredefinedType"]
+        assert [a["name"] for a in attrs] == ["PredefinedType", "Tag"]
         assert "A list of types" in attrs[0]["description"]
 
         subject.R.type_values = {"IfcWallTypeEnum": ["SOLIDWALL"]}
