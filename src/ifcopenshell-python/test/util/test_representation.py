@@ -37,6 +37,7 @@ class TestRepresentation(test.bootstrap.IFC4):
             context_type="Model",
             context_identifier="Body",
             target_view="MODEL_VIEW",
+            parent=model_ctx,
         )
         plan_ctx = ifcopenshell.api.context.add_context(ifc_file, context_type="Plan")
 
@@ -104,11 +105,13 @@ class TestRepresentation(test.bootstrap.IFC4):
         ifcopenshell.api.root.create_entity(
             ifc_file, ifc_class="IfcProject", name="Mapped Test"
         )
+        model_ctx = ifcopenshell.api.context.add_context(ifc_file, context_type="Model")
         body_sub = ifcopenshell.api.context.add_context(
             ifc_file,
             context_type="Model",
             context_identifier="Body",
             target_view="MODEL_VIEW",
+            parent=model_ctx,
         )
 
         pt = ifc_file.create_entity("IfcCartesianPoint", Coordinates=(1.0, 2.0, 0.0))
@@ -167,9 +170,10 @@ class TestRepresentation(test.bootstrap.IFC4):
             RepresentationIdentifier="Style",
             Items=[styled_item],
         )
-        mat_def = ifc_file.create_entity(
-            "IfcMaterialDefinitionRepresentation", Representations=[mat_rep]
-        )
         material = ifc_file.create_entity("IfcMaterial", Name="Concrete")
-        material.HasRepresentation = [mat_def]
+        ifc_file.create_entity(
+            "IfcMaterialDefinitionRepresentation",
+            Representations=[mat_rep],
+            RepresentedMaterial=material,
+        )
         assert subject.get_material_style(material, body_sub) == style
