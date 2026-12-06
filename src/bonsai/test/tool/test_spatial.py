@@ -644,6 +644,36 @@ class TestSetSpaceRepresentationFromPolygon(NewFile):
         assert item.Depth == pytest.approx(3.0)
         assert not element.BoundedBy
 
+    def test_extrusion_keeps_holes_in_the_footprint(self, monkeypatch):
+        bpy.ops.bim.create_project()
+        ifc = tool.Ifc.get()
+        element = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcSpace")
+        obj = subject.create_object("TestSpace")
+        bpy.context.collection.objects.link(obj)
+        tool.Ifc.link(element, obj)
+
+        def fake_strategy(cls, space_polygon, base_z, bounding_walls, container=None):
+            return "EXTRUDE_CLIP", [], []
+
+        monkeypatch.setattr(subject, "get_space_volume_strategy", classmethod(fake_strategy))
+
+        # A free-standing 0.5 x 0.5 column inside a 10 x 10 room.
+        room = shapely.box(-5.0, -5.0, 5.0, 5.0).difference(shapely.box(1.0, 1.0, 1.5, 1.5))
+        subject.set_space_representation_from_polygon(
+            obj,
+            element,
+            room,
+            3.0,
+            polygon_is_si=True,
+            bounding_walls=[],
+            container=tool.Root.get_default_container(),
+        )
+
+        item = element.Representation.Representations[0].Items[0]
+        assert item.is_a("IfcExtrudedAreaSolid")
+        assert item.SweptArea.is_a("IfcArbitraryProfileDefWithVoids")
+        assert len(item.SweptArea.InnerCurves) == 1
+
 
 class TestGenerateSpaceSlopedRoof(NewFile):
     def _create_shed_roof(self, ifc, z=4.0, rise=3.0):

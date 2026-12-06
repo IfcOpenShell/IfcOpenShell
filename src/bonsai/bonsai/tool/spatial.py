@@ -1377,6 +1377,13 @@ class Spatial(bonsai.core.tool.Spatial):
         coords_2d = cls.get_2d_vertices_from_polygon(poly, obj, polygon_is_si)
 
         curve = builder.polyline(coords_2d, closed=True)
+        # Keep holes, e.g. a free-standing column inside the space.
+        inner_curves = [
+            builder.polyline(cls.get_2d_vertices_from_polygon(Polygon(ring), obj, polygon_is_si), closed=True)
+            for ring in poly.interiors
+        ]
+        if inner_curves:
+            curve = builder.profile(curve, inner_curves=inner_curves)
         item = builder.extrude(curve, magnitude=depth_ifc)
 
         context = cls._remove_existing_body_representations(element)
