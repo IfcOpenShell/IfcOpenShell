@@ -2128,8 +2128,7 @@ namespace {
 		}
 		cgal_polyhedron triangulated(mesh);
 		if (!PMP::triangulate_faces(triangulated)) {
-			// Nothing better to go on than the polygonal judgement.
-			PMP::orient_to_bound_a_volume(mesh);
+			// A face that cannot be triangulated leaves no triangle mesh to decide on.
 			return;
 		}
 		PMP::orient_to_bound_a_volume(triangulated);
@@ -2139,12 +2138,12 @@ namespace {
 		// halfedge of the mesh. Reversing a face swaps the ends of its
 		// halfedges, so a face whose halfedge points at the other end in the
 		// copy has been reversed there. Should the halfedges not line up
-		// after all, the polygonal judgement is all there is.
+		// after all, the oriented triangulated copy is the result.
 		std::vector<cgal_polyhedron::Facet_handle> reversed;
 		auto t = triangulated.halfedges_begin();
 		for (auto h = mesh.halfedges_begin(); h != mesh.halfedges_end(); ++h, ++t) {
 			if (t == triangulated.halfedges_end()) {
-				PMP::orient_to_bound_a_volume(mesh);
+				mesh = triangulated;
 				return;
 			}
 			const auto& from = h->opposite()->vertex()->point();
@@ -2152,7 +2151,7 @@ namespace {
 			const bool same = t->vertex()->point() == to && t->opposite()->vertex()->point() == from;
 			const bool swapped = t->vertex()->point() == from && t->opposite()->vertex()->point() == to;
 			if (!same && !swapped) {
-				PMP::orient_to_bound_a_volume(mesh);
+				mesh = triangulated;
 				return;
 			}
 			if (swapped && !same && !h->is_border() && h->facet()->halfedge() == h) {
