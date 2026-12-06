@@ -1451,6 +1451,12 @@ class Spatial(bonsai.core.tool.Spatial):
 
         # Detect planes in world SI (same coordinate system as the geom cache).
         strategy, top_planes, bottom_planes = cls.get_space_volume_strategy(poly_si, base_z, bounding_walls, container)
+        if strategy == "EXTRUDE_CLIP" and not top_planes and not bottom_planes:
+            # Nothing above or below to clip against (e.g. no slab or roof):
+            # extrude to the auto-detected height rather than building a B-rep
+            # from space boundaries, which needs a floor and ceiling to close.
+            cls.set_extrusion_representation_from_polygon(obj, element, poly, h / unit_scale, polygon_is_si)
+            return
 
         # Build the geometry in the space's local coordinate system so the IFC
         # representation is relative to the object's ObjectPlacement.
