@@ -599,3 +599,15 @@ class TestAreaLoadLabels(NewIfc):
             heights.append(round(float(positions[1][2] - positions[0][2]), 6))
         # Drawn on the side the load comes from, the larger 0.2 high.
         assert sorted(heights) == [0.04, 0.2]
+
+    def test_a_negligible_load_is_not_drawn(self):
+        # RFEM writes leftovers such as 1.9e-308 where a component is unset.
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", x=1.0)
+        # Set in the file: the operator's float properties are single precision, and would make it 0.
+        (load,) = tool.Ifc.get().by_type("IfcStructuralLoadPlanarForce")
+        load.PlanarForceX = 1.94069306614094e-308
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        info = self.get_planar_loads()
+        assert info.text_info == []
+        assert info.info == []

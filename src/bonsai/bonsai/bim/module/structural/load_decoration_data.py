@@ -383,7 +383,8 @@ class ShaderInfo:
             # Loads all per projected area are drawn as given, and labelled so; others are added per true area.
             projected = all(ifcopenshell.util.structural.is_projected(a) for a, _ in activity_list)
             values = self.get_planar_loads_values(activity_list, rotation, per_true_area=not projected)
-            if np.any(values):
+            # A leftover such as RFEM's 1.9e-308 has no length (its square underflows): it is not a load to draw.
+            if np.linalg.norm(values):
                 loaded.append((surf, rotation, projected, values))
         # One scale for every surface, so that their loads compare.
         maximum = max((float(np.max(np.abs(values))) for *_, values in loaded), default=0.0)
