@@ -165,13 +165,14 @@ class TestIfc4x3DevScrapeDataForDocs:
 
         builder = types.SimpleNamespace(
             attributes=[
-                ["IfcRoot", 1, "GlobalId", "GUID desc."],
-                ["IfcWall", 2, "PredefinedType", ""],
+                ["IfcRoot", 1, "GlobalId", "IfcGloballyUniqueId", "GUID desc."],
+                ["IfcWall", 2, "PredefinedType", "IfcWallTypeEnum", ""],
                 [
                     "IfcWall",
                     3,
-                    ["IfcWallTypeEnum", "IfcWallTypeEnum"],
-                    "<p>Type attr.</p>",
+                    "Tag",
+                    ["IfcLabel", "IfcLabel"],
+                    "<p>Tag attr.</p>",
                 ],
             ]
         )
