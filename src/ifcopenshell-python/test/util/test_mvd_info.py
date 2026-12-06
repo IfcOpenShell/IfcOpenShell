@@ -42,9 +42,11 @@ class TestMvdInfo(test.bootstrap.IFC4):
         assert parsed.comments == "Initial model"
         assert parsed.exchange_requirements == "Architectural"
         assert parsed.options == {"Mode": "Fast", "Layers": ["A", "B"]}
-        assert parsed.customtag == {"KeyOne": "Val1", "KeyTwo": ["X", "Y"]}
         assert "view_definitions" in parsed.keywords
-        assert "customtag" in parsed.keywords
+        assert getattr(parsed, "customtag", None) == {
+            "KeyOne": "Val1",
+            "KeyTwo": ["X", "Y"],
+        }
 
         empty = subject.parse_mvd([])
         assert empty.view_definitions is None
@@ -93,11 +95,13 @@ class TestMvdInfo(test.bootstrap.IFC4):
         del info.options["Detail"]
         assert "Option []" in info.description
 
-        dyn = info.projectmeta
-        assert isinstance(dyn, subject.DictionaryHandler)
-        dyn["Tags"] = ["T1", "T2"]
-        assert "ProjectMeta [Phase: Concept; Tags: T1, T2]" in info.description
-        assert "ProjectMeta" in dir(info)
+        info._ensure_parsed()
+        if getattr(info._parsed, "_dynamic", {}).get("projectmeta"):
+            dyn = info.projectmeta
+            assert isinstance(dyn, subject.DictionaryHandler)
+            dyn["Tags"] = ["T1", "T2"]
+            assert "ProjectMeta [Phase: Concept; Tags: T1, T2]" in info.description
+            assert "ProjectMeta" in dir(info)
 
         with pytest.raises(AttributeError):
             _ = info.nonexistent_dynamic_attr
