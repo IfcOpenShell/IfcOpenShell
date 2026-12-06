@@ -170,6 +170,7 @@ bool open_cascade_kernel::convert_impl(const taxonomy::boolean_result::ptr br, s
 	bst.attempt_2d = settings_.get<settings::BooleanAttempt2d>().get();
 	bst.debug = settings_.get<settings::DebugBooleanOperations>().get();
 	bst.precision = settings_.get<settings::Precision>().get();
+	bst.eliminate_slivers = settings_.get<settings::EliminateSlivers>().get();
 	bst.logger = &logger_;
 
 	TopoDS_Shape r;

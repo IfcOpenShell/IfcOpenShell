@@ -87,9 +87,11 @@ namespace {
 	// the wedge onto the edge of the body: the wedge comes back as a separate
 	// solid sharing that edge. Every shell on its own is manifold and BRepCheck
 	// accepts the compound, but the triangulation has edges with four faces.
-	// Remove such solids when they are thinner than the bound, as a narrow
-	// operand would have been removed before the operation.
-	int eliminate_glued_sliver_solids(TopoDS_Shape& shape, double max_thickness) {
+	// Returns the solids thinner than the bound that share an edge with a
+	// thicker one; the caller reports them and, with the eliminate-slivers
+	// setting, removes them as a narrow operand would have been removed
+	// before the operation.
+	NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> glued_sliver_solids(const TopoDS_Shape& shape, double max_thickness) {
 		NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edge_solids;
 		TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_SOLID, edge_solids);
 
@@ -123,14 +125,7 @@ namespace {
 				}
 			}
 		}
-		if (slivers.IsEmpty()) return 0;
-
-		BRepTools_ReShape reshape;
-		for (int i = 1; i <= slivers.Extent(); ++i) {
-			reshape.Remove(slivers.FindKey(i));
-		}
-		shape = reshape.Apply(shape);
-		return slivers.Extent();
+		return slivers;
 	}
 }
 
@@ -1411,15 +1406,27 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 			}
 
 			if (success && op == BOPAlgo_CUT && count(r, TopAbs_SOLID) > count(a, TopAbs_SOLID)) {
-				PERF("boolean operation: glued sliver solid removal", settings.log());
+				PERF("boolean operation: glued sliver solid check", settings.log());
 
 				// The merged wedge is thinner than the tolerance OCCT applied to the
 				// section, which is orders of magnitude above the precision; the
 				// face-face interference check below distrusts distances under ten
 				// times the default precision, use the same bound for the thickness.
-				const int N = eliminate_glued_sliver_solids(r, settings.precision * 10.);
-				if (N) {
-					settings.log().notice("GEO", 155, "Removed " + std::to_string(N) + " sliver solid(s) glued to the boolean result along an edge");
+				const double max_thickness = settings.precision * 10.;
+				const auto slivers = glued_sliver_solids(r, max_thickness);
+				if (!slivers.IsEmpty()) {
+					std::ostringstream message;
+					message << "Boolean result has " << slivers.Extent() << " solid(s) thinner than " << max_thickness
+						<< " m glued to a thicker solid along an edge; the manifoldness check does not see edges shared between shells";
+					settings.log().notice("GEO", 155, message.str());
+					if (settings.eliminate_slivers) {
+						BRepTools_ReShape reshape;
+						for (int i = 1; i <= slivers.Extent(); ++i) {
+							reshape.Remove(slivers.FindKey(i));
+						}
+						r = reshape.Apply(r);
+						settings.log().notice("GEO", 177, "Removed " + std::to_string(slivers.Extent()) + " glued sliver solid(s) from the boolean result (eliminate-slivers)");
+					}
 				}
 			}
 
