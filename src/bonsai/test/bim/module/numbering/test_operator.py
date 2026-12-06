@@ -14,11 +14,10 @@ from bonsai.tool import numbering, numbering_storage
 
 def test_scope_choices_update_preset_compatible_properties():
     props = bpy.context.scene.BIMNumberingProperties
-    original = props.parent_type, props.selected_types, props.attribute_name, props.format
+    original = props.parent_type, props.selected_types, props.attribute_name
     try:
         props.parent_type = "IfcElement"
         props.selected_types = "All"
-        props.format = ""
         assert bpy.ops.bim.toggle_numbering_class(ifc_class="IfcDoor") == {"FINISHED"}
         assert props.selected_types == "IfcDoor"
         bpy.ops.bim.toggle_numbering_class(ifc_class="IfcWindow")
@@ -27,36 +26,60 @@ def test_scope_choices_update_preset_compatible_properties():
         props.parent_choice = "IfcGridAxis"
         assert props.parent_type == "IfcGridAxis"
         assert props.selected_types == ""
-        props.attribute_choice = "AxisTag"
-        assert props.attribute_name == "AxisTag"
+        props.attribute_choice = "Name"
+        assert props.attribute_name == "Name"
+        props.attribute_choice = "Other"
+        assert props.attribute_name == ""
+        props.attribute_name = "AxisTag"
+        assert props.attribute_choice == "Other"
     finally:
-        props.parent_type, props.selected_types, props.attribute_name, props.format = original
+        props.parent_type, props.selected_types, props.attribute_name = original
 
 
 def test_counter_start_steps_and_accepts_input_in_the_selected_system():
     props = bpy.context.scene.BIMNumberingProperties
     edit = bpy.ops.bim.edit_numbering_start
-    original = props.element_numbering, props.initial_element_number, props.type_numbering, props.initial_type_number
+    original = prop.read_variables(props), props.variables_seeded
     try:
-        props.element_numbering = "lower_letter"
-        props.initial_element_number = 25
-        assert edit(counter="element", step=1) == {"FINISHED"}
-        assert _counter_start_text(props.initial_element_number, props.element_numbering) == "z"
-        assert edit(counter="element", step=1) == {"FINISHED"}
-        assert _counter_start_text(props.initial_element_number, props.element_numbering) == "aa"
-        assert edit(counter="element", value="c") == {"FINISHED"}
-        assert props.initial_element_number == 3
+        prop.write_variables(props, [{"syntax": "count"}, {"syntax": "count(class)"}])
+        element, class_counter = props.variables[0], props.variables[1]
+        element.style = "lower_letter"
+        element.start = 25
+        assert edit(index=0, step=1) == {"FINISHED"}
+        assert _counter_start_text(element.start, element.style) == "z"
+        assert edit(index=0, step=1) == {"FINISHED"}
+        assert _counter_start_text(element.start, element.style) == "aa"
+        assert edit(index=0, value="c") == {"FINISHED"}
+        assert element.start == 3
 
-        props.type_numbering = "upper_letter"
-        assert edit(counter="type", value="(AB)") == {"FINISHED"}
-        assert props.initial_type_number == -28
-        props.type_numbering = "number_ext"
-        assert edit(counter="type", value="007") == {"FINISHED"}
-        assert _counter_start_text(props.initial_type_number, props.type_numbering) == "07"
+        class_counter.style = "upper_letter"
+        assert edit(index=1, value="(AB)") == {"FINISHED"}
+        assert class_counter.start == -28
+        class_counter.style = "number_ext"
+        assert edit(index=1, value="007") == {"FINISHED"}
+        assert _counter_start_text(class_counter.start, class_counter.style) == "07"
     finally:
-        props.element_numbering, props.initial_element_number, props.type_numbering, props.initial_type_number = (
-            original
-        )
+        prop.write_variables(props, original[0])
+        props.variables_seeded = original[1]
+
+
+def test_parts_can_be_added_moved_and_removed():
+    props = bpy.context.scene.BIMNumberingProperties
+    original = prop.read_variables(props), props.variables_seeded
+    syntaxes = lambda: [row.syntax for row in props.variables]
+    try:
+        props.variables_seeded = False
+        assert bpy.ops.bim.add_numbering_variable() == {"FINISHED"}
+        props.variables[-1].syntax = "space.Name"
+        assert syntaxes() == ["substr({{class}}, 3, 4)", "count(class)", "space.Name"]
+        assert bpy.ops.bim.move_numbering_variable(index=2, step=-1) == {"FINISHED"}
+        assert syntaxes() == ["substr({{class}}, 3, 4)", "space.Name", "count(class)"]
+        assert bpy.ops.bim.move_numbering_variable(index=0, step=-1) == {"CANCELLED"}
+        assert bpy.ops.bim.remove_numbering_variable(index=0) == {"FINISHED"}
+        assert [v.syntax for v in prop.read_settings(props).options.variables] == ["space.Name", "count(class)"]
+    finally:
+        prop.write_variables(props, original[0])
+        props.variables_seeded = original[1]
 
 
 def test_class_search_resets_the_scroll_selection_without_changing_the_scope():
@@ -139,12 +162,12 @@ def test_dialog_uses_opening_selection_and_preserves_it_when_loading_a_preset():
         assert draft.selected_toggle
         assert not draft.remove_toggle
 
-        preset = '{"format":"D-{E}","selected_toggle":false,"remove_toggle":true}'
+        preset = '{"variables":[{"syntax":"count","prefix":"D-"}],"selected_toggle":false,"remove_toggle":true}'
         numbering_storage.write_preset(model, "Doors", preset)
         assert bpy.ops.bim.load_numbering_preset(name="Doors") == {"FINISHED"}
         assert draft.selected_toggle
         assert not draft.remove_toggle
-        assert saved.format == original.options.format
+        assert prop.read_settings(saved).options.variables == original.options.variables
 
         objects[0].select_set(False)
         objects[1].select_set(True)
@@ -190,7 +213,7 @@ def test_assign_and_clear_share_ifc_undo_transaction(monkeypatch):
             entity.Tag = "old"
         objects[0].select_set(True)
         props = bpy.context.scene.BIMNumberingProperties
-        props.format = "{E}"
+        prop.write_variables(props, [{"syntax": "count"}])
         props.selected_toggle = True
         props.remove_toggle = True
         previous_key = IfcStore.last_transaction
@@ -200,10 +223,13 @@ def test_assign_and_clear_share_ifc_undo_transaction(monkeypatch):
         props.attribute_name = "Description"
         IfcStore.undo(until_key=previous_key)
         assert [entity.Tag for entity in files] == ["old", "old"]
-        assert feedback == ["IFC Numbering undone (2 changes)."]
+        assert feedback == ["IFC Naming and Numbering undone (2 changes)."]
         IfcStore.redo(until_key=numbering_key)
         assert [entity.Tag for entity in files] == ["1", None]
-        assert feedback == ["IFC Numbering undone (2 changes).", "IFC Numbering redone (2 changes)."]
+        assert feedback == [
+            "IFC Naming and Numbering undone (2 changes).",
+            "IFC Naming and Numbering redone (2 changes).",
+        ]
     finally:
         for obj in objects:
             bpy.data.objects.remove(obj, do_unlink=True)

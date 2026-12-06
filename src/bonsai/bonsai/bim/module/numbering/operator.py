@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import bpy
+import ifcopenshell.util.pset
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 import bonsai.tool as tool
@@ -17,7 +18,7 @@ from . import prop
 
 class NumberingHistoryFeedback(bpy.types.Operator):
     bl_idname = "bim.numbering_history_feedback"
-    bl_label = "IFC Numbering History Feedback"
+    bl_label = "IFC Naming and Numbering History Feedback"
     bl_options = {"INTERNAL"}
 
     message: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
@@ -87,7 +88,8 @@ class _NumberingMutation:
 def calculate_changes(context, props, *, clear_only=False, selected_names=None):
     settings = prop.read_settings(props)
     model = tool.Ifc.get()
-    overrides = storage.read_storey_overrides(model) if settings.options.storey_system == "custom" else None
+    uses_storeys = ("ordinal", "storey") in settings.options.required_queries()
+    overrides = storage.read_storey_overrides(model) if uses_storeys else None
     scope = numbering.collect_scope(
         context, settings, storey_overrides=overrides.values if overrides else None, selected_names=selected_names
     )
@@ -95,11 +97,11 @@ def calculate_changes(context, props, *, clear_only=False, selected_names=None):
         raise ValueError("There are no IFC elements in the numbering scope.")
     if settings.save_type == "Pset":
         custom = settings.pset_name in ("Custom Pset", "Custom")
-        target = storage.NumberingTarget(
-            pset_name=settings.custom_pset_name if custom else settings.pset_name,
-            property_name=settings.property_name,
-            custom_pset=custom,
-        )
+        pset_name = settings.custom_pset_name if custom else settings.pset_name
+        # A set that is neither Common nor a schema template, such as EPset_Status, is written as a custom set.
+        templates = ifcopenshell.util.pset.get_template(model.schema_identifier)
+        custom = custom or (pset_name != "Common" and not templates.get_by_name(pset_name))
+        target = storage.NumberingTarget(pset_name=pset_name, property_name=settings.property_name, custom_pset=custom)
     else:
         target = storage.NumberingTarget(attribute=settings.attribute_name)
     result = None if clear_only else plan_numbers(scope.items, settings.options)
@@ -111,8 +113,8 @@ def calculate_changes(context, props, *, clear_only=False, selected_names=None):
         model, result.assignments if result else (), clear_ids, target, duplicate_ids=duplicate_ids
     )
     warnings = list(changes.warnings)
-    if result and result.missing_storeys:
-        warnings.append(f"{len(result.missing_storeys)} elements have no storey and use x.")
+    if result and result.missing:
+        warnings.append(f"{len(result.missing)} elements have no value for a .count variable and use x.")
     if overrides and overrides.invalid_ids:
         warnings.append(f"Invalid storey indices: {overrides.invalid_ids}. Automatic indices will be used.")
     return model, changes, warnings
@@ -127,7 +129,7 @@ class _ElementNumbers(_NumberingMutation):
         if self.use_dialog:
             state = context.window_manager.BIMNumberingDraft
             if state.dialog_model != str(id(tool.Ifc.get())) or state.dialog_result:
-                raise ValueError("Reopen Numbering with the desired selection.")
+                raise ValueError("Reopen Naming and Numbering with the desired selection.")
             if state.dialog_page != "REVIEW":
                 raise ValueError("Open Storage and Review before applying numbers.")
             selected_names = prop.opening_selection(state)
@@ -175,8 +177,8 @@ class _ElementNumbers(_NumberingMutation):
             suffix = "1 change" if count == 1 else f"{count} changes"
             IfcStore.add_transaction_operation(
                 self,
-                rollback=lambda _: _report_numbering_history(f"IFC Numbering undone ({suffix})."),
-                commit=lambda _: _report_numbering_history(f"IFC Numbering redone ({suffix})."),
+                rollback=lambda _: _report_numbering_history(f"IFC Naming and Numbering undone ({suffix})."),
+                commit=lambda _: _report_numbering_history(f"IFC Naming and Numbering redone ({suffix})."),
             )
             self.report({"INFO"}, f"Assigned {changes.assigned}; cleared {changes.cleared}.")
 

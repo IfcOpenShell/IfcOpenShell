@@ -1,17 +1,19 @@
 # This file was generated with the assistance of an AI coding tool.
 """Read eligible IFC occurrences and their geometry from the active scene."""
 
+import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
+import ifcopenshell.util.selector
 import ifcopenshell.util.unit
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.core.numbering import NumberingItem
+from bonsai.core.numbering import NumberingItem, OrdinalIndex
 from bonsai.core.numbering_settings import NumberingSettings
 
 
@@ -112,19 +114,61 @@ def collect_scope(
         raise ValueError("Open an IFC project first.")
     eligible = set(collect_duplicate_ids(ifc_file, settings))
     included, seen = _collect_objects(context, settings, eligible, selected_names)
-    storeys = get_storey_indices(ifc_file, storey_overrides or {}) if "{S}" in settings.options.format else {}
+    queries = settings.options.required_queries()
+    storeys = get_storey_indices(ifc_file, storey_overrides or {}) if ("ordinal", "storey") in queries else {}
     items = []
     for step_id, (entity, obj) in included.items():
         position, dimensions = _geometry(obj, settings.location_type)
-        storey = None
-        if storeys:
-            storey = (
-                entity
-                if entity.is_a("IfcBuildingStorey")
-                else ifcopenshell.util.element.get_container(entity, ifc_class="IfcBuildingStorey")
-            )
-        index = storeys.get(storey.id()) if storey else None
+        values = tuple(((kind, query), _query_value(entity, kind, query, storeys)) for kind, query in queries)
         items.append(
-            NumberingItem(step_id, getattr(entity, "GlobalId", None), entity.is_a(), position, dimensions, index)
+            NumberingItem(step_id, getattr(entity, "GlobalId", None), entity.is_a(), position, dimensions, values)
         )
     return NumberingScope(tuple(items), tuple(sorted(seen - included.keys())), ifc_file)
+
+
+def _key(value):
+    """A hashable grouping key for a selector result; elements group by identity."""
+    if isinstance(value, ifcopenshell.entity_instance):
+        return value.id()
+    if isinstance(value, (list, tuple, set)):
+        return tuple(_key(v) for v in value) or None
+    return None if value in (None, "") else value
+
+
+def _display(value) -> str | None:
+    if isinstance(value, ifcopenshell.entity_instance):
+        return getattr(value, "Name", None) or value.is_a()
+    if isinstance(value, (list, tuple, set)):
+        return ", ".join(text for v in value if (text := _display(v))) or None
+    return None if value is None else str(value)
+
+
+def _variable(entity, query):
+    """A {{query}} value as the format language reads it, which treats errors as missing."""
+    try:
+        return ifcopenshell.util.selector.get_element_value(entity, query)
+    except Exception:
+        return None
+
+
+def _query_value(entity, kind, query, storeys):
+    if kind == "ordinal" and query == "storey":
+        storey = (
+            entity
+            if entity.is_a("IfcBuildingStorey")
+            else ifcopenshell.util.element.get_container(entity, ifc_class="IfcBuildingStorey")
+        )
+        index = storeys.get(storey.id()) if storey else None
+        return None if index is None else OrdinalIndex(index)
+    try:
+        if kind == "value" and ("{{" in query or "(" in query):
+            # The format functions turn a missing value into "NONE" or "0"; treat it as empty instead,
+            # so the row's prefix and suffix are left out.
+            inner = re.findall(r"\{\{(.*?)\}\}", query)
+            if inner and all(_display(_variable(entity, q.strip())) in ("", None) for q in inner):
+                return None
+            return ifcopenshell.util.selector.format(query, entity) or None
+        value = ifcopenshell.util.selector.get_element_value(entity, query)
+    except Exception as error:  # Lark and attribute errors from user-entered selector syntax.
+        raise ValueError(f"Invalid selector syntax '{query}': {str(error).splitlines()[0]}") from error
+    return _display(value) if kind == "value" else _key(value)

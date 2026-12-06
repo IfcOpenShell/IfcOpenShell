@@ -40,3 +40,39 @@ def test_equal_height_storeys_are_ordered_by_guid():
     first.GlobalId, second.GlobalId = "2VvHcvJH09fxaj3Ms0tOaB", "1VvHcvJH09fxaj3Ms0tOaB"
     assert numbering.get_storey_indices(model, {first.id(): 7}) == {second.id(): 0, first.id(): 7}
     assert bpy.app.background
+
+
+def test_scope_resolves_variable_queries(monkeypatch):
+    import ifcopenshell.api.spatial
+
+    from bonsai.core.numbering import NumberingOptions, NumberingVariable
+
+    model = ifcopenshell.file(schema="IFC4")
+    door = ifcopenshell.api.root.create_entity(model, ifc_class="IfcDoor", name="D")
+    storey = ifcopenshell.api.root.create_entity(model, ifc_class="IfcBuildingStorey", name="Level 2")
+    ifcopenshell.api.spatial.assign_container(model, products=[door], relating_structure=storey)
+    obj = SimpleNamespace(name_full="A", matrix_world=Matrix(), bound_box=None)
+    monkeypatch.setattr(numbering.tool.Ifc, "get", lambda: model)
+    monkeypatch.setattr(numbering.tool.Ifc, "get_entity", lambda _: door)
+    monkeypatch.setattr(numbering.tool.Project.Link, "is_linked_element", lambda obj: False)
+    context = SimpleNamespace(scene=SimpleNamespace(objects=[obj]), selected_objects=[])
+    variables = (
+        NumberingVariable("storey.count"),
+        NumberingVariable("storey.Name"),
+        NumberingVariable("substr({{class}}, 3, 4)"),
+        NumberingVariable("count(storey)"),
+        NumberingVariable("space.Name"),
+        NumberingVariable("upper({{space.Name}})"),
+        NumberingVariable("upper({{storey.Name}})"),
+    )
+    options = NumberingOptions(variables=variables)
+    scope = numbering.collect_scope(context, NumberingSettings(options=options), storey_overrides={storey.id(): 4})
+    assert dict(scope.items[0].values) == {
+        ("ordinal", "storey"): numbering.OrdinalIndex(4),
+        ("value", "storey.Name"): "Level 2",
+        ("value", "substr({{class}}, 3, 4)"): "D",
+        ("restart", "storey"): storey.id(),
+        ("value", "space.Name"): None,
+        ("value", "upper({{space.Name}})"): None,  # Not "NONE", so its prefix is left out.
+        ("value", "upper({{storey.Name}})"): "LEVEL 2",
+    }

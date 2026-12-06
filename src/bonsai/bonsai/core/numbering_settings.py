@@ -1,10 +1,12 @@
 # This file was generated with the assistance of an AI coding tool.
-"""Read and write the standalone numbering tool's flat preset format."""
+"""Read and write numbering presets as flat JSON."""
 
 import json
 from dataclasses import dataclass
 
-from bonsai.core.numbering import NumberingOptions
+from bonsai.core.numbering import NumberingOptions, NumberingVariable
+
+VARIABLE_FIELDS = (("syntax", ""), ("style", "number"), ("start", 1), ("prefix", ""), ("suffix", ""))
 
 
 @dataclass(frozen=True)
@@ -36,8 +38,8 @@ def decode_settings(payload: str) -> PresetResult:
         raise ValueError("A numbering preset must contain a JSON object.")
     known = set(json.loads(encode_settings(NumberingSettings())))
 
-    def field(name, default):
-        value = data.get(name, default)
+    def field(name, default, source=data):
+        value = source.get(name, default)
         if type(value) is not type(default):
             raise ValueError(f"Invalid value for {name}.")
         if isinstance(value, str) and ("\x00" in value or any(0xD800 <= ord(char) <= 0xDFFF for char in value)):
@@ -62,31 +64,31 @@ def decode_settings(payload: str) -> PresetResult:
         for name in classes
     ):
         raise ValueError("Invalid precision or selected types.")
+    rows = field("variables", [])
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError("Invalid numbering variables.")
+    variables = tuple(
+        NumberingVariable(*(field(key, default, row) for key, default in VARIABLE_FIELDS)) for row in rows
+    )
+    variables = variables if "variables" in data else NumberingOptions().variables
     options = NumberingOptions(
         axis_order=field("axis_order", "ZYX"),
         directions=tuple(direction(axis) for axis in "xyz"),
         tolerances_mm=tuple(tolerances),
-        initial_element_number=field("initial_element_number", 1),
-        initial_type_number=field("initial_type_number", 1),
-        initial_storey_number=field("initial_storey_number", 0),
-        element_system=field("element_numbering", "number"),
-        type_system=field("type_numbering", "number"),
-        storey_system=field("storey_numbering", "number"),
-        format=field("format", NumberingOptions().format),
+        variables=variables,
     )
     location, save_type = field("location_type", "BOUNDING_BOX"), field("save_type", "Attribute")
     if location not in ("CENTER", "BOUNDING_BOX") or save_type not in ("Attribute", "Pset"):
         raise ValueError("Invalid reference location or storage mode.")
-    parent, attribute = field("parent_type", "IfcElement"), field("attribute_name", "Tag")
     settings = NumberingSettings(
         options,
         location,
-        field("parent_type_other", "IfcElement") if parent == "Other" else parent,
+        field("parent_type", "IfcElement"),
         tuple(dict.fromkeys(classes)),
         field("selected_toggle", False),
         field("visible_toggle", False),
         save_type,
-        field("attribute_name_other", "Tag") if attribute == "Other" else attribute,
+        field("attribute_name", "Tag"),
         field("pset_name", "Custom Pset"),
         field("custom_pset_name", "Pset_Numbering"),
         field("property_name", "Number"),
@@ -103,32 +105,21 @@ def encode_settings(settings: NumberingSettings) -> str:
             "axis_order": options.axis_order,
             **{f"{axis}_direction": str(value) for axis, value in zip("xyz", options.directions)},
             "precision": list(options.tolerances_mm),
-            "initial_element_number": options.initial_element_number,
-            "initial_type_number": options.initial_type_number,
-            "initial_storey_number": options.initial_storey_number,
-            "element_numbering": options.element_system,
-            "type_numbering": options.type_system,
-            "storey_numbering": options.storey_system,
-            "format": options.format,
+            "variables": [
+                {key: getattr(variable, key) for key, _ in VARIABLE_FIELDS} for variable in options.variables
+            ],
             "location_type": settings.location_type,
-            "parent_type": settings.parent_type
-            if settings.parent_type in ("IfcElement", "IfcProduct", "IfcGridAxis")
-            else "Other",
-            "parent_type_other": settings.parent_type,
+            "parent_type": settings.parent_type,
             "selected_types": list(settings.selected_types),
             "selected_toggle": settings.selected_toggle,
             "visible_toggle": settings.visible_toggle,
             "save_type": settings.save_type,
-            "attribute_name": settings.attribute_name
-            if settings.attribute_name in ("Tag", "Name", "Description", "AxisTag")
-            else "Other",
-            "attribute_name_other": settings.attribute_name,
+            "attribute_name": settings.attribute_name,
             "pset_name": settings.pset_name,
             "custom_pset_name": settings.custom_pset_name,
             "property_name": settings.property_name,
             "check_duplicates_toggle": settings.check_duplicates_toggle,
             "structural_only": settings.structural_only,
-            "remove_toggle": False,
         },
         ensure_ascii=False,
     )

@@ -53,12 +53,12 @@ def test_unsharing_direct_pset_preserves_other_occurrences_and_properties():
     assert get_pset(second, "Pset_Numbering", "Number") == "old"
 
 
-def test_legacy_preset_and_storey_round_trip():
+def test_preset_and_storey_round_trip():
     model = ifcopenshell.file(schema="IFC4")
     ifcopenshell.api.root.create_entity(model, ifc_class="IfcProject")
     storey = ifcopenshell.api.root.create_entity(model, ifc_class="IfcBuildingStorey")
-    storage.write_preset(model, "doors", '{"format":"D-{E}"}')
-    assert storage.read_presets(model) == {"doors": '{"format":"D-{E}"}'}
+    storage.write_preset(model, "doors", '{"variables":[{"syntax":"count","prefix":"D-"}]}')
+    assert storage.read_presets(model) == {"doors": '{"variables":[{"syntax":"count","prefix":"D-"}]}'}
     storage.write_storey_override(model, storey.id(), 7)
     assert storage.read_storey_overrides(model).values == {storey.id(): 7}
     storage.write_storey_override(model, storey.id(), None)

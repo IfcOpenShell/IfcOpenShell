@@ -7,8 +7,48 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from math import isfinite
 
-SYSTEMS = ("number", "number_ext", "lower_letter", "upper_letter")
-TOKENS = re.compile(r"\{[ETS]\}|\[T(?:T|F)?\]")
+COUNTER_STYLES = ("number", "number_ext", "lower_letter", "upper_letter")
+
+
+@dataclass(frozen=True)
+class NumberingVariable:
+    """One part of the number. The parts are joined in order, each as prefix + value + suffix.
+
+    ``count`` is a running counter, ``count(<query>)`` restarts for each value of the query,
+    ``<query>.count`` is the ordinal of the query's value, an empty syntax is just the prefix and
+    suffix, and anything else is a selector query or format expression whose text is inserted.
+    """
+
+    syntax: str
+    style: str = "number"
+    start: int = 1
+    prefix: str = ""
+    suffix: str = ""
+
+
+def parse_syntax(syntax: str) -> tuple[str, str | None]:
+    """Return the kind ("text", "count", "restart", "ordinal" or "value") and its selector query."""
+    text = syntax.strip()
+    if not text:
+        return "text", None
+    if text == "count":
+        return "count", None
+    if match := re.fullmatch(r"count\((.+)\)", text):
+        return "restart", match[1].strip()
+    if (match := re.fullmatch(r"(.+)\.count", text)) and not set("({") & set(match[1]):
+        return "ordinal", match[1].strip()
+    return "value", text
+
+
+# The first letter of the IFC class and a counter per class: D1, D2, W1.
+DEFAULT_VARIABLES = (
+    NumberingVariable("substr({{class}}, 3, 4)"),
+    NumberingVariable("count(class)"),
+)
+
+
+class OrdinalIndex(int):
+    """A ready-made 0-based index for an ordinal query, such as a storey's elevation order."""
 
 
 @dataclass(frozen=True)
@@ -18,7 +58,13 @@ class NumberingItem:
     ifc_class: str
     position_mm: tuple[float, float, float]
     dimensions_mm: tuple[float, float, float]
-    storey_index: int | None = None
+    # (kind, query) -> value, resolved by the tool layer; a plain query key applies to every kind.
+    # An OrdinalIndex value of an ordinal query is used as the index; other values are numbered in order.
+    values: tuple[tuple[object, object], ...] = ()
+
+    def value(self, kind: str, query: str):
+        values = dict(self.values)
+        return values.get((kind, query), values.get(query))
 
 
 @dataclass(frozen=True)
@@ -26,13 +72,7 @@ class NumberingOptions:
     axis_order: str = "ZYX"
     directions: tuple[int, int, int] = (1, 1, 1)
     tolerances_mm: tuple[float, float, float] = (1, 1, 1)
-    initial_element_number: int = 1
-    initial_type_number: int = 1
-    initial_storey_number: int = 0
-    element_system: str = "number"
-    type_system: str = "number"
-    storey_system: str = "number"
-    format: str = "E{E}S{S}[T]{T}"
+    variables: tuple[NumberingVariable, ...] = DEFAULT_VARIABLES
 
     def __post_init__(self):
         if sorted(self.axis_order) != list("XYZ"):
@@ -41,18 +81,27 @@ class NumberingOptions:
             raise ValueError("Each axis direction must be 1 or -1.")
         if len(self.tolerances_mm) != 3 or any(not isfinite(n) or n < 0 for n in self.tolerances_mm):
             raise ValueError("Tolerances must be finite and nonnegative.")
-        if self.element_system not in SYSTEMS or self.type_system not in SYSTEMS:
-            raise ValueError("Invalid element or class numbering system.")
-        if self.storey_system not in (*SYSTEMS, "custom"):
-            raise ValueError("Invalid storey numbering system.")
-        if not self.format.strip():
-            raise ValueError("The number format is empty.")
+        if not self.variables:
+            raise ValueError("Add at least one part to the number.")
+        for index, variable in enumerate(self.variables, 1):
+            if variable.style not in COUNTER_STYLES:
+                raise ValueError(f"Invalid format in row {index}.")
+
+    def required_queries(self) -> tuple[tuple[str, str], ...]:
+        """(kind, query) pairs whose values the tool layer must supply on each item."""
+        pairs = []
+        for variable in self.variables:
+            kind, query = parse_syntax(variable.syntax)
+            if kind in ("restart", "ordinal", "value") and (kind, query) not in pairs:
+                pairs.append((kind, query))
+        return tuple(pairs)
 
 
 @dataclass(frozen=True)
 class NumberingPlan:
     assignments: tuple[tuple[int, str], ...]
-    missing_storeys: tuple[int, ...]
+    # Elements without a value for an ordinal variable; they receive "x" in its place.
+    missing: tuple[int, ...]
 
 
 def _ordered(items: Sequence[NumberingItem], options: NumberingOptions) -> list[NumberingItem]:
@@ -90,8 +139,48 @@ def format_counter(value: int, system: str, width: int = 1) -> str:
     return f"({text})" if value < 0 else text
 
 
-def _width(start: int, count: int) -> int:
-    return len(str(max(count, abs(start), abs(start + count - 1))))
+def _width(values) -> int:
+    return len(str(max((abs(value) for value in values), default=0)))
+
+
+def _column(variable: NumberingVariable, ordered: list[NumberingItem], missing: list[int]) -> list[str]:
+    """Render one variable for every ordered item, prefix and suffix included."""
+    kind, query = parse_syntax(variable.syntax)
+    style = variable.style
+    start = variable.start
+    if kind == "text":
+        return [variable.prefix + variable.suffix] * len(ordered)
+    if kind == "value":
+        values = [item.value(kind, query) for item in ordered]
+        texts = ["" if value is None else str(value) for value in values]
+    elif kind == "count":
+        numbers = [start + index for index in range(len(ordered))]
+        width = _width(numbers)
+        texts = [format_counter(number, style, width) for number in numbers]
+    elif kind == "restart":
+        keys = [item.value(kind, query) for item in ordered]
+        totals = Counter(keys)
+        counts: Counter = Counter()
+        texts = []
+        for key in keys:
+            texts.append(format_counter(start + counts[key], style, _width((start, start + totals[key] - 1))))
+            counts[key] += 1
+    else:
+        seen: dict = {}
+        numbers = []
+        for item in ordered:
+            key = item.value(kind, query)
+            if key is None:
+                numbers.append(None)
+                if item.step_id not in missing:
+                    missing.append(item.step_id)
+            elif isinstance(key, OrdinalIndex):
+                numbers.append(start + key)
+            else:
+                numbers.append(start + seen.setdefault(key, len(seen)))
+        width = _width(number for number in numbers if number is not None)
+        texts = ["x" if number is None else format_counter(number, style, width) for number in numbers]
+    return [f"{variable.prefix}{text}{variable.suffix}" if text else "" for text in texts]
 
 
 def plan_numbers(items: Sequence[NumberingItem], options: NumberingOptions) -> NumberingPlan:
@@ -100,36 +189,12 @@ def plan_numbers(items: Sequence[NumberingItem], options: NumberingOptions) -> N
     if len({item.step_id for item in items}) != len(items):
         raise ValueError("Numbering requires distinct IFC elements.")
     ordered = _ordered(items, options)
-    totals = Counter(item.ifc_class for item in ordered)
-    counts: Counter[str] = Counter()
-    storeys = {item.storey_index for item in ordered if item.storey_index is not None}
-    storey_width = len(str(max([len(storeys), *(abs(i + options.initial_storey_number) for i in storeys)])))
-    element_width = _width(options.initial_element_number, len(items))
+    missing: list[int] = []
+    columns = [_column(variable, ordered, missing) for variable in options.variables]
     assignments = []
-    missing = []
     for index, item in enumerate(ordered):
-        key = item.ifc_class
-        name = key.removeprefix("Ifc")
-        layer = item.storey_index
-        if layer is None and "{S}" in options.format:
-            missing.append(item.step_id)
-        replacements = {
-            "{E}": format_counter(options.initial_element_number + index, options.element_system, element_width),
-            "{T}": format_counter(
-                options.initial_type_number + counts[key],
-                options.type_system,
-                _width(options.initial_type_number, totals[key]),
-            ),
-            "{S}": "x"
-            if layer is None
-            else format_counter(layer + options.initial_storey_number, options.storey_system, storey_width),
-            "[T]": name[:1],
-            "[TT]": "".join(c for c in name if c.isupper()),
-            "[TF]": name,
-        }
-        rendered = TOKENS.sub(lambda match: replacements[match[0]], options.format)
+        rendered = "".join(column[index] for column in columns)
         if not rendered.strip():
             raise ValueError(f"Element #{item.step_id} would receive an empty number.")
         assignments.append((item.step_id, rendered))
-        counts[key] += 1
     return NumberingPlan(tuple(assignments), tuple(missing))

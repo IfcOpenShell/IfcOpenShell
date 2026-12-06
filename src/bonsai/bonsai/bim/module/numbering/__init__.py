@@ -5,6 +5,7 @@ from . import operator, prop, ui
 
 classes = (
     prop.NumberingClassRow,
+    prop.NumberingVariableRow,
     prop.NumberingReviewRow,
     prop.BIMNumberingProperties,
     operator.NumberingHistoryFeedback,
@@ -18,6 +19,10 @@ classes = (
     operator.ExportNumberingPreset,
     operator.SetNumberingStoreyOverride,
     ui.EditNumberingStart,
+    ui.AddNumberingVariable,
+    ui.MoveNumberingVariable,
+    ui.PickNumberingValue,
+    ui.RemoveNumberingVariable,
     ui.ToggleNumberingClass,
     ui.BIM_UL_numbering_classes,
     ui.BIM_UL_numbering_review,

@@ -2,15 +2,18 @@
 import json
 
 import bpy
+import ifcopenshell.util.selector
 
 import bonsai.tool as tool
-from bonsai.core.numbering import NumberingItem, format_counter, plan_numbers
-from bonsai.core.numbering_settings import NumberingSettings
+from bonsai.bim.module.drawing.data import ElementValuesData
+from bonsai.bim.prop import StrProperty
+from bonsai.core.numbering import NumberingItem, format_counter, parse_syntax, plan_numbers
+from bonsai.core.numbering_settings import NumberingSettings, encode_settings
 from bonsai.tool import numbering, numbering_storage
 
 from . import operator, prop
 
-COUNTERS = (("element", "Element", "{E}"), ("type", "Class", "{T}"), ("storey", "Storey", "{S}"))
+_example_cache: dict = {}
 
 
 def _counter_start_text(value, system):
@@ -40,33 +43,169 @@ class EditNumberingStart(bpy.types.Operator):
     bl_label = "Edit Counter Start"
     bl_description = "Change the start value in the selected numbering system"
 
-    counter: bpy.props.EnumProperty(items=tuple((key, label, "") for key, label, _ in COUNTERS))
+    index: bpy.props.IntProperty(min=0, options={"HIDDEN"})
     step: bpy.props.IntProperty(min=-1, max=1, options={"HIDDEN"})
     value: bpy.props.StringProperty(name="Start", maxlen=32)
 
     def invoke(self, context, event):
         if self.step:
             return self.execute(context)
-        state = prop.get_properties(context)
-        self.value = _counter_start_text(
-            getattr(state, f"initial_{self.counter}_number"), getattr(state, f"{self.counter}_numbering")
-        )
+        variable = prop.get_properties(context).variables[self.index]
+        self.value = _counter_start_text(variable.start, variable.style)
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
-        state = prop.get_properties(context)
-        field = f"initial_{self.counter}_number"
+        variable = prop.get_properties(context).variables[self.index]
         try:
             if self.step:
-                start = getattr(state, field) + self.step
+                start = variable.start + self.step
             else:
-                start = _parse_counter_start(self.value, getattr(state, f"{self.counter}_numbering"))
+                start = _parse_counter_start(self.value, variable.style)
             if not -(2**31) <= start < 2**31:
                 raise ValueError("Start value is out of range.")
         except ValueError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        setattr(state, field, start)
+        variable.start = start
+        return {"FINISHED"}
+
+
+class AddNumberingVariable(bpy.types.Operator):
+    bl_idname = "bim.add_numbering_variable"
+    bl_label = "Add Numbering Variable"
+    bl_description = "Add a part to the end of the number"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context):
+        state = prop.get_properties(context)
+        if not state.variables_seeded:
+            prop.write_variables(state, prop.read_variables(state))
+        state.variables.add()
+        return {"FINISHED"}
+
+
+class MoveNumberingVariable(bpy.types.Operator):
+    bl_idname = "bim.move_numbering_variable"
+    bl_label = "Move Numbering Variable"
+    bl_description = "Move this part earlier or later in the number"
+    bl_options = {"INTERNAL"}
+
+    index: bpy.props.IntProperty(min=0, options={"SKIP_SAVE"})
+    step: bpy.props.IntProperty(min=-1, max=1, default=1, options={"SKIP_SAVE"})
+
+    def execute(self, context):
+        state = prop.get_properties(context)
+        target = self.index + self.step
+        if not state.variables_seeded or self.step == 0 or not 0 <= target < len(state.variables):
+            return {"CANCELLED"}
+        state.variables.move(self.index, target)
+        return {"FINISHED"}
+
+
+def _sample_object(context, state):
+    """The first opening-selection object with IFC data, else the active object, for value suggestions."""
+    names = prop.opening_selection(state) if state.dialog_model else frozenset()
+    candidates = [bpy.data.objects.get(name) for name in sorted(names)] + [context.active_object]
+    return next((obj for obj in candidates if obj and tool.Ifc.get_entity(obj)), None)
+
+
+COUNTER_SUGGESTIONS = (
+    ("count", "counts through all objects in spatial order"),
+    ("count(class)", "counts within each IFC class"),
+    ("count(type)", "counts within each type"),
+    ("count(storey)", "counts within each storey"),
+    ("count(space)", "counts within each space"),
+    ("class.count", "numbers each IFC class 1, 2, 3"),
+    ("type.count", "numbers each type 1, 2, 3"),
+    ("storey.count", "the storey index by elevation"),
+    ("space.count", "numbers each space 1, 2, 3"),
+)
+
+
+def _selector_query(element, key: str) -> str | None:
+    """A query for key that the selector parses, quoting names such as Revit's 'Door:30" x 80":1.id'."""
+
+    def parses(query):
+        try:
+            ifcopenshell.util.selector.get_element_value(element, query)
+            return True
+        except Exception:  # Lark errors for names the selector grammar cannot read unquoted.
+            return False
+
+    if parses(key):
+        return key
+    quote = lambda text: '"' + text.replace('"', '\\"') + '"'
+    for position in [i for i, char in enumerate(key) if char == "."][::-1]:
+        query = f"{quote(key[:position])}.{quote(key[position + 1 :])}"
+        if not parses(query):
+            continue
+        value = ifcopenshell.util.selector.get_element_value(element, query)
+        if value is not None and not (isinstance(value, (list, tuple)) and all(v is None for v in value)):
+            return query
+    return None
+
+
+class PickNumberingValue(bpy.types.Operator):
+    bl_idname = "bim.pick_numbering_value"
+    bl_label = "Pick Element Value"
+    bl_description = "Choose a selector query from the values of an element in the opening selection"
+    bl_options = {"INTERNAL"}
+
+    index: bpy.props.IntProperty(min=0, options={"HIDDEN"})
+    source: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    selected: bpy.props.StringProperty(name="Value", options={"SKIP_SAVE"})
+    keys: bpy.props.CollectionProperty(type=StrProperty, options={"SKIP_SAVE"})
+    labels: bpy.props.CollectionProperty(type=StrProperty, options={"SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        obj = _sample_object(context, prop.get_properties(context))
+        if obj is None:
+            self.report({"WARNING"}, "Select an IFC object to see its values.")
+            return {"CANCELLED"}
+        self.source = obj.name
+        self.keys.clear()
+        self.labels.clear()
+        element = tool.Ifc.get_entity(obj)
+        for query, description in COUNTER_SUGGESTIONS:
+            self.keys.add().name = query
+            self.labels.add().name = f"Counters › {query}: {description}"
+        for category, keys in ElementValuesData.get_available_element_value_keys(element).items():
+            for key, description in keys:
+                if query := _selector_query(element, key):
+                    self.keys.add().name = query
+                    self.labels.add().name = f"{category} › {description}"
+        # The element values panel lists layer thicknesses but not the set's derived total.
+        thickness = ifcopenshell.util.selector.get_element_value(element, "material.TotalThickness")
+        if isinstance(thickness, float):
+            self.keys.add().name = "material.TotalThickness"
+            self.labels.add().name = f"Material › Total Thickness: {thickness:g}"
+        return context.window_manager.invoke_props_dialog(self, width=520)
+
+    def draw(self, context):
+        self.layout.label(text=f"Values of {self.source}", icon="OBJECT_DATA")
+        self.layout.prop_search(self, "selected", self, "labels", text="")
+
+    def execute(self, context):
+        labels = [label.name for label in self.labels]
+        if self.selected not in labels:
+            return {"CANCELLED"}
+        row = prop.get_properties(context).variables[self.index]
+        row.syntax = self.keys[labels.index(self.selected)].name
+        return {"FINISHED"}
+
+
+class RemoveNumberingVariable(bpy.types.Operator):
+    bl_idname = "bim.remove_numbering_variable"
+    bl_label = "Remove Numbering Variable"
+    bl_options = {"INTERNAL"}
+
+    index: bpy.props.IntProperty(min=0)
+
+    def execute(self, context):
+        state = prop.get_properties(context)
+        if not state.variables_seeded:
+            prop.write_variables(state, prop.read_variables(state))
+        state.variables.remove(self.index)
         return {"FINISHED"}
 
 
@@ -206,15 +345,27 @@ class BIM_MT_numbering_preset_actions(bpy.types.Menu):
 
 class NumberingDialog(bpy.types.Operator):
     bl_idname = "bim.numbering_dialog"
-    bl_label = "IFC Numbering"
+    bl_label = "IFC Naming and Numbering"
     bl_description = "Number IFC elements in the current selection or an explicitly chosen scope"
 
     @classmethod
     def poll(cls, context):
         return bool(tool.Ifc.get()) and context.mode == "OBJECT"
 
+    # Set when opened from an attribute or property field, to number into that field.
+    save_type: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    attribute_name: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    pset_name: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    property_name: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
     def invoke(self, context, event):
-        prop.begin_dialog(context)
+        draft = prop.begin_dialog(context)
+        if self.save_type == "Attribute":
+            draft.save_type, draft.attribute_name = "Attribute", self.attribute_name
+        elif self.save_type == "Pset":
+            draft.save_type, draft.pset_name, draft.property_name = "Pset", self.pset_name, self.property_name
+        if self.save_type:
+            draft.dialog_page = "NUMBERING"
         return context.window_manager.invoke_popup(self, width=660)
 
     def execute(self, context):
@@ -229,28 +380,28 @@ class NumberingDialog(bpy.types.Operator):
         state = context.window_manager.BIMNumberingDraft
         model = tool.Ifc.get()
         if not model or state.dialog_model != str(id(model)):
-            layout.label(text="Reopen Numbering with the desired IFC project.", icon="INFO")
+            layout.label(text="Reopen Naming and Numbering with the desired IFC project.", icon="INFO")
             return
         if state.dialog_result:
             layout.label(text=state.dialog_result, icon="CHECKMARK")
             layout.label(text="Press Esc to close, then Ctrl+Z in the 3D Viewport to undo.")
             return
 
-        layout.label(text="IFC Numbering")
+        layout.label(text="IFC Naming and Numbering")
         self.draw_presets(layout.box(), state)
         layout.row(align=True).prop(state, "dialog_page", expand=True)
         layout.separator()
         if state.dialog_page == "ELEMENTS":
             self.draw_scope(layout, state)
         elif state.dialog_page == "NUMBERING":
-            self.draw_numbering(layout, state, model)
+            self.draw_numbering(layout, state, model, context)
         else:
             layout.row(align=True).prop(state, "dialog_action", expand=True)
             self.draw_storage(layout, state)
             self.draw_review(layout, state)
 
     @classmethod
-    def draw_numbering(cls, layout, state, model):
+    def draw_numbering(cls, layout, state, model, context):
         order = layout.box()
         order.label(text="Spatial Order")
         order.prop(state, "axis_order")
@@ -270,15 +421,10 @@ class NumberingDialog(bpy.types.Operator):
         order.label(text="Tolerance groups nearby positions.")
         order.label(text="The next axis sorts within each group.")
 
-        counters = layout.box()
-        counters.label(text="Counters")
-        cls.draw_counters(counters, state, model)
-
-        number_format = layout.box()
-        number_format.label(text="Number Format")
-        number_format.prop(state, "format", text="")
-        number_format.label(text="{E} Overall   {T} Class   {S} Storey")
-        cls.draw_example(number_format, state)
+        variables = layout.box()
+        variables.label(text="Number Parts (joined top to bottom)")
+        cls.draw_variables(variables, state, model)
+        cls.draw_example(variables, state, context)
 
     @staticmethod
     def draw_review(layout, state):
@@ -339,30 +485,65 @@ class NumberingDialog(bpy.types.Operator):
             )
 
     @staticmethod
-    def draw_counters(counters, state, model):
-        for key, label, token in COUNTERS:
-            row = counters.split(factor=0.18, align=True)
-            row.label(text=f"{token} {label}")
-            controls = row.split(factor=0.56, align=True)
-            system_field = f"{key}_numbering"
-            start_field = f"initial_{key}_number"
-            controls.prop(state, system_field, text="")
-            system = getattr(state, system_field)
-            if system in ("number", "custom"):
-                controls.prop(state, start_field, text="Start")
-                continue
-            start = controls.row(align=True)
-            start.operator_context = "INVOKE_DEFAULT"
-            previous = start.operator("bim.edit_numbering_start", text="", icon="TRIA_LEFT")
-            previous.counter, previous.step = key, -1
-            edit = start.operator(
-                "bim.edit_numbering_start", text=f"Start: {_counter_start_text(getattr(state, start_field), system)}"
-            )
-            edit.counter = key
-            following = start.operator("bim.edit_numbering_start", text="", icon="TRIA_RIGHT")
-            following.counter, following.step = key, 1
-        if state.storey_numbering == "custom":
-            NumberingDialog.draw_storeys(counters, state, model)
+    def _columns(layout):
+        """Move, Syntax, Format, Start, Prefix, Suffix and remove cells of one table row."""
+        row = layout.split(factor=0.08, align=True)
+        move = row.row(align=True)
+        rest = row.split(factor=0.36, align=True)
+        syntax = rest.row(align=True)
+        rest = rest.split(factor=0.3, align=True)
+        style = rest.row(align=True)
+        rest = rest.split(factor=0.38, align=True)
+        start = rest.row(align=True)
+        rest = rest.split(factor=0.42, align=True)
+        prefix = rest.row(align=True)
+        rest = rest.split(factor=0.8, align=True)
+        return move, syntax, style, start, prefix, rest.row(align=True), rest.row(align=True)
+
+    @classmethod
+    def draw_variables(cls, layout, state, model):
+        rows = state.variables if state.variables_seeded else ()
+        for column, text in zip(cls._columns(layout), ("", "Syntax", "Format", "Start", "Prefix", "Suffix", "")):
+            column.label(text=text)
+        if not state.variables_seeded:
+            layout.label(text="Default parts: substr({{class}}, 3, 4), count(class)")
+        uses_storeys = not state.variables_seeded
+        for index, row in enumerate(rows):
+            move, syntax, style, start, prefix, suffix, remove = cls._columns(layout)
+            up = move.row(align=True)
+            up.enabled = index > 0
+            action = up.operator("bim.move_numbering_variable", text="", icon="TRIA_UP")
+            action.index, action.step = index, -1
+            down = move.row(align=True)
+            down.enabled = index < len(rows) - 1
+            action = down.operator("bim.move_numbering_variable", text="", icon="TRIA_DOWN")
+            action.index, action.step = index, 1
+            syntax.prop(row, "syntax", text="")
+            syntax.operator_context = "INVOKE_DEFAULT"
+            syntax.operator("bim.pick_numbering_value", text="", icon="VIEWZOOM").index = index
+            kind, query = parse_syntax(row.syntax)
+            uses_storeys |= (kind, query) == ("ordinal", "storey")
+            if kind in ("text", "value"):
+                # Values are formatted in the syntax itself, for example upper({{space.Name}}).
+                style.label(text="")
+                start.label(text="")
+            else:
+                style.prop(row, "style", text="")
+                if row.style in ("lower_letter", "upper_letter", "number_ext"):
+                    start.operator_context = "INVOKE_DEFAULT"
+                    edit = start.operator("bim.edit_numbering_start", text=_counter_start_text(row.start, row.style))
+                    edit.index = index
+                else:
+                    start.prop(row, "start", text="")
+            prefix.prop(row, "prefix", text="")
+            suffix.prop(row, "suffix", text="")
+            remove.operator("bim.remove_numbering_variable", text="", icon="X", emboss=False).index = index
+        layout.operator("bim.add_numbering_variable", text="Add Part", icon="ADD")
+        if uses_storeys:
+            row = layout.row()
+            row.prop(state, "show_storeys", icon="TRIA_DOWN" if state.show_storeys else "TRIA_RIGHT", emboss=False)
+            if state.show_storeys:
+                NumberingDialog.draw_storeys(layout, state, model)
 
     @staticmethod
     def draw_storeys(counters, state, model):
@@ -391,18 +572,47 @@ class NumberingDialog(bpy.types.Operator):
             reset.enabled = has_override
             action = reset.operator("bim.set_numbering_storey_override", text="", icon="LOOP_BACK")
             action.storey_id, action.storey_guid, action.reset = step_id, storey.GlobalId, True
-        if state.initial_storey_number:
-            table.label(text="{S} adds the start value to each index.")
+        table.label(text="storey.count adds the start value of its variable to each index.")
 
     @staticmethod
-    def draw_example(layout, state):
+    def draw_example(layout, state, context):
         try:
             settings = prop.read_settings(state)
-            ifc_class = next((name for name in settings.selected_types if name != "All"), settings.parent_type)
-            example = NumberingItem(1, None, ifc_class, (0, 0, 0), (0, 0, 0), 0)
-            layout.label(text="Example: " + plan_numbers((example,), settings.options).assignments[0][1])
-        except ValueError as error:
+            key = (encode_settings(settings), state.dialog_selection, state.dialog_model)
+            if _example_cache.get("key") != key:
+                _example_cache.clear()
+                numbers, empty = NumberingDialog.example_numbers(context, state, settings)
+                _example_cache.update(key=key, numbers=numbers, empty=empty)
+            numbers = _example_cache["numbers"]
+            column = layout.column(align=True)
+            column.label(text="Examples:")
+            for number in numbers:
+                column.label(text=number)
+            if len(numbers) == 3:
+                column.label(text="…")
+            for syntax in _example_cache["empty"]:
+                layout.label(text=f"No element in scope has a value for {syntax}", icon="INFO")
+        except (ValueError, RuntimeError) as error:
             layout.label(text=str(error), icon="ERROR")
+
+    @staticmethod
+    def example_numbers(context, state, settings):
+        """The first three numbers of the actual scope, or of three stand-in elements if it is empty,
+        and the syntax of value parts that are empty on every element in scope."""
+        model = tool.Ifc.get()
+        overrides = numbering_storage.read_storey_overrides(model).values if model else None
+        items = numbering.collect_scope(
+            context, settings, storey_overrides=overrides, selected_names=prop.opening_selection(state)
+        ).items
+        empty = []
+        for variable in settings.options.variables:
+            kind, query = parse_syntax(variable.syntax)
+            if items and kind == "value" and not any(item.value(kind, query) for item in items):
+                empty.append(variable.syntax.strip())
+        if not items:
+            ifc_class = next((name for name in settings.selected_types if name != "All"), settings.parent_type)
+            items = tuple(NumberingItem(i, None, ifc_class, (i, 0, 0), (0, 0, 0)) for i in range(1, 4))
+        return [number for _, number in plan_numbers(items, settings.options).assignments[:3]], empty
 
     @staticmethod
     def draw_storage(layout, state):
@@ -435,4 +645,4 @@ def draw_object_menu(menu, context):
     if NumberingDialog.poll(context):
         row = menu.layout.row()
         row.operator_context = "INVOKE_DEFAULT"
-        row.operator(NumberingDialog.bl_idname, text="IFC Numbering…", icon="PLUGIN")
+        row.operator(NumberingDialog.bl_idname, text="IFC Naming and Numbering…", icon="PLUGIN")

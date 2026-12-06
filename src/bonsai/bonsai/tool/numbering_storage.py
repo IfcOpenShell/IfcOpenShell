@@ -84,13 +84,33 @@ def _validate_text(value, text_type):
         raise ValueError("The number is empty or exceeds the IFC text limit.")
 
 
+RESERVED_ATTRIBUTES = {"GlobalId", "ObjectType", "ElementType", "ProcessType"}
+
+
+def _reserved(name: str) -> bool:
+    # UserDefined* attributes only qualify a USERDEFINED enumeration value.
+    return name in RESERVED_ATTRIBUTES or name.startswith("UserDefined")
+
+
+def writable_text_attributes(schema_identifier: str, ifc_class: str) -> dict[str, str]:
+    """Attribute name -> text type for the attributes of a class that can store a number."""
+    declaration = ifcopenshell.schema_by_name(schema_identifier).declaration_by_name(ifc_class).as_entity()
+    result = {}
+    for attribute, derived in zip(declaration.all_attributes(), declaration.derived()):
+        named = attribute.type_of_attribute().as_named_type()
+        text_type = named.declared_type().name() if named else ""
+        if not derived and text_type in TEXT_TYPES and not _reserved(attribute.name()):
+            result[attribute.name()] = text_type
+    return result
+
+
 def _attribute_change(model, entity, target, number):
     name = target.attribute
     declaration = ifcopenshell.schema_by_name(model.schema_identifier).declaration_by_name(entity.is_a()).as_entity()
     attributes = {
         attr.name(): (attr, derived) for attr, derived in zip(declaration.all_attributes(), declaration.derived())
     }
-    if name not in attributes or name in {"GlobalId", "ObjectType", "ElementType", "ProcessType", "UserDefinedType"}:
+    if name not in attributes or _reserved(name):
         raise ValueError(f"#{entity.id()} ({entity.is_a()}) cannot store a number in {name}.")
     attribute, derived = attributes[name]
     attr_type = attribute.type_of_attribute().as_named_type()
