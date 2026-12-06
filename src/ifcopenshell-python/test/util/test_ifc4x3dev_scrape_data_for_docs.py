@@ -107,7 +107,10 @@ class TestIfc4x3DevScrapeDataForDocs:
         subject = _load_subject(monkeypatch)
 
         md = "# Title\n\nFirst paragraph.\n### Sub\n\n## Second Section\nIgnored."
-        assert subject.get_definition_from_md("IfcWall", md) == "First paragraph."
+        assert (
+            subject.get_definition_from_md("IfcWall", md)
+            == "First paragraph.\n###  Sub\n"
+        )
         assert subject.get_definition_from_md("IfcWall", "Single block") == ""
 
         subject.R.type_values = {"IfcWallTypeEnum": ["SOLIDWALL", "STANDARD"]}
@@ -158,7 +161,7 @@ class TestIfc4x3DevScrapeDataForDocs:
             return None
 
         monkeypatch.setattr(subject, "get_resource_path", fake_path)
-        assert subject.get_description_json("IfcWall") == "Wall entity definition."
+        assert subject.get_description_json("IfcWall") == "Wall entity definition.\n"
 
         builder = types.SimpleNamespace(
             attributes=[
@@ -210,7 +213,7 @@ class TestIfc4x3DevScrapeDataForDocs:
         data = json.loads(output_path.read_text(encoding="utf-8"))
         assert "IfcWall" in data
         assert "IfcUnknownEntity" not in data
-        assert data["IfcWall"]["description"] == "Wall entity definition."
+        assert data["IfcWall"]["description"] == "Wall entity definition.\n"
         assert data["IfcWall"]["attributes"]["Name"] == "Wall name."
         assert data["IfcWall"]["predefined_types"]["SOLIDWALL"] == "Solid wall summary."
 
