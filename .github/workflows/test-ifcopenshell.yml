@@ -37,6 +37,7 @@ jobs:
               - 'src/bcf/**'
               - 'src/bsdd/**'
               - 'src/examples/**'
+              - 'src/ifc2ca/**'
               - 'src/ifcblender/**'
               - 'src/ifcconvert/**'
               - 'src/ifcdiff/**'
@@ -355,6 +356,9 @@ jobs:
           pip install -e ../ifctester --no-deps
           cd ../ifctester && make test || fail "ifctester"
           make build-ids-docs || fail "build-ids-docs"
+          pip install jinja2 meshlane h5py
+          pip install -e ../ifc2ca --no-deps
+          cd ../ifc2ca && make test || fail "ifc2ca"
           if [ $ERROR -ne 0 ]; then
             echo "One or more tests failed";
             exit 1;

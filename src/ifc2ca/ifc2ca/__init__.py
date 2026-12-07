@@ -18,6 +18,8 @@
 
 from .ifc2ca import Ifc2CA
 
+__version__ = version = "0.0.0"
+
 __all__ = [
     "Ifc2CA",
 ]

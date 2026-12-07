@@ -13,9 +13,7 @@
         )
     ),
     SOLVEUR=_F(
-        NPREC=12,
-        RESI_RELA=1e-1,
-        STOP_SINGULIER='NON',
+        METHODE='MULT_FRONT'
     )
 )
 
@@ -23,5 +21,6 @@
     reuse = {{ res_Bld }},
     RESULTAT = {{ res_Bld }},
     CONTRAINTE=('EFGE_NOEU', ),
+    FORCE=('FORC_NODA', 'REAC_NODA'),
 )
 {{ "\n" }}

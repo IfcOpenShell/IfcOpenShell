@@ -74,6 +74,10 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
         - 'peaceiris/actions-gh-pages@v4.1.0'
+    '.github/workflows/publish-ifc2ca-pypi.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-python@v7.1.0'
+        - 'pypa/gh-action-pypi-publish@v1.14.3'
     '.github/workflows/publish-ifc4d-pypi.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
