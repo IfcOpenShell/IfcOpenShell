@@ -217,7 +217,7 @@ class TestGetDebugInfo(NewFile):
 
 
 class TestFatalErrorPanel(NewFile):
-    def draw_box_labels(self, monkeypatch, import_error):
+    def draw_box_labels(self, monkeypatch, import_error, binary_info=None):
         class FailingFinder:
             @staticmethod
             def find_spec(name, path=None, target=None):
@@ -232,16 +232,18 @@ class TestFatalErrorPanel(NewFile):
             m.setattr(sys, "meta_path", [FailingFinder, *sys.meta_path])
             spec.loader.exec_module(module)
         bpy.app.timers.unregister(module.show_scene_properties)
-        binary_info = {"binary_error": "Couldn't find ifcopenshell wrapper binary."}
+        binary_info = binary_info or {"binary_error": "Couldn't find ifcopenshell wrapper binary."}
         monkeypatch.setattr(module, "get_binary_info", lambda: binary_info)
 
         panel = SimpleNamespace(layout=MagicMock())
         module.BIM_PT_fatal_error.draw(panel, bpy.context)
         return [call.kwargs["text"] for call in panel.layout.box.return_value.label.call_args_list]
 
-    def test_missing_ifcopenshell_tells_the_user_to_disable_and_enable_bonsai(self, monkeypatch):
+    def test_missing_ifcopenshell_tells_the_user_to_restart_then_disable_and_enable_bonsai(self, monkeypatch):
         error = ModuleNotFoundError("No module named 'ifcopenshell'", name="ifcopenshell")
         advice = " ".join(self.draw_box_labels(monkeypatch, error))
+        assert "'ifcopenshell' is missing" in advice
+        assert "restart Blender" in advice
         assert "DISABLE Bonsai" in advice
         assert "ENABLE it again" in advice
 
@@ -249,6 +251,15 @@ class TestFatalErrorPanel(NewFile):
         error = ImportError("DLL load failed while importing _ifcopenshell_wrapper")
         advice = " ".join(self.draw_box_labels(monkeypatch, error))
         assert "DISABLE" not in advice
+        assert "restart Blender" not in advice
+
+    def test_wrong_python_binary_gets_only_the_reinstall_advice(self, monkeypatch):
+        error = ModuleNotFoundError(
+            "No module named 'ifcopenshell._ifcopenshell_wrapper'", name="ifcopenshell._ifcopenshell_wrapper"
+        )
+        advice = " ".join(self.draw_box_labels(monkeypatch, error, {"binary_python_version": "2.7"}))
+        assert "wrong Python version" in advice
+        assert "restart Blender" not in advice
 
 
 class TestNpFrombufferLegacy(NewFile):

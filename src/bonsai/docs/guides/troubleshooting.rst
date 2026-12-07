@@ -99,10 +99,14 @@ can `report a bug <https://github.com/ifcopenshell/ifcopenshell/issues>`_ or
    and it only refreshes that folder when an extension is enabled, disabled,
    installed or uninstalled. It never refreshes it on startup.
 
-   If that refresh does not complete, for example because an update was
-   interrupted, or because a file was still locked by a running Blender, the
-   Bonsai extension is left in place while its dependencies are gone. Restarting
-   Blender does not fix it, because startup does not trigger a refresh.
+   Right after you install or update Bonsai, Blender may load it before it has
+   extracted the new wheels. If so, restart Blender once.
+
+   If the error persists after a restart, the refresh did not complete, for
+   example because an update was interrupted, or because a file was still
+   locked by a running Blender. The Bonsai extension is left in place while its
+   dependencies are gone, and further restarts do not fix it, because startup
+   does not trigger a refresh.
 
    Two situations commonly cause this:
 
