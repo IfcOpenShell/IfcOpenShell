@@ -97,7 +97,9 @@ range.
 For text values, **Format** controls casing and the part of the text to keep.
 Use **Keep Uppercase Letters** to make an abbreviation, such as ``CW`` for
 ``IfcCurtainWall``. For decimal values, **Round to** rounds to the nearest
-multiple of the entered value.
+multiple of the entered value, with halves rounded away from zero, and shows
+as many decimal places as that value: ``0.1`` turns 12 into ``12.0`` and
+2.45 into ``2.5``.
 
 ``storey.count`` uses the storey order by elevation. Open **Storey Indices**
 to see all building storeys and their indices. Click an index to edit it or

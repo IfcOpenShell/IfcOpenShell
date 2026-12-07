@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal, DecimalException
+from decimal import ROUND_HALF_UP, Decimal, DecimalException
 from math import isfinite
 
 COUNTER_STYLES = ("number", "number_ext", "lower_letter", "upper_letter")
@@ -163,9 +163,12 @@ def _round_value(text: str, increment: float) -> str:
     try:
         value = Decimal(text)
         if value.is_finite():
-            step = Decimal(str(increment))
-            rounded = (value / step).quantize(Decimal(1)) * step
-            return format(rounded.normalize(), "f")
+            # Blender stores 0.1 as 0.10000000149011612, so read the increment to 6 significant digits.
+            step = Decimal(f"{increment:.6g}").normalize()
+            rounded = (value / step).quantize(Decimal(1), ROUND_HALF_UP) * step
+            # Show the increment's decimal places, so 0.1 gives 12.0 as well as 12.3.
+            places = Decimal(1).scaleb(min(step.as_tuple().exponent, 0))
+            return format(rounded.quantize(places) + 0, "f")
     except DecimalException:
         pass
     return text

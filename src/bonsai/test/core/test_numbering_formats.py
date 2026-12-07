@@ -53,9 +53,27 @@ def test_rounding_uses_an_increment_and_keeps_non_numeric_query_values():
     assert number_part(12.26, round_to=0.5, suffix=" mm") == "12.5 mm"
     assert number_part("12.26", round_to=0.5) == "12.26"
     assert number_part("12.5 m", round_to=0.5) == "12.5 m"
-    assert number_part(0.0, round_to=0.5, prefix="[") == "[0"
+    assert number_part(0.0, round_to=0.5, prefix="[") == "[0.0"
     assert number_part(12, round_to=5, text_slice="to_end", text_start=2) == "12"
     assert number_part(12.26, text_slice="to_end", text_start=2) == "12.26"
+
+
+# 0.10000000149011612 is 0.1 as Blender's single-precision FloatProperty stores it.
+@pytest.mark.parametrize(
+    ("value", "round_to", "expected"),
+    [
+        (114.57, 0.10000000149011612, "114.6"),
+        (12.0, 0.10000000149011612, "12.0"),
+        (0.25, 0.10000000149011612, "0.3"),
+        (2.45, 0.10000000149011612, "2.5"),
+        (-0.04, 0.10000000149011612, "0.0"),
+        (12.5, 1.0, "13"),
+        (114.57, 10.0, "110"),
+        (114.567, 0.009999999776482582, "114.57"),
+    ],
+)
+def test_rounding_reads_single_precision_increments_and_rounds_halves_up(value, round_to, expected):
+    assert number_part(value, round_to=round_to) == expected
 
 
 def test_reversed_character_range_is_reported():
