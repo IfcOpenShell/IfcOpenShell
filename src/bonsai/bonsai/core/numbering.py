@@ -4,6 +4,7 @@
 import re
 from collections import Counter
 from collections.abc import Sequence
+from ctypes import c_float
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, DecimalException
 from math import isfinite
@@ -159,12 +160,21 @@ def _width(values) -> int:
     return len(str(max((abs(value) for value in values), default=0)))
 
 
+def _decimal_step(increment: float) -> Decimal:
+    # Use the shortest decimal that Blender stores as the same single-precision value.
+    if c_float(increment).value == increment:
+        for digits in range(1, 10):  # Nine significant digits suffice for a float32 round trip.
+            text = f"{increment:.{digits}g}"
+            if c_float(float(text)).value == increment:
+                return Decimal(text)
+    return Decimal(str(increment))
+
+
 def _round_value(text: str, increment: float) -> str:
     try:
         value = Decimal(text)
         if value.is_finite():
-            # Blender stores 0.1 as 0.10000000149011612, so read the increment to 6 significant digits.
-            step = Decimal(f"{increment:.6g}").normalize()
+            step = _decimal_step(increment).normalize()
             rounded = (value / step).quantize(Decimal(1), ROUND_HALF_UP) * step
             # Show the increment's decimal places, so 0.1 gives 12.0 as well as 12.3.
             places = Decimal(1).scaleb(min(step.as_tuple().exponent, 0))

@@ -1,5 +1,6 @@
 # This file was generated with the assistance of an AI coding tool.
 import json
+import struct
 
 import pytest
 
@@ -67,6 +68,7 @@ def test_rounding_uses_an_increment_and_keeps_non_numeric_query_values():
         (0.25, 0.10000000149011612, "0.3"),
         (2.45, 0.10000000149011612, "2.5"),
         (-0.04, 0.10000000149011612, "0.0"),
+        (-0.25, 0.10000000149011612, "-0.3"),
         (12.5, 1.0, "13"),
         (114.57, 10.0, "110"),
         (114.567, 0.009999999776482582, "114.57"),
@@ -74,6 +76,13 @@ def test_rounding_uses_an_increment_and_keeps_non_numeric_query_values():
 )
 def test_rounding_reads_single_precision_increments_and_rounds_halves_up(value, round_to, expected):
     assert number_part(value, round_to=round_to) == expected
+
+
+def test_rounding_keeps_increments_with_more_than_six_significant_digits():
+    step = 123.4567
+    blender_step = struct.unpack("=f", struct.pack("=f", step))[0]
+    assert number_part(123.4568, round_to=step) == "123.4567"
+    assert number_part(123.4568, round_to=blender_step) == "123.4567"
 
 
 def test_reversed_character_range_is_reported():
