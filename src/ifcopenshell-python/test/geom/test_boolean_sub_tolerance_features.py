@@ -89,3 +89,9 @@ def test_a_corner_within_tolerance_of_an_edge_is_not_a_feature():
     features = smallest_operand_features(log)
     assert features
     assert min(features) > 1e-3
+
+
+def test_a_corner_beyond_the_tolerances_still_counts():
+    geometry, log = cut_box_by_brep(corner_offset=3e-7)
+    assert ifcopenshell.util.shape.get_volume(geometry) == pytest.approx(1.0 - 0.4 * 0.4 * 0.4, rel=1e-6)
+    assert min(smallest_operand_features(log)) == pytest.approx(3e-7, rel=1e-3)
