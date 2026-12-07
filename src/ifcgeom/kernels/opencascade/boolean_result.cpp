@@ -152,6 +152,8 @@ bool open_cascade_kernel::convert_impl(const taxonomy::boolean_result::ptr br, s
 
 	if (valid_result) {
 		std::swap(r, a);
+	} else {
+		logger_.message(ifcopenshell::logger::LOG_ERROR, "GEO", 179, "Boolean operation failed, using first operand:", br->instance);
 	}
 
 	results.emplace_back(ifcopenshell::geom::conversion_result(
