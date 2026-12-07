@@ -9,6 +9,9 @@
 #include <Approx_Curve3d.hxx>
 #include <ShapeFix_ShapeTolerance.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
+
+#include <sstream>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <gp_Pln.hxx>
@@ -194,7 +197,22 @@ namespace {
 					if (curve->IsClosed() && p1.Distance(p2) <= kernel->settings().get<settings::Precision>().get()) {
 						E = BRepBuilderAPI_MakeEdge(curve).Edge();
 					} else {
-						E = BRepBuilderAPI_MakeEdge(curve, p1, p2).Edge();
+						BRepBuilderAPI_MakeEdge me(curve, p1, p2);
+						if (!me.IsDone()) {
+							// The informal proposition on IfcTrimmedCurve requires a Cartesian trim to lie
+							// on the basis curve. Say how far off it is before the edge creation throws.
+							double off = -1.;
+							for (const gp_Pnt& p : {p1, p2}) {
+								GeomAPI_ProjectPointOnCurve proj(p, curve);
+								if (proj.NbPoints()) {
+									off = (std::max)(off, proj.LowerDistance());
+								}
+							}
+							std::ostringstream msg;
+							msg << "Trim point lies " << off << " off the basis curve, precision " << kernel->settings().get<settings::Precision>().get() << ":";
+							ifcopenshell::logger::root().error("GEO", 417, msg.str(), e->instance);
+						}
+						E = me.Edge();
 						// On an open curve BRepBuilderAPI_MakeEdge orders the vertices by
 						// parameter without reversing the edge, so a segment whose first trim
 						// lies beyond the second along the basis curve would run from p2 to p1.
