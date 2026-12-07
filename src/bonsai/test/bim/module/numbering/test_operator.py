@@ -210,35 +210,84 @@ def test_value_picker_and_pset_suggestions_use_all_scope_objects(monkeypatch):
     variable = SimpleNamespace(
         syntax="Name", text_format="upper", text_slice="full", text_start=1, text_end=1, prefix="[", suffix="]"
     )
-    monkeypatch.setattr(prop, "get_properties", lambda context: SimpleNamespace(variables=[variable], dialog_model=""))
-    monkeypatch.setattr(ui, "_value_picker_searches", {})
-    window = SimpleNamespace(as_pointer=lambda: 1)
-    window_manager = SimpleNamespace(windows=[window], invoke_search_popup=lambda operator: None)
-    picker = SimpleNamespace(index=0)
-    assert ui.PickNumberingValue.invoke(
-        picker, SimpleNamespace(window=window, window_manager=window_manager), None
-    ) == {"RUNNING_MODAL"}
-    # Blender supplies a properties proxy to the enum callback and constructs a new operator on selection.
-    properties = SimpleNamespace(window_key=picker.window_key)
-    items = ui._value_picker_items(properties, None)
-    assert any(label.startswith("Name · 2/2") for _, label, _ in items)
-    (selected,) = [identifier for identifier, label, _ in items if label.startswith("DoorOnly.Reference · 1/2")]
-    action = SimpleNamespace(
-        index=picker.index, window_key=picker.window_key, draft_model=picker.draft_model, selected=selected
-    )
-    assert ui.PickNumberingValue.execute(action, None) == {"FINISHED"}
-    assert variable.syntax == "DoorOnly.Reference"
-    assert (variable.text_slice, variable.text_start, variable.text_end) == ("full", 1, 1)
-
-    for label, text_slice in (
-        ("First letter of the IFC class", "range"),
-        ("IFC class without the Ifc prefix", "to_end"),
+    state = SimpleNamespace(variables=[variable], dialog_model="")
+    monkeypatch.setattr(prop, "get_properties", lambda context: state)
+    picker = SimpleNamespace(index=0, draft_model="", query="", suggestion_index=0, _loading=False)
+    picker._suggestions = suggestions
+    for label, syntax, text_slice in (
+        ("DoorOnly.Reference", "DoorOnly.Reference", "full"),
+        ("First letter of the IFC class", "class", "range"),
+        ("IFC class without the Ifc prefix", "class", "to_end"),
     ):
-        (action.selected,) = [identifier for identifier, name, _ in items if name == label]
-        assert ui.PickNumberingValue.execute(action, None) == {"FINISHED"}
-        assert variable.syntax == "class"
-        assert (variable.text_slice, variable.text_start, variable.text_end) == (text_slice, 4, 4)
+        picker.query = label
+        assert ui.PickNumberingValue.execute(picker, None) == {"FINISHED"}
+        assert variable.syntax == syntax
+        assert variable.text_slice == text_slice
         assert (variable.text_format, variable.prefix, variable.suffix) == ("upper", "[", "]")
+
+
+def test_value_discovery_yields_between_elements():
+    model = ifcopenshell.file(schema="IFC4")
+    wall = model.create_entity("IfcWall", Name="Sample wall")
+    scan = ui._value_suggestions((wall,), incremental=True)
+    first = next(scan)
+    assert first.syntax == "count"
+    for item in scan:
+        if item is None:
+            break
+    else:
+        raise AssertionError("The scan must yield after visiting an IFC element.")
+    assert any(item.syntax == "Name" for item in scan)
+
+
+def test_review_attribute_choices_do_not_rescan_scope(monkeypatch):
+    context = bpy.context
+    state = context.window_manager.BIMNumberingDraft
+    model = ifcopenshell.file(schema="IFC4")
+    wall = model.create_entity("IfcWall")
+    monkeypatch.setattr(tool.Ifc, "get", lambda: model)
+    state.dialog_model = str(id(model))
+    calls = []
+
+    def scope(state, context):
+        calls.append(state.selected_types)
+        return (wall,)
+
+    monkeypatch.setattr(prop, "scope_entities", scope)
+    try:
+        prop.refresh_review_attributes(state, context)
+        assert any(item[0] == "Tag" for item in prop._attribute_items(state, context))
+        assert any(item[0] == "Description" for item in prop._attribute_items(state, context))
+        assert len(calls) == 1
+    finally:
+        prop.end_dialog(context)
+
+
+def test_storage_searches_reuse_results_while_typing(monkeypatch):
+    context = bpy.context
+    state = context.window_manager.BIMNumberingDraft
+    model = ifcopenshell.file(schema="IFC4")
+    wall = model.create_entity("IfcWall")
+    custom = ifcopenshell.api.pset.add_pset(model, product=wall, name="TestNumbering")
+    ifcopenshell.api.pset.edit_pset(model, pset=custom, properties={"Number": "W-1"})
+    monkeypatch.setattr(tool.Ifc, "get", lambda: model)
+    state.dialog_model = str(id(model))
+    state.pset_name = "TestNumbering"
+    calls = []
+
+    def scope(state, context):
+        calls.append(state.selected_types)
+        return (wall,)
+
+    monkeypatch.setattr(prop, "scope_entities", scope)
+    try:
+        assert "TestNumbering" in dict(prop._pset_search(state, context, "Test"))
+        assert "TestNumbering" in dict(prop._pset_search(state, context, "Numbering"))
+        assert "Number" in dict(prop._property_search(state, context, "Num"))
+        assert "Number" in dict(prop._property_search(state, context, "Number"))
+        assert len(calls) == 2
+    finally:
+        prop.end_dialog(context)
 
 
 def test_storey_row_updates_and_resets_the_named_storey():

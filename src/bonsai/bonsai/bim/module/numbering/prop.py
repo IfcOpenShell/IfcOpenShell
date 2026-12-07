@@ -6,6 +6,7 @@ import ifcopenshell.util.element
 import ifcopenshell.util.pset
 
 import bonsai.tool as tool
+from bonsai.bim.ifc import IfcStore
 from bonsai.core.numbering import DEFAULT_VARIABLES
 from bonsai.core.numbering_settings import (
     TEMPLATE_VARIABLE_FIELDS,
@@ -35,6 +36,8 @@ OTHER_ATTRIBUTE = ("Other", "Other IFC Attribute", "Enter an IFC attribute name"
 COMMON_PSET_LABEL = "Common Pset per class"
 # Blender needs the enum item strings kept alive between calls, so the last list is cached here.
 _attribute_items_cache: dict = {"key": None, "items": []}
+_review_attribute_items: dict[int, tuple[str, list]] = {}
+_storage_suggestions: dict[str, tuple[tuple, list[tuple[str, str]]]] = {}
 
 
 def _choice_index(items, value):
@@ -61,6 +64,22 @@ def refresh_dialog(state, context):
         ui.refresh_dialog_lists(state, context)
 
 
+def dialog_scope_key(props, context) -> tuple | None:
+    if context is None or not getattr(props, "dialog_model", ""):
+        return None
+    return (
+        props.dialog_model,
+        props.dialog_selection,
+        props.parent_type,
+        props.selected_types,
+        props.selected_toggle,
+        props.visible_toggle,
+        props.structural_only,
+        context.view_layer.as_pointer(),
+        IfcStore.last_transaction,
+    )
+
+
 def scope_entities(props, context) -> tuple:
     if context is None or context.scene is None:
         return ()
@@ -79,6 +98,17 @@ def scope_entities(props, context) -> tuple:
 
 
 def _attribute_items(self, context):
+    if self.dialog_model and (review := _review_attribute_items.get(self.as_pointer())):
+        if review[0] == self.dialog_model:
+            return review[1]
+    return _attribute_items_for_scope(self, context)
+
+
+def refresh_review_attributes(state, context):
+    _review_attribute_items[state.as_pointer()] = (state.dialog_model, _attribute_items_for_scope(state, context))
+
+
+def _attribute_items_for_scope(self, context):
     model = tool.Ifc.get()
     classes = tuple(sorted({entity.is_a() for entity in scope_entities(self, context)})) if model else ()
     key = (model.schema_identifier if model else None, classes)
@@ -125,7 +155,23 @@ def _set_pset_choice(self, value):
     self.pset_name = "Common" if value == COMMON_PSET_LABEL else value
 
 
+def _cached_storage_search(kind, key, get_items, text):
+    cached = _storage_suggestions.get(kind)
+    if key is not None and cached is not None and cached[0] == key:
+        items = cached[1]
+    else:
+        items = get_items()
+        if key is not None:
+            _storage_suggestions[kind] = key, items
+    return [(name, description) for name, description in items if _matches(text, name)]
+
+
 def _pset_search(self, context, text):
+    key = dialog_scope_key(self, context)
+    return _cached_storage_search("pset", key, lambda: _pset_suggestions(self, context), text)
+
+
+def _pset_suggestions(self, context):
     model = tool.Ifc.get()
     entities = scope_entities(self, context)
     total = len(entities)
@@ -159,11 +205,17 @@ def _pset_search(self, context, text):
             ranked.append((2, name, f"{description} · Missing sets can be created"))
         else:
             ranked.append((0, name, description))
-    return [(name, description) for _, name, description in sorted(ranked) if _matches(text, name)]
+    return [(name, description) for _, name, description in sorted(ranked)]
 
 
 def _property_search(self, context, text):
     pset_name = self.custom_pset_name if self.pset_name in ("Custom Pset", "Custom") else self.pset_name
+    scope = dialog_scope_key(self, context)
+    key = (*scope, pset_name) if scope is not None else None
+    return _cached_storage_search("property", key, lambda: _property_suggestions(self, context, pset_name), text)
+
+
+def _property_suggestions(self, context, pset_name):
     entities = scope_entities(self, context)
     existing = [
         properties
@@ -206,7 +258,7 @@ def _property_search(self, context, text):
             ranked.append((2, name, f"{description} · Missing properties can be created"))
         else:
             ranked.append((1, name, "Schema text property"))
-    return [(name, description) for _, name, description in sorted(ranked) if _matches(text, name)]
+    return [(name, description) for _, name, description in sorted(ranked)]
 
 
 class NumberingClassRow(bpy.types.PropertyGroup):
@@ -269,6 +321,12 @@ class NumberingVariableRow(bpy.types.PropertyGroup, NumberingValueFormat):
     suffix: bpy.props.StringProperty(
         name="Suffix", description="Text after the value when it is not empty", options={"TEXTEDIT_UPDATE"}
     )
+
+
+class NumberingValueSuggestionRow(bpy.types.PropertyGroup):
+    label: bpy.props.StringProperty()
+    syntax: bpy.props.StringProperty()
+    description: bpy.props.StringProperty()
 
 
 class NumberingReviewRow(bpy.types.PropertyGroup):
@@ -434,7 +492,7 @@ def apply_settings(props, settings: NumberingSettings) -> None:
 def begin_dialog(context):
     saved = context.scene.BIMNumberingProperties
     draft = context.window_manager.BIMNumberingDraft
-    draft.dialog_model = ""
+    end_dialog(context)
     if not saved.variables_seeded:
         write_variables(saved, read_variables(saved))
     for key in (*SETTINGS_FIELDS, "preset_name"):
@@ -471,7 +529,12 @@ def begin_dialog(context):
 
 
 def end_dialog(context):
+    from . import ui
+
     draft = context.window_manager.BIMNumberingDraft
+    _review_attribute_items.pop(draft.as_pointer(), None)
+    _storage_suggestions.clear()
+    ui.clear_value_suggestions()
     draft.dialog_model = ""
     draft.dialog_selection = ""
     draft.class_rows.clear()

@@ -2,9 +2,12 @@
 import json
 from collections import Counter
 from dataclasses import dataclass
+from time import perf_counter
 
 import bpy
+import ifcopenshell.util.element
 import ifcopenshell.util.selector
+from lark.exceptions import LarkError
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import ElementValuesData
@@ -202,55 +205,62 @@ CLASS_SUGGESTIONS = (
 PRIMARY_VALUE_ORDER = {"Name": 0, "Tag": 1, "class": 2}
 
 
-def _selector_query(element, key: str) -> str | None:
+def _selector_query(element, key: str, invalid_syntax: set[str]) -> str | None:
     """A query for key that the selector parses, quoting names such as Revit's 'Door:30" x 80":1.id'."""
+    failed = object()
 
-    def parses(query):
+    def read(query):
+        if query in invalid_syntax:
+            return failed
         try:
-            ifcopenshell.util.selector.get_element_value(element, query)
-            return True
-        except Exception:  # Lark errors for names the selector grammar cannot read unquoted.
-            return False
+            return ifcopenshell.util.selector.get_element_value(element, query)
+        except LarkError:
+            invalid_syntax.add(query)
+        except Exception:
+            pass  # A valid expression can fail on a particular element.
+        return failed
 
-    if parses(key):
+    if read(key) is not failed:
         return key
     quote = lambda text: '"' + text.replace('"', '\\"') + '"'
     for position in [i for i, char in enumerate(key) if char == "."][::-1]:
         query = f"{quote(key[:position])}.{quote(key[position + 1 :])}"
-        if not parses(query):
-            continue
-        value = ifcopenshell.util.selector.get_element_value(element, query)
-        if value is not None and not (isinstance(value, (list, tuple)) and all(v is None for v in value)):
+        value = read(query)
+        if value is not failed and value is not None:
+            if isinstance(value, (list, tuple)) and all(item is None for item in value):
+                continue
             return query
     return None
 
 
-def _value_suggestions(entities):
+def _value_suggestions(entities, *, incremental=False):
     for query, description in COUNTER_SUGGESTIONS[:3]:
         yield _ValueSuggestion(query, f"Counter · {query}", description)
-    if entities:
-        yield from CLASS_SUGGESTIONS
+    yield from CLASS_SUGGESTIONS
 
     counts = Counter()
     categories = {}
     normalized = {}
+    invalid_syntax = set()
     for entity in entities:
         seen = set()
         for category, keys in ElementValuesData.get_available_element_value_keys(entity).items():
             for key, _ in keys:
                 if key not in normalized:
-                    query = _selector_query(entity, key)
+                    query = _selector_query(entity, key, invalid_syntax)
                     if query is None:
                         continue
                     normalized[key] = query
                 query = normalized[key]
                 seen.add(query)
                 categories.setdefault(query, category)
-        thickness = ifcopenshell.util.selector.get_element_value(entity, "material.TotalThickness")
-        if isinstance(thickness, float):
+        material = ifcopenshell.util.element.get_material(entity, should_skip_usage=True)
+        if isinstance(getattr(material, "TotalThickness", None), float):
             seen.add("material.TotalThickness")
             categories.setdefault("material.TotalThickness", "Material")
         counts.update(seen)
+        if incremental:
+            yield None
 
     total = len(entities)
 
@@ -269,14 +279,34 @@ def _value_suggestions(entities):
         yield suggestion(query)
 
 
-# Blender calls the search enum on an RNA properties proxy and retains the item strings for the popup.
-# Keep one result set per window so the callback and the selection use the same entries.
-_value_picker_searches: dict[str, tuple[list[tuple[str, str, str]], dict[str, _ValueSuggestion]]] = {}
+_value_suggestions_cache: tuple | None = None
 
 
-def _value_picker_items(properties, context):
-    search = _value_picker_searches.get(getattr(properties, "window_key", ""))
-    return search[0] if search else []
+def clear_value_suggestions():
+    global _value_suggestions_cache
+    _value_suggestions_cache = None
+
+
+def _matches_suggestion(suggestion, terms):
+    text = f"{suggestion.label} {suggestion.syntax}".casefold()
+    return all(term in text for term in terms)
+
+
+class BIM_UL_numbering_values(bpy.types.UIList):
+    def draw_item(self, context, layout, data, item, icon, active_data, active_property, index):
+        layout.label(text=item.label)
+
+    def draw_filter(self, context, layout):
+        # The picker already has its own search field.
+        pass
+
+    def filter_items(self, context, data, property):
+        terms = data.query.casefold().split()
+        if not terms:
+            return [], []
+        return [
+            self.bitflag_filter_item if _matches_suggestion(item, terms) else 0 for item in getattr(data, property)
+        ], []
 
 
 class PickNumberingValue(bpy.types.Operator):
@@ -284,39 +314,111 @@ class PickNumberingValue(bpy.types.Operator):
     bl_label = "Pick Element Value"
     bl_description = "Search counters and IFC values across the numbering scope"
     bl_options = {"INTERNAL"}
-    bl_property = "selected"
+
     index: bpy.props.IntProperty(min=0, options={"HIDDEN", "SKIP_SAVE"})
-    window_key: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     draft_model: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
-    selected: bpy.props.EnumProperty(
-        name="Find IFC Values or Counters", items=_value_picker_items, options={"SKIP_SAVE"}
-    )
+    query: bpy.props.StringProperty(name="Search", options={"TEXTEDIT_UPDATE", "SKIP_SAVE"})
+    suggestions: bpy.props.CollectionProperty(type=prop.NumberingValueSuggestionRow, options={"SKIP_SAVE"})
+    suggestion_index: bpy.props.IntProperty(min=0, options={"SKIP_SAVE"})
+
+    def _set_suggestions(self, suggestions):
+        current = self._suggestions[self.suggestion_index] if self.suggestion_index < len(self._suggestions) else None
+        self._suggestions = suggestions
+        self.suggestions.clear()
+        for suggestion in suggestions:
+            item = self.suggestions.add()
+            item.label = suggestion.label
+            item.syntax = suggestion.syntax
+            item.description = suggestion.description
+        self.suggestion_index = suggestions.index(current) if current in suggestions else 0
 
     def invoke(self, context, event):
         state = prop.get_properties(context)
-        if context.window is None or self.index >= len(state.variables):
+        window = context.window
+        if window is None or self.index >= len(state.variables):
             return {"CANCELLED"}
-        self.window_key = str(context.window.as_pointer())
         self.draft_model = state.dialog_model
-        windows = {str(window.as_pointer()) for window in context.window_manager.windows}
-        for key in _value_picker_searches.keys() - windows:
-            del _value_picker_searches[key]
-        items = []
-        suggestions = {}
-        for index, suggestion in enumerate(_value_suggestions(prop.scope_entities(state, context))):
-            identifier = f"value_{index}"
-            items.append((identifier, suggestion.label, suggestion.description))
-            suggestions[identifier] = suggestion
-        _value_picker_searches[self.window_key] = items, suggestions
-        context.window_manager.invoke_search_popup(self)
-        return {"RUNNING_MODAL"}
+        self._cache_key = prop.dialog_scope_key(state, context)
+        cached = _value_suggestions_cache
+        self._suggestions = ()
+        self.query = ""
+        self._scan = None
+        self._popup_region = None
+        self._discovered = []
+        self._loading = not (cached and self._cache_key == cached[0])
+        self._set_suggestions(tuple(_value_suggestions(())) if self._loading else cached[1])
+        result = context.window_manager.invoke_props_dialog(self, width=480, confirm_text="Use Value")
+        if self._loading and result == {"RUNNING_MODAL"}:
+            bpy.app.timers.register(lambda: self._load_slice(window), first_interval=0.02)
+        return result
+
+    def _load_slice(self, window):
+        global _value_suggestions_cache
+        context = bpy.context
+        if not self._loading or window not in context.window_manager.windows[:]:
+            return None
+        with context.temp_override(window=window):
+            state = prop.get_properties(context)
+            if state.dialog_model != self.draft_model:
+                self._loading = False
+                return None
+            if self._scan is None:
+                self._scan = _value_suggestions(prop.scope_entities(state, context), incremental=True)
+            deadline = perf_counter() + 0.008
+            while perf_counter() < deadline:
+                try:
+                    suggestion = next(self._scan)
+                except StopIteration:
+                    suggestions = tuple(self._discovered)
+                    self._set_suggestions(suggestions)
+                    if self._cache_key is not None:
+                        _value_suggestions_cache = self._cache_key, suggestions
+                    self._loading = False
+                    self._scan = None
+                    if self._popup_region:
+                        self._popup_region.tag_refresh_ui()
+                        self._popup_region.tag_redraw()
+                    return None
+                if suggestion is not None:
+                    self._discovered.append(suggestion)
+        return 0.001
+
+    def draw(self, context):
+        self._popup_region = context.region_popup
+        layout = self.layout
+        search = layout.row()
+        search.activate_init = True
+        search.prop(self, "query", text="", icon="VIEWZOOM", placeholder="Find IFC Values or Counters")
+        layout.template_list(
+            "BIM_UL_numbering_values",
+            "",
+            self,
+            "suggestions",
+            self,
+            "suggestion_index",
+            item_dyntip_propname="description",
+            rows=8,
+        )
+        if self._loading:
+            layout.label(text="Loading IFC values…", icon="TIME")
+
+    def check(self, context):
+        return True
+
+    def cancel(self, context):
+        self._loading = False
 
     def execute(self, context):
+        self._loading = False
         state = prop.get_properties(context)
-        search = _value_picker_searches.get(self.window_key)
-        if not search or self.index >= len(state.variables) or self.draft_model != state.dialog_model:
+        if self.index >= len(state.variables) or self.draft_model != state.dialog_model:
             return {"CANCELLED"}
-        suggestion = search[1].get(self.selected)
+        terms = self.query.casefold().split()
+        suggestion = (
+            self._suggestions[self.suggestion_index] if self.suggestion_index < len(self._suggestions) else None
+        )
+        if suggestion is None or not _matches_suggestion(suggestion, terms):
+            suggestion = next((item for item in self._suggestions if _matches_suggestion(item, terms)), None)
         if suggestion is None:
             return {"CANCELLED"}
         row = state.variables[self.index]
@@ -427,6 +529,8 @@ def refresh_dialog_lists(state, context):
             item.count = counts.get(ifc_class, 0)
         return
 
+    if state.save_type == "Attribute":
+        prop.refresh_review_attributes(state, context)
     state.review_rows.clear()
     clear_only = state.dialog_action == "CLEAR"
     try:
@@ -763,7 +867,8 @@ class NumberingDialog(bpy.types.Operator):
         """The first three numbers of the actual scope, or of three stand-in elements if it is empty,
         and the syntax of value parts that are empty on every element in scope."""
         model = tool.Ifc.get()
-        overrides = numbering_storage.read_storey_overrides(model).values if model else None
+        needs_storeys = ("ordinal", "storey") in settings.options.required_queries()
+        overrides = numbering_storage.read_storey_overrides(model).values if model and needs_storeys else None
         items = numbering.collect_scope(
             context, settings, storey_overrides=overrides, selected_names=prop.opening_selection(state)
         ).items

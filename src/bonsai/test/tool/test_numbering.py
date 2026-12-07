@@ -76,3 +76,15 @@ def test_scope_resolves_variable_queries(monkeypatch):
         ("value", "upper({{space.Name}})"): None,  # Not "NONE", so its prefix is left out.
         ("value", "upper({{storey.Name}})"): "LEVEL 2",
     }
+
+
+def test_ifc_class_queries_use_the_entity_class_without_parsing(monkeypatch):
+    model = ifcopenshell.file(schema="IFC4")
+    wall = model.create_entity("IfcWallStandardCase")
+
+    def unexpected_query(*args):
+        raise AssertionError("The IFC class is already available on the element.")
+
+    monkeypatch.setattr(ifcopenshell.util.selector, "get_element_value", unexpected_query)
+    assert numbering._query_value(wall, "value", "class", {}) == "IfcWallStandardCase"
+    assert numbering._query_value(wall, "restart", "class", {}) == "IfcWallStandardCase"

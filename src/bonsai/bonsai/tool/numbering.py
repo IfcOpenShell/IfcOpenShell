@@ -174,6 +174,8 @@ def _variable(entity, query):
 
 
 def _query_value(entity, kind, query, storeys):
+    if query == "class":
+        return entity.is_a()
     if kind == "ordinal" and query == "storey":
         storey = (
             entity
