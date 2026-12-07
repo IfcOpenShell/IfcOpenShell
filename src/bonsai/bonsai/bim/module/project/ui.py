@@ -433,11 +433,13 @@ class BIM_PT_project_library(Panel):
             row.operator("bim.select_library_file", icon="FILE_FOLDER", text="")
         row = self.layout.row(align=True)
         if IfcStore.library_file:
-            row.label(
-                text=os.path.splitext(os.path.basename(IfcStore.library_path))[0]
-                + f" - {IfcStore.library_file.schema}",
-                icon="ASSET_MANAGER",
-            )
+            library_name = os.path.splitext(os.path.basename(IfcStore.library_path))[0]
+            if len(IfcStore.library_files) > 1:
+                row.operator_menu_enum(
+                    "bim.set_active_library_file", "filepath", text=library_name, icon="ASSET_MANAGER"
+                )
+            else:
+                row.label(text=f"{library_name} - {IfcStore.library_file.schema}", icon="ASSET_MANAGER")
             row.operator("bim.append_library_element_by_query", text="", icon="APPEND_BLEND")
             row.operator("bim.save_library_file", text="", icon="EXPORT")
             self.draw_library_ul()
@@ -491,6 +493,11 @@ class BIM_PT_project_library(Panel):
             "library_elements",
             self.props,
             "active_library_element_index",
+        )
+        total_checked = sum(1 for e in self.props.library_elements if e.is_checked)
+        row = self.layout.row()
+        row.operator(
+            "bim.append_checked_library_elements", text=f"Append Checked ({total_checked})", icon="APPEND_BLEND"
         )
 
 
@@ -579,18 +586,30 @@ class BIM_UL_library(UIList):
         icon,
         active_data,
         active_propname,
+        index,
     ):
         if item:
+            layout.use_property_split = False
             row = layout.row(align=True)
+            if item.element_type == "ASSET":
+                if item.is_appended:
+                    row.label(text="", icon="BLANK1")
+                else:
+                    row.prop(item, "is_checked", text="")
             if item.element_type != "ASSET" and (item.asset_count > 0 or item.has_sublibraries):
                 op = row.operator("bim.change_library_element", text="", icon="DISCLOSURE_TRI_RIGHT", emboss=False)
                 op.element_name = item.name
                 op.breadcrumb_type = item.element_type
                 op.library_id = item.ifc_definition_id
-            if item.ifc_definition_id:
+                op.library_path = item.library_path
+            if item.element_type == "FILE":
+                row.label(text=item.name, icon="FILE")
+            elif item.ifc_definition_id:
                 row.prop(item, "name", text="", emboss=False)
             else:
                 row.label(text=item.name)
+            if self.filter_name and item.library_name and len(IfcStore.library_files) > 1:
+                row.label(text=item.library_name)
             if item.ifc_definition_id and item.is_declarable:
                 if item.is_declared:
                     op = row.operator("bim.unassign_library_declaration", text="", icon="KEYFRAME_HLT", emboss=False)
@@ -604,11 +623,19 @@ class BIM_UL_library(UIList):
                 else:
                     op = row.operator("bim.append_library_element", text="", icon="APPEND_BLEND")
                     op.definition = item.ifc_definition_id
-                    op.prop_index = data.get_library_element_index(item)
+                    op.prop_index = index
+                    op.library_path = item.library_path
             else:
                 row_ = row.row()
                 row_.alignment = "RIGHT"
                 row_.label(text=str(item.asset_count))
+
+    def filter_items(self, context, data: BIMProjectProperties, propname: str):
+        items = getattr(data, propname)
+        flags = tool.Project.get_library_filter_flags(items, data.library_breadcrumb, self.filter_name)
+        filter_flags = [self.bitflag_filter_item if flag else 0 for flag in flags]
+        order = bpy.types.UI_UL_list.sort_items_by_name(items, "name") if self.use_filter_sort_alpha else []
+        return filter_flags, order
 
 
 class BIM_UL_filter_categories(UIList):

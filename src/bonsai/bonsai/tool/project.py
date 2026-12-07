@@ -18,10 +18,12 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import shutil
 from collections import defaultdict
+from collections.abc import Iterable
 from math import radians
 from pathlib import Path
 from typing import (
@@ -61,11 +63,15 @@ from bonsai.bim.ifc import IfcStore
 if TYPE_CHECKING:
     from bonsai.bim.module.project.prop import (
         BIMProjectProperties,
+        LibraryBreadcrumb,
+        LibraryElement,
         Link,
         MeasureToolSettings,
     )
 
 HiearchyDict = dict[ifcopenshell.entity_instance, "HiearchyDict"]
+# Joins breadcrumb keys into a library list level key; not a character found in paths or names.
+LIBRARY_KEY_SEPARATOR = ""
 
 
 class Project(bonsai.core.tool.Project):
@@ -385,24 +391,12 @@ class Project(bonsai.core.tool.Project):
 
     @classmethod
     def update_current_library_page(cls) -> None:
+        """Rebuild the library list, staying on the current level if it still exists."""
         props = cls.get_project_props()
-        active_library_breadcrumb = props.get_active_library_breadcrumb()
-        change_back = False
-        name = breadcrumb_type = library_id = None
-        if active_library_breadcrumb:
-            name = active_library_breadcrumb.name
-            breadcrumb_type = active_library_breadcrumb.breadcrumb_type
-            library_id = active_library_breadcrumb.library_id
-            change_back = True
-
-        bpy.ops.bim.rewind_library()
-        if change_back:
-            assert name is not None and breadcrumb_type is not None and library_id is not None
-            bpy.ops.bim.change_library_element(
-                element_name=name,
-                breadcrumb_type=breadcrumb_type,
-                library_id=library_id,
-            )
+        cls.load_library_tree()
+        level_keys = {e.parent_key for e in props.library_elements}
+        while props.library_breadcrumb and cls.get_library_level_key(props.library_breadcrumb) not in level_keys:
+            props.library_breadcrumb.remove(len(props.library_breadcrumb) - 1)
 
     @classmethod
     def get_parent_library(
@@ -440,26 +434,115 @@ class Project(bonsai.core.tool.Project):
         return hierarchy
 
     @classmethod
-    def load_project_libraries_to_ui(
-        cls, parent_library: ifcopenshell.entity_instance, hierarchy: HiearchyDict
-    ) -> None:
-        libraries = hierarchy[parent_library]
-        props = cls.get_project_props()
-        for project_library in libraries:
-            library_elements = tool.Project.get_project_library_elements(project_library)
-            subhierarchy = libraries[project_library]
-            for sublibrary in subhierarchy:
-                sublibrary_elements = tool.Project.get_project_library_elements(sublibrary)
-                library_elements.update(sublibrary_elements)
-            props.add_library_project_library(
-                project_library.Name or "Unnamed", len(library_elements), project_library.id(), bool(subhierarchy)
-            )
-
-    @classmethod
     def get_library_element_attr_name(cls, library_element: ifcopenshell.entity_instance) -> str:
         if library_element.is_a("IfcProfileDef"):
             return "ProfileName"
         return "Name"
+
+    @classmethod
+    def get_library_file(cls, library_path: str = "") -> Union[ifcopenshell.file, None]:
+        """Return the loaded library file at ``library_path``, or the active library if no path is given."""
+        if library_path:
+            return IfcStore.library_files.get(library_path)
+        return IfcStore.library_file
+
+    @classmethod
+    def set_active_library_file(cls, library_path: str) -> None:
+        from bonsai.bim.module.project.data import ProjectLibraryData
+
+        IfcStore.library_path = library_path
+        IfcStore.library_file = IfcStore.library_files[library_path]
+        props = cls.get_project_props()
+        if props.is_editing_project_library:
+            props.is_editing_project_library = False
+        library_file = IfcStore.library_file
+        project_library = None
+        if library_file.schema != "IFC2X3":
+            project_library = next(iter(library_file.by_type("IfcProjectLibrary")), None)
+        ProjectLibraryData.load()
+        props.selected_project_library = str(project_library.id()) if project_library else "-"
+
+    @classmethod
+    def is_library_asset_appended(cls, element: ifcopenshell.entity_instance, name: str) -> bool:
+        """Whether a library asset already exists in the project, by name for resources and by GlobalId otherwise."""
+        ifc_file = tool.Ifc.get()
+        try:
+            if element.is_a("IfcMaterial"):
+                next(e for e in ifc_file.by_type("IfcMaterial") if e.Name == name)
+            elif element.is_a("IfcProfileDef"):
+                next(e for e in ifc_file.by_type("IfcProfileDef") if e.ProfileName == name)
+            elif element.is_a("IfcPresentationStyle"):
+                next(e for e in ifc_file.by_type(element.is_a()) if e.Name == name)
+            else:
+                ifc_file.by_guid(element.GlobalId)
+            return True
+        except (AttributeError, RuntimeError, StopIteration):
+            return False
+
+    @classmethod
+    def get_library_crumb_key(cls, breadcrumb_type: str, name: str, library_id: int, library_path: str) -> str:
+        if breadcrumb_type == "FILE":
+            return f"FILE:{library_path}"
+        elif breadcrumb_type == "LIBRARY":
+            return f"LIBRARY:{library_id}"
+        return f"CLASS:{name}"
+
+    @classmethod
+    def get_library_level_key(cls, breadcrumbs: Iterable[LibraryBreadcrumb]) -> str:
+        """Key of the library list level that ``breadcrumbs`` lead to. The top level is ``""``."""
+        return LIBRARY_KEY_SEPARATOR.join(
+            cls.get_library_crumb_key(c.breadcrumb_type, c.name, c.library_id, c.library_path) for c in breadcrumbs
+        )
+
+    @classmethod
+    def load_library_tree(cls) -> None:
+        """Load every level of every loaded library file into the library list.
+
+        Each row stores the level it belongs to in ``parent_key``, so the list can show
+        one level at a time, or filter by name across all levels and files at once.
+        With more than one library file loaded, the files form the top level.
+        """
+        props = cls.get_project_props()
+        props.library_elements.clear()
+        library_files = dict(IfcStore.library_files)
+        if not library_files and IfcStore.library_file:
+            library_files = {IfcStore.library_path: IfcStore.library_file}
+        show_files = len(library_files) > 1
+        for library_path, library_file in library_files.items():
+            key = ""
+            if show_files:
+                key = cls.get_library_crumb_key("FILE", "", 0, library_path)
+                new = props.library_elements.add()
+                new["name"] = Path(library_path).stem
+                new.element_type = "FILE"
+                new.library_path = library_path
+                new.asset_count = len(LibraryTreeBuilder.get_assets(library_file))
+            LibraryTreeBuilder(props, library_file, library_path).build(key)
+
+    @classmethod
+    def get_library_filter_flags(
+        cls, items: Iterable[LibraryElement], breadcrumbs: Iterable[LibraryBreadcrumb], filter_name: str
+    ) -> list[bool]:
+        """Which library list rows to show.
+
+        Without a filter, the rows of the current level. With a filter, every asset
+        whose name matches, from every level and file, each asset once.
+        """
+        if not filter_name:
+            key = cls.get_library_level_key(breadcrumbs)
+            return [item.parent_key == key for item in items]
+        pattern = f"*{filter_name.lower()}*"
+        seen: set[tuple[str, int]] = set()
+        flags = []
+        for item in items:
+            show = False
+            if item.element_type == "ASSET" and fnmatch.fnmatchcase(item.name.lower(), pattern):
+                asset_key = (item.library_path, item.ifc_definition_id)
+                if asset_key not in seen:
+                    seen.add(asset_key)
+                    show = True
+            flags.append(show)
+        return flags
 
     # TODO: Move to ifcopenshell.api and add tests.
     @classmethod
@@ -1006,3 +1089,113 @@ class Project(bonsai.core.tool.Project):
                 obj["selected_edges"],
                 obj["selected_tris"],
             )
+
+
+class LibraryTreeBuilder:
+    """Adds one library file's rows, at every level, to the library list."""
+
+    def __init__(self, props: BIMProjectProperties, library_file: ifcopenshell.file, library_path: str):
+        self.props = props
+        self.file = library_file
+        self.library_path = library_path
+        self.library_name = Path(library_path).stem
+        self.is_active = library_file is IfcStore.library_file
+        self.has_project_libraries = library_file.schema != "IFC2X3" and bool(library_file.by_type("IfcProjectLibrary"))
+        self.selected_library = None
+        if self.is_active and props.selected_project_library not in ("", "-"):
+            try:
+                self.selected_library = library_file.by_id(int(props.selected_project_library))
+            except RuntimeError:
+                pass
+
+    @classmethod
+    def get_assets(cls, library_file: ifcopenshell.file) -> set[ifcopenshell.entity_instance]:
+        assets = set()
+        for asset_type in Project.get_appendable_asset_types():
+            assets.update(library_file.by_type(asset_type))
+        return assets
+
+    def join(self, key: str, crumb_key: str) -> str:
+        return f"{key}{LIBRARY_KEY_SEPARATOR}{crumb_key}" if key else crumb_key
+
+    def build(self, key: str) -> None:
+        if not self.props.show_library_tree:
+            for asset_type in sorted(Project.get_appendable_asset_types()):
+                self.add_class(key, asset_type, self.file.by_type(asset_type), None)
+            return
+
+        rels = Project.get_project_library_rels(self.file)
+        unassigned = {
+            e for e in self.get_assets(self.file) if not Project.is_element_assigned_to_project_library(e, rels)
+        }
+        self.add_library(key, "Unassigned", 0, len(unassigned), False)
+        self.add_library_classes(self.join(key, "LIBRARY:0"), unassigned)
+
+        root = self.file.by_type("IfcProject")[0]
+        self.add_libraries(key, root, Project.get_project_hierarchy(self.file))
+
+    def add_libraries(self, key: str, parent: ifcopenshell.entity_instance, hierarchy: HiearchyDict) -> None:
+        libraries = hierarchy[parent]
+        for project_library in libraries:
+            elements = Project.get_project_library_elements(project_library)
+            counted = set(elements)
+            for sublibrary in libraries[project_library]:
+                counted.update(Project.get_project_library_elements(sublibrary))
+            library_id = project_library.id()
+            name = project_library.Name or "Unnamed"
+            self.add_library(key, name, library_id, len(counted), bool(libraries[project_library]))
+            child_key = self.join(key, f"LIBRARY:{library_id}")
+            self.add_libraries(child_key, project_library, hierarchy)
+            self.add_library_classes(child_key, elements)
+
+    def add_library(self, key: str, name: str, library_id: int, asset_count: int, has_sublibraries: bool) -> None:
+        new = self.props.add_library_project_library(name, asset_count, library_id, has_sublibraries)
+        new.parent_key = key
+        new.library_path = self.library_path
+
+    def add_library_classes(self, key: str, elements: set[ifcopenshell.entity_instance]) -> None:
+        for asset_type in sorted(Project.get_appendable_asset_types()):
+            if class_elements := [e for e in self.file.by_type(asset_type) if e in elements]:
+                self.add_class(key, asset_type, class_elements, elements)
+
+    def add_class(
+        self,
+        key: str,
+        ifc_class: str,
+        elements: list[ifcopenshell.entity_instance],
+        allowed: Union[set[ifcopenshell.entity_instance], None],
+    ) -> None:
+        new = self.props.add_library_asset_class(ifc_class, len(elements))
+        new.parent_key = key
+        new.library_path = self.library_path
+        if not elements:
+            return
+        child_key = self.join(key, f"CLASS:{ifc_class}")
+        classes_elements: dict[str, list[ifcopenshell.entity_instance]] = defaultdict(list)
+        for element in elements:
+            classes_elements[element.is_a()].append(element)
+        for subclass in sorted(classes_elements):
+            if subclass == ifc_class:
+                continue
+            subclass_elements = [e for e in self.file.by_type(subclass) if allowed is None or e in allowed]
+            self.add_class(child_key, subclass, subclass_elements, allowed)
+        assets = [(self.get_name(e), e.id(), e) for e in classes_elements.get(ifc_class, [])]
+        for name, _, element in sorted(assets, key=lambda a: a[:2]):
+            self.add_asset(child_key, name, element)
+
+    def get_name(self, element: ifcopenshell.entity_instance) -> str:
+        return getattr(element, Project.get_library_element_attr_name(element)) or "Unnamed"
+
+    def add_asset(self, key: str, name: str, element: ifcopenshell.entity_instance) -> None:
+        new = self.props.library_elements.add()
+        new["name"] = name
+        new.element_type = "ASSET"
+        new.ifc_definition_id = element.id()
+        new.parent_key = key
+        new.library_path = self.library_path
+        new.library_name = self.library_name
+        # Declarations are made in the active library file only.
+        new.is_declarable = self.is_active and self.has_project_libraries and element.is_a("IfcObjectDefinition")
+        if new.is_declarable and self.selected_library and (has_context := element.HasContext):
+            new.is_declared = has_context[0].RelatingContext == self.selected_library
+        new.is_appended = Project.is_library_asset_appended(element, name)
