@@ -366,14 +366,18 @@ bool open_cascade_kernel::convert(const taxonomy::loop::ptr loop, TopoDS_Wire& w
 	NCollection_List<TopoDS_Shape>::Iterator it(converted_segments);
 
 	bool force_close = false;
+	bool is_profile = false;
 	if (loop->instance && loop->instance.as<express::entity>()) {
 		auto inst = loop->instance.as<express::entity>();
 		auto file = loop->instance.as<express::entity>().file();
 		auto profile = file->get_inverse(inst.id(), file->schema()->declaration_by_name("IfcProfileDef"), -1);
-		force_close = profile.size() > 0 && loop->closed.value_or(true);
+		is_profile = profile.size() > 0;
+		force_close = is_profile && loop->closed.value_or(true);
 	}
 
-	wire_builder bld(settings_.get<settings::Precision>().get(), loop->instance ? loop->instance.as<express::entity>() : express::base{});
+	// Profiles become faces for prisms, which need their end points on the edges. Directrices keep
+	// the vertex-only adjustment: the sweep code reacts to rebuilt edges (test files 382, 424, 468).
+	wire_builder bld(settings_.get<settings::Precision>().get(), loop->instance ? loop->instance.as<express::entity>() : express::base{}, is_profile);
 	shape_pair_enumerate(it, bld, force_close);
 	wire = bld.wire();
 
