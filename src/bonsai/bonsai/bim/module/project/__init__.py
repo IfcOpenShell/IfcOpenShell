@@ -27,6 +27,7 @@ classes = (
     operator.AppendEntireLibrary,
     operator.AppendInspectedLinkedElement,
     operator.AppendLibraryElement,
+    operator.UpdateLibraryElement,
     operator.AppendLibraryElementByQuery,
     operator.AssignLibraryDeclaration,
     operator.BIM_FH_import_ifc,
