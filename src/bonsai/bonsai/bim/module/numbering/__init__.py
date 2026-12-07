@@ -19,6 +19,7 @@ classes = (
     operator.ExportNumberingPreset,
     operator.SetNumberingStoreyOverride,
     ui.EditNumberingStart,
+    ui.EditNumberingValueFormat,
     ui.AddNumberingVariable,
     ui.MoveNumberingVariable,
     ui.PickNumberingValue,

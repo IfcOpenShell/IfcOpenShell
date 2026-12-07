@@ -8,12 +8,14 @@ import ifcopenshell.util.pset
 import bonsai.tool as tool
 from bonsai.core.numbering import DEFAULT_VARIABLES
 from bonsai.core.numbering_settings import (
+    TEMPLATE_VARIABLE_FIELDS,
     VARIABLE_FIELDS,
     NumberingSettings,
     decode_settings,
     encode_settings,
+    migrate_class_slice,
 )
-from bonsai.tool import numbering_storage
+from bonsai.tool import numbering, numbering_storage
 
 STYLE_ITEMS = (
     ("number", "1, 2, 3", "Counters: decimal numbers"),
@@ -30,18 +32,9 @@ PARENT_CHOICES = (
     ("Other", "Other IFC Class", "Enter a parent IFC class"),
 )
 OTHER_ATTRIBUTE = ("Other", "Other IFC Attribute", "Enter an IFC attribute name")
+COMMON_PSET_LABEL = "Common Pset per class"
 # Blender needs the enum item strings kept alive between calls, so the last list is cached here.
 _attribute_items_cache: dict = {"key": None, "items": []}
-
-
-def _class_names(parent_type):
-    model = tool.Ifc.get()
-    if not model:
-        return []
-    try:
-        return sorted({entity.is_a() for entity in model.by_type(parent_type)})
-    except RuntimeError:
-        return []
 
 
 def _choice_index(items, value):
@@ -61,10 +54,6 @@ def _set_parent(self, index):
     self.parent_type = new_parent
 
 
-def _update_class_filter(self, context):
-    self.class_index = 0
-
-
 def refresh_dialog(state, context):
     if context is not None and state.dialog_model and state.dialog_model == str(id(tool.Ifc.get())):
         from . import ui
@@ -72,19 +61,26 @@ def refresh_dialog(state, context):
         ui.refresh_dialog_lists(state, context)
 
 
-def _selection_entities(props, context) -> list:
-    """IFC entities of the dialog's opening selection, or of the current selection outside the dialog."""
-    if props.dialog_model:
-        names = opening_selection(props)
-    else:
-        names = {obj.name_full for obj in getattr(context, "selected_objects", ())}
-    objects = (bpy.data.objects.get(name) for name in sorted(names))
-    return [entity for obj in objects if obj and (entity := tool.Ifc.get_entity(obj))]
+def scope_entities(props, context) -> tuple:
+    if context is None or context.scene is None:
+        return ()
+    settings = NumberingSettings(
+        parent_type=props.parent_type,
+        selected_types=selected_class_names(props),
+        selected_toggle=props.selected_toggle,
+        visible_toggle=props.visible_toggle,
+        structural_only=props.structural_only,
+    )
+    names = opening_selection(props) if props.dialog_model else None
+    try:
+        return numbering.get_scope_entities(context, settings, selected_names=names)
+    except ValueError:
+        return ()
 
 
 def _attribute_items(self, context):
     model = tool.Ifc.get()
-    classes = tuple(sorted({entity.is_a() for entity in _selection_entities(self, context)})) if model else ()
+    classes = tuple(sorted({entity.is_a() for entity in scope_entities(self, context)})) if model else ()
     key = (model.schema_identifier if model else None, classes)
     if _attribute_items_cache["key"] != key:
         common = None
@@ -109,15 +105,11 @@ def _set_attribute(self, index):
     self.attribute_name = items[index][0] if index < len(items) - 1 else ""
 
 
-def _selected_psets(props, context) -> dict[str, dict]:
-    """Property set name -> {property: example value} across the selected objects, type sets included."""
-    result: dict[str, dict] = {}
-    for entity in _selection_entities(props, context):
+def _existing_psets(entities) -> dict[str, list[dict]]:
+    result: dict[str, list[dict]] = {}
+    for entity in entities:
         for name, properties in ifcopenshell.util.element.get_psets(entity, psets_only=True).items():
-            values = result.setdefault(name, {})
-            for prop_name, value in properties.items():
-                if prop_name != "id":
-                    values.setdefault(prop_name, value)
+            result.setdefault(name, []).append(properties)
     return result
 
 
@@ -125,47 +117,144 @@ def _matches(text, value):
     return text.casefold() in value.casefold()
 
 
+def _get_pset_choice(self):
+    return COMMON_PSET_LABEL if self.pset_name == "Common" else self.pset_name
+
+
+def _set_pset_choice(self, value):
+    self.pset_name = "Common" if value == COMMON_PSET_LABEL else value
+
+
 def _pset_search(self, context, text):
     model = tool.Ifc.get()
-    existing = _selected_psets(self, context)
-    results = [(name, "On the selected objects") for name in sorted(existing) if _matches(text, name)]
-    classes = [part.strip() for part in self.selected_types.split(",")]
-    classes = _class_names(self.parent_type) if "All" in classes else classes
-    names = {"Common", "Custom Pset"}
-    if model and classes:
-        templates = ifcopenshell.util.pset.get_template(model.schema_identifier)
-        try:
-            names.update(
-                set.intersection(*(set(templates.get_applicable_names(name, pset_only=True)) for name in classes))
-            )
-        except (RuntimeError, ValueError):
-            pass
-    descriptions = {"Common": "The common set for each class", "Custom Pset": "A property set you name"}
-    results += [
-        (name, descriptions.get(name, "Schema template"))
-        for name in sorted(names - existing.keys())
-        if _matches(text, name)
-    ]
-    return results
+    entities = scope_entities(self, context)
+    total = len(entities)
+    existing = _existing_psets(entities)
+    templates = ifcopenshell.util.pset.get_template(model.schema_identifier) if model else None
+    applicable = (
+        {
+            name: set(templates.get_applicable_names(name, pset_only=True))
+            for name in {entity.is_a() for entity in entities}
+        }
+        if templates
+        else {}
+    )
+    common = set.intersection(*applicable.values()) if applicable else set()
+    unsupported_objects = {entity.is_a() for entity in entities if not entity.is_a("IfcObject")}
+    baseline = {
+        COMMON_PSET_LABEL: "Use the class's Common Pset, e.g. Pset_DoorCommon or Pset_WallCommon",
+        "Custom Pset": "Create a set by name",
+    }
+    baseline.update({name: "Schema template for all classes in scope" for name in common - existing.keys()})
+    ranked = [(1, name, description) for name, description in baseline.items()]
+    for name, properties in existing.items():
+        count = len(properties)
+        description = f"Present on {count}/{total}"
+        unsupported = unsupported_objects
+        if templates and templates.get_by_name(name):
+            unsupported = unsupported | {ifc_class for ifc_class, names in applicable.items() if name not in names}
+        if unsupported:
+            ranked.append((3, name, f"{description} · Not applicable to {', '.join(sorted(unsupported))}"))
+        elif count < total:
+            ranked.append((2, name, f"{description} · Missing sets can be created"))
+        else:
+            ranked.append((0, name, description))
+    return [(name, description) for _, name, description in sorted(ranked) if _matches(text, name)]
 
 
 def _property_search(self, context, text):
     pset_name = self.custom_pset_name if self.pset_name in ("Custom Pset", "Custom") else self.pset_name
-    existing = _selected_psets(self, context).get(pset_name, {})
-    results = [(name, f"e.g. {value}") for name, value in sorted(existing.items()) if _matches(text, name)]
+    entities = scope_entities(self, context)
+    existing = [
+        properties
+        for entity in entities
+        if (properties := ifcopenshell.util.element.get_pset(entity, pset_name, psets_only=True))
+    ]
+    values = {}
+    for properties in existing:
+        for name, value in properties.items():
+            if name != "id":
+                values.setdefault(name, []).append(value)
     model = tool.Ifc.get()
-    template = ifcopenshell.util.pset.get_template(model.schema_identifier).get_by_name(pset_name) if model else None
+    templates = ifcopenshell.util.pset.get_template(model.schema_identifier) if model else None
+    template = templates.get_by_name(pset_name) if templates else None
+    fields = {field.Name: field for field in template.HasPropertyTemplates} if template else {}
+    unsupported = {entity.is_a() for entity in entities if not entity.is_a("IfcObject")}
     if template:
-        names = {prop.Name for prop in template.HasPropertyTemplates} - existing.keys()
-        results += [(name, "Schema template") for name in sorted(names) if _matches(text, name)]
-    return results
+        unsupported.update(
+            name
+            for name in {entity.is_a() for entity in entities}
+            if pset_name not in templates.get_applicable_names(name, pset_only=True)
+        )
+    ranked = []
+    for name in values.keys() | fields.keys():
+        field = fields.get(name)
+        found = values.get(name, [])
+        invalid_field = field is not None and (
+            not field.is_a("IfcSimplePropertyTemplate")
+            or field.TemplateType != "P_SINGLEVALUE"
+            or (field.PrimaryMeasureType and field.PrimaryMeasureType not in numbering_storage.TEXT_TYPES)
+        )
+        description = f"Present on {len(found)}/{len(entities)}"
+        if unsupported:
+            ranked.append((3, name, f"{description} · Set does not apply to {', '.join(sorted(unsupported))}"))
+        elif invalid_field or any(value is not None and not isinstance(value, str) for value in found):
+            ranked.append((3, name, f"{description} · Requires an IFC text property"))
+        elif found and len(found) == len(entities):
+            ranked.append((0, name, description))
+        elif found:
+            ranked.append((2, name, f"{description} · Missing properties can be created"))
+        else:
+            ranked.append((1, name, "Schema text property"))
+    return [(name, description) for _, name, description in sorted(ranked) if _matches(text, name)]
 
 
 class NumberingClassRow(bpy.types.PropertyGroup):
     count: bpy.props.IntProperty()
 
 
-class NumberingVariableRow(bpy.types.PropertyGroup):
+TEXT_FORMAT_ITEMS = (
+    ("original", "As returned", "Keep the casing returned by the query"),
+    ("upper", "UPPERCASE", "Write the value in uppercase"),
+    ("lower", "lowercase", "Write the value in lowercase"),
+    ("title", "Title Case", "Capitalize each word in the value"),
+)
+VALUE_FORMAT_FIELDS = ("text_format", "text_slice", "text_start", "text_end", "round_to", "keep_uppercase_letters")
+
+
+class NumberingValueFormat:
+    text_format: bpy.props.EnumProperty(
+        name="Casing",
+        items=TEXT_FORMAT_ITEMS,
+    )
+    text_slice: bpy.props.EnumProperty(
+        name="Text Portion",
+        items=(
+            ("full", "Whole Value", "Keep all characters"),
+            ("range", "Character Range", "Keep characters from the first through the last position, starting at 1"),
+            ("to_end", "From Character to End", "Keep the rest of the value, starting at the chosen position"),
+        ),
+    )
+    text_start: bpy.props.IntProperty(
+        name="From", default=1, min=1, description="First character to keep, starting at 1"
+    )
+    text_end: bpy.props.IntProperty(
+        name="Through", default=1, min=1, description="Last character to keep, starting at 1"
+    )
+    keep_uppercase_letters: bpy.props.BoolProperty(
+        name="Keep Uppercase Letters",
+        description="After taking the text portion, keep only its uppercase letters. For a whole IFC class, omit Ifc",
+    )
+    round_to: bpy.props.FloatProperty(
+        name="Round to",
+        default=0.0,
+        min=0.0,
+        precision=4,
+        description="Round a numeric query value to the nearest multiple, for example 0.5; use 0 to keep its precision",
+    )
+
+
+class NumberingVariableRow(bpy.types.PropertyGroup, NumberingValueFormat):
     syntax: bpy.props.StringProperty(
         name="Syntax",
         description="count, count(query), query.count, a selector query such as space.Name, "
@@ -193,11 +282,10 @@ class BIMNumberingProperties(bpy.types.PropertyGroup):
     parent_type: bpy.props.StringProperty(name="Custom Parent Class", default="IfcElement", update=refresh_dialog)
     parent_choice: bpy.props.EnumProperty(name="Parent Class", items=PARENT_CHOICES, get=_get_parent, set=_set_parent)
     selected_types: bpy.props.StringProperty(name="IFC Classes", default="All", update=refresh_dialog)
-    class_filter: bpy.props.StringProperty(
-        name="Find IFC Classes", options={"SKIP_SAVE", "TEXTEDIT_UPDATE"}, update=_update_class_filter
-    )
+    class_filter: bpy.props.StringProperty(name="Find IFC Classes", options={"SKIP_SAVE", "TEXTEDIT_UPDATE"})
     class_rows: bpy.props.CollectionProperty(type=NumberingClassRow, options={"SKIP_SAVE"})
-    class_index: bpy.props.IntProperty(min=0, options={"SKIP_SAVE"})
+    # The UI list needs an index even though class toggles have no active row.
+    class_index: bpy.props.IntProperty(min=-1, get=lambda self: -1, set=lambda self, value: None, options={"SKIP_SAVE"})
     review_rows: bpy.props.CollectionProperty(type=NumberingReviewRow, options={"SKIP_SAVE"})
     review_index: bpy.props.IntProperty(min=0, options={"SKIP_SAVE"})
     review_summary: bpy.props.StringProperty(options={"SKIP_SAVE"})
@@ -227,6 +315,14 @@ class BIMNumberingProperties(bpy.types.PropertyGroup):
         name="Reference Location", items=(("BOUNDING_BOX", "Bounding Box", ""), ("CENTER", "Center", ""))
     )
     variables: bpy.props.CollectionProperty(type=NumberingVariableRow)
+    # Keep these RNA names so scenes saved with the prototype can be read as Number Parts.
+    format_mode: bpy.props.EnumProperty(
+        items=(("PARTS", "Number Parts", "", 1), ("TEMPLATE", "Template", "", 3)),
+        default="PARTS",
+        options={"HIDDEN"},
+    )
+    template: bpy.props.StringProperty(default="{N}{E}", options={"HIDDEN"})
+    template_variables: bpy.props.CollectionProperty(type=NumberingVariableRow, options={"HIDDEN"})
     # False until the default rows are written, so deleting every row is kept.
     variables_seeded: bpy.props.BoolProperty(options={"HIDDEN"})
     show_storeys: bpy.props.BoolProperty(name="Storey Indices", options={"SKIP_SAVE"})
@@ -246,10 +342,15 @@ class BIMNumberingProperties(bpy.types.PropertyGroup):
     pset_name: bpy.props.StringProperty(
         name="Property Set",
         default="Custom Pset",
-        description="A property set of the selected objects, Common, Custom Pset or a schema property set",
+        update=refresh_dialog,
+    )
+    pset_choice: bpy.props.StringProperty(
+        name="Property Set",
+        description="A property set in scope, Common Pset per class, Custom Pset or a schema property set",
+        get=_get_pset_choice,
+        set=_set_pset_choice,
         search=_pset_search,
         search_options={"SUGGESTION"},
-        update=refresh_dialog,
     )
     custom_pset_name: bpy.props.StringProperty(
         name="Custom Property Set", default="Pset_Numbering", update=refresh_dialog
@@ -311,7 +412,7 @@ def read_settings(props) -> NumberingSettings:
     data["precision"] = list(data["precision"])
     data["selected_types"] = selected_class_names(props)
     data["variables"] = read_variables(props)
-    return decode_settings(json.dumps(data)).settings
+    return decode_settings(json.dumps(data), migrate_legacy_slices=False).settings
 
 
 def apply_settings(props, settings: NumberingSettings) -> None:
@@ -323,6 +424,7 @@ def apply_settings(props, settings: NumberingSettings) -> None:
         for key in SETTINGS_FIELDS:
             setattr(props, key, data[key])
         write_variables(props, data["variables"])
+        props.format_mode = "PARTS"
         props.class_filter = ""
         props.remove_toggle = False
     finally:
@@ -337,7 +439,18 @@ def begin_dialog(context):
         write_variables(saved, read_variables(saved))
     for key in (*SETTINGS_FIELDS, "preset_name"):
         setattr(draft, key, getattr(saved, key))
-    write_variables(draft, read_variables(saved))
+    if saved.format_mode == "TEMPLATE":
+        variables = {
+            row.name: {key: getattr(row, key) for key, _ in TEMPLATE_VARIABLE_FIELDS}
+            for row in saved.template_variables
+        }
+        legacy = {"format_mode": "TEMPLATE", "template": saved.template, "template_variables": variables}
+        write_variables(draft, json.loads(encode_settings(decode_settings(json.dumps(legacy)).settings))["variables"])
+    else:
+        variables = read_variables(saved)
+        for variable in variables:
+            variable["syntax"] = migrate_class_slice(variable["syntax"])
+        write_variables(draft, variables)
     draft.selected_toggle = True
     draft.remove_toggle = False
     draft.dialog_selection = json.dumps(

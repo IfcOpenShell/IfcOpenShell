@@ -1,4 +1,6 @@
 # This file was generated with the assistance of an AI coding tool.
+from types import SimpleNamespace
+
 import bpy
 import ifcopenshell
 import ifcopenshell.api.pset
@@ -6,7 +8,7 @@ import ifcopenshell.api.root
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
-from bonsai.bim.module.numbering import operator, prop
+from bonsai.bim.module.numbering import operator, prop, ui
 from bonsai.bim.module.numbering.ui import _counter_start_text
 from bonsai.core.numbering_settings import NumberingSettings
 from bonsai.tool import numbering, numbering_storage
@@ -71,9 +73,13 @@ def test_parts_can_be_added_moved_and_removed():
         props.variables_seeded = False
         assert bpy.ops.bim.add_numbering_variable() == {"FINISHED"}
         props.variables[-1].syntax = "space.Name"
-        assert syntaxes() == ["substr({{class}}, 3, 4)", "count(class)", "space.Name"]
+        assert syntaxes() == ["class", "count(class)", "space.Name"]
+        default = props.variables[0]
+        assert default.text_slice == "to_end"
+        assert default.text_start == 4
+        assert default.suffix == "-"
         assert bpy.ops.bim.move_numbering_variable(index=2, step=-1) == {"FINISHED"}
-        assert syntaxes() == ["substr({{class}}, 3, 4)", "space.Name", "count(class)"]
+        assert syntaxes() == ["class", "space.Name", "count(class)"]
         assert bpy.ops.bim.move_numbering_variable(index=0, step=-1) == {"CANCELLED"}
         assert bpy.ops.bim.remove_numbering_variable(index=0) == {"FINISHED"}
         assert [v.syntax for v in prop.read_settings(props).options.variables] == ["space.Name", "count(class)"]
@@ -89,10 +95,150 @@ def test_class_search_resets_the_scroll_selection_without_changing_the_scope():
         props.selected_types = "IfcDoor"
         props.class_index = 2
         props.class_filter = "window"
-        assert props.class_index == 0
+        assert props.class_index == -1
         assert props.selected_types == "IfcDoor"
     finally:
         props.selected_types, props.class_filter, props.class_index = original
+
+
+def test_class_checkbox_stays_visible_when_all_is_active():
+    icons = []
+
+    class Row:
+        def row(self):
+            return self
+
+        def operator(self, identifier, **kwargs):
+            icons.append(kwargs["icon"])
+            return SimpleNamespace()
+
+        def label(self, **kwargs):
+            pass
+
+    for selected_types in ("All", "IfcDoor", ""):
+        data = SimpleNamespace(selected_types=selected_types)
+        item = SimpleNamespace(name="IfcDoor", count=3)
+        ui.BIM_UL_numbering_classes.draw_item(None, None, Row(), data, item, 0, None, "", 0)
+    assert icons == ["CHECKBOX_DEHLT", "CHECKBOX_HLT", "CHECKBOX_DEHLT"]
+
+
+def test_common_pset_label_keeps_the_existing_preset_value():
+    state = bpy.context.scene.BIMNumberingProperties
+    original = state.pset_name
+    try:
+        state.pset_name = "Common"
+        assert state.pset_choice == "Common Pset per class"
+        state.pset_choice = "Pset_DoorCommon"
+        assert state.pset_name == "Pset_DoorCommon"
+        state.pset_choice = "Common Pset per class"
+        assert prop.read_settings(state).pset_name == "Common"
+        suggestions = dict(prop._pset_search(state, bpy.context, "common"))
+        assert "Pset_DoorCommon" in suggestions["Common Pset per class"]
+    finally:
+        state.pset_name = original
+
+
+def test_value_format_popup_stages_changes_until_confirmed(monkeypatch):
+    row = SimpleNamespace(
+        syntax="Name",
+        text_format="original",
+        text_slice="full",
+        text_start=1,
+        text_end=1,
+        round_to=0.0,
+        keep_uppercase_letters=False,
+    )
+    monkeypatch.setattr(prop, "get_properties", lambda context: SimpleNamespace(variables=[row]))
+    monkeypatch.setattr(prop, "scope_entities", lambda state, context: ())
+    context = SimpleNamespace(
+        window_manager=SimpleNamespace(invoke_props_dialog=lambda operator, **kwargs: {"RUNNING_MODAL"})
+    )
+    reasons = []
+    popup = SimpleNamespace(index=0, report=lambda level, message: reasons.append(message))
+    assert ui.EditNumberingValueFormat.invoke(popup, context, None) == {"RUNNING_MODAL"}
+    popup.text_format = "upper"
+    popup.keep_uppercase_letters = True
+    assert row.text_format == "original"
+    assert not row.keep_uppercase_letters
+    assert ui.EditNumberingValueFormat.execute(popup, context) == {"FINISHED"}
+    assert row.text_format == "upper"
+    assert row.keep_uppercase_letters
+
+
+def test_value_picker_and_pset_suggestions_use_all_scope_objects(monkeypatch):
+    model = ifcopenshell.file(schema="IFC4")
+    door = ifcopenshell.api.root.create_entity(model, ifc_class="IfcDoor", name="Door A")
+    wall = ifcopenshell.api.root.create_entity(model, ifc_class="IfcWall", name="Wall A")
+    door.Tag, wall.Tag = "D1", "W1"
+    for element in (door, wall):
+        common = ifcopenshell.api.pset.add_pset(model, product=element, name="DoorWallData")
+        mixed = 12.26 if element == door else "12.26"
+        ifcopenshell.api.pset.edit_pset(model, pset=common, properties={"Number": "A", "Mixed": mixed})
+    door_only = ifcopenshell.api.pset.add_pset(model, product=door, name="DoorOnly")
+    ifcopenshell.api.pset.edit_pset(model, pset=door_only, properties={"Reference": "D"})
+    door_schema = ifcopenshell.api.pset.add_pset(model, product=door, name="Pset_DoorCommon")
+    ifcopenshell.api.pset.edit_pset(model, pset=door_schema, properties={"IsExternal": True})
+    monkeypatch.setattr(prop, "scope_entities", lambda state, context: (door, wall))
+    monkeypatch.setattr(tool.Ifc, "get", lambda: model)
+    suggestions = list(ui._value_suggestions((door, wall)))
+    assert any(choice.syntax == "Name" and "2/2" in choice.label for choice in suggestions)
+    assert any(choice.syntax == "DoorOnly.Reference" and "1/2" in choice.label for choice in suggestions)
+    queries = [choice.syntax for choice in suggestions]
+    assert queries[:8] == [
+        "count",
+        "count(class)",
+        "count(type)",
+        "class",
+        "class",
+        "Name",
+        "Tag",
+        "class",
+    ]
+    assert queries.index("DoorWallData.Number") < queries.index("count(storey)") < queries.index("DoorOnly.Reference")
+    matches = prop._pset_search(SimpleNamespace(), None, "Door")
+    assert [name for name, _ in matches].index("DoorWallData") < [name for name, _ in matches].index("DoorOnly")
+    assert "created" in dict(matches)["DoorOnly"]
+    assert "IfcWall" in dict(matches)["Pset_DoorCommon"]
+    assert numbering.get_value_format_types((door, wall), "DoorWallData.Mixed") == {"text", "decimal"}
+    storage = SimpleNamespace(pset_name="DoorWallData", custom_pset_name="")
+    fields = prop._property_search(storage, None, "")
+    assert fields[0][0] == "Number"
+    assert "Requires an IFC text property" in dict(fields)["Mixed"]
+    storage.pset_name = "Pset_DoorCommon"
+    assert "IfcWall" in dict(prop._property_search(storage, None, ""))["IsExternal"]
+
+    variable = SimpleNamespace(
+        syntax="Name", text_format="upper", text_slice="full", text_start=1, text_end=1, prefix="[", suffix="]"
+    )
+    monkeypatch.setattr(prop, "get_properties", lambda context: SimpleNamespace(variables=[variable], dialog_model=""))
+    monkeypatch.setattr(ui, "_value_picker_searches", {})
+    window = SimpleNamespace(as_pointer=lambda: 1)
+    window_manager = SimpleNamespace(windows=[window], invoke_search_popup=lambda operator: None)
+    picker = SimpleNamespace(index=0)
+    assert ui.PickNumberingValue.invoke(
+        picker, SimpleNamespace(window=window, window_manager=window_manager), None
+    ) == {"RUNNING_MODAL"}
+    # Blender supplies a properties proxy to the enum callback and constructs a new operator on selection.
+    properties = SimpleNamespace(window_key=picker.window_key)
+    items = ui._value_picker_items(properties, None)
+    assert any(label.startswith("Name · 2/2") for _, label, _ in items)
+    (selected,) = [identifier for identifier, label, _ in items if label.startswith("DoorOnly.Reference · 1/2")]
+    action = SimpleNamespace(
+        index=picker.index, window_key=picker.window_key, draft_model=picker.draft_model, selected=selected
+    )
+    assert ui.PickNumberingValue.execute(action, None) == {"FINISHED"}
+    assert variable.syntax == "DoorOnly.Reference"
+    assert (variable.text_slice, variable.text_start, variable.text_end) == ("full", 1, 1)
+
+    for label, text_slice in (
+        ("First letter of the IFC class", "range"),
+        ("IFC class without the Ifc prefix", "to_end"),
+    ):
+        (action.selected,) = [identifier for identifier, name, _ in items if name == label]
+        assert ui.PickNumberingValue.execute(action, None) == {"FINISHED"}
+        assert variable.syntax == "class"
+        assert (variable.text_slice, variable.text_start, variable.text_end) == (text_slice, 4, 4)
+        assert (variable.text_format, variable.prefix, variable.suffix) == ("upper", "[", "]")
 
 
 def test_storey_row_updates_and_resets_the_named_storey():

@@ -1,12 +1,13 @@
 # This file was generated with the assistance of an AI coding tool.
 import json
+from collections import Counter
+from dataclasses import dataclass
 
 import bpy
 import ifcopenshell.util.selector
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import ElementValuesData
-from bonsai.bim.prop import StrProperty
 from bonsai.core.numbering import NumberingItem, format_counter, parse_syntax, plan_numbers
 from bonsai.core.numbering_settings import NumberingSettings, encode_settings
 from bonsai.tool import numbering, numbering_storage
@@ -70,6 +71,74 @@ class EditNumberingStart(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _value_part(state, index):
+    if 0 <= index < len(state.variables):
+        variable = state.variables[index]
+        if parse_syntax(variable.syntax)[0] == "value":
+            return variable
+    return None
+
+
+class EditNumberingValueFormat(bpy.types.Operator, prop.NumberingValueFormat):
+    bl_idname = "bim.edit_numbering_value_format"
+    bl_label = "Value Format"
+    bl_description = "Format text or round decimal values returned by this query"
+    bl_options = {"INTERNAL"}
+
+    index: bpy.props.IntProperty(min=0, options={"HIDDEN", "SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        state = prop.get_properties(context)
+        variable = _value_part(state, self.index)
+        if variable is None:
+            return {"CANCELLED"}
+        try:
+            self._value_types = numbering.get_value_format_types(prop.scope_entities(state, context), variable.syntax)
+        except ValueError as error:
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        self._source_variable = variable
+        for field in prop.VALUE_FORMAT_FIELDS:
+            setattr(self, field, getattr(variable, field))
+        return context.window_manager.invoke_props_dialog(self, width=420)
+
+    def check(self, context):
+        return True
+
+    def draw(self, context):
+        layout = self.layout
+        if not self._value_types:
+            layout.label(text="No text or decimal values for this query in scope.", icon="INFO")
+        if "text" in self._value_types:
+            text = layout.box()
+            text.label(text="Text values")
+            text.prop(self, "text_format")
+            text.prop(self, "text_slice")
+            if self.text_slice != "full":
+                bounds = text.row(align=True)
+                bounds.prop(self, "text_start")
+                if self.text_slice == "range":
+                    bounds.prop(self, "text_end")
+            text.prop(self, "keep_uppercase_letters")
+        if "decimal" in self._value_types:
+            decimal = layout.box()
+            decimal.label(text="Decimal values")
+            decimal.prop(self, "round_to")
+
+    def execute(self, context):
+        variable = getattr(self, "_source_variable", None)
+        if variable is None:
+            variable = _value_part(prop.get_properties(context), self.index)
+        if variable is None:
+            return {"CANCELLED"}
+        if self.text_slice == "range" and self.text_end < self.text_start:
+            self.report({"ERROR"}, "Through must be at least From.")
+            return {"CANCELLED"}
+        for field in prop.VALUE_FORMAT_FIELDS:
+            setattr(variable, field, getattr(self, field))
+        return {"FINISHED"}
+
+
 class AddNumberingVariable(bpy.types.Operator):
     bl_idname = "bim.add_numbering_variable"
     bl_label = "Add Numbering Variable"
@@ -102,11 +171,12 @@ class MoveNumberingVariable(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _sample_object(context, state):
-    """The first opening-selection object with IFC data, else the active object, for value suggestions."""
-    names = prop.opening_selection(state) if state.dialog_model else frozenset()
-    candidates = [bpy.data.objects.get(name) for name in sorted(names)] + [context.active_object]
-    return next((obj for obj in candidates if obj and tool.Ifc.get_entity(obj)), None)
+@dataclass(frozen=True)
+class _ValueSuggestion:
+    syntax: str
+    label: str
+    description: str
+    character_range: tuple[int, int | None] | None = None
 
 
 COUNTER_SUGGESTIONS = (
@@ -120,6 +190,16 @@ COUNTER_SUGGESTIONS = (
     ("storey.count", "the storey index by elevation"),
     ("space.count", "numbers each space 1, 2, 3"),
 )
+CLASS_SUGGESTIONS = (
+    _ValueSuggestion("class", "First letter of the IFC class", "Keep only character 4, such as W in IfcWall", (4, 4)),
+    _ValueSuggestion(
+        "class",
+        "IFC class without the Ifc prefix",
+        "Keep characters from position 4, such as Wall in IfcWall",
+        (4, None),
+    ),
+)
+PRIMARY_VALUE_ORDER = {"Name": 0, "Tag": 1, "class": 2}
 
 
 def _selector_query(element, key: str) -> str | None:
@@ -145,52 +225,107 @@ def _selector_query(element, key: str) -> str | None:
     return None
 
 
+def _value_suggestions(entities):
+    for query, description in COUNTER_SUGGESTIONS[:3]:
+        yield _ValueSuggestion(query, f"Counter · {query}", description)
+    if entities:
+        yield from CLASS_SUGGESTIONS
+
+    counts = Counter()
+    categories = {}
+    normalized = {}
+    for entity in entities:
+        seen = set()
+        for category, keys in ElementValuesData.get_available_element_value_keys(entity).items():
+            for key, _ in keys:
+                if key not in normalized:
+                    query = _selector_query(entity, key)
+                    if query is None:
+                        continue
+                    normalized[key] = query
+                query = normalized[key]
+                seen.add(query)
+                categories.setdefault(query, category)
+        thickness = ifcopenshell.util.selector.get_element_value(entity, "material.TotalThickness")
+        if isinstance(thickness, float):
+            seen.add("material.TotalThickness")
+            categories.setdefault("material.TotalThickness", "Material")
+        counts.update(seen)
+
+    total = len(entities)
+
+    def suggestion(query):
+        return _ValueSuggestion(
+            query, f"{query} · {counts[query]}/{total}", f"{categories[query]} value in the numbering scope"
+        )
+
+    shared = (query for query, count in counts.items() if count == total)
+    for query in sorted(shared, key=lambda query: (PRIMARY_VALUE_ORDER.get(query, 3), query.casefold())):
+        yield suggestion(query)
+    for query, description in COUNTER_SUGGESTIONS[3:]:
+        yield _ValueSuggestion(query, f"Counter · {query}", description)
+    partial = (query for query, count in counts.items() if count < total)
+    for query in sorted(partial, key=lambda query: (-counts[query], query.casefold())):
+        yield suggestion(query)
+
+
+# Blender calls the search enum on an RNA properties proxy and retains the item strings for the popup.
+# Keep one result set per window so the callback and the selection use the same entries.
+_value_picker_searches: dict[str, tuple[list[tuple[str, str, str]], dict[str, _ValueSuggestion]]] = {}
+
+
+def _value_picker_items(properties, context):
+    search = _value_picker_searches.get(getattr(properties, "window_key", ""))
+    return search[0] if search else []
+
+
 class PickNumberingValue(bpy.types.Operator):
     bl_idname = "bim.pick_numbering_value"
     bl_label = "Pick Element Value"
-    bl_description = "Choose a selector query from the values of an element in the opening selection"
+    bl_description = "Search counters and IFC values across the numbering scope"
     bl_options = {"INTERNAL"}
-
-    index: bpy.props.IntProperty(min=0, options={"HIDDEN"})
-    source: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
-    selected: bpy.props.StringProperty(name="Value", options={"SKIP_SAVE"})
-    keys: bpy.props.CollectionProperty(type=StrProperty, options={"SKIP_SAVE"})
-    labels: bpy.props.CollectionProperty(type=StrProperty, options={"SKIP_SAVE"})
+    bl_property = "selected"
+    index: bpy.props.IntProperty(min=0, options={"HIDDEN", "SKIP_SAVE"})
+    window_key: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    draft_model: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    selected: bpy.props.EnumProperty(
+        name="Find IFC Values or Counters", items=_value_picker_items, options={"SKIP_SAVE"}
+    )
 
     def invoke(self, context, event):
-        obj = _sample_object(context, prop.get_properties(context))
-        if obj is None:
-            self.report({"WARNING"}, "Select an IFC object to see its values.")
+        state = prop.get_properties(context)
+        if context.window is None or self.index >= len(state.variables):
             return {"CANCELLED"}
-        self.source = obj.name
-        self.keys.clear()
-        self.labels.clear()
-        element = tool.Ifc.get_entity(obj)
-        for query, description in COUNTER_SUGGESTIONS:
-            self.keys.add().name = query
-            self.labels.add().name = f"Counters › {query}: {description}"
-        for category, keys in ElementValuesData.get_available_element_value_keys(element).items():
-            for key, description in keys:
-                if query := _selector_query(element, key):
-                    self.keys.add().name = query
-                    self.labels.add().name = f"{category} › {description}"
-        # The element values panel lists layer thicknesses but not the set's derived total.
-        thickness = ifcopenshell.util.selector.get_element_value(element, "material.TotalThickness")
-        if isinstance(thickness, float):
-            self.keys.add().name = "material.TotalThickness"
-            self.labels.add().name = f"Material › Total Thickness: {thickness:g}"
-        return context.window_manager.invoke_props_dialog(self, width=520)
-
-    def draw(self, context):
-        self.layout.label(text=f"Values of {self.source}", icon="OBJECT_DATA")
-        self.layout.prop_search(self, "selected", self, "labels", text="")
+        self.window_key = str(context.window.as_pointer())
+        self.draft_model = state.dialog_model
+        windows = {str(window.as_pointer()) for window in context.window_manager.windows}
+        for key in _value_picker_searches.keys() - windows:
+            del _value_picker_searches[key]
+        items = []
+        suggestions = {}
+        for index, suggestion in enumerate(_value_suggestions(prop.scope_entities(state, context))):
+            identifier = f"value_{index}"
+            items.append((identifier, suggestion.label, suggestion.description))
+            suggestions[identifier] = suggestion
+        _value_picker_searches[self.window_key] = items, suggestions
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
 
     def execute(self, context):
-        labels = [label.name for label in self.labels]
-        if self.selected not in labels:
+        state = prop.get_properties(context)
+        search = _value_picker_searches.get(self.window_key)
+        if not search or self.index >= len(state.variables) or self.draft_model != state.dialog_model:
             return {"CANCELLED"}
-        row = prop.get_properties(context).variables[self.index]
-        row.syntax = self.keys[labels.index(self.selected)].name
+        suggestion = search[1].get(self.selected)
+        if suggestion is None:
+            return {"CANCELLED"}
+        row = state.variables[self.index]
+        row.syntax = suggestion.syntax
+        if suggestion.character_range is not None:
+            start, end = suggestion.character_range
+            row.text_start = start
+            row.text_end = start if end is None else end
+            row.text_slice = "to_end" if end is None else "range"
         return {"FINISHED"}
 
 
@@ -228,12 +363,13 @@ class ToggleNumberingClass(bpy.types.Operator):
 
 class BIM_UL_numbering_classes(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_property, index):
-        selected = item.name in prop.selected_class_names(data)
+        classes = prop.selected_class_names(data)
+        checked = "All" not in classes and item.name in classes
         row = layout.row()
         row.operator(
             "bim.toggle_numbering_class",
             text=item.name,
-            icon="CHECKBOX_HLT" if selected else "CHECKBOX_DEHLT",
+            icon="CHECKBOX_HLT" if checked else "CHECKBOX_DEHLT",
             emboss=False,
         ).ifc_class = item.name
         count = row.row()
@@ -450,7 +586,7 @@ class NumberingDialog(bpy.types.Operator):
         if clear:
             review.operator("bim.remove_numbers", text="Clear Numbers", icon="X").use_dialog = True
         else:
-            review.operator("bim.assign_numbers", text="Assign Numbers", icon="SORTALPHA").use_dialog = True
+            review.operator("bim.assign_numbers", text="Assign Numbers", icon="LINENUMBERS_ON").use_dialog = True
 
     @staticmethod
     def draw_scope(layout, state):
@@ -486,19 +622,19 @@ class NumberingDialog(bpy.types.Operator):
 
     @staticmethod
     def _columns(layout):
-        """Move, Syntax, Format, Start, Prefix, Suffix and remove cells of one table row."""
+        """Move, query, format, start, before, after and removal cells."""
         row = layout.split(factor=0.08, align=True)
         move = row.row(align=True)
-        rest = row.split(factor=0.36, align=True)
+        rest = row.split(factor=0.37, align=True)
         syntax = rest.row(align=True)
-        rest = rest.split(factor=0.3, align=True)
+        rest = rest.split(factor=0.28, align=True)
         style = rest.row(align=True)
-        rest = rest.split(factor=0.38, align=True)
+        rest = rest.split(factor=0.24, align=True)
         start = rest.row(align=True)
-        rest = rest.split(factor=0.42, align=True)
-        prefix = rest.row(align=True)
-        rest = rest.split(factor=0.8, align=True)
-        return move, syntax, style, start, prefix, rest.row(align=True), rest.row(align=True)
+        rest = rest.split(factor=0.44, align=True)
+        before = rest.row(align=True)
+        rest = rest.split(factor=0.78, align=True)
+        return move, syntax, style, start, before, rest.row(align=True), rest.row(align=True)
 
     @classmethod
     def draw_variables(cls, layout, state, model):
@@ -506,10 +642,10 @@ class NumberingDialog(bpy.types.Operator):
         for column, text in zip(cls._columns(layout), ("", "Syntax", "Format", "Start", "Prefix", "Suffix", "")):
             column.label(text=text)
         if not state.variables_seeded:
-            layout.label(text="Default parts: substr({{class}}, 3, 4), count(class)")
+            layout.label(text="Default parts: class initial and a counter per class")
         uses_storeys = not state.variables_seeded
         for index, row in enumerate(rows):
-            move, syntax, style, start, prefix, suffix, remove = cls._columns(layout)
+            move, syntax, style, start, before, after, actions = cls._columns(layout)
             up = move.row(align=True)
             up.enabled = index > 0
             action = up.operator("bim.move_numbering_variable", text="", icon="TRIA_UP")
@@ -523,9 +659,36 @@ class NumberingDialog(bpy.types.Operator):
             syntax.operator("bim.pick_numbering_value", text="", icon="VIEWZOOM").index = index
             kind, query = parse_syntax(row.syntax)
             uses_storeys |= (kind, query) == ("ordinal", "storey")
-            if kind in ("text", "value"):
-                # Values are formatted in the syntax itself, for example upper({{space.Name}}).
-                style.label(text="")
+            if kind == "text":
+                style.label(text="Literal text")
+                start.label(text="")
+            elif kind == "value":
+                style.operator_context = "INVOKE_DEFAULT"
+                labels = {identifier: label for identifier, label, _ in prop.TEXT_FORMAT_ITEMS}
+                has_format = bool(
+                    row.round_to
+                    or row.text_slice != "full"
+                    or row.text_format != "original"
+                    or row.keep_uppercase_letters
+                )
+                label = labels.get(row.text_format, "Format")
+                if row.keep_uppercase_letters:
+                    label = "Uppercase letters"
+                elif row.text_format == "original":
+                    if row.text_slice == "range":
+                        label = f"Char {row.text_start}"
+                        if row.text_start != row.text_end:
+                            label = f"Chars {row.text_start}–{row.text_end}"
+                    elif row.text_slice == "to_end":
+                        label = f"From char {row.text_start}"
+                    elif row.round_to:
+                        label = "Rounded"
+                style.operator(
+                    "bim.edit_numbering_value_format",
+                    text=label,
+                    icon="PREFERENCES",
+                    depress=has_format,
+                ).index = index
                 start.label(text="")
             else:
                 style.prop(row, "style", text="")
@@ -535,9 +698,9 @@ class NumberingDialog(bpy.types.Operator):
                     edit.index = index
                 else:
                     start.prop(row, "start", text="")
-            prefix.prop(row, "prefix", text="")
-            suffix.prop(row, "suffix", text="")
-            remove.operator("bim.remove_numbering_variable", text="", icon="X", emboss=False).index = index
+            before.prop(row, "prefix", text="")
+            after.prop(row, "suffix", text="")
+            actions.operator("bim.remove_numbering_variable", text="", icon="X", emboss=False).index = index
         layout.operator("bim.add_numbering_variable", text="Add Part", icon="ADD")
         if uses_storeys:
             row = layout.row()
@@ -624,7 +787,7 @@ class NumberingDialog(bpy.types.Operator):
             if state.attribute_choice == "Other":
                 output.prop(state, "attribute_name", text="")
         else:
-            output.prop(state, "pset_name")
+            output.prop(state, "pset_choice")
             if state.pset_name in ("Custom Pset", "Custom"):
                 output.prop(state, "custom_pset_name")
             output.prop(state, "property_name")

@@ -106,6 +106,28 @@ def get_class_counts(context, settings: NumberingSettings, *, selected_names=Non
     return dict(Counter(entity.is_a() for entity, _ in included.values()))
 
 
+def get_scope_entities(context, settings: NumberingSettings, *, selected_names=None) -> tuple:
+    ifc_file = tool.Ifc.get()
+    if ifc_file is None:
+        return ()
+    eligible = set(collect_duplicate_ids(ifc_file, settings))
+    included, _ = _collect_objects(context, settings, eligible, selected_names)
+    return tuple(entity for entity, _ in included.values())
+
+
+def get_value_format_types(entities, query: str) -> set[str]:
+    formats = set()
+    for entity in entities:
+        value = _query_value(entity, "value", query, {})
+        if isinstance(value, str) and value:
+            formats.add("text")
+        elif isinstance(value, float):
+            formats.add("decimal")
+        if len(formats) == 2:
+            break
+    return formats
+
+
 def collect_scope(
     context, settings: NumberingSettings, *, storey_overrides: Mapping[int, int] | None = None, selected_names=None
 ) -> NumberingScope:
@@ -171,4 +193,6 @@ def _query_value(entity, kind, query, storeys):
         value = ifcopenshell.util.selector.get_element_value(entity, query)
     except Exception as error:  # Lark and attribute errors from user-entered selector syntax.
         raise ValueError(f"Invalid selector syntax '{query}': {str(error).splitlines()[0]}") from error
-    return _display(value) if kind == "value" else _key(value)
+    if kind != "value":
+        return _key(value)
+    return value if isinstance(value, (int, float)) else _display(value)

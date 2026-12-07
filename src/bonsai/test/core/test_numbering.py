@@ -39,14 +39,25 @@ def test_parts_are_joined_in_row_order():
     assert numbers([door], options(*reversed(parts))) == ["3S-IFCDOORE1"]
 
 
-def test_default_variables_number_by_class():
-    letter = "substr({{class}}, 3, 4)"
+def test_default_variables_use_full_class_names_and_separate_counters():
+    classes = (
+        "IfcWall",
+        "IfcWindow",
+        "IfcWallStandardCase",
+        "IfcWall",
+        "IfcWallStandardCase",
+    )
     items = [
-        item(1, 0, 0, "IfcDoor", **{letter: "D"}),
-        item(2, 1, 0, "IfcWall", **{letter: "W"}),
-        item(3, 2, 0, "IfcDoor", **{letter: "D"}),
+        numbering.NumberingItem(i, None, ifc_class, (i, 0, 0), (0, 0, 0))
+        for i, ifc_class in enumerate(classes, start=1)
     ]
-    assert numbers(items, options(*numbering.DEFAULT_VARIABLES)) == ["D1", "W1", "D2"]
+    assert numbers(items, numbering.NumberingOptions(axis_order="XYZ")) == [
+        "Wall-1",
+        "Window-1",
+        "WallStandardCase-1",
+        "Wall-2",
+        "WallStandardCase-2",
+    ]
 
 
 def test_padding_accounts_for_generated_values():

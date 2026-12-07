@@ -5,9 +5,12 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal, DecimalException
 from math import isfinite
 
 COUNTER_STYLES = ("number", "number_ext", "lower_letter", "upper_letter")
+TEXT_FORMATS = {"original": str, "upper": str.upper, "lower": str.lower, "title": str.title}
+TEXT_SLICES = ("full", "range", "to_end")
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,12 @@ class NumberingVariable:
     start: int = 1
     prefix: str = ""
     suffix: str = ""
+    text_format: str = "original"
+    text_slice: str = "full"
+    text_start: int = 1
+    text_end: int = 1
+    round_to: float = 0.0
+    keep_uppercase_letters: bool = False
 
 
 def parse_syntax(syntax: str) -> tuple[str, str | None]:
@@ -40,9 +49,9 @@ def parse_syntax(syntax: str) -> tuple[str, str | None]:
     return "value", text
 
 
-# The first letter of the IFC class and a counter per class: D1, D2, W1.
+# Use the IFC class name without the Ifc prefix and number each class separately.
 DEFAULT_VARIABLES = (
-    NumberingVariable("substr({{class}}, 3, 4)"),
+    NumberingVariable("class", suffix="-", text_slice="to_end", text_start=4),
     NumberingVariable("count(class)"),
 )
 
@@ -64,7 +73,8 @@ class NumberingItem:
 
     def value(self, kind: str, query: str):
         values = dict(self.values)
-        return values.get((kind, query), values.get(query))
+        fallback = self.ifc_class if query == "class" else None
+        return values.get((kind, query), values.get(query, fallback))
 
 
 @dataclass(frozen=True)
@@ -84,8 +94,14 @@ class NumberingOptions:
         if not self.variables:
             raise ValueError("Add at least one part to the number.")
         for index, variable in enumerate(self.variables, 1):
-            if variable.style not in COUNTER_STYLES:
+            if variable.style not in COUNTER_STYLES or variable.text_format not in TEXT_FORMATS:
                 raise ValueError(f"Invalid format in row {index}.")
+            if variable.text_slice not in TEXT_SLICES or min(variable.text_start, variable.text_end) < 1:
+                raise ValueError(f"Invalid character range in row {index}.")
+            if variable.text_slice == "range" and variable.text_end < variable.text_start:
+                raise ValueError(f"Through must be at least From in row {index}.")
+            if not 0 <= variable.round_to <= 3.402823466e38:
+                raise ValueError(f"Invalid rounding increment in row {index}.")
 
     def required_queries(self) -> tuple[tuple[str, str], ...]:
         """(kind, query) pairs whose values the tool layer must supply on each item."""
@@ -143,6 +159,35 @@ def _width(values) -> int:
     return len(str(max((abs(value) for value in values), default=0)))
 
 
+def _round_value(text: str, increment: float) -> str:
+    try:
+        value = Decimal(text)
+        if value.is_finite():
+            step = Decimal(str(increment))
+            rounded = (value / step).quantize(Decimal(1)) * step
+            return format(rounded.normalize(), "f")
+    except DecimalException:
+        pass
+    return text
+
+
+def _format_value(value, variable: NumberingVariable) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and variable.round_to:
+        return _round_value(str(value), variable.round_to)
+    if isinstance(value, str):
+        if variable.text_slice != "full":
+            end = variable.text_end if variable.text_slice == "range" else None
+            value = value[variable.text_start - 1 : end]
+        if variable.keep_uppercase_letters:
+            if variable.text_slice == "full" and variable.syntax.strip() == "class":
+                value = value.removeprefix("Ifc")
+            value = "".join(character for character in value if character.isalpha() and character.isupper())
+        return TEXT_FORMATS[variable.text_format](value)
+    return str(value)
+
+
 def _column(variable: NumberingVariable, ordered: list[NumberingItem], missing: list[int]) -> list[str]:
     """Render one variable for every ordered item, prefix and suffix included."""
     kind, query = parse_syntax(variable.syntax)
@@ -152,7 +197,7 @@ def _column(variable: NumberingVariable, ordered: list[NumberingItem], missing: 
         return [variable.prefix + variable.suffix] * len(ordered)
     if kind == "value":
         values = [item.value(kind, query) for item in ordered]
-        texts = ["" if value is None else str(value) for value in values]
+        texts = [_format_value(value, variable) for value in values]
     elif kind == "count":
         numbers = [start + index for index in range(len(ordered))]
         width = _width(numbers)
