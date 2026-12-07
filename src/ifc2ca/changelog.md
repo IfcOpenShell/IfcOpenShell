@@ -2,7 +2,7 @@
 
 ## 06/12/26
 
-- Fix the rigid arms of eccentric connections adding self-weight: they carry a material of their own, `mat_arm`, with unit stiffness (E = 1, NU = 0) and no density, in place of the first member material's; their rigid behaviour is held by the solid links (`LIAISON_SOLIDE`)
+- The rigid arms of eccentric connections carry no mass: they take a material of their own, `mat_arm`, with unit stiffness (E = 1, NU = 0) and no density, in place of the first member material's; the solid links (`LIAISON_SOLIDE`) hold them rigid. The self-weight is written on the members alone, so no static result changes
 
 ## 29/11/26
 
