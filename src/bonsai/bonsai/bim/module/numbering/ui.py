@@ -457,7 +457,9 @@ class ToggleNumberingClass(bpy.types.Operator):
         if self.ifc_class in ("", "All"):
             state.selected_types = self.ifc_class
             return {"FINISHED"}
-        classes = set(prop.selected_class_names(state)) - {"All"}
+        classes = set(prop.selected_class_names(state))
+        if "All" in classes:
+            classes = {row.name for row in state.class_rows}
         classes.symmetric_difference_update({self.ifc_class})
         state.selected_types = ", ".join(sorted(classes))
         return {"FINISHED"}
@@ -466,7 +468,7 @@ class ToggleNumberingClass(bpy.types.Operator):
 class BIM_UL_numbering_classes(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_property, index):
         classes = prop.selected_class_names(data)
-        checked = "All" not in classes and item.name in classes
+        checked = "All" in classes or item.name in classes
         row = layout.row()
         row.operator(
             "bim.toggle_numbering_class",

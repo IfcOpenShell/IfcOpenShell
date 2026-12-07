@@ -101,7 +101,30 @@ def test_class_search_resets_the_scroll_selection_without_changing_the_scope():
         props.selected_types, props.class_filter, props.class_index = original
 
 
-def test_class_checkbox_stays_visible_when_all_is_active():
+def test_all_classes_can_exclude_one_without_losing_filtered_rows(monkeypatch):
+    context = bpy.context
+    model = ifcopenshell.file(schema="IFC4")
+    monkeypatch.setattr(tool.Ifc, "get", lambda: model)
+    monkeypatch.setattr(
+        numbering, "get_class_counts", lambda *args, **kwargs: {"IfcDoor": 2, "IfcWall": 3, "IfcWindow": 1}
+    )
+    draft = prop.begin_dialog(context)
+    toggle = bpy.ops.bim.toggle_numbering_class
+    try:
+        assert toggle(ifc_class="All") == {"FINISHED"}
+        assert prop.read_settings(draft).selected_types == ("All",)
+        draft.class_filter = "wall"
+        assert toggle(ifc_class="IfcWall") == {"FINISHED"}
+        assert prop.read_settings(draft).selected_types == ("IfcDoor", "IfcWindow")
+
+        assert toggle(ifc_class="") == {"FINISHED"}
+        assert toggle(ifc_class="IfcWall") == {"FINISHED"}
+        assert prop.read_settings(draft).selected_types == ("IfcWall",)
+    finally:
+        prop.end_dialog(context)
+
+
+def test_class_checkbox_matches_the_active_scope():
     icons = []
 
     class Row:
@@ -119,7 +142,7 @@ def test_class_checkbox_stays_visible_when_all_is_active():
         data = SimpleNamespace(selected_types=selected_types)
         item = SimpleNamespace(name="IfcDoor", count=3)
         ui.BIM_UL_numbering_classes.draw_item(None, None, Row(), data, item, 0, None, "", 0)
-    assert icons == ["CHECKBOX_DEHLT", "CHECKBOX_HLT", "CHECKBOX_DEHLT"]
+    assert icons == ["CHECKBOX_HLT", "CHECKBOX_HLT", "CHECKBOX_DEHLT"]
 
 
 def test_common_pset_label_keeps_the_existing_preset_value():

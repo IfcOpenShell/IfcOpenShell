@@ -29,11 +29,12 @@ the selection in the viewport. The preset bar above the three steps is
 available throughout the dialog. Loading a preset keeps the dialog's
 opening-selection, visibility, and structural scope choices.
 
-The class list shows how many objects match the current selection and
-visibility filters. Click a class to select it individually, then click
-other classes to add them. **All** includes every class under the parent.
-Choose **Other IFC Class** to enter a parent class from the IFC schema.
-Use the search field to find classes in a long list.
+The class list shows how many objects match the current scope.
+Choose **All** to check every class, then uncheck any classes you want to
+exclude. Choose **None** to clear the checkboxes, then check the classes
+you want to include. Searching the list keeps classes outside the search
+results in their current selection state. Choose **Other IFC Class** to
+enter a parent class from the IFC schema.
 
 Spatial order
 -------------
@@ -52,11 +53,12 @@ The number is made of the rows in the **Number Parts** table, joined from top
 to bottom. Each row writes its prefix, its value and its suffix. The prefix
 and suffix are left out when the value is empty. Use the arrows to move a row
 earlier or later in the number, **Add Part** to add a row at the end, and the
-cross to remove one. New projects start with two rows, which number doors
-``D1``, ``D2`` and walls ``W1``:
+cross to remove one. The default numbering produces labels such as
+``Door-1``, ``Door-2``, and ``Wall-1`` with these two rows.
 
-- ``substr({{class}}, 3, 4)``, the first letter of the IFC class
-- ``count(class)``
+- ``class`` with **From Character to End** starting at character 4 and a
+  hyphen suffix. The first three characters are the ``Ifc`` prefix.
+- ``count(class)``, which restarts the counter for each exact IFC class.
 
 The syntax uses IfcOpenShell selector queries:
 
@@ -80,15 +82,22 @@ a format expression
 empty
     Writes only the prefix and suffix, for example a separator.
 
-Click the search button beside a row's syntax to choose a query from the
-values of the first selected object, such as its attributes, properties,
-quantities, type, container, material, total layer thickness
-(``material.TotalThickness``) or classification.
+Click the search button beside a row's syntax to browse counters and IFC
+values across the current scope. Counters and class shortcuts are available
+while the IFC values load. Values shared by every element in scope appear
+first among IFC values. The fraction beside an IFC value shows its coverage.
+Select a result and choose **Use Value**. The class shortcuts fill both the
+syntax and the character range.
 
 The **Format** column formats counters as numbers, zero-padded numbers, or
-letters. Values are inserted as the syntax produces them. For lettered or
-zero-padded counters, click the start value to type it, for example ``aa``.
-The number of leading zeroes depends on the numbering range.
+letters. For lettered or zero-padded counters, click the start value to type
+it, for example ``aa``. The number of leading zeroes depends on the numbering
+range.
+
+For text values, **Format** controls casing and the part of the text to keep.
+Use **Keep Uppercase Letters** to make an abbreviation, such as ``CW`` for
+``IfcCurtainWall``. For decimal values, **Round to** rounds to the nearest
+multiple of the entered value.
 
 ``storey.count`` uses the storey order by elevation. Open **Storey Indices**
 to see all building storeys and their indices. Click an index to edit it or
@@ -105,11 +114,14 @@ Storage and presets
 The default destination is the IFC ``Tag`` attribute. You can also use
 another IFC text attribute or a text property in a property set. The
 attribute list shows the text attributes that every selected object can
-store a number in. The property set and property fields suggest the sets
-and properties the selected objects already have, followed by the schema
-templates. A set that is not a schema template is created where missing. A property
-set inherited from a type is overridden on the occurrence when assigning a
-number. Removing a local override can make an inherited value visible again.
+store a number in. The property set and property fields rank existing
+choices shared by the scope first. They also show schema suggestions,
+partial coverage, and any restrictions on writing the value. **Common Pset
+per class** uses each class's common property set, such as
+``Pset_DoorCommon`` and ``Pset_WallCommon``. A custom set is created where
+needed. Assigning a number to a property inherited from a type creates an
+occurrence override. Removing that override can make the inherited value
+visible again.
 
 **Clear Outside Scope** starts disabled. Enable it explicitly to clear
 other objects of the chosen classes when assigning numbers. Assigning and
