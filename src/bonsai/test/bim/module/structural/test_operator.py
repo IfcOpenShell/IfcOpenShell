@@ -22,7 +22,7 @@ import bonsai.bim.module.structural.ui as ui
 import bonsai.tool as tool
 from bonsai.bim.module.structural.data import LoadGroupDecorationData, StructuralLoadCasesData, StructuralLoadsData
 from bonsai.bim.module.structural.decorator import LoadsDecorator
-from bonsai.bim.module.structural.operator import PickStructuralLoads, get_load_unit_symbol
+from bonsai.bim.module.structural.operator import PickStructuralLoads, StructuralForceInput, get_load_unit_symbol
 from bonsai.bim.module.structural.ui import BIM_PT_structural_loads
 from test.bim.bootstrap import NewFile
 
@@ -531,6 +531,24 @@ class TestApplyStructuralLoadAxes(NewFile):
         self.edit_activity(activity, axes="LOCAL_COORDS", projected=True, z=-2.0)
         assert activity.GlobalOrLocal == "LOCAL_COORDS"
         assert activity.ProjectedOrTrue == "TRUE_LENGTH"
+
+    def drawn_inputs(self, category, applied):
+        """The properties and labels the force inputs draw"""
+        layout = mock.MagicMock()
+        dialog = SimpleNamespace(axes="GLOBAL_COORDS")
+        StructuralForceInput.draw_force_inputs(dialog, layout, category, applied=applied)
+        props = [c.args[1] for c in layout.prop.call_args_list + layout.row.return_value.prop.call_args_list]
+        labels = [c.kwargs["text"] for c in layout.label.call_args_list]
+        return props, labels
+
+    @pytest.mark.parametrize("category", ["IfcStructuralCurveMember", "IfcStructuralSurfaceMember"])
+    def test_a_load_applied_to_nothing_offers_no_axes(self, category):
+        # The axes and ProjectedOrTrue are the applied loads': a load none applies has nowhere to keep them.
+        props, labels = self.drawn_inputs(category, applied=False)
+        assert "axes" not in props and "projected" not in props
+        assert labels == ["Axes are chosen when the load is applied"]
+        props, _ = self.drawn_inputs(category, applied=True)
+        assert "axes" in props and "projected" in props
 
 
 class TestApplyingAChosenLoad(NewFile):

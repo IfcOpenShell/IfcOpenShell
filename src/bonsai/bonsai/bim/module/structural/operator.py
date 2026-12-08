@@ -1328,12 +1328,16 @@ class StructuralForceInput:
     def get_default_load_name(self, category: str) -> str:
         return get_default_load_name(self, category)
 
-    def draw_force_inputs(self, layout: bpy.types.UILayout, category: Union[str, None]) -> None:
-        if has_local_axes(category):
+    def draw_force_inputs(self, layout: bpy.types.UILayout, category: Union[str, None], applied: bool = True) -> None:
+        """applied: whether the force is applied to anything. The axes and ProjectedOrTrue are the applied loads',
+        so a load that none applies has nowhere to keep them: they are chosen when it is applied."""
+        if not applied and (has_local_axes(category) or can_be_projected(category)):
+            layout.label(text="Axes are chosen when the load is applied", icon="INFO")
+        elif has_local_axes(category):
             layout.row().prop(self, "axes", expand=True)
             if self.axes == "LOCAL_COORDS" and category == "IfcStructuralSurfaceMember":
                 layout.label(text="Z is normal to the surface", icon="ORIENTATION_NORMAL")
-        if can_be_projected(category) and self.axes == "GLOBAL_COORDS":
+        if applied and can_be_projected(category) and self.axes == "GLOBAL_COORDS":
             text = "Per Projected Area" if category == "IfcStructuralSurfaceMember" else "Per Projected Length"
             layout.prop(self, "projected", text=text)
         for prop in ("x", "y", "z"):
@@ -1607,7 +1611,7 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
         load_cases = {g for user in users for g in get_activity_load_groups(user)}
         if len(load_cases) > 1 and not self.get_movable_activities():
             layout.label(text=f"Used in {len(load_cases)} load cases: move one from its applied load", icon="INFO")
-        self.draw_force_inputs(layout, category)
+        self.draw_force_inputs(layout, category, applied=bool(users))
         if has_local_axes(category) and len({u.GlobalOrLocal for u in users}) > 1:
             layout.label(text="Its applied loads use different axes: all will use these", icon="ERROR")
         if can_be_projected(category) and len({ifcopenshell.util.structural.is_projected(u) for u in users}) > 1:
