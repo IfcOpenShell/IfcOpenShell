@@ -611,6 +611,17 @@ class TestPickingLineAndAreaLoads(NewIfc):
         self.apply(z=-1.0)
         tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
         assert self.draw(linear=False).pickables == []
+
+    def test_each_surface_picks_its_own_area_load(self):
+        first = self.make_item("IfcStructuralSurfaceMember")
+        self.apply(z=-2.0)
+        second = self.make_item("IfcStructuralSurfaceMember", location=(5.0, 0.0, 0.0))
+        self.apply(z=-1.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        picked = sorted(p["activity"] for p in self.draw(linear=False).pickables)
+        assert picked == sorted(self.activities(first) + self.activities(second))
+
+
 class TestAreaLoadLabels(NewIfc):
     def make_surface(self, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0)):
         props = tool.Structural.get_structural_props()

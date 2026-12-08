@@ -385,10 +385,10 @@ class ShaderInfo:
             values = self.get_planar_loads_values(activity_list, rotation, per_true_area=not projected)
             # A leftover such as RFEM's 1.9e-308 has no length (its square underflows): it is not a load to draw.
             if np.linalg.norm(values):
-                loaded.append((surf, rotation, projected, values))
+                loaded.append((surf, activity_list, rotation, projected, values))
         # One scale for every surface, so that their loads compare.
         maximum = max((float(np.max(np.abs(values))) for *_, values in loaded), default=0.0)
-        for surf, rotation, projected, values in loaded:
+        for surf, activity_list, rotation, projected, values in loaded:
             self.tag_new_entries(tool.Ifc.get_object(surf))
             orientation = np.eye(3)
             if reference_frame == "LOCAL_COORDS":
