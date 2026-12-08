@@ -1423,7 +1423,9 @@ class ApplyStructuralLoad(bpy.types.Operator, tool.Ifc.Operator, StructuralForce
     load_group: bpy.props.EnumProperty(name="Load Case", items=get_apply_load_groups)
     new_load_case_name: bpy.props.StringProperty(name="New Load Case", default="Load Case")
 
-    def get_targets(self, context: bpy.types.Context) -> tuple[Union[str, None], list[ifcopenshell.entity_instance]]:
+    @staticmethod
+    def get_targets(context: bpy.types.Context) -> tuple[Union[str, None], list[ifcopenshell.entity_instance]]:
+        """The kind of structural item selected, if only one kind that loads can be applied to, and those items"""
         elements = [e for o in context.selected_objects if (e := tool.Ifc.get_entity(o))]
         categories = {c for e in elements for c in APPLY_LOAD_CLASSES if e.is_a(c)}
         if len(categories) != 1:
