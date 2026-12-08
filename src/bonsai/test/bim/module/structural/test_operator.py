@@ -10,14 +10,20 @@ import ifcopenshell.api.group
 import ifcopenshell.api.root
 import ifcopenshell.api.structural
 import ifcopenshell.api.unit
+import ifcopenshell.guid
+import ifcopenshell.util.placement
+import ifcopenshell.util.representation
 import ifcopenshell.util.structural
+import ifcopenshell.util.unit
 import pytest
 from mathutils import Vector
 
+import bonsai.bim.module.structural.ui as ui
 import bonsai.tool as tool
-from bonsai.bim.module.structural.data import LoadGroupDecorationData
+from bonsai.bim.module.structural.data import LoadGroupDecorationData, StructuralLoadCasesData, StructuralLoadsData
 from bonsai.bim.module.structural.decorator import LoadsDecorator
-from bonsai.bim.module.structural.operator import PickStructuralLoads, get_load_unit_symbol
+from bonsai.bim.module.structural.operator import PickStructuralLoads, StructuralForceInput, get_load_unit_symbol
+from bonsai.bim.module.structural.ui import BIM_PT_structural_loads
 from test.bim.bootstrap import NewFile
 
 
@@ -124,6 +130,42 @@ class TestAddCurveItem(NewFile):
         assert tool.Ifc.get().by_type("IfcStructuralCurveMember")
 
 
+class TestSelectStructuralAnalysisModelItems(NewFile):
+    def add_member(self):
+        props = tool.Root.get_root_props()
+        props.ifc_product, props.ifc_class, props.representation_template = (
+            "IfcStructuralItem",
+            "IfcStructuralCurveMember",
+            "EDGE",
+        )
+        bpy.ops.bim.add_element(skip_dialog=True)
+        return tool.Ifc.get_entity(bpy.context.active_object)
+
+    def deselect(self):
+        for obj in bpy.data.objects:
+            obj.select_set(False)
+
+    def selected(self):
+        return {tool.Ifc.get_entity(o) for o in bpy.data.objects if o.select_get()}
+
+    def test_selecting_the_items_of_a_model_or_of_none(self):
+        bpy.ops.bim.create_project()
+        in_model, in_none = self.add_member(), self.add_member()
+        ifc_file = tool.Ifc.get()
+        model = ifcopenshell.api.structural.add_structural_analysis_model(ifc_file)
+        ifcopenshell.api.structural.assign_structural_analysis_model(
+            ifc_file, products=[in_model], structural_analysis_model=model
+        )
+
+        self.deselect()
+        bpy.ops.bim.select_structural_analysis_model_items(structural_analysis_model=model.id())
+        assert self.selected() == {in_model}
+
+        self.deselect()
+        bpy.ops.bim.select_structural_analysis_model_items(structural_analysis_model=0)
+        assert self.selected() == {in_none}
+
+
 class TestLoadStructuralLoads(NewFile):
     def test_unused_only(self):
         ifc = ifcopenshell.file(schema="IFC4")
@@ -143,6 +185,71 @@ class TestLoadStructuralLoads(NewFile):
         assert [load.name for load in props.structural_loads] == ["Unused"]
         props.show_unused_loads_only = False
         assert sorted(load.name for load in props.structural_loads) == ["Unused", "Used"]
+
+
+class TestLoadConfiguration(NewFile):
+    """An RFEM 6 member load: a configuration of a linear force at each end"""
+
+    def setup_configuration(self):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        ifcopenshell.api.unit.assign_unit(ifc)  # Millimetres.
+        start = ifc.createIfcStructuralLoadLinearForce(None, 2000.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        end = ifc.createIfcStructuralLoadLinearForce("End", 1500.0, 0.0, -2.5, 0.0, 0.0, 0.0)
+        configuration = ifc.createIfcStructuralLoadConfiguration(None, (start, end), ((0.0,), (3500.0,)))
+        return ifc, configuration, start, end
+
+    def test_the_data_gives_each_load_its_location_and_values(self):
+        ifc, configuration, start, end = self.setup_configuration()
+        StructuralLoadsData.load()
+        assert StructuralLoadsData.data["configurations"][configuration.id()] == [
+            {
+                "id": start.id(),
+                "name": None,
+                "ifc_class": "IfcStructuralLoadLinearForce",
+                "location": "0 mm",
+                "values": "LinearForceX 2000",
+            },
+            {
+                "id": end.id(),
+                "name": "End",
+                "ifc_class": "IfcStructuralLoadLinearForce",
+                "location": "3500 mm",
+                "values": "LinearForceX 1500, LinearForceZ -2.5",
+            },
+        ]
+
+    def test_a_configuration_without_locations(self):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        planar = ifc.createIfcStructuralLoadPlanarForce(None, 0.0, 0.0, 0.0)
+        configuration = ifc.createIfcStructuralLoadConfiguration(None, (planar,), None)
+        StructuralLoadsData.load()
+        (part,) = StructuralLoadsData.data["configurations"][configuration.id()]
+        assert part["location"] is None
+        assert part["values"] == "No values"
+
+    def test_editing_a_configuration_shows_its_loads(self):
+        ifc, configuration, start, end = self.setup_configuration()
+        # Configurations have no force dialog, so the operator hands them to the Load Definitions panel.
+        bpy.ops.bim.edit_structural_load_values(structural_load=configuration.id())
+        props = tool.Structural.get_structural_props()
+        assert props.active_structural_load_id == configuration.id()
+        StructuralLoadsData.load()
+        panel = SimpleNamespace(layout=mock.MagicMock(), props=props)
+        panel.draw_configuration_ui = lambda parts: BIM_PT_structural_loads.draw_configuration_ui(panel, parts)
+        BIM_PT_structural_loads.draw(panel, bpy.context)
+        box = panel.layout.box.return_value
+        labels = [c.kwargs["text"] for c in box.label.call_args_list + box.row.return_value.label.call_args_list]
+        assert labels == [
+            "2 Loads in This Configuration",
+            "At 0 mm: LinearForce",
+            "At 3500 mm: LinearForce End",
+            "LinearForceX 2000",
+            "LinearForceX 1500, LinearForceZ -2.5",
+        ]
 
 
 class TestShowStructuralLoadCase(NewFile):
@@ -236,6 +343,27 @@ class TestLoadCaseSelfWeight(NewFile):
         props.load_case_has_self_weight = False
         bpy.ops.bim.edit_structural_load_case()
         assert load_case.SelfWeightCoefficients is None
+
+    def test_a_load_group_typed_load_case_has_no_self_weight(self):
+        # RFEM writes load cases as IfcStructuralLoadGroup, which has no SelfWeightCoefficients.
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        load_case = ifc.createIfcStructuralLoadGroup(
+            GlobalId=ifcopenshell.guid.new(),
+            Name="Q",
+            PredefinedType="LOAD_CASE",
+            ActionType="VARIABLE_Q",
+            ActionSource="LIVE_LOAD_Q",
+        )
+        StructuralLoadCasesData.load()
+        (data,) = StructuralLoadCasesData.data["load_cases"]
+        assert data["self_weight"] is None
+        assert data["has_self_weight_attribute"] is False
+        props = tool.Structural.get_structural_props()
+        bpy.ops.bim.enable_editing_structural_load_case(load_case=load_case.id())
+        props.load_case_attributes["Name"].string_value = "Imposed"
+        bpy.ops.bim.edit_structural_load_case()
+        assert load_case.Name == "Imposed"
 
 
 class TestGetLoadUnitSymbol(NewFile):
@@ -333,6 +461,95 @@ class TestApplyStructuralLoadAxes(NewFile):
         assert activity.AppliedLoad.PlanarForceZ == -3.0
         assert not activity.AppliedLoad.Name.endswith(" local")
 
+    def test_a_line_load_per_projected_length(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", projected=True, z=-2.0)
+        activity = self.get_activity(member)
+        assert activity.ProjectedOrTrue == "PROJECTED_LENGTH"
+        assert activity.GlobalOrLocal == "GLOBAL_COORDS"
+        assert activity.AppliedLoad.Name.endswith(" projected")
+
+    def test_a_line_load_per_true_length_by_default(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        assert self.get_activity(member).ProjectedOrTrue is None
+
+    def test_a_local_line_load_is_per_true_length(self):
+        # IFC allows a load per projected length in global axes only.
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", axes="LOCAL_COORDS", projected=True, z=-2.0)
+        activity = self.get_activity(member)
+        assert activity.ProjectedOrTrue is None
+        assert activity.AppliedLoad.Name.endswith(" local")
+
+    def test_an_area_load_per_projected_area(self):
+        ifc, surface = self.make_item("IfcStructuralSurfaceMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", projected=True, z=-2.0)
+        activity = self.get_activity(surface)
+        assert activity.ProjectedOrTrue == "PROJECTED_LENGTH"
+        assert activity.GlobalOrLocal == "GLOBAL_COORDS"
+        assert activity.AppliedLoad.Name.endswith(" projected")
+
+    def test_a_local_area_load_is_per_true_area(self):
+        ifc, surface = self.make_item("IfcStructuralSurfaceMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", axes="LOCAL_COORDS", projected=True, z=-2.0)
+        activity = self.get_activity(surface)
+        assert activity.ProjectedOrTrue is None
+        assert activity.AppliedLoad.Name.endswith(" local")
+
+    def test_a_point_load_is_never_projected(self):
+        ifc, point = self.make_item("IfcStructuralPointConnection")
+        bpy.ops.bim.apply_structural_load(load_group="0", projected=True, z=-2.0)
+        assert not self.get_activity(point).AppliedLoad.Name.endswith(" projected")
+
+    def edit_activity(self, activity, **values):
+        case = str(ifcopenshell.util.structural.get_activity_load_cases(activity)[0].id())
+        bpy.ops.bim.edit_structural_load_values(
+            activity=activity.id(), load_group=case, initial_load_group=case, **values
+        )
+
+    def test_editing_a_load_to_per_true_length(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", projected=True, z=-2.0)
+        activity = self.get_activity(member)
+        self.edit_activity(activity, projected=False, z=-3.0)
+        assert activity.ProjectedOrTrue == "TRUE_LENGTH"
+        assert not activity.AppliedLoad.Name.endswith(" projected")
+
+    def test_editing_a_load_to_per_projected_length(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        activity = self.get_activity(member)
+        self.edit_activity(activity, projected=True, z=-2.0)
+        assert activity.ProjectedOrTrue == "PROJECTED_LENGTH"
+        assert activity.AppliedLoad.Name.endswith(" projected")
+
+    def test_editing_a_projected_load_into_local_axes(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", projected=True, z=-2.0)
+        activity = self.get_activity(member)
+        self.edit_activity(activity, axes="LOCAL_COORDS", projected=True, z=-2.0)
+        assert activity.GlobalOrLocal == "LOCAL_COORDS"
+        assert activity.ProjectedOrTrue == "TRUE_LENGTH"
+
+    def drawn_inputs(self, category, applied):
+        """The properties and labels the force inputs draw"""
+        layout = mock.MagicMock()
+        dialog = SimpleNamespace(axes="GLOBAL_COORDS")
+        StructuralForceInput.draw_force_inputs(dialog, layout, category, applied=applied)
+        props = [c.args[1] for c in layout.prop.call_args_list + layout.row.return_value.prop.call_args_list]
+        labels = [c.kwargs["text"] for c in layout.label.call_args_list]
+        return props, labels
+
+    @pytest.mark.parametrize("category", ["IfcStructuralCurveMember", "IfcStructuralSurfaceMember"])
+    def test_a_load_applied_to_nothing_offers_no_axes(self, category):
+        # The axes and ProjectedOrTrue are the applied loads': a load none applies has nowhere to keep them.
+        props, labels = self.drawn_inputs(category, applied=False)
+        assert "axes" not in props and "projected" not in props
+        assert labels == ["Axes are chosen when the load is applied"]
+        props, _ = self.drawn_inputs(category, applied=True)
+        assert "axes" in props and "projected" in props
+
 
 class TestApplyingAChosenLoad(NewFile):
     def setup_points(self):
@@ -402,3 +619,205 @@ class TestApplyingAChosenLoad(NewFile):
         props.applicable_structural_loads = str(other.id())
         tool.Structural.follow_active_item_load()
         assert props.applicable_structural_loads == str(other.id())
+
+
+class TestApplyingALineLoadInChosenAxes(NewFile):
+    """A line or area load's axes and length are kept on each applied load, so Apply in Applied Loads chooses them"""
+
+    def setup_member(self, load_class="IfcStructuralLoadLinearForce"):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        case = ifcopenshell.api.structural.add_structural_load_case(ifc, name="Case")
+        load = ifcopenshell.api.structural.add_structural_load(ifc, name="Load", ifc_class=load_class)
+        element = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember", name="M")
+        obj = bpy.data.objects.new("M", None)
+        bpy.context.scene.collection.objects.link(obj)
+        tool.Ifc.link(element, obj)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        props = tool.Structural.get_structural_props()
+        props.applicable_structural_load_types = load_class
+        props.applicable_structural_loads = str(load.id())
+        return ifc, case, load
+
+    def apply(self, ifc, case, load, **kwargs):
+        bpy.ops.bim.add_structural_activity(load_group=case.id(), **kwargs)
+        (activity,) = [i for i in ifc.get_inverse(load) if i.is_a("IfcStructuralActivity")]
+        return activity
+
+    def test_a_line_load_is_applied_in_global_axes_per_true_length_by_default(self):
+        activity = self.apply(*self.setup_member())
+        assert (activity.GlobalOrLocal, activity.ProjectedOrTrue) == ("GLOBAL_COORDS", None)
+
+    def test_a_line_load_is_applied_in_local_axes(self):
+        activity = self.apply(*self.setup_member(), axes="LOCAL_COORDS")
+        assert activity.GlobalOrLocal == "LOCAL_COORDS"
+
+    def test_a_line_load_is_applied_per_projected_length(self):
+        activity = self.apply(*self.setup_member(), projected=True)
+        assert (activity.GlobalOrLocal, activity.ProjectedOrTrue) == ("GLOBAL_COORDS", "PROJECTED_LENGTH")
+
+    def test_a_load_in_local_axes_is_never_per_projected_length(self):
+        # IFC allows a projected length in global axes only.
+        activity = self.apply(*self.setup_member(), axes="LOCAL_COORDS", projected=True)
+        assert (activity.GlobalOrLocal, activity.ProjectedOrTrue) == ("LOCAL_COORDS", None)
+
+    def test_a_temperature_load_takes_neither(self):
+        activity = self.apply(*self.setup_member("IfcStructuralLoadTemperature"), axes="LOCAL_COORDS", projected=True)
+        assert (activity.GlobalOrLocal, activity.ProjectedOrTrue) == ("GLOBAL_COORDS", None)
+
+    def draw_apply_button(self, case):
+        layout = mock.MagicMock()
+        ui.draw_apply_load_button(layout, tool.Structural.get_structural_props(), case.id())
+        props_drawn = [c.args[1] for c in layout.mock_calls if c[0].endswith("prop") and len(c.args) > 1]
+        return props_drawn, layout.row.return_value.operator.return_value
+
+    def test_the_apply_button_passes_on_the_axes_and_length_chosen(self):
+        ifc, case, load = self.setup_member()
+        props = tool.Structural.get_structural_props()
+        props.apply_load_axes = "GLOBAL_COORDS"
+        props.apply_load_projected = True
+        props_drawn, op = self.draw_apply_button(case)
+        assert props_drawn == ["apply_load_axes", "apply_load_projected"]
+        assert (op.axes, op.projected) == ("GLOBAL_COORDS", True)
+        props.apply_load_axes = "LOCAL_COORDS"
+        props_drawn, op = self.draw_apply_button(case)
+        # Per projected length is for global axes only, so it is not offered.
+        assert props_drawn == ["apply_load_axes"]
+        assert op.axes == "LOCAL_COORDS"
+
+    def test_the_apply_button_offers_no_axes_for_a_temperature_load(self):
+        ifc, case, load = self.setup_member("IfcStructuralLoadTemperature")
+        props_drawn, op = self.draw_apply_button(case)
+        assert props_drawn == []
+
+
+class TestApplyingAnUnnamedLoad(TestApplyingAChosenLoad):
+    """RFEM 6 exports name none of their loads"""
+
+    def setup_points(self):
+        ifc, case, load, objects = super().setup_points()
+        load.Name = None
+        return ifc, case, load, objects
+
+    def test_the_picker_offers_an_unnamed_load_by_its_id(self):
+        ifc, case, load, objects = self.setup_points()
+        self.select(objects, {"B"}, "B")
+        props = tool.Structural.get_structural_props()
+        props.applicable_structural_load_types = "IfcStructuralLoadSingleForce"
+        assert StructuralLoadCasesData.data["applicable_structural_loads"] == [
+            (str(load.id()), f"Unnamed #{load.id()}", "")
+        ]
+        props.applicable_structural_loads = str(load.id())
+        assert StructuralLoadCasesData.chosen_load_id(props) == load.id()
+
+
+class TestChosenLoadWithNothingToChoose(NewFile):
+    def test_there_is_no_chosen_load_when_none_is_of_the_type(self):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.structural.add_structural_load(ifc, name="F", ifc_class="IfcStructuralLoadSingleForce")
+        props = tool.Structural.get_structural_props()
+        StructuralLoadCasesData.load()
+        # Nothing selected offers only temperature loads, and there are none.
+        assert props.applicable_structural_load_types == "IfcStructuralLoadTemperature"
+        assert StructuralLoadCasesData.data["applicable_structural_loads"] == []
+        assert StructuralLoadCasesData.chosen_load_id(props) is None
+        case = ifcopenshell.api.structural.add_structural_load_case(ifc, name="Case")
+        with pytest.raises(RuntimeError, match="No structural load of the chosen type"):
+            bpy.ops.bim.add_structural_activity(load_group=case.id())
+
+
+class TestAssigningAStructuralClassToAMesh(NewFile):
+    def add_mesh(self, verts, edges=(), faces=(), location=(0.0, 0.0, 0.0)) -> bpy.types.Object:
+        mesh = bpy.data.meshes.new("Mesh")
+        mesh.from_pydata(verts, edges, faces)
+        obj = bpy.data.objects.new("Mesh", mesh)
+        obj.location = location
+        bpy.context.scene.collection.objects.link(obj)
+        bpy.context.view_layer.update()
+        return obj
+
+    def assign(self, obj, ifc_class, predefined_type=""):
+        bpy.ops.bim.assign_class(obj=obj.name, ifc_class=ifc_class, predefined_type=predefined_type)
+        return tool.Ifc.get_entity(obj)
+
+    def topology(self, element):
+        representation = ifcopenshell.util.representation.get_representation(
+            element, "Model", "Reference", "GRAPH_VIEW"
+        )
+        assert representation and representation.is_a("IfcTopologyRepresentation")
+        assert len(representation.Items) == 1
+        return representation.Items[0]
+
+    def world(self, element, point) -> Vector:
+        # In metres, as the project's unit is millimetres.
+        matrix = ifcopenshell.util.placement.get_placement(element.ObjectPlacement)
+        return Vector((matrix @ (*point, 1.0))[:3]) * ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+
+    def test_a_vertex_becomes_a_point_connection(self):
+        bpy.ops.bim.create_project()
+        obj = self.add_mesh([(0.0, 0.0, 0.0)], location=(1.0, 2.0, 3.0))
+        element = self.assign(obj, "IfcStructuralPointConnection")
+        vertex = self.topology(element)
+        assert vertex.is_a("IfcVertexPoint")
+        assert self.world(element, vertex.VertexGeometry.Coordinates) == Vector((1.0, 2.0, 3.0))
+
+    def test_an_edge_becomes_a_curve_member_with_an_axis(self):
+        bpy.ops.bim.create_project()
+        obj = self.add_mesh([(0.0, 0.0, 0.0), (0.0, 0.0, 3.0)], [(0, 1)], location=(1.0, 2.0, 0.0))
+        obj.scale = (1.0, 1.0, 2.0)
+        element = self.assign(obj, "IfcStructuralCurveMember", "RIGID_JOINED_MEMBER")
+        edge = self.topology(element)
+        assert edge.is_a("IfcEdge")
+        start, end = (self.world(element, v.VertexGeometry.Coordinates) for v in (edge.EdgeStart, edge.EdgeEnd))
+        assert (start - Vector((1.0, 2.0, 0.0))).length < 1e-6
+        assert (end - Vector((1.0, 2.0, 6.0))).length < 1e-6  # Scaled.
+        assert abs(Vector(element.Axis.DirectionRatios).normalized().z) < 1e-6  # Square to the column.
+
+    def test_a_loop_of_four_edges_becomes_a_surface_member(self):
+        bpy.ops.bim.create_project()
+        verts = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+        obj = self.add_mesh(verts, [(0, 1), (2, 3), (1, 2), (3, 0)])
+        element = self.assign(obj, "IfcStructuralSurfaceMember", "SHELL")
+        face = self.topology(element)
+        assert face.is_a("IfcFaceSurface")
+        assert len(face.Bounds) == 1
+        assert len(face.Bounds[0].Bound.EdgeList) == 4
+
+    def test_faces_with_a_hole_become_a_surface_connection(self):
+        bpy.ops.bim.create_project()
+        # A grid of 3 by 3 squares without the middle one.
+        verts = [(float(x), float(y), 0.0) for y in range(4) for x in range(4)]
+        faces = [(4 * y + x, 4 * y + x + 1, 4 * y + x + 5, 4 * y + x + 4) for y in range(3) for x in range(3)]
+        del faces[4]
+        obj = self.add_mesh(verts, faces=faces)
+        element = self.assign(obj, "IfcStructuralSurfaceConnection")
+        face = self.topology(element)
+        assert face.is_a("IfcFaceSurface")
+        assert sorted(len(b.Bound.EdgeList) for b in face.Bounds) == [4, 12]
+
+    @pytest.mark.parametrize(
+        "ifc_class, predefined_type, verts, edges, faces",
+        [
+            ("IfcStructuralPointConnection", "", [(0, 0, 0), (1, 0, 0)], [(0, 1)], []),
+            (
+                "IfcStructuralCurveMember",
+                "RIGID_JOINED_MEMBER",
+                [(0, 0, 0), (1, 0, 0), (1, 1, 0)],
+                [(0, 1), (1, 2)],
+                [],
+            ),
+            ("IfcStructuralSurfaceMember", "SHELL", [(0, 0, 0), (1, 0, 0), (1, 1, 0)], [(0, 1), (1, 2)], []),
+            ("IfcStructuralSurfaceMember", "SHELL", [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 1)], [], [(0, 1, 2, 3)]),
+        ],
+    )
+    def test_refusing_a_mesh_that_does_not_fit_the_class(self, ifc_class, predefined_type, verts, edges, faces):
+        bpy.ops.bim.create_project()
+        obj = self.add_mesh(verts, edges, faces)
+        total = len(list(tool.Ifc.get()))
+        with pytest.raises(RuntimeError, match=f"Object 'Mesh' .*{ifc_class}"):
+            self.assign(obj, ifc_class, predefined_type)
+        assert tool.Ifc.get_entity(obj) is None
+        assert len(list(tool.Ifc.get())) == total

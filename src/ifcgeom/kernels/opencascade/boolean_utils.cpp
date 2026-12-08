@@ -115,6 +115,10 @@ double ifcopenshell::geom::util::min_edge_length(const TopoDS_Shape & a) {
 		GProp_GProps prop;
 		BRepGProp::LinearProperties(e, prop);
 		double l = prop.Mass();
+		if (!v0.IsNull() && !v1.IsNull() && l <= BRep_Tool::Tolerance(v0) + BRep_Tool::Tolerance(v1)) {
+			// Within the tolerances of its vertices the edge has no length, so it is not a feature to protect.
+			continue;
+		}
 		if (l < min_edge_len) {
 			min_edge_len = l;
 		}
@@ -162,9 +166,13 @@ double ifcopenshell::geom::util::min_vertex_edge_distance(const TopoDS_Shape & a
 				continue;
 			}
 
+			// Within the tolerances of the vertex and the edge the two coincide, so such a distance
+			// is a modelling defect (typically a T-junction), not a feature to protect.
+			const double coincident = BRep_Tool::Tolerance(v) + BRep_Tool::Tolerance(e);
+
 			for (int i = 1; i <= ext.NbExt(); ++i) {
 				const double m = sqrt(ext.SquareDistance(i));
-				if (m < M && m > min_search) {
+				if (m < M && m > min_search && m > coincident) {
 					M = m;
 				}
 			}
@@ -1471,7 +1479,8 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 	}
 	if (!success) {
 		if (allow_retry) {
-			return boolean_operation(settings, a, b, op, result, new_fuzziness);
+			// Restart with all operands, `b` is assigned b_remainder_3d when processing (partially in 2d)
+			return boolean_operation(settings, a_input, b_input, op, result, new_fuzziness);
 		} else {
 			std::ostringstream message;
 			message << "No longer attempting boolean operation with higher fuzziness: next fuzziness=" << new_fuzziness

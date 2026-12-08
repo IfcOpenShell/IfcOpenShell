@@ -36,7 +36,12 @@ from mathutils import Matrix, Vector
 import bonsai.bim.module.structural.decorator as decorator_module
 import bonsai.tool as tool
 from bonsai.bim.module.structural.decorator import LoadsDecorator
-from bonsai.bim.module.structural.load_decoration_data import ScreenGrid, ShaderInfo, box_crosses_segments
+from bonsai.bim.module.structural.load_decoration_data import (
+    PLANAR_LOAD_COLOR,
+    ScreenGrid,
+    ShaderInfo,
+    box_crosses_segments,
+)
 from bonsai.bim.module.structural.shader import ARROW_HEAD_FLARE
 from test.bim.bootstrap import NewFile, NewIfc
 
@@ -340,6 +345,93 @@ class TestLocalAxesTurnWithTheItem(NewFile):
         assert np.allclose(values[:3], (0.0, 5.0, 0.0), atol=1e-5)
 
 
+class TestLoadsPerProjectedLength(NewFile):
+    """Snow on a rafter is given per horizontal length: per length of the member projected across the load"""
+
+    def make_load(self, projected_or_true="PROJECTED_LENGTH", global_or_local="GLOBAL_COORDS"):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        context = ifcopenshell.api.context.add_context(ifc, context_type="Model")
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        # A rafter at 60 degrees to the horizontal: its horizontal projection is half its length.
+        start, end = (
+            ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint(p))
+            for p in ((0.0, 0.0, 0.0), (1.0, 0.0, math.sqrt(3.0)))
+        )
+        member.Representation = ifc.createIfcProductDefinitionShape(
+            Representations=[
+                ifc.createIfcTopologyRepresentation(context, "Reference", "Edge", [ifc.createIfcEdge(start, end)])
+            ]
+        )
+        member.Axis = ifc.createIfcDirection((0.0, 1.0, 0.0))
+        obj = bpy.data.objects.new("Member", None)
+        bpy.context.scene.collection.objects.link(obj)
+        tool.Ifc.link(member, obj)
+        load = ifcopenshell.api.structural.add_structural_load(ifc, ifc_class="IfcStructuralLoadLinearForce")
+        ifcopenshell.api.structural.edit_structural_load(ifc, structural_load=load, attributes={"LinearForceZ": -2.0})
+        activity = ifcopenshell.api.structural.add_structural_activity(
+            ifc,
+            ifc_class="IfcStructuralLinearAction",
+            applied_load=load,
+            structural_member=member,
+            global_or_local=global_or_local,
+        )
+        activity.ProjectedOrTrue = projected_or_true
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        info = ShaderInfo()
+        return info, activity, info.get_curve_member_rotation(member)
+
+    def test_it_is_added_to_others_per_true_length(self):
+        info, activity, rotation = self.make_load()
+        values = info.parse_linear_loads_to_dict([(activity, 1.0)], rotation)["constant force"]
+        assert np.allclose(values[:3], (0.0, 0.0, -1.0))
+
+    def test_it_is_drawn_on_its_own_as_given(self):
+        info, activity, rotation = self.make_load()
+        values = info.parse_linear_loads_to_dict([(activity, 1.0)], rotation, per_true_length=False)
+        assert np.allclose(values["constant force"][:3], (0.0, 0.0, -2.0))
+
+    def test_a_load_per_true_length_is_as_given(self):
+        info, activity, rotation = self.make_load(projected_or_true="TRUE_LENGTH")
+        values = info.parse_linear_loads_to_dict([(activity, 1.0)], rotation)["constant force"]
+        assert np.allclose(values[:3], (0.0, 0.0, -2.0))
+
+
+class TestAreaLoadsPerProjectedArea(NewFile):
+    """Snow on a pitched roof is given per plan area: per area of the member projected across the load"""
+
+    def make_load(self, projected_or_true="PROJECTED_LENGTH"):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralSurfaceMember")
+        load = ifcopenshell.api.structural.add_structural_load(ifc, ifc_class="IfcStructuralLoadPlanarForce")
+        ifcopenshell.api.structural.edit_structural_load(ifc, structural_load=load, attributes={"PlanarForceZ": -2.0})
+        activity = ifcopenshell.api.structural.add_structural_activity(
+            ifc, ifc_class="IfcStructuralPlanarAction", applied_load=load, structural_member=member
+        )
+        activity.ProjectedOrTrue = projected_or_true
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        # A roof pitched at 60 degrees: its plan area is half its area. Its normal is the third column.
+        s, c = math.sin(math.radians(60)), math.cos(math.radians(60))
+        rotation = np.array(((c, 0.0, -s), (0.0, 1.0, 0.0), (s, 0.0, c)))
+        return ShaderInfo(), activity, rotation
+
+    def test_it_is_added_to_others_per_true_area(self):
+        info, activity, rotation = self.make_load()
+        assert np.allclose(info.get_planar_loads_values([(activity, 1.0)], rotation), (0.0, 0.0, -1.0))
+
+    def test_it_is_drawn_as_given(self):
+        info, activity, rotation = self.make_load()
+        values = info.get_planar_loads_values([(activity, 1.0)], rotation, per_true_area=False)
+        assert np.allclose(values, (0.0, 0.0, -2.0))
+
+    def test_a_load_per_true_area_is_as_given(self):
+        info, activity, rotation = self.make_load(projected_or_true="TRUE_LENGTH")
+        assert np.allclose(info.get_planar_loads_values([(activity, 1.0)], rotation), (0.0, 0.0, -2.0))
+
+
 class TestLineForcesAlongTheirResultant(NewIfc):
     """A line load's force components are drawn as one load along their resultant, as an area load is"""
 
@@ -417,6 +509,24 @@ class TestLineForcesAlongTheirResultant(NewIfc):
         ifcopenshell.api.structural.edit_structural_item_axis(tool.Ifc.get(), structural_item=member, axis=(0, -1, 0))
         assert self.get_scale() == {5.0}
 
+    def get_labels(self):
+        info = ShaderInfo()
+        info.shader = MagicMock()
+        info.get_structural_elements_and_activities()
+        info.get_linear_loads()
+        return {t["text"] for t in info.text_info}
+
+    def test_a_load_per_projected_length_is_labelled_so(self):
+        self.make_member()
+        bpy.ops.bim.apply_structural_load(load_group="0", projected=True, z=-2.0)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "GLOBAL_COORDS"
+        labels = self.get_labels()
+        assert labels and all(label.endswith(" projected") for label in labels)
+        props.force_display = "COMPONENTS"
+        # Added to others, it is per true length, and not labelled.
+        assert not any(label.endswith(" projected") for label in self.get_labels())
+
     def test_loads_on_different_members_share_a_scale(self):
         self.make_member()
         bpy.ops.bim.apply_structural_load(load_group="0", z=-4.0)
@@ -437,3 +547,93 @@ class TestLineForcesAlongTheirResultant(NewIfc):
         (value,) = info.curve_members.values()
         loads = info.process_total_linear_loads(value["activities"], np.eye(3), member_length)["linear loads"]
         assert len(loads["fy"]["polyline"]) == len(loads["fz"]["polyline"]) == 2
+
+
+class TestPointMoments(NewFile):
+    def test_a_negligible_moment_is_not_drawn(self):
+        # RFEM writes leftovers such as 1.9e-308 where a component is unset, too small to give a direction.
+        info = ShaderInfo()
+        info.shader = MagicMock()  # No GPU in background mode.
+        with np.errstate(divide="raise", invalid="raise"):
+            info.get_point_moment_args((1.94069306614094e-308, 0.0, 5.0), (0.0, 0.0, 0.0), np.eye(3))
+        assert [i["uniforms"][0][1] for i in info.info] == [(0, 0, 1, 1)]
+
+
+class TestAreaLoadLabels(NewIfc):
+    def make_surface(self, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0)):
+        props = tool.Structural.get_structural_props()
+        props.structural_item_class = "IfcStructuralSurfaceMember"
+        bpy.context.scene.cursor.location = location
+        bpy.ops.bim.add_structural_item()
+        obj = bpy.context.active_object
+        obj.rotation_euler = rotation
+        bpy.context.view_layer.update()
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        return obj
+
+    def get_planar_loads(self) -> ShaderInfo:
+        info = ShaderInfo()
+        info.shader = MagicMock()
+        info.planar_force_unit = "kN/m2"
+        info.get_structural_elements_and_activities()
+        info.get_planar_loads()
+        return info
+
+    def test_a_load_normal_to_a_wall_is_labelled_in_either_frame(self):
+        # Local Z of the wall is global -Y: wind on it is horizontal, so its global Z is 0.
+        self.make_surface(rotation=(math.pi / 2, 0.0, 0.0))
+        bpy.ops.bim.apply_structural_load(load_group="0", axes="LOCAL_COORDS", z=-0.8)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "LOCAL_COORDS"
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["Z -0.80 kN/m2"]
+        props.reference_frame = "GLOBAL_COORDS"
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["Y 0.80 kN/m2"]
+
+    def test_a_load_with_several_components_gives_each(self):
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", x=0.5, z=-2.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["X 0.50, Z -2.00 kN/m2"]
+
+    def test_the_label_follows_force_decimals_and_the_load_colour(self):
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "GLOBAL_COORDS"
+        props.force_decimals = 1
+        (label,) = self.get_planar_loads().text_info
+        assert label["text"] == "Z -2.0 kN/m2"
+        assert label["color"] == PLANAR_LOAD_COLOR
+        props.force_decimals = 0
+        bpy.ops.bim.apply_structural_load(
+            load_group=str(tool.Ifc.get().by_type("IfcStructuralLoadCase")[0].id()), z=1.8
+        )
+        # The sum, -0.2, rounds to nothing: its largest component is still given.
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["Z -0.2 kN/m2"]
+
+    def test_loads_on_different_surfaces_share_a_scale(self):
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        (case,) = tool.Ifc.get().by_type("IfcStructuralLoadCase")
+        self.make_surface(location=(5.0, 0.0, 0.0))
+        bpy.ops.bim.apply_structural_load(load_group=str(case.id()), z=-10.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        heights = []
+        for drawn in self.get_planar_loads().info:
+            positions = drawn["args"]["position"]
+            heights.append(round(float(positions[1][2] - positions[0][2]), 6))
+        # Drawn on the side the load comes from, the larger 0.2 high.
+        assert sorted(heights) == [0.04, 0.2]
+
+    def test_a_negligible_load_is_not_drawn(self):
+        # RFEM writes leftovers such as 1.9e-308 where a component is unset.
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", x=1.0)
+        # Set in the file: the operator's float properties are single precision, and would make it 0.
+        (load,) = tool.Ifc.get().by_type("IfcStructuralLoadPlanarForce")
+        load.PlanarForceX = 1.94069306614094e-308
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        info = self.get_planar_loads()
+        assert info.text_info == []
+        assert info.info == []

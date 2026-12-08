@@ -32,6 +32,7 @@
 *.html text
 *.i text
 *.ifc text
+*.jinja text
 *.js text
 *.json text
 *.md text

@@ -37,8 +37,6 @@ exclude = [
     # Generated.
     "src/ifcopenshell-python/ifcopenshell/express/express_parser.py",
     "src/ifcopenshell-python/ifcopenshell/express/rules",
-    # Incompatible with linter.
-    "src/ifc2ca/templates",
 ]
 
 [tool.ruff.lint]
@@ -127,6 +125,7 @@ extra-paths = [
     "src/bcf",
     "src/bsdd",
     "src/bonsai",
+    "src/ifc2ca",
     "src/ifc4d",
     "src/ifc5d",
     "src/ifccityjson",
@@ -156,7 +155,6 @@ exclude = [
     "src/ifcopenshell-python/ifcopenshell/util/ifc4x3dev_scrape_data_for_docs.py",
     # Too esoteric.
     "src/ifcopenshell-python/ifcopenshell/ifcopenshell_wrapper.py",
-    "src/ifc2ca/templates",
     # Too dev.
     "src/bcf/setup.py",
     "src/bsdd/yml_to_classes.py",

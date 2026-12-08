@@ -21,6 +21,16 @@
 #include <ShapeAnalysis_Surface.hxx>
 
 #include <BRep_Tool.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Section.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomAdaptor_Curve.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
 #include <BRepBndLib.hxx>
 
 #include <BRepBuilderAPI_Transform.hxx>
@@ -97,42 +107,257 @@ int ifcopenshell::geom::util::surface_genus(const TopoDS_Shape& s) {
 	const int euler = nv - ne + nf;
 	const int genus = (2 - euler) / 2;
 
-	return genus;
+    return genus;
 }
 
 bool ifcopenshell::geom::util::is_manifold(const TopoDS_Shape& a) {
-	if (a.ShapeType() == TopAbs_COMPOUND || a.ShapeType() == TopAbs_SOLID) {
-		TopoDS_Iterator it(a);
-		for (; it.More(); it.Next()) {
-			if (!is_manifold(it.Value())) {
-				return false;
-			}
-		}
-		return true;
-	} else {
-        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> map;
-		TopExp::MapShapesAndAncestors(a, TopAbs_EDGE, TopAbs_FACE, map);
+    if (a.ShapeType() == TopAbs_COMPOUND || a.ShapeType() == TopAbs_SOLID) {
+        TopoDS_Iterator it(a);
+        for (; it.More(); it.Next()) {
+            if (!is_manifold(it.Value())) {
+                return false;
+            }
+        }
+        return true;
+    } else {
+        struct edge_use {
+            TopoDS_Face face;
+            TopoDS_Edge edge;
 
-		for (int i = 1; i <= map.Extent(); ++i) {
-			const TopoDS_Edge& e = TopoDS::Edge(map.FindKey(i));
+			bool orientation() const {
+                return (edge.Orientation() == TopAbs_REVERSED) !=
+                       (face.Orientation() == TopAbs_REVERSED);
+            }
+        };
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+        std::vector<std::vector<edge_use>> uses;
+        for (TopExp_Explorer faces(a, TopAbs_FACE); faces.More(); faces.Next()) {
+            const auto face = TopoDS::Face(faces.Current());
+            if (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED) {
+                return false;
+            }
+            // Preserve local edge orientations independently of face reversal.
+            for (TopExp_Explorer it(face.Oriented(TopAbs_FORWARD), TopAbs_EDGE); it.More(); it.Next()) {
+                const auto edge = TopoDS::Edge(it.Current());
+                if (BRep_Tool::Degenerated(edge)) {
+                    continue;
+                }
+                if (edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) {
+                    return false;
+                }
+                const int index = edges.Add(edge);
+                uses.resize(edges.Extent());
+                uses[index - 1].push_back({face, edge});
+            }
+        }
+        for (const auto& incident : uses) {
+            if (incident.size() == 2) {
+                if (incident[0].orientation() == incident[1].orientation()) {
+                    return false;
+                }
+                continue;
+            }
+            if (incident.size() % 2 != 0) {
+                return false;
+            }
+            try {
+                // We have an even number, but more than two incident faces. A typical bow-tie topology. What
+				// we want to assert is that sectors of mass are consistently alternating with voids around
+				// the cylindrical volume around the edge. We do this by sampling the edge at several points.
 
-			TopoDS_Vertex v0, v1;
-			TopExp::Vertices(e, v0, v1);
-			const bool degenerate = !v0.IsNull() && !v1.IsNull() && v0.IsSame(v1);
+				//                     void
+				//
+				// ----------------------o----------------------
+				//                      / \
+				//       mass          /   \   mass
+				//                    /     \
+				//                   / void  \
 
-			if (degenerate) {
-				continue;
-			}
+                BRepAdaptor_Curve curve(TopoDS::Edge(incident[0].edge.Oriented(TopAbs_FORWARD)));
+                for (double fraction : {0.25, 0.5, 0.75}) {
+                    const double parameter = curve.FirstParameter() +
+                                             fraction * (curve.LastParameter() - curve.FirstParameter());
+                    if (!std::isfinite(parameter)) {
+                        return false;
+                    }
+                    gp_Pnt point;
+                    gp_Vec tangent;
+                    curve.D1(parameter, point, tangent);
+                    if (tangent.SquareMagnitude() <= Precision::SquareConfusion()) {
+                        return false;
+                    }
+                    gp_Ax2 axes(point, tangent);
+					struct branch {
+                        Handle(Geom_Curve) curve;
+                        double start, first, last;
+                    };
+                    std::vector<std::vector<branch>> sections(incident.size());
+                    double tolerance = Precision::Confusion();
+                    for (const auto& use : incident) {
+                        tolerance = std::max(tolerance, std::max(BRep_Tool::Tolerance(use.edge), BRep_Tool::Tolerance(use.face)));
+                    }
+                    for (size_t j = 0; j < incident.size(); ++j) {
 
-			if (map.FindFromIndex(i).Extent() != 2) {
-				return false;
-			}
-		}
+						// At these points along the edge mass we construct planes perpendicular to the edge tangent
+						// and intersect them with the incident faces - resulting in edges.
 
-		return true;
-	}
+                        BRepAlgoAPI_Section section(incident[j].face, gp_Pln(axes), false);
+                        section.SetNonDestructive(true);
+                        section.Build();
+                        if (!section.IsDone()) {
+                            return false;
+                        }
+
+                        for (TopExp_Explorer it(section.Shape(), TopAbs_EDGE); it.More(); it.Next()) {
+                            double first, last;
+                            auto geometry = BRep_Tool::Curve(TopoDS::Edge(it.Current()), first, last);
+                            if (geometry.IsNull() || !std::isfinite(first) || !std::isfinite(last) || first >= last) {
+                                continue;
+                            }
+
+							// We retain the number of sections that originate or end from the edge station.
+							for (double endpoint : {first, last}) {
+                                gp_Pnt endpoint_point;
+                                geometry->D0(endpoint, endpoint_point);
+                                if (point.Distance(endpoint_point) <= 2. * tolerance) {
+                                    sections[j].push_back({geometry, endpoint, first, last});
+                                }
+                            }
+                        }
+                        if (sections[j].empty()) {
+                            return false;
+                        }
+                    }
+
+					// hardcode initial value of 10cm, iteratively reduced
+					const double initial_radius = 0.1;
+					bool resolved = false;
+                    // Try several walking distances to resolve tangent surfaces.
+                    // Short branches stop at their end and their chord is extended
+                    // linearly to the common radius.
+                    for (double scale : {1., 0.1, 0.001}) {
+                        const double radius = initial_radius * scale;
+                        if (radius <= 10. * tolerance) {
+                            continue;
+                        }
+                        std::vector<std::pair<double, bool>> radial;
+                        bool complete = true;
+                        for (size_t j = 0; j < incident.size(); ++j) {
+                            std::vector<gp_Pnt> samples;
+                            auto surface = BRep_Tool::Surface(incident[j].face);
+                            for (const auto& branch : sections[j]) {
+                                GeomAdaptor_Curve section_curve(branch.curve, branch.first, branch.last);
+                                const double length = GCPnts_AbscissaPoint::Length(section_curve, branch.first, branch.last);
+                                if (!std::isfinite(length) || length <= tolerance) {
+                                    continue;
+                                }
+                                const bool forward = branch.start == branch.first;
+                                double t = forward ? branch.last : branch.first;
+                                if (radius < length) {
+                                    // Walk by physical arc length, respecting the
+                                    // original section edge's parameter limits.
+                                    GCPnts_AbscissaPoint walk(section_curve, forward ? radius : -radius, branch.start);
+                                    if (!walk.IsDone()) {
+                                        continue;
+                                    }
+                                    t = walk.Parameter();
+                                    if (t < branch.first || t > branch.last) {
+                                        continue;
+                                    }
+                                }
+                                gp_Pnt sample;
+                                branch.curve->D0(t, sample);
+                                {
+                                    GeomAPI_ProjectPointOnSurf projection(sample, surface);
+                                    if (!projection.NbPoints() || projection.LowerDistance() > 2. * tolerance) {
+                                        continue;
+                                    }
+                                    double u, v;
+                                    projection.LowerDistanceParameters(u, v);
+                                    gp_Pnt on_surface;
+                                    gp_Vec du, dv;
+                                    surface->D1(u, v, on_surface, du, dv);
+                                    gp_Vec normal = du.Crossed(dv);
+                                    if (normal.SquareMagnitude() <= Precision::SquareConfusion()) {
+                                        continue;
+                                    }
+                                    normal.Normalize();
+                                    if (incident[j].face.Orientation() == TopAbs_REVERSED) {
+                                        normal.Reverse();
+                                    }
+                                    gp_Vec ray(point, sample);
+                                    if (ray.SquareMagnitude() <= tolerance * tolerance) {
+                                        continue;
+                                    }
+                                    // Linearize the sampled branch, extending a
+                                    // short section chord to the intended radius.
+                                    ray *= radius / ray.Magnitude();
+                                    const double crossing = gp_Vec(axes.Direction()).Crossed(ray).Dot(normal);
+                                    // Select the inward trimmed branch for THIS
+                                    // oriented use. Seam occurrences can select
+                                    // opposite sides of the very same section.
+                                    if (std::abs(crossing) <= tolerance || (crossing < 0.) != incident[j].orientation()) {
+                                        continue;
+                                    }
+                                    const auto extended = point.Translated(ray);
+                                    bool duplicate = false;
+                                    for (const auto& existing : samples) {
+                                        duplicate |= existing.Distance(extended) <= tolerance;
+                                    }
+                                    if (!duplicate) {
+                                        samples.push_back(extended);
+                                    }
+                                }
+                            }
+                            if (samples.size() != 1) {
+                                complete = false;
+                                break;
+                            }
+                            const gp_Vec ray(point, samples.front());
+                            const double angle = std::atan2(ray.Dot(gp_Vec(axes.YDirection())), ray.Dot(gp_Vec(axes.XDirection())));
+                            if (!std::isfinite(angle)) {
+                                complete = false;
+                                break;
+                            }
+                            radial.push_back({angle, incident[j].orientation()});
+                        }
+                        if (!complete) {
+                            continue;
+                        }
+                        std::sort(radial.begin(), radial.end());
+                        bool separated = true, alternating = true;
+                        for (size_t j = 0; j < radial.size(); ++j) {
+                            const auto& next = radial[(j + 1) % radial.size()];
+                            double gap = next.first - radial[j].first;
+                            if (j + 1 == radial.size()) {
+                                gap += 2. * std::acos(-1.);
+                            }
+                            // Bound angular uncertainty by positional tolerance
+                            // at the common sampling radius, including both rays.
+                            separated &= gap > std::max(Precision::Angular(), 2. * tolerance / radius);
+                            alternating &= radial[j].second != next.second;
+                        }
+                        if (!separated) {
+                            continue;
+                        }
+                        if (!alternating) {
+                            return false;
+                        }
+                        resolved = true;
+                        break;
+                    }
+                    if (!resolved) {
+                        return false;
+                    }
+                }
+            } catch (const Standard_Failure&) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
-
 
 bool ifcopenshell::geom::util::is_nested_compound_of_solid(const TopoDS_Shape& s, int depth) {
 	if (s.ShapeType() == TopAbs_COMPOUND) {

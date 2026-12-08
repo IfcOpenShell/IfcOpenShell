@@ -48,7 +48,12 @@ bool ifcopenshell::geom::iterator::initialize() {
 			}
 			std::transform(task.products.begin(), task.products.end(), std::back_inserter(res.products), [this, &res](const express::base& prod) {
 				auto prod_item = converter_->mapping()->map(prod);
-				return std::make_pair(prod, ifcopenshell::geom::taxonomy::cast<ifcopenshell::geom::taxonomy::geom_item>(prod_item)->matrix);
+                if (prod_item) {
+                    return std::make_pair(prod, ifcopenshell::geom::taxonomy::cast<ifcopenshell::geom::taxonomy::geom_item>(prod_item)->matrix);
+                } else {
+                    logger_.error("GEO", 62, "Converting product with identity matrix:", prod);
+                    return std::make_pair(prod, taxonomy::make<taxonomy::matrix4>());
+                }
 			});
 		}
 		tasks_.push_back(std::move(res));
@@ -379,7 +384,12 @@ void ifcopenshell::geom::iterator::create_element_(ifcopenshell::geom::converter
 		}
 		std::transform(rep->products_2.begin(), rep->products_2.end(), std::back_inserter(rep->products), [this, &rep, kernel](const express::base& prod) {
 			auto prod_item = kernel->mapping()->map(prod);
-			return std::make_pair(prod, ifcopenshell::geom::taxonomy::cast<ifcopenshell::geom::taxonomy::geom_item>(prod_item)->matrix);
+            if (prod_item) {
+                return std::make_pair(prod, ifcopenshell::geom::taxonomy::cast<ifcopenshell::geom::taxonomy::geom_item>(prod_item)->matrix);
+            } else {
+                logger_.error("GEO", 62, "Converting product with identity matrix:", prod);
+                return std::make_pair(prod, taxonomy::make<taxonomy::matrix4>());
+			}
 		});
 	} else {
 	}
