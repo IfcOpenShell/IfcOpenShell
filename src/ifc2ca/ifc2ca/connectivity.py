@@ -298,8 +298,10 @@ def _end_points(conn: dict) -> list:
 def _cluster(points: list[tuple], tolerance: float) -> list[tuple]:
     """Distinct points among the given ones, in order of first appearance."""
     distinct = []
+    kept = np.empty((len(points), 3))
     for point in points:
-        if not any(np.linalg.norm(np.subtract(point, other)) <= tolerance for other in distinct):
+        if not (np.linalg.norm(kept[: len(distinct)] - point, axis=1) <= tolerance).any():
+            kept[len(distinct)] = point
             distinct.append(point)
     return distinct
 
@@ -325,8 +327,9 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     has a node there for plan_ties to tie once."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
-    ends = [p for conn in data["connections"] for p in _end_points(conn)]
-    candidates = {ref_id: list(ends) for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
+    ends = np.array([p for conn in data["connections"] for p in _end_points(conn)], dtype=float).reshape(-1, 3)
+    # Each line's candidates are every connection's end points, then the points of the members it relates.
+    candidates = {ref_id: [] for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
     relating = {ref_id: [] for ref_id in candidates}
     for member in data["members"]:
         for rel in member["connections"]:
@@ -344,9 +347,8 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     split = {}
     for ref_id, points in candidates.items():
         conn = connections[ref_id]
-        inside = _cluster(
-            [tuple(p) for p in _points_inside_edge(np.array(points, dtype=float), conn, tolerance)], tolerance
-        )
+        points = np.vstack([ends, np.array(points, dtype=float).reshape(-1, 3)])
+        inside = _cluster([tuple(p) for p in _points_inside_edge(points, conn, tolerance)], tolerance)
         if inside:
             a, b = (np.array(p, dtype=float) for p in conn["geometry"])
             inside.sort(key=lambda p: float(np.dot(np.subtract(p, a), b - a)))
@@ -378,15 +380,26 @@ def plan_ties(data: dict) -> list[dict]:
     out at a point lists that group in its row's "sans"; a vertex relation left out has its row's "keep" False.
     Requires the "liaisons" of each connection and relationship (scriptCodeAster.CommandFileConstructor)."""
     tolerance = model_tolerance(data)
-    points = _cluster([p for conn in data["connections"] for p in _end_points(conn)], tolerance)
+    connections = data["connections"]
+    end_points = [(i, p) for i, conn in enumerate(connections) for p in _end_points(conn)]
+    points = _cluster([p for _, p in end_points], tolerance)
+    # The tests of _inside_edge, for every point against every connection's end points and lines at once.
+    end_owner = np.array([i for i, _ in end_points], dtype=int)
+    ends = np.array([p for _, p in end_points], dtype=float).reshape(-1, 3)
+    edges = [i for i, conn in enumerate(connections) if conn["geometry_type"] == "Edge"]
+    a = np.array([connections[i]["geometry"][0] for i in edges], dtype=float).reshape(-1, 3)
+    ab = np.array([connections[i]["geometry"][1] for i in edges], dtype=float).reshape(-1, 3) - a
+    length = np.linalg.norm(ab, axis=1)
+    length_squared = np.einsum("ij,ij->i", ab, ab)
+    edge_owner = np.array(edges, dtype=int)
     used = []
     for point in points:
-        here = [
-            conn
-            for conn in data["connections"]
-            if any(np.linalg.norm(np.subtract(point, p)) <= tolerance for p in _end_points(conn))
-            or (conn["geometry_type"] == "Edge" and _inside_edge(point, conn, tolerance))
-        ]
+        t = np.einsum("ij,ij->i", point - a, ab) / length_squared
+        inside = (t * length > tolerance) & ((1 - t) * length > tolerance)
+        on_line = np.linalg.norm(a + t[:, None] * ab - point, axis=1) <= tolerance
+        at_end = np.linalg.norm(ends - point, axis=1) <= tolerance
+        indices = set(end_owner[at_end].tolist()) | set(edge_owner[inside & on_line].tolist())
+        here = [connections[i] for i in sorted(indices)]
 
         dropped = _redundant(_relation_edges(here))
         if dropped:
@@ -464,17 +477,21 @@ def line_stretches(data: dict) -> list[dict]:
         (conn for conn in data["connections"] if conn["geometry_type"] == "Edge"), key=lambda conn: conn["ref_id"]
     )
     lines = []  # (a, unit direction, connections)
+    # Each line's point and direction, for testing a connection against every line found so far at once.
+    origins, directions = np.empty((len(edges), 3)), np.empty((len(edges), 3))
     for conn in edges:
         a, b = (np.array(p, dtype=float) for p in conn["geometry"])
         u = (b - a) / np.linalg.norm(b - a)
-        for line in lines:
-            la, lu, members = line
-            if abs(abs(float(np.dot(u, lu))) - 1.0) <= 1e-9 and all(
-                np.linalg.norm((p - la) - np.dot(p - la, lu) * lu) <= tolerance for p in (a, b)
-            ):
-                members.append(conn)
-                break
+        la, lu = origins[: len(lines)], directions[: len(lines)]
+        on_line = np.abs(np.abs(lu @ u) - 1.0) <= 1e-9
+        for p in (a, b):
+            offset = p - la
+            on_line &= np.linalg.norm(offset - np.einsum("ij,ij->i", offset, lu)[:, None] * lu, axis=1) <= tolerance
+        found = np.flatnonzero(on_line)
+        if len(found):
+            lines[found[0]][2].append(conn)
         else:
+            origins[len(lines)], directions[len(lines)] = a, u
             lines.append((a, u, [conn]))
     stretches = []
     for origin, u, members in lines:

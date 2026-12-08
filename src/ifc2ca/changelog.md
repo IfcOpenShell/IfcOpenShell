@@ -4,6 +4,10 @@
 
 - Read conditions that leave some stiffness values unset; an unset value is free
 
+## 08/12/26
+
+- Read a model and write its command file in time that grows with its size, not with its square: a connection is found by its id, and the points where connections end are tested against every connection at once. A tower (640 curve and 664 surface members, 3,679 connections) takes 19 s in place of about 340 s; the files written are the same
+
 ## 06/12/26
 
 - The rigid arms of eccentric connections carry no mass: they take a material of their own, `mat_arm`, with unit stiffness (E = 1, NU = 0) and no density, in place of the first member material's; the solid links (`LIAISON_SOLIDE`) hold them rigid. The self-weight is written on the members alone, so no static result changes

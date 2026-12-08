@@ -602,8 +602,8 @@ class Ifc2CA:
 
     def parse_member_connections(self, member: dict, connections: list[dict]):
         ifc_member = self.file.by_id(member["id"])
-        connection_ids = [c["id"] for c in connections]
-        rels = [rel for rel in ifc_member.ConnectedBy if rel.RelatedStructuralConnection.id() in connection_ids]
+        by_id = {c["id"]: c for c in connections}
+        rels = [rel for rel in ifc_member.ConnectedBy if rel.RelatedStructuralConnection.id() in by_id]
 
         data = [dict() for _ in rels]
         for i, rel in enumerate(rels):
@@ -611,7 +611,7 @@ class Ifc2CA:
             data[i]["related_connection"] = self.get_ref_id(rel.RelatedStructuralConnection)
             data[i]["relating_member"] = self.get_ref_id(rel.RelatingStructuralMember)
 
-            connection = next((c for c in connections if c["id"] == rel.RelatedStructuralConnection.id()), None)
+            connection = by_id[rel.RelatedStructuralConnection.id()]
 
             if rel.ConditionCoordinateSystem is None:
                 data[i]["orientation"] = member["orientation"]

@@ -143,9 +143,12 @@ class CommandFileConstructor:
             conn["related_members"] = []
             conn["groupName"] = self.getGroupName(conn["ref_id"])
             self.calculateRestraints(conn)
+        by_ref_id = {}
+        for conn in connections:
+            by_ref_id.setdefault(conn["ref_id"], conn)
         for el in members:
             for rel in el["connections"]:
-                conn = next(c for c in connections if c["ref_id"] == rel["related_connection"])
+                conn = by_ref_id[rel["related_connection"]]
                 rel["conn_string"] = None
                 if conn["geometry_type"] == "Vertex":
                     rel["conn_string"] = "_0DC_"
