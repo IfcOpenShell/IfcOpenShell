@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import bpy
 import ifcopenshell
 import ifcopenshell.api.root
+import ifcopenshell.util.selector
 from mathutils import Matrix
 
 from bonsai.core.numbering_settings import NumberingSettings
