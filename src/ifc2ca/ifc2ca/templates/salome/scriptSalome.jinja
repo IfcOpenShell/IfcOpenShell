@@ -127,6 +127,9 @@ class MODEL:
         for conn in connections:
             conn["related_members"] = []
         # End <--
+        by_ref = {}
+        for conn in connections:
+            by_ref.setdefault(conn["ref_id"], conn)
 
         mesh_size = self.mesh_size
 
@@ -185,7 +188,7 @@ class MODEL:
             el["linkObjs"] = [None for _ in el["connections"]]
             el["linkPointObjs"] = [[None, None] for _ in el["connections"]]
             for j, rel in enumerate(el["connections"]):
-                conn = [c for c in connections if c["ref_id"] == rel["related_connection"]][0]
+                conn = by_ref[rel["related_connection"]]
                 if rel["eccentricity"]:
                     rel["index"] = len(conn["related_members"]) + 1
                 conn["related_members"].append(rel)
@@ -239,7 +242,7 @@ class MODEL:
             # geompy.addToStudy(el['partObj'], self.getGroupName(el['ref_id']))
             geompy.addToStudyInFather(el["partObj"], el["elemObj"], self.getGroupName(el["ref_id"]))
             for j, rel in enumerate(el["connections"]):
-                conn = [c for c in connections if c["ref_id"] == rel["related_connection"]][0]
+                conn = by_ref[rel["related_connection"]]
                 rel["conn_string"] = None
                 if conn["geometry_type"] == "Vertex":
                     rel["conn_string"] = "_0DC_"
@@ -444,8 +447,6 @@ class MODEL:
             tempgroup = bldMesh.GroupOnGeom(conn["connObj"], self.getGroupName(conn["ref_id"]), SMESH.NODE)
             smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"]))
             nodesId = bldMesh.GetIDSource(tempgroup.GetNodeIDs(), SMESH.NODE)
-            tempgroup = bldMesh.Add0DElementsToAllNodes(nodesId, self.getGroupName(conn["ref_id"]))
-            smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"] + "_0D"))
             conn["nodes"] = list(nodesId.GetIDs())
             if conn["geometry_type"] == "Vertex":
                 conn["node"] = nodesId.GetIDs()[0]
@@ -456,6 +457,16 @@ class MODEL:
                 tempgroup = bldMesh.GroupOnGeom(conn["connObj"], self.getGroupName(conn["ref_id"]), SMESH.FACE)
                 smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"]))
 
+        # A 0D element on every connection node, made in one operation (the editor's cost per call grows with
+        # the mesh), then each connection's group of the 0D elements on its nodes.
+        all_nodes = sorted({node for conn in connections for node in conn["nodes"]})
+        if all_nodes:
+            bldMesh.Add0DElementsToAllNodes(bldMesh.GetIDSource(all_nodes, SMESH.NODE))
+        for conn in connections:
+            elements = [e for node in conn["nodes"] for e in bldMesh.GetNodeInverseElements(node, SMESH.ELEM0D)]
+            tempgroup = bldMesh.MakeGroupByIds(self.getGroupName(conn["ref_id"]), SMESH.ELEM0D, elements)
+            smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"] + "_0D"))
+
         # The nodes strictly inside each stretch where curve connections overlap, of their lines and of their
         # members' edges, grouped under the stretch's name: a relation repeated along the stretch is left out on them.
         rels_of = {}
@@ -463,7 +474,6 @@ class MODEL:
             for rel in el["connections"]:
                 if not rel["eccentricity"]:
                     rels_of.setdefault(rel["related_connection"], []).append(rel)
-        by_ref = {conn["ref_id"]: conn for conn in connections}
         for stretch in stretches:
             a, b = np.array(stretch["a"]), np.array(stretch["b"])
             ab = b - a
@@ -488,7 +498,7 @@ class MODEL:
         # create 1D SEG2 spring elements
         for el in members:
             for j, rel in enumerate(el["connections"]):
-                conn = [c for c in connections if c["ref_id"] == rel["related_connection"]][0]
+                conn = by_ref[rel["related_connection"]]
                 if conn["geometry_type"] == "Vertex":
                     grpName = bldMesh.CreateEmptyGroup(
                         SMESH.EDGE,
@@ -499,7 +509,7 @@ class MODEL:
                         self.getGroupName(el["ref_id"]) + "_1DS_" + self.getGroupName(rel["related_connection"]),
                     )
                     if not rel["eccentricity"]:
-                        conn = [conn for conn in connections if conn["ref_id"] == rel["related_connection"]][0]
+                        conn = by_ref[rel["related_connection"]]
                         grpName.Add([bldMesh.AddEdge([conn["node"], rel["node"]])])
                     else:
                         grpName.Add([bldMesh.AddEdge([rel["eccNode"], rel["node"]])])

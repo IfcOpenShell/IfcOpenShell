@@ -7,6 +7,7 @@
 ## 08/12/26
 
 - Read a model and write its command file in time that grows with its size, not with its square: a connection is found by its id, and the points where connections end are tested against every connection at once. A tower (640 curve and 664 surface members, 3,679 connections) takes 19 s in place of about 340 s; the files written are the same
+- Mesh a model with many connections quickly: the Salome script makes the 0D elements of every connection node in one operation, then each connection's group of them, in place of one operation per connection whose cost grew with the mesh (86 ms each on a mesh of 74,000 nodes, now 0.2 ms); the results are the same
 
 ## 06/12/26
 
