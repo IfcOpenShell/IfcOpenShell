@@ -619,11 +619,12 @@ class BIM_UL_library(UIList):
                     op.definition = item.ifc_definition_id
             if item.element_type == "ASSET":
                 if item.is_appended:
-                    library_file = IfcStore.library_file
+                    library_file = tool.Project.get_library_file(item.library_path)
                     if library_file and library_file.by_id(item.ifc_definition_id).is_a("IfcTypeProduct"):
                         # Already in the project: offer to update it in place of a checkmark.
                         op = row.operator("bim.update_library_element", text="", icon="FILE_REFRESH")
                         op.definition = item.ifc_definition_id
+                        op.library_path = item.library_path
                     else:
                         # Only types can be updated from the library.
                         row.label(text="", icon="CHECKMARK")

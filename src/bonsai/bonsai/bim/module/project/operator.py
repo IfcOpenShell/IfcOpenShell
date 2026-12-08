@@ -785,9 +785,15 @@ class UpdateLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
         default=False,
     )
     definition: bpy.props.IntProperty()
+    library_path: bpy.props.StringProperty(
+        name="Library Path",
+        description="Loaded library file the asset is in. Empty means the active library file",
+        options={"SKIP_SAVE"},
+    )
 
     if TYPE_CHECKING:
         definition: int
+        library_path: str
         attributes: Literal["PROJECT", "LIBRARY"]
         geometry: Literal["PROJECT", "LIBRARY"]
         materials: Literal["PROJECT", "LIBRARY"]
@@ -806,7 +812,7 @@ class UpdateLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
         return True
 
     def get_project_element(self) -> Union[ifcopenshell.entity_instance, None]:
-        library_file = IfcStore.library_file
+        library_file = tool.Project.get_library_file(self.library_path)
         if not library_file:
             return None
         try:
@@ -822,10 +828,10 @@ class UpdateLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
 
     def draw(self, context):
         layout = self.layout
-        library_file = IfcStore.library_file
+        library_file = tool.Project.get_library_file(self.library_path)
         assert library_file
         element = library_file.by_id(self.definition)
-        library_name = Path(IfcStore.library_path).stem
+        library_name = Path(self.library_path or IfcStore.library_path).stem
         layout.label(text=f'Update "{element.Name or "Unnamed"}" from {library_name}', icon="FILE_REFRESH")
         if project_element := self.get_project_element():
             total = len(ifcopenshell.util.element.get_types(project_element))
@@ -849,7 +855,7 @@ class UpdateLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         self.file = tool.Ifc.get()
-        library_file = IfcStore.library_file
+        library_file = tool.Project.get_library_file(self.library_path)
         assert library_file
         element = library_file.by_id(self.definition)
         old = self.get_project_element()
@@ -885,7 +891,7 @@ class UpdateLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
             IfcStore.id_map.pop(old_id, None)
             bpy.data.objects.remove(old_obj)
         # Appending an asset that is already in the project only imports its Blender object.
-        bpy.ops.bim.append_library_element(definition=self.definition)
+        bpy.ops.bim.append_library_element(definition=self.definition, library_path=self.library_path)
         self.regenerate_occurrences(new)
         self.regenerate_openings(new)
         bonsai.bim.handler.refresh_ui_data()

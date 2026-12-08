@@ -80,6 +80,27 @@ class TestUpdateLibraryElement(NewIfc):
         assert library_walls == [element]
         assert len([o for o in bpy.data.objects if o.name == self.old_obj_name]) <= 1
 
+    def test_updates_from_a_loaded_library_that_is_not_active(self):
+        _write_library(self.path, "v2", "2HR", global_id=self.global_id)
+        other = self.path.with_name("Other.ifc")
+        _write_library(other, "other", "0HR")
+        result = bpy.ops.bim.select_library_file(
+            directory=str(self.path.parent),
+            files=[{"name": other.name}, {"name": self.path.name}],
+            filepath=str(other),
+        )
+        assert result == {"FINISHED"}
+        library_path = next(p for p in IfcStore.library_files if Path(p).name == self.path.name)
+        assert IfcStore.library_path != library_path
+        definition = IfcStore.library_files[library_path].by_guid(self.global_id).id()
+
+        result = bpy.ops.bim.update_library_element(definition=definition, library_path=library_path)
+
+        assert result == {"FINISHED"}
+        element = tool.Ifc.get().by_guid(self.global_id)
+        assert element.Description == "v2"
+        assert tool.Ifc.get_object(element)
+
     def test_dialog_choices_are_passed_on(self):
         definition = self.change_library()
 
@@ -146,6 +167,7 @@ class TestUpdateLibraryElement(NewIfc):
         operator = type("Stub", (), {})()
         operator.layout = Layout(drawn)
         operator.definition = IfcStore.library_file.by_guid(self.global_id).id()
+        operator.library_path = ""
         for name in ("attributes", "geometry", "materials", "profiles", "styles", "property_sets", "classifications"):
             setattr(operator, name, "LIBRARY")
         operator.get_project_element = lambda: UpdateLibraryElement.get_project_element(operator)
