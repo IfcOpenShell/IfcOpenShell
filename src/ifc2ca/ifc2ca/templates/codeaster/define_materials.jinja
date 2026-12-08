@@ -8,6 +8,16 @@
     )
 )
 {% endfor %}
+{%- if rigidLinkGroupNames %}
+# The rigid arms are tied by LIAISON_SOLIDE: unit stiffness and no self-weight.
+mat_arm = DEFI_MATERIAU(
+    ELAS = _F(
+        E = 1.0,
+        NU = 0.0,
+        RHO = 0.0
+    )
+)
+{% endif %}
 material = AFFE_MATERIAU(
     MAILLAGE = mesh,
     AFFE = (
@@ -20,7 +30,7 @@ material = AFFE_MATERIAU(
         {%- if rigidLinkGroupNames %}
         _F(
             GROUP_MA = {{ rigidLinkGroupNames }},
-            MATER = {{ "mat_0" }},
+            MATER = mat_arm,
         ),
         {%- endif %}
     )

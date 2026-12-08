@@ -275,9 +275,11 @@ if IN_BLENDER:
             bonsai.bim.unregister()
 
     except:
-        # Blender re-enables an updated extension before it reinstalls the extension's
-        # wheels, so the first load after an install or update can find a dependency
-        # such as ifcopenshell missing. Restarting Blender loads it.
+        # A dependency such as ifcopenshell can be missing for two reasons. Blender
+        # re-enables an updated extension before it reinstalls the extension's wheels,
+        # so the first load after an install or update fails, and a restart fixes it.
+        # Or a wheel sync did not complete; Blender only re-syncs the wheels, which every
+        # extension shares, when an extension is enabled or disabled, so restarts don't.
         load_error = sys.exc_info()[1]
         missing_module = load_error.name if isinstance(load_error, ModuleNotFoundError) else None
 
@@ -303,7 +305,8 @@ if IN_BLENDER:
         if missing_module:
             print(
                 f"Python module '{missing_module}' was not found. "
-                "If you just installed or updated Bonsai, restart Blender."
+                "If you just installed or updated Bonsai, restart Blender. If that doesn't help, "
+                "disable Bonsai in Preferences > Add-ons, then enable it again."
             )
 
         class BIM_PT_fatal_error(bpy.types.Panel):
@@ -319,11 +322,6 @@ if IN_BLENDER:
                 layout = self.layout
                 layout.alert = True
                 layout.label(text="Bonsai could not load.", icon="ERROR")
-                if missing_module:
-                    box = layout.box()
-                    box.label(text="Just installed or updated Bonsai?", icon="INFO")
-                    box.label(text="Restart Blender. Its dependencies may not")
-                    box.label(text=f"have been installed yet ('{missing_module}' is missing).")
                 if info["os"] == "Windows":
                     layout.operator("wm.console_toggle", text="View the console for full logs.", icon="CONSOLE")
                 else:
@@ -360,6 +358,13 @@ if IN_BLENDER:
                         box.label(text="installation from Blender extensions platform")
                         box.label(text="is not supported and you need to download")
                         box.label(text="and install Bonsai from the link below.")
+                elif missing_module:
+                    box.separator()
+                    box.label(text=f"Python module '{missing_module}' is missing.")
+                    box.label(text="If you just installed or updated Bonsai,")
+                    box.label(text="restart Blender. If that doesn't help,")
+                    box.label(text="DISABLE Bonsai in Preferences > Add-ons,")
+                    box.label(text="then ENABLE it again.")
 
                 layout.operator("bim.copy_debug_information", text="Copy Error Message To Clipboard")
                 op = layout.operator("bim.open_uri", text="How Can I Fix This?")

@@ -81,6 +81,9 @@ ProcessedLoad = TypedDict(
 )
 
 
+PLANAR_LOAD_COLOR = (0.2, 0.0, 1.0, 1.0)
+
+
 def box_crosses_segments(
     left: float, low: float, width: float, height: float, segments: Iterable[tuple[Iterable, Iterable]]
 ) -> bool:
@@ -367,12 +370,12 @@ class ShaderInfo:
     def get_planar_loads(self) -> None:
         """get the necessary information to render the planar load representation in 3D and its text information"""
 
-        list_of_surfaces = self.surface_members
         shader = self.shader.new("PLANAR LOAD")
-        maximum = 0
-        for value in list_of_surfaces.values():
+        props = tool.Structural.get_structural_props()
+        reference_frame = props.reference_frame
+        loaded = []
+        for value in self.surface_members.values():
             surf = value["member"]
-            self.tag_new_entries(tool.Ifc.get_object(surf))
             activity_list = value["activities"]
             if len(activity_list) == 0:
                 continue
@@ -380,12 +383,13 @@ class ShaderInfo:
             # Loads all per projected area are drawn as given, and labelled so; others are added per true area.
             projected = all(ifcopenshell.util.structural.is_projected(a) for a, _ in activity_list)
             values = self.get_planar_loads_values(activity_list, rotation, per_true_area=not projected)
-            if maximum == 0:
-                maximum = max([abs(float(i)) for i in values])
-                if maximum == 0:
-                    continue
-            props = tool.Structural.get_structural_props()
-            reference_frame = props.reference_frame
+            # A leftover such as RFEM's 1.9e-308 has no length (its square underflows): it is not a load to draw.
+            if np.linalg.norm(values):
+                loaded.append((surf, rotation, projected, values))
+        # One scale for every surface, so that their loads compare.
+        maximum = max((float(np.max(np.abs(values))) for *_, values in loaded), default=0.0)
+        for surf, rotation, projected, values in loaded:
+            self.tag_new_entries(tool.Ifc.get_object(surf))
             orientation = np.eye(3)
             if reference_frame == "LOCAL_COORDS":
                 orientation = rotation
@@ -426,7 +430,8 @@ class ShaderInfo:
             self.text_info.append(
                 {
                     "position": mat @ center - Vector((orientation @ values) * 0.2 / maximum),
-                    "text": f"{values[2]:.5f} {self.planar_force_unit}{' projected' if projected else ''}",
+                    "text": self.get_planar_load_label(values, props.force_decimals, projected),
+                    "color": PLANAR_LOAD_COLOR,
                 }
             )
 
@@ -435,12 +440,23 @@ class ShaderInfo:
                     "shader": shader,
                     "args": {"position": positions, "coord": coord},
                     "indices": indices,
-                    "uniforms": [["color", (0.2, 0, 1, 1)], ["spacing", 0.2]],
+                    "uniforms": [["color", PLANAR_LOAD_COLOR], ["spacing", 0.2]],
                 }
             )
             # The drawing is of the loads' sum, so it can be clicked to edit a load only when it is of one.
             if len(activity_list) == 1:
                 self.add_load_pickable(activity_list[0][0], outline)
+
+    def get_planar_load_label(self, values: np.ndarray, decimals: int, projected: bool = False) -> str:
+        """An area load's components in the reference frame shown, each named by its axis.
+
+        Only the components that show at the decimals chosen are given, or the largest to two significant figures if
+        none does. A load normal to a wall is horizontal, so a label of Z alone read 0 in global axes."""
+        parts = [f"{axis} {v:.{decimals}f}" for axis, v in zip("XYZ", values) if round(float(v), decimals) != 0]
+        if not parts:
+            i = int(np.argmax(np.abs(values)))
+            parts = [f"{'XYZ'[i]} {values[i]:.2g}"]
+        return f"{', '.join(parts)} {self.planar_force_unit}{' projected' if projected else ''}"
 
     def get_planar_loads_values(
         self,

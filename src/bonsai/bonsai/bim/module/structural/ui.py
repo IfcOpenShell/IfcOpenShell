@@ -479,6 +479,12 @@ class BIM_PT_structural_analysis_models(Panel):
         if current_model := StructuralAnalysisModelsData.data["current_model"]:
             self.layout.label(text=f"Current Model: {current_model['name']}", icon="RADIOBUT_ON")
 
+        if total := StructuralAnalysisModelsData.data["total_items_in_no_model"]:
+            row = self.layout.row(align=True)
+            row.label(text=f"{total} Structural Items in No Model", icon="ERROR")
+            op = row.operator("bim.select_structural_analysis_model_items", text="", icon="RESTRICT_SELECT_OFF")
+            op.structural_analysis_model = 0
+
         if self.props.is_editing:
             self.layout.template_list(
                 "BIM_UL_structural_analysis_models",
@@ -537,6 +543,8 @@ class BIM_UL_structural_analysis_models(UIList):
                 )
                 op.structural_analysis_model = item.ifc_definition_id
             row.label(text=item.name)
+            op = row.operator("bim.select_structural_analysis_model_items", text="", icon="RESTRICT_SELECT_OFF")
+            op.structural_analysis_model = item.ifc_definition_id
 
             if data.active_structural_analysis_model_id == item.ifc_definition_id:
                 row.operator("bim.edit_structural_analysis_model", text="", icon="CHECKMARK")
@@ -576,9 +584,23 @@ def draw_apply_load_button(layout: bpy.types.UILayout, props, group_id: int) -> 
         text = f"Apply to {', '.join(names)}"
     else:
         text = f"Apply to {len(names)} items"
+    # The axes and length of a line or area load belong to each applied load, so they are chosen here.
+    is_line_or_area_load = bool(load) and load.is_a() in (
+        "IfcStructuralLoadLinearForce",
+        "IfcStructuralLoadPlanarForce",
+    )
+    if is_line_or_area_load:
+        layout.row().prop(props, "apply_load_axes", expand=True)
+        if props.apply_load_axes == "GLOBAL_COORDS":
+            area = load.is_a("IfcStructuralLoadPlanarForce")
+            layout.prop(props, "apply_load_projected", text="Per Projected Area" if area else "Per Projected Length")
     row = layout.row(align=True)
     row.enabled = bool(targets)
-    row.operator("bim.add_structural_activity", text=text, icon="ADD").load_group = group_id
+    op = row.operator("bim.add_structural_activity", text=text, icon="ADD")
+    op.load_group = group_id
+    if is_line_or_area_load:
+        op.axes = props.apply_load_axes
+        op.projected = props.apply_load_projected
 
 
 class BIM_PT_structural_load_cases(Panel):

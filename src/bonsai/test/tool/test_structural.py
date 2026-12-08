@@ -162,6 +162,22 @@ class TestIsInStructuralAnalysisModel(NewFile):
         assert subject.is_in_structural_analysis_model(member, model)
 
 
+class TestGetItemsInNoModel(NewFile):
+    def test_run(self):
+        ifc = ifcopenshell.file()
+        tool.Ifc.set(ifc)
+        model = ifc.createIfcStructuralAnalysisModel(ifcopenshell.guid.new())
+        in_model = ifc.createIfcStructuralCurveMember(ifcopenshell.guid.new())
+        in_none = ifc.createIfcStructuralPointConnection(ifcopenshell.guid.new())
+        in_group = ifc.createIfcStructuralSurfaceMember(ifcopenshell.guid.new())
+        ifcopenshell.api.structural.assign_structural_analysis_model(
+            ifc, products=[in_model], structural_analysis_model=model
+        )
+        group = ifcopenshell.api.group.add_group(ifc)
+        ifcopenshell.api.group.assign_group(ifc, products=[in_group], group=group)
+        assert set(subject.get_items_in_no_model()) == {in_none, in_group}
+
+
 class TestLoadCases(NewFile):
     def make_loaded_model(self, ifc_file, case_class, predefined_type):
         model = ifcopenshell.api.structural.add_structural_analysis_model(ifc_file)

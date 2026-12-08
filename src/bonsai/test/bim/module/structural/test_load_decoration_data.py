@@ -37,7 +37,12 @@ from mathutils import Matrix, Vector
 import bonsai.bim.module.structural.decorator as decorator_module
 import bonsai.tool as tool
 from bonsai.bim.module.structural.decorator import LoadsDecorator
-from bonsai.bim.module.structural.load_decoration_data import ScreenGrid, ShaderInfo, box_crosses_segments
+from bonsai.bim.module.structural.load_decoration_data import (
+    PLANAR_LOAD_COLOR,
+    ScreenGrid,
+    ShaderInfo,
+    box_crosses_segments,
+)
 from test.bim.bootstrap import NewFile, NewIfc
 
 
@@ -606,3 +611,81 @@ class TestPickingLineAndAreaLoads(NewIfc):
         self.apply(z=-1.0)
         tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
         assert self.draw(linear=False).pickables == []
+class TestAreaLoadLabels(NewIfc):
+    def make_surface(self, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0)):
+        props = tool.Structural.get_structural_props()
+        props.structural_item_class = "IfcStructuralSurfaceMember"
+        bpy.context.scene.cursor.location = location
+        bpy.ops.bim.add_structural_item()
+        obj = bpy.context.active_object
+        obj.rotation_euler = rotation
+        bpy.context.view_layer.update()
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        return obj
+
+    def get_planar_loads(self) -> ShaderInfo:
+        info = ShaderInfo()
+        info.shader = MagicMock()
+        info.planar_force_unit = "kN/m2"
+        info.get_structural_elements_and_activities()
+        info.get_planar_loads()
+        return info
+
+    def test_a_load_normal_to_a_wall_is_labelled_in_either_frame(self):
+        # Local Z of the wall is global -Y: wind on it is horizontal, so its global Z is 0.
+        self.make_surface(rotation=(math.pi / 2, 0.0, 0.0))
+        bpy.ops.bim.apply_structural_load(load_group="0", axes="LOCAL_COORDS", z=-0.8)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "LOCAL_COORDS"
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["Z -0.80 kN/m2"]
+        props.reference_frame = "GLOBAL_COORDS"
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["Y 0.80 kN/m2"]
+
+    def test_a_load_with_several_components_gives_each(self):
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", x=0.5, z=-2.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["X 0.50, Z -2.00 kN/m2"]
+
+    def test_the_label_follows_force_decimals_and_the_load_colour(self):
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "GLOBAL_COORDS"
+        props.force_decimals = 1
+        (label,) = self.get_planar_loads().text_info
+        assert label["text"] == "Z -2.0 kN/m2"
+        assert label["color"] == PLANAR_LOAD_COLOR
+        props.force_decimals = 0
+        bpy.ops.bim.apply_structural_load(
+            load_group=str(tool.Ifc.get().by_type("IfcStructuralLoadCase")[0].id()), z=1.8
+        )
+        # The sum, -0.2, rounds to nothing: its largest component is still given.
+        assert [t["text"] for t in self.get_planar_loads().text_info] == ["Z -0.2 kN/m2"]
+
+    def test_loads_on_different_surfaces_share_a_scale(self):
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        (case,) = tool.Ifc.get().by_type("IfcStructuralLoadCase")
+        self.make_surface(location=(5.0, 0.0, 0.0))
+        bpy.ops.bim.apply_structural_load(load_group=str(case.id()), z=-10.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        heights = []
+        for drawn in self.get_planar_loads().info:
+            positions = drawn["args"]["position"]
+            heights.append(round(float(positions[1][2] - positions[0][2]), 6))
+        # Drawn on the side the load comes from, the larger 0.2 high.
+        assert sorted(heights) == [0.04, 0.2]
+
+    def test_a_negligible_load_is_not_drawn(self):
+        # RFEM writes leftovers such as 1.9e-308 where a component is unset.
+        self.make_surface()
+        bpy.ops.bim.apply_structural_load(load_group="0", x=1.0)
+        # Set in the file: the operator's float properties are single precision, and would make it 0.
+        (load,) = tool.Ifc.get().by_type("IfcStructuralLoadPlanarForce")
+        load.PlanarForceX = 1.94069306614094e-308
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        info = self.get_planar_loads()
+        assert info.text_info == []
+        assert info.info == []
