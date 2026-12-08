@@ -6741,6 +6741,59 @@ def _prefer_perp_face_index(
     return best_idx
 
 
+# Above this many polygons the anchor proximity fallback samples closest points
+# instead of scanning every face.
+_RAY_FACE_SCAN_MAX_POLYS = 5000
+
+
+def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip):
+    """Return (ray_dist, t, loc_w, normal_w, face_index) of the face nearest the ray.
+
+    Only faces whose world normal passes *face_ok* and points that pass *in_clip*
+    count. Distance is measured perpendicular to the ray, i.e. in the view plane,
+    so a face seen edge-on (which projects to a line) is found by how close the
+    cursor is to that line. Ties within 0.1 mm go to the face nearer the camera.
+    Returns None when no face qualifies.
+    """
+    from mathutils.geometry import intersect_ray_tri
+
+    def _perp(v):
+        return v - v.dot(direction) * direction
+
+    verts_w = [mx @ v.co for v in obj.data.vertices]
+    mx3 = mx.to_3x3()
+    best = None
+    for poly in obj.data.polygons:
+        normal = (mx3 @ poly.normal).normalized()
+        if not face_ok(normal):
+            continue
+        pts = [verts_w[i] for i in poly.vertices]
+        hit = None
+        for j in range(1, len(pts) - 1):
+            hit = intersect_ray_tri(pts[0], pts[j], pts[j + 1], direction, origin, False)
+            if hit is not None and in_clip(hit):
+                break
+            hit = None
+        if hit is not None:
+            cand = [(0.0, hit)]
+        else:
+            cand = []
+            for j in range(len(pts)):
+                a, b = pts[j], pts[(j + 1) % len(pts)]
+                pa, pb = _perp(a - origin), _perp(b - origin)
+                ab = pb - pa
+                ll = ab.length_squared
+                s = 0.0 if ll < 1e-12 else min(max(-pa.dot(ab) / ll, 0.0), 1.0)
+                loc = a + s * (b - a)
+                if in_clip(loc):
+                    cand.append(((pa + s * ab).length, loc))
+        for ray_dist, loc in cand:
+            t = (loc - origin).dot(direction)
+            if best is None or ray_dist < best[0] - 1e-4 or (ray_dist <= best[0] + 1e-4 and t < best[1]):
+                best = (ray_dist, t, loc, normal, poly.index)
+    return best
+
+
 # Module-level draw data so the GPU callback never touches the operator RNA struct.
 _snap_draw_data: dict = {}
 
@@ -7455,28 +7508,61 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
             perp_dist = _math.sqrt(sx * sx + sy * sy + sz * sz)
             if perp_dist > TOL:
                 continue
-            bb_ctr = sum((v for v in bb_world), Vector()) / 8
-            t = (bb_ctr - origin).dot(direction)
-            query_w = origin + t * direction
-            try:
-                found, loc_l, nrm_l, fi = ifc_obj.closest_point_on_mesh(mx_inv @ query_w, distance=100.0)
-            except RuntimeError:
+            # Sample several depths along the ray through the element (only the part
+            # inside the camera clip range) and keep the usable face closest to the
+            # ray. A single query at the bounding-box centre finds whatever face is
+            # nearest the middle, e.g. a cabinet's case bottom rather than the lower
+            # door bottoms at its front, or nothing usable when the camera plane cuts
+            # through the element and the centre lies behind the camera.
+            _ts = [(v - origin).dot(direction) for v in bb_world]
+            t_lo, t_hi = min(_ts), max(_ts)
+            if _clip is not None:
+                _along = direction.dot(_clip[1])
+                if _along <= 1e-6:
+                    continue
+                _d0 = (origin - _clip[0]).dot(_clip[1])
+                t_lo = max(t_lo, (_clip[2] - _d0) / _along)
+                t_hi = min(t_hi, (_clip[3] - _d0) / _along)
+                if t_lo > t_hi:
+                    continue
+            best = None  # (ray_dist, t_hit, loc_w, normal, fi)
+            if len(ifc_obj.data.polygons) <= _RAY_FACE_SCAN_MAX_POLYS:
+                best = _closest_usable_face_to_ray(ifc_obj, mx, origin, direction, _face_perp_ok, _in_clip)
+                if best is not None and self._snap_mode != "FACE":
+                    _fi = _prefer_perp_face_index(ifc_obj, best[2], best[4], world_matrix=mx, prefer_facing=_prefer_facing)
+                    _n = (mx.to_3x3() @ ifc_obj.data.polygons[_fi].normal).normalized() if _fi is not None else best[3]
+                    best = (best[0], best[1], best[2], _n, _fi)
+            _N = 0 if len(ifc_obj.data.polygons) <= _RAY_FACE_SCAN_MAX_POLYS else 9
+            for _k in range(_N):
+                query_w = origin + (t_lo + (t_hi - t_lo) * (_k + 0.5) / _N) * direction
+                try:
+                    found, loc_l, nrm_l, fi = ifc_obj.closest_point_on_mesh(mx_inv @ query_w, distance=100.0)
+                except RuntimeError:
+                    continue
+                if not found:
+                    continue
+                loc_w = mx @ loc_l
+                if not _in_clip(loc_w):
+                    continue
+                if self._snap_mode != "FACE":
+                    fi = _prefer_perp_face_index(ifc_obj, loc_w, fi, world_matrix=mx, prefer_facing=_prefer_facing)
+                normal = (mx.to_3x3() @ ifc_obj.data.polygons[fi].normal).normalized() if fi is not None else (mx.to_3x3() @ nrm_l).normalized()
+                if not _face_perp_ok(normal):
+                    continue
+                ray_dist = _perp(loc_w - origin).length
+                t_hit = (loc_w - origin).dot(direction)
+                # Closest to the ray wins; within 0.1 mm, the one nearer the camera.
+                if best is None or ray_dist < best[0] - 1e-4 or (ray_dist <= best[0] + 1e-4 and t_hit < best[1]):
+                    best = (ray_dist, t_hit, loc_w, normal, fi)
+            if best is None:
                 continue
-            if not found:
-                continue
-            loc_w = mx @ loc_l
-            if not _in_clip(loc_w):
-                continue
-            if self._snap_mode != "FACE":
-                fi = _prefer_perp_face_index(ifc_obj, loc_w, fi, world_matrix=mx, prefer_facing=_prefer_facing)
-            normal = (mx.to_3x3() @ ifc_obj.data.polygons[fi].normal).normalized() if fi is not None else (mx.to_3x3() @ nrm_l).normalized()
-            if not _face_perp_ok(normal):
-                continue
-            prox.append((perp_dist, ifc_obj, ifc_obj, mx, loc_w, normal, fi))
+            prox.append(((perp_dist, best[0], best[1]), ifc_obj, ifc_obj, mx, best[2], best[3], best[4]))
 
         # Objects the ray directly passed through get priority over objects that
         # are merely nearby — prevents adjacent windows/walls stealing the snap
-        # from an element the cursor is actually over.
+        # from an element the cursor is actually over. Then the bounding-box
+        # distance, the found face's distance from the ray, and its depth, so a
+        # wall behind a cabinet does not win just by coming first in the scene.
         prox.sort(key=lambda c: (0 if c[1] in ray_hit_objs else 1, c[0]))
         return [(o, m, mmx, l, n, f) for _, o, m, mmx, l, n, f in prox]
 
