@@ -1090,8 +1090,28 @@ class EnableEditingStructuralLoadGroupActivities(bpy.types.Operator):
 class AddStructuralActivity(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.add_structural_activity"
     bl_label = "Add Structural Activity"
+    bl_description = "Apply the chosen load to the selected structural items"
     bl_options = {"REGISTER", "UNDO"}
     load_group: bpy.props.IntProperty()
+    axes: bpy.props.EnumProperty(
+        name="Axes",
+        description="The axes the components of a line or area load are taken in",
+        items=[
+            ("GLOBAL_COORDS", "Global", "The project's axes: Z is vertical"),
+            (
+                "LOCAL_COORDS",
+                "Local",
+                "The member's own axes: for a surface member Z is normal to its surface, "
+                "for a curve member X runs along it and Z follows its Axis",
+            ),
+        ],
+    )
+    projected: bpy.props.BoolProperty(
+        name="Per Projected Length",
+        description="Apply the load per length or area of the member projected across its direction, as snow on a "
+        "rafter or a pitched roof is given per horizontal length or plan area, instead of per true length or area "
+        "of the member. Global axes only",
+    )
 
     def _execute(self, context):
         self.props = tool.Structural.get_structural_props()
@@ -1106,12 +1126,18 @@ class AddStructuralActivity(bpy.types.Operator, tool.Ifc.Operator):
         if not targets:
             self.report({"WARNING"}, "No selected item can take this load, or they all have it here already.")
             return {"CANCELLED"}
+        # Only a line load on a curve member or an area load on a surface member has axes and a length to choose.
+        category = get_load_category(load)
+        has_axes = has_local_axes(category)
+        projected = can_be_projected(category) and self.axes == "GLOBAL_COORDS" and self.projected
         for element in targets:
             activity = ifcopenshell.api.structural.add_structural_activity(
                 self.file,
                 ifc_class=tool.Structural.APPLIED_LOADS[element.is_a()][0],
                 applied_load=load,
                 structural_member=element,
+                global_or_local=self.axes if has_axes else "GLOBAL_COORDS",
+                projected_or_true="PROJECTED_LENGTH" if projected else None,
             )
             ifcopenshell.api.group.assign_group(self.file, products=[activity], group=group)
         bpy.ops.bim.enable_editing_structural_load_group_activities(load_group=self.load_group)

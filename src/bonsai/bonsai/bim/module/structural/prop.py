@@ -262,6 +262,26 @@ class BIMStructuralProperties(PropertyGroup):
         update=updateApplicableStructuralLoadTypes,
     )
     applicable_structural_loads: EnumProperty(items=get_applicable_structural_loads, name="Applicable Structural Loads")
+    # How a line or area load chosen in the picker is applied: kept on each applied load, not on the load.
+    apply_load_axes: EnumProperty(
+        name="Axes",
+        description="The axes the components of the load are taken in, on each member it is applied to",
+        items=[
+            ("GLOBAL_COORDS", "Global", "The project's axes: Z is vertical"),
+            (
+                "LOCAL_COORDS",
+                "Local",
+                "The member's own axes: for a surface member Z is normal to its surface, "
+                "for a curve member X runs along it and Z follows its Axis",
+            ),
+        ],
+    )
+    apply_load_projected: BoolProperty(
+        name="Per Projected Length",
+        description="Apply the load per length or area of the member projected across its direction, as snow on a "
+        "rafter or a pitched roof is given per horizontal length or plan area, instead of per true length or area "
+        "of the member. Global axes only",
+    )
     load_group_activities: CollectionProperty(name="Load Group Activities", type=StructuralActivity)
     active_load_group_activity_index: IntProperty(name="Active Load Group Activity Index")
 
@@ -412,6 +432,8 @@ class BIMStructuralProperties(PropertyGroup):
         active_load_group_id: int
         applicable_structural_load_types: str
         applicable_structural_loads: str
+        apply_load_axes: str
+        apply_load_projected: bool
         load_group_activities: bpy.types.bpy_prop_collection_idprop[StructuralActivity]
         active_load_group_activity_index: int
 
