@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
+import weakref
 from collections.abc import Iterable
 from typing import Union
 
@@ -129,10 +130,15 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
 
     @staticmethod
     def get_ifc_state() -> tuple:
-        """The file and its last transaction, which every IFC operator, undo and redo moves on"""
+        """The file and its last transaction, which every IFC operator, undo and redo moves on
+
+        The file is held by a weak reference: another file loaded where a freed one was has the same id(), and its
+        last transaction is empty again, but a reference to a freed file equals no other.
+        """
         from bonsai.bim.ifc import IfcStore
 
-        return (id(tool.Ifc.get()), IfcStore.last_transaction)
+        ifc_file = tool.Ifc.get()
+        return (weakref.ref(ifc_file) if ifc_file is not None else None, IfcStore.last_transaction)
 
     @classmethod
     def is_ifc_changed(cls) -> bool:
