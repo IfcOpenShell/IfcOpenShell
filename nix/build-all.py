@@ -1411,6 +1411,12 @@ if "occ" in targets:
     if "7.8" <= OCCT_VERSION < "7.9":
         patches.append("./patches/occt/nearly-coplanar-faces-are-tangent.patch")
 
+    # The pave filler takes the length of an edge/face common part as a spherical
+    # tolerance when pairing the new vertex with section curves, so a vertex can be
+    # paved tens of mm sideways onto a neighbouring curve (#423). Verified against 7.8.1.
+    if "7.8" <= OCCT_VERSION < "7.9":
+        patches.append("./patches/occt/pave-filler-extended-tolerance-segment.patch")
+
     if WASM:
         patches.append("./patches/occt/no_em_js.patch")
     if NATIVE_WASM:
