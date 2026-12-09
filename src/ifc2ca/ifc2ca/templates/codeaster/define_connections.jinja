@@ -1,63 +1,21 @@
 # STEP: DEFINE SUPPORTS AND CONSTRAINTS
 connection = AFFE_CHAR_MECA(
     MODELE = model,
-    {%- if vertexConnections %}
-    LIAISON_DDL = (
-        {%- for conn in vertexConnections %}
-            {%- for i in range(len(conn.liaisons.coeffs)) if conn.liaisons.keep[i] %}
-        _F(
-            GROUP_NO = {{ conn.liaisons.groupNames }},
-            DDL = {{ conn.liaisons.dofs[i] }},
-            COEF_MULT = {{ conn.liaisons.coeffs[i] }},
-            COEF_IMPO = 0.0
-        ),
-            {%- endfor %}
-            {%- for rel in conn.related_members %}
-                {%- for i in range(len(rel.liaisons.coeffs)) if rel.liaisons.keep[i] %}
-        _F(
-            GROUP_NO = {{ rel.liaisons.groupNames }},
-            DDL = {{ rel.liaisons.dofs[i] }},
-            COEF_MULT = {{ rel.liaisons.coeffs[i] }},
-            COEF_IMPO = 0.0
-        ),
-                {%- endfor %}
-            {%- endfor %}
-        {%- endfor %}
-    ),
-    {%- endif %}
-    {%- if edgeConnections %}
+    {%- if ties %}
     LIAISON_GROUP = (
-        {%- for conn in edgeConnections %}
-            {%- for i in range(len(conn.liaisons.coeffs)) if not conn.liaisons.empty[i] %}
+        {%- for tie in ties %}
         _F(
-            GROUP_NO_1 = {{ tuple([conn.liaisons.groupNames[0]]) }},
-            GROUP_NO_2 = {{ tuple([conn.liaisons.groupNames[0]]) }},
-            {%- if conn.liaisons.sans[i] %}
-            SANS_GROUP_NO = {{ tuple(conn.liaisons.sans[i]) }},
+            GROUP_NO_1 = {{ tuple(tie.groups1) }},
+            GROUP_NO_2 = {{ tuple(tie.groups2) }},
+            {%- if tie.sans %}
+            SANS_GROUP_NO = {{ tie.sans }},
             {%- endif %}
-            DDL_1 = {{ conn.liaisons.dofs[i] }},
-            DDL_2 = {{ conn.liaisons.dofs[i] }},
-            COEF_MULT_1 = {{ conn.liaisons.coeffs[i] }},
-            COEF_MULT_2 = (0.0, 0.0, 0.0),
+            DDL_1 = {{ tuple(tie.side1 | map(attribute=0)) }},
+            DDL_2 = {{ tuple(tie.side2 | map(attribute=0)) }},
+            COEF_MULT_1 = {{ tuple(tie.side1 | map(attribute=1)) }},
+            COEF_MULT_2 = {{ tuple(tie.side2 | map(attribute=1)) }},
             COEF_IMPO = 0.0
         ),
-            {%- endfor %}
-            {%- for rel in conn.related_members %}
-                {%- for i in range(len(rel.liaisons.coeffs)) if not rel.liaisons.empty[i] %}
-        _F(
-            GROUP_NO_1 = {{ tuple([rel.liaisons.groupNames[0]]) }},
-            GROUP_NO_2 = {{ tuple([rel.liaisons.groupNames[3]]) }},
-            {%- if rel.liaisons.sans[i] %}
-            SANS_GROUP_NO = {{ tuple(rel.liaisons.sans[i]) }},
-            {%- endif %}
-            DDL_1 = {{ tuple(rel.liaisons.dofs[i][:3]) }},
-            DDL_2 = {{ tuple(rel.liaisons.dofs[i][:3]) }},
-            COEF_MULT_1 = {{ tuple(rel.liaisons.coeffs[i][:3]) }},
-            COEF_MULT_2 = {{ tuple(rel.liaisons.coeffs[i][3:]) }},
-            COEF_IMPO = 0.0
-        ),
-                {%- endfor %}
-            {%- endfor %}
         {%- endfor %}
     ),
     {%- endif %}
