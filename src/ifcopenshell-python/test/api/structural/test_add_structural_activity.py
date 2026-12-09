@@ -65,3 +65,28 @@ class TestAddStructuralActivity(test.bootstrap.IFC4):
                 projected_or_true="TRUE_LENGTH",
             )
         assert not self.file.by_type("IfcStructuralActivity")
+
+
+class TestAddStructuralActivityIFC2X3(test.bootstrap.IFC2X3):
+    def add_activity(self, ifc_class, item_class, load_class, **values):
+        item = ifcopenshell.api.root.create_entity(self.file, ifc_class=item_class)
+        load = ifcopenshell.api.structural.add_structural_load(self.file, ifc_class=load_class)
+        return ifcopenshell.api.structural.add_structural_activity(
+            self.file, applied_load=load, structural_member=item, ifc_class=ifc_class, **values
+        )
+
+    def test_a_linear_load_is_per_true_length_unless_given(self):
+        # ProjectedOrTrue is mandatory in IFC2X3.
+        args = ("IfcStructuralLinearAction", "IfcStructuralCurveMember", "IfcStructuralLoadLinearForce")
+        assert self.add_activity(*args).ProjectedOrTrue == "TRUE_LENGTH"
+        assert self.add_activity(*args, projected_or_true="PROJECTED_LENGTH").ProjectedOrTrue == "PROJECTED_LENGTH"
+
+    def test_a_planar_load_is_per_true_area_unless_given(self):
+        args = ("IfcStructuralPlanarAction", "IfcStructuralSurfaceMember", "IfcStructuralLoadPlanarForce")
+        assert self.add_activity(*args).ProjectedOrTrue == "TRUE_LENGTH"
+
+    def test_a_point_load_has_none(self):
+        activity = self.add_activity(
+            "IfcStructuralPointAction", "IfcStructuralPointConnection", "IfcStructuralLoadSingleForce"
+        )
+        assert not hasattr(activity, "ProjectedOrTrue")
