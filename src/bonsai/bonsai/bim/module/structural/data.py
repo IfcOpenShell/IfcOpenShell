@@ -187,6 +187,7 @@ class StructuralMemberData:
             "thickness": getattr(element, "Thickness", None) if element else None,
             "length_unit": ifcopenshell.util.unit.get_unit_symbol(unit) if unit else "",
             "predefined_type": getattr(element, "PredefinedType", None) if element else None,
+            "building_elements": cls.building_elements(element),
         }
         cls.is_loaded = True
 
@@ -196,6 +197,20 @@ class StructuralMemberData:
         element = tool.Ifc.get_entity(obj)
         if element:
             return element.is_a()
+
+    @classmethod
+    def building_elements(cls, member: Union[ifcopenshell.entity_instance, None]) -> list[dict]:
+        if not member or not member.is_a("IfcStructuralMember"):
+            return []
+        return [
+            {
+                "id": e.id(),
+                "label": f"{e.is_a()}/{e.Name or 'Unnamed'}",
+                # IFC2X3's IfcRelConnectsStructuralElement links are shown, but not unlinked here.
+                "can_unassign": tool.Structural.is_assigned_to_product(member, e),
+            }
+            for e in tool.Structural.get_building_elements(member)
+        ]
 
 
 class StructuralConnectionData:
