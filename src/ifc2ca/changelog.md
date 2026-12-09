@@ -6,6 +6,7 @@
 
 ## 08/12/26
 
+- Fix relations along other axes that together repeat others, such as a support restraining x and y and a second support at the same point restraining along 45 degrees, both tied whole to one beam: their rows were all written and Code_Aster refused them as redundant. Where the axes of a connection's partial relations are not at right angles to each other, a row is left out when it depends on the rows kept before it, found by its rank; where they are, rows are checked axis by axis as before, and the command files are the same
 - Read a model and write its command file in time that grows with its size, not with its square: a connection is found by its id, and the points where connections end are tested against every connection at once. A tower (640 curve and 664 surface members, 3,679 connections) takes 19 s in place of about 340 s; the files written are the same
 - Mesh a model with many connections quickly: the Salome script makes the 0D elements of every connection node in one operation, then each connection's group of them, in place of one operation per connection whose cost grew with the mesh (86 ms each on a mesh of 74,000 nodes, now 0.2 ms); the results are the same
 
