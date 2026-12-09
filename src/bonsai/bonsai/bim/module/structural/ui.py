@@ -470,6 +470,14 @@ class BIM_PT_structural_analysis_models(Panel):
             text=f"{StructuralAnalysisModelsData.data['total_models']} Structural Analysis Models Found",
             icon="MOD_SIMPLIFY",
         )
+        if tool.Structural.get_structural_items_layer_collection():
+            is_visible = tool.Structural.are_structural_items_visible()
+            op = row.operator(
+                "bim.toggle_structural_items",
+                text="",
+                icon="HIDE_OFF" if is_visible else "HIDE_ON",
+            )
+            op.is_visible = not is_visible
         if self.props.is_editing:
             row.operator("bim.add_structural_analysis_model", text="", icon="ADD")
             row.operator("bim.disable_structural_analysis_model_editing_ui", text="", icon="CANCEL")

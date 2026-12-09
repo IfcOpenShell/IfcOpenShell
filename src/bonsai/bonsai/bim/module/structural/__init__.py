@@ -31,6 +31,7 @@ classes = (
     operator.SetCurrentStructuralAnalysisModel,
     operator.SelectStructuralAnalysisModelItems,
     operator.AddStructuralItem,
+    operator.ToggleStructuralItems,
     operator.ConnectStructuralItems,
     operator.AddStructuralSupport,
     operator.AssignStructuralItemsToCurrentModel,
