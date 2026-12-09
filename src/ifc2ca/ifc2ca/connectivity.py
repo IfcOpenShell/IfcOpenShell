@@ -26,11 +26,12 @@ along its own axes. Along a connection those ties form a star around each connec
 meet, at a corner shared by several joints or by two supports, the ties close a loop, and the last relation of
 the loop repeats what the others already impose. Code_Aster refuses a redundant relation.
 
-So at each point where connections end, the ties and restraints are taken as edges of a graph over the nodes at
-that point and the ground, and an edge is kept only when it joins two parts not yet joined, as a spanning tree
-does. Translations and rotations are separate graphs. A relation on all three axes of a kind is taken whole;
-a relation on fewer axes is taken axis by axis, against the whole relations and the others along the same
-axis. Relations along different axes that only together repeat a kept one are not detected.
+So at each point where connections end, the ties and restraints are taken row by row over the nodes at that
+point and the ground, each row a linear equation along its axis, and a row is kept only when the rows kept
+before it do not already imply it. Translations and rotations are taken apart, relations on all three axes of a
+kind before those on fewer. Where the axes of the relations on fewer axes are at right angles to each other, as
+the model's own are, the equations part by axis and a spanning tree of the ties along each axis keeps the same
+rows; that is quicker, and taken there.
 """
 
 from __future__ import annotations
@@ -56,6 +57,11 @@ def _dofs(name: str) -> tuple[str, str, str]:
 
 def _kind(name: str) -> str:
     return "T" if name in _KINDS["T"] else "R"
+
+
+# A row is implied by the rows kept before it when less than this fraction of it lies outside their span: two
+# ties along axes about 1e-4 radians apart are one.
+_DEPENDENT = 1e-4
 
 
 class _UnionFind:
@@ -435,32 +441,75 @@ def _relation_edges(here: list[dict]) -> list[tuple]:
 
 
 def _redundant(edges: list[tuple]) -> list[tuple]:
-    """The rows that a spanning forest of the edges leaves out, kind by kind: (liaisons, row index, at a vertex)."""
+    """The rows that repeat earlier ones, kind by kind: (liaisons, row index, at a vertex).
+
+    Each row ties one kind of motion of node a to node b (or to the ground) along its axis, a linear equation in
+    their displacements. A row is left out when the rows kept before it already imply it: when it adds nothing to
+    the space they span. Relations on all three axes of the kind are taken first, then the others."""
     dropped = []
     for kind, names in _KINDS.items():
         kind_edges = [e for e in edges if _kind(e[2]["names"][e[3]]) == kind]
         # A relation is whole when its liaisons tie all three axes of the kind.
         whole = [e for e in kind_edges if set(names) <= set(e[2]["names"])]
         partial = [e for e in kind_edges if not set(names) <= set(e[2]["names"])]
+        axes = []
+        indices = [_axis_index(axes, e[2]["axes"][e[3]]) for e in partial]
+        if all(abs(float(np.dot(u, v))) <= _DEPENDENT for j, u in enumerate(axes) for v in axes[:j]):
+            dropped.extend(_redundant_by_axis(whole, partial, indices))
+        else:
+            dropped.extend(_redundant_by_rank(whole + partial))
+    return dropped
 
-        joined = _UnionFind()
-        pairs = {}
-        for a, b, liaisons, i, at_vertex in whole:
-            key = (id(liaisons), a, b)
-            if key not in pairs:
-                pairs[key] = joined.union(a, b)
-            if not pairs[key]:
-                dropped.append((liaisons, i, at_vertex))
 
-        by_axis, axes = {}, []
-        for a, b, liaisons, i, at_vertex in partial:
-            axis = _axis_index(axes, liaisons["axes"][i])
-            if axis not in by_axis:
-                by_axis[axis] = _UnionFind()
-                for edge in whole:
-                    by_axis[axis].union(edge[0], edge[1])
-            if not by_axis[axis].union(a, b):
-                dropped.append((liaisons, i, at_vertex))
+def _redundant_by_axis(whole: list[tuple], partial: list[tuple], indices: list[int]) -> list[tuple]:
+    """The rows left out where the partial rows' axes are at right angles to each other: the equations then part
+    by axis, and a spanning forest of the ties along each axis keeps the rows the rank would."""
+    dropped = []
+    joined, pairs = _UnionFind(), {}
+    for a, b, liaisons, i, at_vertex in whole:
+        key = (id(liaisons), a, b)
+        if key not in pairs:
+            pairs[key] = joined.union(a, b)
+        if not pairs[key]:
+            dropped.append((liaisons, i, at_vertex))
+    by_axis = {}
+    for (a, b, liaisons, i, at_vertex), axis in zip(partial, indices):
+        if axis not in by_axis:
+            by_axis[axis] = _UnionFind()
+            for edge in whole:
+                by_axis[axis].union(edge[0], edge[1])
+        if not by_axis[axis].union(a, b):
+            dropped.append((liaisons, i, at_vertex))
+    return dropped
+
+
+def _redundant_by_rank(edges: list[tuple]) -> list[tuple]:
+    """The rows left out, in order, each one the rows kept before it span."""
+    nodes = {}
+    for a, b, *_ in edges:
+        for node in (a, b):
+            if node != GROUND:
+                nodes.setdefault(node, len(nodes))
+    # An orthonormal basis of the rows kept so far, in its first `count` rows: no more than the columns.
+    basis = np.empty((3 * len(nodes), 3 * len(nodes)))
+    count = 0
+    dropped = []
+    for a, b, liaisons, i, at_vertex in edges:
+        axis = np.asarray(liaisons["axes"][i], dtype=float)
+        row = np.zeros(3 * len(nodes))
+        for node, sign in ((a, 1.0), (b, -1.0)):
+            if node != GROUND:
+                row[3 * nodes[node] : 3 * nodes[node] + 3] += sign * axis
+        norm = float(np.linalg.norm(row))
+        kept = basis[:count]
+        residual = row - kept.T @ (kept @ row)
+        residual -= kept.T @ (kept @ residual)
+        left = float(np.linalg.norm(residual))
+        if left <= _DEPENDENT * norm:
+            dropped.append((liaisons, i, at_vertex))
+        else:
+            basis[count] = residual / left
+            count += 1
     return dropped
 
 

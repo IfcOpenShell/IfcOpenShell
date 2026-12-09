@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import model_tolerance
+from ifc2ca.connectivity import GROUND, _redundant, model_tolerance
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
@@ -159,6 +159,28 @@ def test_a_frame_needs_no_relation_left_out(portal_frame_path, tmp_path):
     data, groups = _construct(Ifc2CA(portal_frame_path).file, tmp_path)
     assert _check_corners(data, groups) == 0
     assert groups == {}
+
+
+def test_relations_along_other_axes_that_together_repeat_others_are_left_out():
+    """Two point supports meet at a point, both tied to one beam. The first restrains x and y; the second
+    restrains one axis at 45 degrees between them, which the first already holds through the beam."""
+    c = np.sqrt(0.5)
+    beam, first, second = ("member", "beam"), ("conn", "first"), ("conn", "second")
+    whole = {"names": ["dx", "dy", "dz"], "axes": [(1, 0, 0), (0, 1, 0), (0, 0, 1)]}
+    first_rows = {"names": ["dx", "dy"], "axes": [(1, 0, 0), (0, 1, 0)]}
+    second_rows = {"names": ["dx"], "axes": [(c, c, 0)]}
+    edges = [
+        (first, GROUND, first_rows, 0, True),
+        (first, GROUND, first_rows, 1, True),
+        (second, GROUND, second_rows, 0, True),
+        (beam, first, whole, 0, True),
+        (beam, first, whole, 1, True),
+        (beam, first, whole, 2, True),
+        (beam, second, whole, 0, True),
+        (beam, second, whole, 1, True),
+        (beam, second, whole, 2, True),
+    ]
+    assert [(rows["axes"][i], at_vertex) for rows, i, at_vertex in _redundant(edges)] == [((c, c, 0), True)]
 
 
 def test_a_flat_model_gives_its_points_in_the_plane(shells, tmp_path):
