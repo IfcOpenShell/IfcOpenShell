@@ -239,8 +239,8 @@ def test_deferred_inverse_comparison_with_shared_prefix(backend, tmp_path):
     for identifier in ("B", "A"):
         f.create_entity("IfcPresentationLayerAssignment", Name="Same", AssignedItems=(line,), Identifier=identifier)
     renamed = ifcopenshell.file.from_string(re.sub(r"#(\d+)", lambda m: f"#{1000 - int(m[1])}", f.to_string()))
+    loaded = []
     if backend == "rocksdb":
-        loaded = []
         for i, original in enumerate((f, renamed)):
             source, database = tmp_path / f"model{i}.ifc", tmp_path / f"model{i}.rocksdb"
             original.write(source)
