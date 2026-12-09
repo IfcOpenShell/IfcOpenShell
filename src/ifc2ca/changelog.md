@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 09/12/26
+
+- Read conditions that leave some stiffness values unset; an unset value is free
+
 ## 06/12/26
 
 - The rigid arms of eccentric connections carry no mass: they take a material of their own, `mat_arm`, with unit stiffness (E = 1, NU = 0) and no density, in place of the first member material's; the solid links (`LIAISON_SOLIDE`) hold them rigid. The self-weight is written on the members alone, so no static result changes
