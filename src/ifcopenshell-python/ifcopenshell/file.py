@@ -738,6 +738,33 @@ class file_mixin:
             return self._by_type(type)
         return self._by_type_excl_subtypes(type)
 
+    def hash(
+        self,
+        algo: Literal["id_sensitive", "id_agnostic"] = "id_sensitive",
+        hash_algo: Literal["xxhash_h3_64", "xxhash_h3_128"] = "xxhash_h3_128",
+        include_header: bool = False,
+    ) -> str:
+        """Return a native hexadecimal model fingerprint.
+
+        ``id_sensitive`` includes STEP IDs and is most efficient. ``id_agnostic``
+        works from trees of IfcRoot instances. Both are sensitive to aggregate
+        order. Set ``include_header=True`` to include all file header attributes,
+        including the filename and timestamp. Headers are excluded by default.
+        """
+        modes = {
+            "id_sensitive": ifcopenshell_wrapper.hash_mode_id_sensitive,
+            "id_agnostic": ifcopenshell_wrapper.hash_mode_id_agnostic,
+        }
+        algorithms = {
+            "xxhash_h3_64": ifcopenshell_wrapper.hash_algorithm_xxhash_h3_64,
+            "xxhash_h3_128": ifcopenshell_wrapper.hash_algorithm_xxhash_h3_128,
+        }
+        if algo not in modes:
+            raise ValueError(f"Unknown model hash mode: {algo}")
+        if hash_algo not in algorithms:
+            raise ValueError(f"Unknown model hash algorithm: {hash_algo}")
+        return self._hash(modes[algo], algorithms[hash_algo], include_header)
+
     def traverse(
         self, inst: ifcopenshell.entity_instance, max_levels: Optional[int] = None, breadth_first: bool = False
     ) -> tuple[ifcopenshell.entity_instance, ...]:

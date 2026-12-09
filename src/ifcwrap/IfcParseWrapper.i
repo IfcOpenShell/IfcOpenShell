@@ -112,6 +112,7 @@
 %rename("_unbatch") unbatch;
 %rename("_traverse") traverse;
 %rename("_traverse_breadth_first") traverse_breadth_first;
+%rename("_hash") ifcopenshell::file::hash;
 
 class attribute_value_derived {};
 %{

@@ -542,6 +542,8 @@ IF(Python_Interpreter_FOUND OR PYTHON_MODULE_INSTALL_DIR)
         MESSAGE(WARNING "Unable to locate Python site-package directory, unable to install the Python wrapper")
     ELSE()
         message(STATUS "Python wrapper will be installed to '${python_package_dir}'.")
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../ifcparse/third_party/xxhash.LICENSE"
+            DESTINATION "${python_package_dir}/ifcopenshell/licenses")
         file(GLOB_RECURSE sourcefiles "${CMAKE_CURRENT_SOURCE_DIR}/../ifcopenshell-python/ifcopenshell/*")
         # Exclude compiled extensions and shared libraries (including versioned .so.X.Y) -
         # they're part of dev environment and shouldn't leak into installation.
