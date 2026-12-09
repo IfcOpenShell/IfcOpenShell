@@ -446,7 +446,7 @@ bool ::impl::serialize(std::string& val, const boost::dynamic_bitset<>& t)
 {
     std::string tmp;
     boost::to_string(t, tmp);
-	val = std::string(type_encoder::encode_type<boost::dynamic_bitset<>>(), 1) + tmp;
+    val = std::string(1, type_encoder::encode_type<boost::dynamic_bitset<>>()) + tmp;
     return true;
 }
 
