@@ -74,7 +74,40 @@ def test_a_frame_with_several_load_cases_is_written_as_before(portal_frame_path,
     ):
         assert expected.count(before) == 1
         expected = expected.replace(before, after)
-    assert _comm(portal_frame_path, tmp_path, "LC").replace("\r\n", "\n") == expected
+    # The ties are written since in fewer occurrences, without zero terms: the same equations on the same nodes.
+    written = _comm(portal_frame_path, tmp_path, "LC").replace("\r\n", "\n")
+    (expected, expected_ties), (written, written_ties) = _without_ties(expected), _without_ties(written)
+    assert written == expected
+    assert sorted(written_ties) == sorted(expected_ties)
+
+
+def _without_ties(comm):
+    """The command file without its `connection = AFFE_CHAR_MECA(...)` statement, and that statement's ties as
+    rows (group 1, group 2, equation), each equation without zero terms and with its first coefficient positive."""
+    start = comm.index("connection = AFFE_CHAR_MECA(")
+    end = comm.index("\n)\n", start) + 3
+    stub = {"AFFE_CHAR_MECA": lambda **k: k, "_F": lambda **k: k, "model": None}
+    exec(comm[start:end], stub)
+
+    def short(terms1, terms2):
+        side1 = tuple((dof, c) for dof, c in terms1 if c != 0.0)
+        side2 = tuple((dof, c) for dof, c in terms2 if c != 0.0)
+        sign = 1.0 if side1[0][1] > 0 else -1.0
+        return tuple((dof, sign * c) for dof, c in side1), tuple((dof, sign * c) for dof, c in side2)
+
+    rows = []
+    for occurrence in stub["connection"].get("LIAISON_DDL", ()):
+        groups, dofs, coefs = occurrence["GROUP_NO"], occurrence["DDL"], occurrence["COEF_MULT"]
+        first, last = groups[0], groups[-1]
+        terms1 = [(d, c) for g, d, c in zip(groups, dofs, coefs) if g == first]
+        terms2 = [(d, c) for g, d, c in zip(groups, dofs, coefs) if g == last and last != first]
+        rows.append((first, last, short(terms1, terms2)))
+    for occurrence in stub["connection"].get("LIAISON_GROUP", ()):
+        terms1 = list(zip(occurrence["DDL_1"], occurrence["COEF_MULT_1"]))
+        terms2 = list(zip(occurrence["DDL_2"], occurrence["COEF_MULT_2"]))
+        for group1, group2 in zip(occurrence["GROUP_NO_1"], occurrence["GROUP_NO_2"], strict=True):
+            rows.append((group1, group2, short(terms1, terms2)))
+    return comm[:start] + comm[end:], rows
 
 
 def test_the_results_of_a_single_instant_are_read_by_the_field_name_alone():
