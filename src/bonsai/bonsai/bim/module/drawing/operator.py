@@ -49,6 +49,7 @@ import ifcopenshell.ifcopenshell_wrapper
 import ifcopenshell.util.element
 import ifcopenshell.util.representation
 import ifcopenshell.util.selector
+import ifcopenshell.util.shape
 import ifcopenshell.util.shape_builder
 import ifcopenshell.util.unit
 import numpy as np
@@ -692,6 +693,7 @@ class CreateDrawing(bpy.types.Operator):
         link_matrix: Optional[Matrix] = None,
     ) -> None:
         drawing_elements = drawing_elements.copy()
+        excluded_openings = tool.Drawing.get_drawing_excluded_openings(self.camera_element, drawing_elements, ifc)
         contexts_: list[list[int]] = getattr(contexts, context_type)
         for context in contexts_:
             with profile(f"Processing {context_type} context"):
@@ -719,7 +721,7 @@ class CreateDrawing(bpy.types.Operator):
                 it = ifcopenshell.geom.iterator(
                     geom_settings, ifc, multiprocessing.cpu_count(), include=drawing_elements
                 )
-                with tool.Sequence.status_hidden_openings_uncut(ifc, drawing_elements):
+                with tool.Sequence.status_hidden_openings_uncut(ifc, drawing_elements, excluded_openings):
                     shapes = list(it)
                 processed = set()
                 for elem in shapes:
@@ -763,8 +765,42 @@ class CreateDrawing(bpy.types.Operator):
                 path.attrib["d"] = d
             group.append(g)
 
+    def get_layer_cut_bmesh(
+        self,
+        element: ifcopenshell.entity_instance,
+        obj: bpy.types.Object,
+        uncut_openings: set[ifcopenshell.entity_instance],
+    ) -> bmesh.types.BMesh:
+        """The mesh to slice for an element's material layers. The viewport mesh is still
+        cut by openings the drawing excludes, so such a host is meshed again without them (#7472)."""
+        bm = bmesh.new()
+        if not any(rel.RelatedOpeningElement in uncut_openings for rel in getattr(element, "HasOpenings", ())):
+            bm.from_mesh(obj.data)
+            return bm
+        with tool.Sequence.status_hidden_openings_uncut(tool.Ifc.get(), [element], uncut_openings):
+            shape = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), element)
+        verts = ifcopenshell.util.shape.get_vertices(shape.geometry)
+        if obj.data.get("has_cartesian_point_offset") and (offset := obj.data.get("cartesian_point_offset")):
+            verts = verts - np.array([float(o) for o in offset.split(",")])
+        bm_verts = [bm.verts.new(v) for v in verts]
+        for face in ifcopenshell.util.shape.get_faces(shape.geometry):
+            try:
+                bm.faces.new([bm_verts[i] for i in face])
+            except ValueError:  # A duplicate or degenerate face
+                continue
+        return bm
+
     def generate_material_layers(self, context: bpy.types.Context, root) -> None:
-        for el in root.findall(".//{http://www.w3.org/2000/svg}g[@{http://www.ifcopenshell.org/ns}guid]"):
+        guid_groups = root.findall(".//{http://www.w3.org/2000/svg}g[@{http://www.ifcopenshell.org/ns}guid]")
+        cut_elements = [
+            element
+            for el in guid_groups
+            if "projection" not in el.get("class", "").split()
+            and (element := self.get_element_by_guid(el.get("{http://www.ifcopenshell.org/ns}guid"))) is not None
+            and element.file == tool.Ifc.get()
+        ]
+        uncut_openings = tool.Drawing.get_drawing_excluded_openings(self.camera_element, cut_elements, tool.Ifc.get())
+        for el in guid_groups:
             if "projection" in el.get("class", "").split():
                 continue
             element = self.get_element_by_guid(el.get("{http://www.ifcopenshell.org/ns}guid"))
@@ -798,9 +834,7 @@ class CreateDrawing(bpy.types.Operator):
             y_offset = raw_height / 2
             svg_scale = self.scale * 1000  # IFC is in meters, SVG is in mm
 
-            mesh = obj.data
-            bm = bmesh.new()
-            bm.from_mesh(mesh)
+            bm = self.get_layer_cut_bmesh(element, obj, uncut_openings)
 
             # Slice our mesh into a 2D drawing cut (2D is always easier)
             camera_matrix = obj.matrix_world.inverted() @ context.scene.camera.matrix_world
@@ -2400,6 +2434,8 @@ class ActivateModel(bpy.types.Operator):
 
         ifc_file = tool.Ifc.get()
 
+        # Recut the hosts an active drawing's Exclude left uncut; enabled status filters then hide their own.
+        tool.Sequence.set_hidden_openings(set())
         if not bpy.app.background:
             with context.temp_override(**tool.Blender.get_viewport_context()):
                 bpy.ops.bim.activate_status_filters(only_if_enabled=True)
