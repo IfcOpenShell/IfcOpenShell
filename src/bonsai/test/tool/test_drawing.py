@@ -411,6 +411,33 @@ class TestEnsureUniqueIdentification(NewFile):
         assert subject.ensure_unique_identification("FOOBAR") == "FOOBAR-X-X"
 
 
+class TestExcludeAnnotationFromDrawing(NewFile):
+    def _excluded(self, exclude):
+        ifc = ifcopenshell.file()
+        tool.Ifc.set(ifc)
+        drawing = ifc.createIfcAnnotation(ifcopenshell.guid.new(), ObjectType="DRAWING")
+        wall = ifc.createIfcWall(ifcopenshell.guid.new())
+        slab = ifc.createIfcSlab(ifcopenshell.guid.new())
+        ifc.createIfcBeam(ifcopenshell.guid.new())
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=drawing, name="EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Exclude": exclude})
+        subject.exclude_annotation_from_drawing(slab, drawing)
+        value = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude")
+        return subject.filter_elements_by_selector(value, ifc), {wall, slab}
+
+    def test_adding_to_a_selector(self):
+        excluded, expected = self._excluded("IfcWall")
+        assert excluded == expected
+
+    def test_adding_to_a_json_query(self):
+        excluded, expected = self._excluded('{"query": "IfcWall"}')
+        assert excluded == expected
+
+    def test_adding_to_a_json_filter_structure(self):
+        excluded, expected = self._excluded('{"filter_structure": [[{"type": "entity", "value": "IfcWall"}]]}')
+        assert excluded == expected
+
+
 class TestExportTextLiteralAttributes(NewFile):
     def test_run(self):
         TestImportTextAttributes().test_run()
@@ -580,6 +607,25 @@ class TestGetName(NewFile):
     def test_run(self):
         ifc = ifcopenshell.file()
         assert subject.get_name(ifc.createIfcWall(Name="Foobar")) == "Foobar"
+
+
+class TestGetPotentialReferenceElements(NewFile):
+    def test_leaving_out_elements_a_json_exclude_matches(self):
+        ifc = ifcopenshell.file()
+        tool.Ifc.set(ifc)
+        drawing = ifc.createIfcAnnotation(ifcopenshell.guid.new(), ObjectType="DRAWING")
+        group = ifcopenshell.api.group.add_group(ifc)
+        group.ObjectType = "DRAWING"
+        ifcopenshell.api.group.assign_group(ifc, products=[drawing], group=group)
+        excluded = ifc.createIfcGrid(
+            ifcopenshell.guid.new(), UAxes=[ifc.createIfcGridAxis()], VAxes=[ifc.createIfcGridAxis()]
+        )
+        u, v = ifc.createIfcGridAxis(), ifc.createIfcGridAxis()
+        ifc.createIfcGrid(ifcopenshell.guid.new(), UAxes=[u], VAxes=[v])
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=drawing, name="EPset_Drawing")
+        exclude = f'{{"query": "{excluded.GlobalId}"}}'
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"TargetView": "PLAN_VIEW", "Exclude": exclude})
+        assert subject.get_potential_reference_elements(drawing) == [u, v]
 
 
 class TestGenerateDrawingMatrix(NewFile):

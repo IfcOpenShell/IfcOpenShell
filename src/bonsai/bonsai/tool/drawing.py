@@ -232,9 +232,21 @@ class Drawing(bonsai.core.tool.Drawing):
         if not pset:
             pset = ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name="EPset_Drawing")
         exclude = ifcopenshell.util.element.get_property_definition(pset, prop="Exclude") or ""
-        if exclude:
-            exclude += "+"
-        exclude += element.GlobalId
+        try:
+            data = json.loads(exclude)
+        except ValueError:
+            data = None
+        # Add to the form that filter_elements_by_selector reads, keeping the value valid.
+        if isinstance(data, dict) and "filter_structure" in data:
+            data["filter_structure"].append([{"type": "instance", "value": element.GlobalId}])
+            exclude = json.dumps(data)
+        elif isinstance(data, dict) and "query" in data:
+            data["query"] = f"{data['query']}+{element.GlobalId}" if data["query"] else element.GlobalId
+            exclude = json.dumps(data)
+        else:
+            if exclude:
+                exclude += "+"
+            exclude += element.GlobalId
         ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"Exclude": exclude})
 
     @classmethod
@@ -1609,7 +1621,7 @@ class Drawing(bonsai.core.tool.Drawing):
         elements = []
         existing_references = set(cls.get_group_elements(cls.get_drawing_group(drawing)))
         if exclude := ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude"):
-            existing_references.update(ifcopenshell.util.selector.filter_elements(tool.Ifc.get(), exclude))
+            existing_references.update(cls.filter_elements_by_selector(exclude, tool.Ifc.get()))
 
         for element in tool.Ifc.get().by_type("IfcAnnotation"):
             if element in existing_references or element == drawing:
