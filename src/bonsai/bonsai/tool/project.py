@@ -18,12 +18,12 @@
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import os
 import shutil
 from collections import defaultdict
 from collections.abc import Iterable
+from fnmatch import fnmatchcase
 from math import radians
 from pathlib import Path
 from typing import (
@@ -536,7 +536,7 @@ class Project(bonsai.core.tool.Project):
         flags = []
         for item in items:
             show = False
-            if item.element_type == "ASSET" and fnmatch.fnmatchcase(item.name.lower(), pattern):
+            if item.element_type == "ASSET" and fnmatchcase(item.name.lower(), pattern):
                 asset_key = (item.library_path, item.ifc_definition_id)
                 if asset_key not in seen:
                     seen.add(asset_key)
