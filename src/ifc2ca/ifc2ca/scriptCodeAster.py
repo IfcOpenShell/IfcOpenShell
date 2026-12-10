@@ -68,7 +68,7 @@ class CommandFileConstructor:
         rows = {"names": [], "axes": [], "sans": [], "keep": []}
         stiffnesses = [0.0] * len(DOF_NAMES)
         for i, name in enumerate(DOF_NAMES):
-            value = condition[name]
+            value = condition.get(name)
             if isinstance(value, bool) and value:
                 rows["names"].append(name)
                 rows["axes"].append(tuple(orientation[i % 3]))
