@@ -296,6 +296,7 @@ def test_subtraction_coincident_with_the_body_394():
     # 6.3882 is the uncut 300 x 3600 x 5915 box; Tekla's authored volume is 5.79505.
     assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(5.795, rel=0.001)
 
+
 @pytest.mark.parametrize("end", [6.28318977355957, 2 * math.pi - 1e-6], ids=["past_two_pi", "short_of_two_pi"])
 def test_full_turn_trimmed_circle_profile_744(end):
     # Cadmatic writes every circle of a profile as an IfcTrimmedCurve from parameter 0 to a single precision 2*pi,
