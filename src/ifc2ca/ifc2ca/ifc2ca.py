@@ -489,34 +489,33 @@ class Ifc2CA:
             else:
                 return None
 
+        value = lambda v: v and v.wrappedValue  # an unset stiffness is None
+
         if geometry_type == "Vertex":
             return {
-                "dx": condition.TranslationalStiffnessX and condition.TranslationalStiffnessX.wrappedValue,
-                "dy": condition.TranslationalStiffnessY and condition.TranslationalStiffnessY.wrappedValue,
-                "dz": condition.TranslationalStiffnessZ and condition.TranslationalStiffnessZ.wrappedValue,
-                "drx": condition.RotationalStiffnessX and condition.RotationalStiffnessX.wrappedValue,
-                "dry": condition.RotationalStiffnessY and condition.RotationalStiffnessY.wrappedValue,
-                "drz": condition.RotationalStiffnessZ and condition.RotationalStiffnessZ.wrappedValue,
+                "dx": value(condition.TranslationalStiffnessX),
+                "dy": value(condition.TranslationalStiffnessY),
+                "dz": value(condition.TranslationalStiffnessZ),
+                "drx": value(condition.RotationalStiffnessX),
+                "dry": value(condition.RotationalStiffnessY),
+                "drz": value(condition.RotationalStiffnessZ),
             }
 
         if geometry_type == "Edge":
             return {
-                "dx": condition.TranslationalStiffnessByLengthX
-                and condition.TranslationalStiffnessByLengthX.wrappedValue,
-                "dy": condition.TranslationalStiffnessByLengthY
-                and condition.TranslationalStiffnessByLengthY.wrappedValue,
-                "dz": condition.TranslationalStiffnessByLengthZ
-                and condition.TranslationalStiffnessByLengthZ.wrappedValue,
-                "drx": condition.RotationalStiffnessByLengthX and condition.RotationalStiffnessByLengthX.wrappedValue,
-                "dry": condition.RotationalStiffnessByLengthY and condition.RotationalStiffnessByLengthY.wrappedValue,
-                "drz": condition.RotationalStiffnessByLengthZ and condition.RotationalStiffnessByLengthZ.wrappedValue,
+                "dx": value(condition.TranslationalStiffnessByLengthX),
+                "dy": value(condition.TranslationalStiffnessByLengthY),
+                "dz": value(condition.TranslationalStiffnessByLengthZ),
+                "drx": value(condition.RotationalStiffnessByLengthX),
+                "dry": value(condition.RotationalStiffnessByLengthY),
+                "drz": value(condition.RotationalStiffnessByLengthZ),
             }
 
         if geometry_type == "Face":
             return {
-                "dx": condition.TranslationalStiffnessByAreaX and condition.TranslationalStiffnessByAreaX.wrappedValue,
-                "dy": condition.TranslationalStiffnessByAreaY and condition.TranslationalStiffnessByAreaY.wrappedValue,
-                "dz": condition.TranslationalStiffnessByAreaZ and condition.TranslationalStiffnessByAreaZ.wrappedValue,
+                "dx": value(condition.TranslationalStiffnessByAreaX),
+                "dy": value(condition.TranslationalStiffnessByAreaY),
+                "dz": value(condition.TranslationalStiffnessByAreaZ),
             }
 
     def parse_member(self, member: ios.entity_instance):
