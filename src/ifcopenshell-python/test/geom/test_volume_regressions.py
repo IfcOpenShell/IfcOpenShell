@@ -295,3 +295,37 @@ def test_subtraction_coincident_with_the_body_394():
     shape = ifcopenshell.geom.create_shape(settings, slab, geometry_library="opencascade")
     # 6.3882 is the uncut 300 x 3600 x 5915 box; Tekla's authored volume is 5.79505.
     assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(5.795, rel=0.001)
+
+@pytest.mark.parametrize("end", [6.28318977355957, 2 * math.pi - 1e-6], ids=["past_two_pi", "short_of_two_pi"])
+def test_full_turn_trimmed_circle_profile_744(end):
+    # Cadmatic writes every circle of a profile as an IfcTrimmedCurve from parameter 0 to a single precision 2*pi,
+    # 4.5e-6 rad past a full turn. A span that close to a full turn is the closed circle: taken as an open arc its
+    # ends lie a micrometre apart, and closing that gap rebuilt the circle through coincident points and failed.
+    model = ifcopenshell.file(schema="IFC2X3")
+    placement = model.createIfcAxis2Placement3D(model.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+    context = model.createIfcGeometricRepresentationContext(None, "Model", 3, 1e-5, placement, None)
+    units = model.createIfcUnitAssignment(
+        [
+            model.createIfcSIUnit(None, "LENGTHUNIT", "MILLI", "METRE"),
+            model.createIfcSIUnit(None, "PLANEANGLEUNIT", None, "RADIAN"),
+        ]
+    )
+    model.createIfcProject(ifcopenshell.guid.new(), None, "Test", None, None, None, None, [context], units)
+    circle = model.createIfcCircle(model.createIfcAxis2Placement2D(model.createIfcCartesianPoint((0.0, 0.0))), 222.5)
+    trimmed = model.createIfcTrimmedCurve(
+        circle, [model.createIfcParameterValue(0.0)], [model.createIfcParameterValue(end)], True, "PARAMETER"
+    )
+    segment = model.createIfcCompositeCurveSegment("CONTINUOUS", True, trimmed)
+    profile = model.createIfcArbitraryClosedProfileDef("AREA", None, model.createIfcCompositeCurve([segment], False))
+    solid = model.createIfcExtrudedAreaSolid(profile, placement, model.createIfcDirection((0.0, 0.0, 1.0)), 10.0)
+    representation = model.createIfcShapeRepresentation(context, "Body", "SweptSolid", [solid])
+    product = model.createIfcBuildingElementProxy(
+        ifcopenshell.guid.new(),
+        None,
+        "Flange",
+        None,
+        None,
+        model.createIfcLocalPlacement(None, placement),
+        model.createIfcProductDefinitionShape(None, None, [representation]),
+    )
+    assert volume_of(product, "opencascade") == pytest.approx(math.pi * 0.2225**2 * 0.01, rel=5e-3)
