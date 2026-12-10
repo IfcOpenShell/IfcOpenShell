@@ -1,0 +1,455 @@
+# Ifc2CA - IFC Code_Aster utility
+# Copyright (C) 2020, 2021, 2023, 2024 Ioannis P. Christovasilis <ipc@aethereng.com>
+#
+# This file is part of Ifc2CA.
+#
+# Ifc2CA is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Ifc2CA is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
+
+import itertools
+import logging
+from pathlib import Path
+
+import meshlane
+import numpy as np
+from jinja2 import Environment, FileSystemLoader
+
+from .connectivity import (
+    DOF_NAMES,
+    FreeConnectionsError,
+    _dofs,
+    find_free_directions,
+    free_connections_report,
+    has_springs,
+    is_flat,
+    line_stretches,
+    model_tolerance,
+    plan_line_ties,
+    plan_springs,
+    plan_ties,
+)
+
+logger = logging.getLogger(__name__)
+
+flatten = itertools.chain.from_iterable
+
+includeZeroLength1DSprings = False
+
+
+class CommandFileConstructor:
+    def __init__(self, data: dict):
+        self.data = data
+        self.env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"))
+
+    def getGroupName(self, name):
+        if "|" in name:
+            info = name.split("|")
+            sortName = "".join(c for c in info[0] if c.isupper())
+            return f"{sortName[2:]}_{info[1]}"
+        else:
+            return name
+
+    def _conditionRows(self, condition, orientation):
+        """The tied degrees of freedom of a condition, one row each along an axis of the orientation, and the
+        stiffness of each sprung degree of freedom.
+
+        A row is tied when its value is True, and sprung when it is a positive stiffness. Each row records its
+        name, so that a relation found redundant at a point can be left out there (see connectivity.py)."""
+        rows = {"names": [], "axes": [], "sans": [], "keep": []}
+        stiffnesses = [0.0] * len(DOF_NAMES)
+        for i, name in enumerate(DOF_NAMES):
+            value = condition[name]
+            if isinstance(value, bool) and value:
+                rows["names"].append(name)
+                rows["axes"].append(tuple(orientation[i % 3]))
+                rows["sans"].append([])
+                rows["keep"].append(True)
+            elif isinstance(value, float) and value > 0:
+                stiffnesses[i] = value
+        return rows, tuple(stiffnesses)
+
+    def _mark_empty_edge_rows(self, edges, mesh, tie_points=(), tolerance=0.0):
+        """Mark each row of a curve connection's ties that holds no node: one left out at points and stretches
+        that hold all the line's nodes, as a line of one segment between two points where connections end, whose
+        ties there hold both its nodes. Code_Aster refuses a tie of no node; such a row is not written. Without
+        the mesh, every row is written."""
+        points = {point["name"]: np.array(point["coordinates"], dtype=float) for point in tie_points}
+        for conn in edges:
+            nodes = None
+            if mesh is not None:
+                nodes = {int(n) for n in mesh.point_sets.get(self.getGroupName(conn["ref_id"]), ())}
+            for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]:
+                liaisons["empty"] = [
+                    nodes is not None and nodes <= self._left_out(nodes, sans, mesh, points, tolerance)
+                    for sans in liaisons["sans"]
+                ]
+
+    @staticmethod
+    def _left_out(nodes, sans, mesh, points, tolerance):
+        """The nodes of the line that the row's SANS_GROUP_NO takes out: those at its points, within the radius
+        of their node groups, and those in its stretches' node groups."""
+        out = set()
+        for name in sans:
+            if name in points:
+                near = np.linalg.norm(mesh.points[sorted(nodes)] - points[name], axis=1) <= tolerance
+                out |= {n for n, hit in zip(sorted(nodes), near) if hit}
+            else:
+                out |= {int(n) for n in mesh.point_sets.get(name, ())}
+        return out
+
+    def calculateConstraints(self, rel):
+        gr1 = rel["groupName1"]
+        gr2 = rel["groupName2"]
+        if not rel["appliedCondition"]:
+            rel["appliedCondition"] = dict.fromkeys(DOF_NAMES, True)
+        liaisons, rel["stiffnesses"] = self._conditionRows(rel["appliedCondition"], rel["orientation"])
+        liaisons["groupNames"] = (gr1, gr1, gr1, gr2, gr2, gr2)
+        liaisons["coeffs"] = [axis + tuple(-v for v in axis) for axis in liaisons["axes"]]
+        liaisons["dofs"] = [_dofs(name) * 2 for name in liaisons["names"]]
+        rel["liaisons"] = liaisons
+
+    def calculateRestraints(self, conn):
+        group = self.getGroupName(conn["ref_id"])
+        condition = conn["appliedCondition"] or dict.fromkeys(DOF_NAMES, False)
+        liaisons, conn["stiffnesses"] = self._conditionRows(condition, conn["orientation"])
+        liaisons["groupNames"] = (group, group, group)
+        liaisons["coeffs"] = list(liaisons["axes"])
+        liaisons["dofs"] = [_dofs(name) for name in liaisons["names"]]
+        conn["liaisons"] = liaisons
+
+    def prepare(self, check_connections: bool = True):
+        """Group names, relations, and the relations left out where connections meet. Returns the points where
+        relations are left out (see connectivity.plan_ties).
+
+        A connection whose nodes have directions that no relation, restraint or spring reaches makes the model
+        singular. Such connections raise FreeConnectionsError, naming them; with check_connections False they
+        are logged as a warning and the model is written as it is."""
+        data = self.data
+        members = data["members"]
+        connections = data["connections"]
+        # --> Delete this reference data and repopulate it with the objects
+        # while going through members
+        for conn in connections:
+            conn["related_members"] = []
+            conn["groupName"] = self.getGroupName(conn["ref_id"])
+            self.calculateRestraints(conn)
+        for el in members:
+            for rel in el["connections"]:
+                conn = next(c for c in connections if c["ref_id"] == rel["related_connection"])
+                rel["conn_string"] = None
+                if conn["geometry_type"] == "Vertex":
+                    rel["conn_string"] = "_0DC_"
+                    rel["springGroupName"] = (
+                        self.getGroupName(rel["relating_member"])
+                        + "_1DS_"
+                        + self.getGroupName(rel["related_connection"])
+                    )
+                if conn["geometry_type"] == "Edge":
+                    rel["conn_string"] = "_1DC_"
+                    # Zero-length segments between the member and the connection, written by the Salome script.
+                    rel["springGroupName"] = (
+                        self.getGroupName(rel["relating_member"]) + "_1DS_" + self.getGroupName(conn["ref_id"])
+                        if has_springs(rel["appliedCondition"])
+                        else None
+                    )
+                if conn["geometry_type"] == "Face":
+                    rel["conn_string"] = "_2DC_"
+                    rel["springGroupName"] = None
+
+                rel["groupName1"] = (
+                    self.getGroupName(rel["relating_member"])
+                    + rel["conn_string"]
+                    + self.getGroupName(rel["related_connection"])
+                )
+                if rel["eccentricity"]:
+                    rel["groupName2"] = (
+                        self.getGroupName(rel["related_connection"])
+                        + "_0DC_"
+                        + self.getGroupName(rel["relating_member"])
+                    )
+                    rel["index"] = len(conn["related_members"]) + 1
+                    rel["unifiedGroupName"] = self.getGroupName(rel["related_connection"]) + "_0DC_%g" % rel["index"]
+                else:
+                    rel["groupName2"] = self.getGroupName(rel["related_connection"])
+                self.calculateConstraints(rel)
+                conn["related_members"].append(rel)
+        # End <--
+        tie_points = plan_ties(data)
+        find_free_directions(
+            data,
+            lambda rel: (
+                (rel["geometry_type"] == "Edge" and bool(rel["springGroupName"]))
+                or (includeZeroLength1DSprings and rel["geometry_type"] == "Vertex")
+            ),
+        )
+        report = free_connections_report(data)
+        if report:
+            message = "\n".join(
+                [f"{len(report)} connection(s) leave directions that Code_Aster cannot solve:", *report]
+            )
+            if check_connections:
+                raise FreeConnectionsError(message)
+            logger.warning(message)
+        return tie_points
+
+    def create_comm(self, path, cases, mesh_path=None, check_connections: bool = True):
+        """Write the command file. The mesh (a MED file) is read when curve connections carry springs, for the
+        length each node stands for. check_connections: see prepare."""
+        self.comm_path = Path(path)
+        self.cases = cases
+
+        data = self.data
+        members = data["members"]
+        connections = data["connections"]
+        tie_points = self.prepare(check_connections)
+        edge_springs = [
+            rel["springGroupName"]
+            for conn in connections
+            if conn["geometry_type"] == "Edge"
+            for rel in conn["related_members"]
+            if rel["springGroupName"]
+        ]
+        needs_mesh = edge_springs or any(
+            conn["geometry_type"] == "Edge" and any(k > 0 for k in conn["stiffnesses"]) for conn in connections
+        )
+        edges = [conn for conn in connections if conn["geometry_type"] == "Edge"]
+        stretches = line_stretches(data)
+        left_out_at_ends = any(
+            any(liaisons["sans"])
+            for conn in edges
+            for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]
+        )
+        reads_mesh = needs_mesh or left_out_at_ends or stretches
+        mesh = meshlane.read(mesh_path, "med") if mesh_path and reads_mesh else None
+        if mesh is not None:
+            plan_line_ties(data, stretches, mesh.point_sets)
+        spring_groups = plan_springs(data, mesh if needs_mesh else None)
+        tolerance = model_tolerance(data)
+        self._mark_empty_edge_rows(edges, mesh, tie_points, tolerance)
+
+        materials = data["db"]["materials"]
+        for _, material in materials.items():
+            material["groupNames"] = tuple([self.getGroupName(rel) for rel in material["related_members"]])
+
+        profiles = data["db"]["profiles"]
+        for _, profile in profiles.items():
+            profile["groupNames"] = tuple([self.getGroupName(rel) for rel in profile["related_members"]])
+
+        edgeGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in members if el["geometry_type"] == "Edge"])
+        faceGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in members if el["geometry_type"] == "Face"])
+        point0DGroupNames = tuple(
+            [self.getGroupName(el["ref_id"]) + "_0D" for el in connections if el["geometry_type"] == "Vertex"]
+        )
+        if includeZeroLength1DSprings:
+            spring1DGroupNames = tuple(
+                flatten(
+                    [[rel["springGroupName"] for rel in el["connections"] if rel["springGroupName"]] for el in members]
+                )
+            )
+        point1DGroupNames = tuple(
+            [self.getGroupName(el["ref_id"]) + "_0D" for el in connections if el["geometry_type"] == "Edge"]
+        )
+
+        rigidLinkGroupNames = []
+        for conn in connections:
+            conn["unifiedGroupNames"] = [
+                rel["unifiedGroupName"] for rel in conn["related_members"] if rel["eccentricity"]
+            ]
+            # if not conn['appliedCondition'] and len(conn['unifiedGroupNames']) == 1:
+            #     conn['appliedCondition'] = {
+            #         'dx': True,
+            #         'dy': True,
+            #         'dz': True
+            #     }
+            if len(conn["unifiedGroupNames"]):
+                conn["unifiedGroupNames"].insert(0, self.getGroupName(conn["ref_id"]))
+                conn["unifiedGroupNames"] = tuple(conn["unifiedGroupNames"])
+            rigidLinkGroupNames.extend(
+                [
+                    self.getGroupName(rel["relating_member"]) + "_1DR_" + self.getGroupName(conn["ref_id"])
+                    for rel in conn["related_members"]
+                    if rel["eccentricity"]
+                ]
+            )
+        rigidLinkGroupNames = tuple(rigidLinkGroupNames)
+
+        # Start of Writng Command File# Define file to write command file for code_aster
+        with self.comm_path.open("w") as f:
+            start_process = self.env.get_template("codeaster/start_process.jinja")
+            f.write(start_process.render())
+
+            read_mesh = self.env.get_template("codeaster/read_mesh.jinja")
+            # Code_Aster takes a mesh at one z as plane, and its points as (x, y).
+            flat = is_flat(data)
+            f.write(
+                read_mesh.render(
+                    tie_points=tie_points,
+                    spring_groups=spring_groups,
+                    tolerance=tolerance,
+                    xyz=lambda c: tuple(c[:2]) if flat else tuple(c),
+                )
+            )
+
+            define_model = self.env.get_template("codeaster/define_model.jinja")
+            f.write(
+                define_model.render(
+                    faceGroupNames=faceGroupNames,
+                    edgeGroupNames=edgeGroupNames,
+                    point0DGroupNames=point0DGroupNames,
+                    point0DGroupNamesPlus=point0DGroupNames
+                    + (spring1DGroupNames if includeZeroLength1DSprings else tuple()),
+                    point1DGroupNames=point1DGroupNames + tuple(edge_springs),
+                    rigidLinkGroupNames=rigidLinkGroupNames,
+                )
+            )
+
+            define_materials = self.env.get_template("codeaster/define_materials.jinja")
+            f.write(
+                define_materials.render(
+                    enumerate=enumerate,
+                    materials=materials,
+                    rigidLinkGroupNames=rigidLinkGroupNames,
+                )
+            )
+
+            define_elements = self.env.get_template("codeaster/define_elements.jinja")
+            f.write(
+                define_elements.render(
+                    len=len,
+                    tuple=tuple,
+                    getGroupName=self.getGroupName,
+                    includeZeroLength1DSprings=includeZeroLength1DSprings,
+                    profiles=profiles,
+                    rigidLinkGroupNames=rigidLinkGroupNames,
+                    beamElements=[el for el in members if el["geometry_type"] == "Edge"],
+                    shellElements=[el for el in members if el["geometry_type"] == "Face"],
+                    vertexConnections=[conn for conn in connections if conn["geometry_type"] == "Vertex"],
+                    edgeConnections=[conn for conn in connections if conn["geometry_type"] == "Edge"],
+                    # faceConnections=[conn for conn in connections if conn["geometry_type"] == "Face"],
+                )
+            )
+
+            define_connections = self.env.get_template("codeaster/define_connections.jinja")
+            f.write(
+                define_connections.render(
+                    len=len,
+                    range=range,
+                    tuple=tuple,
+                    rigidLinkGroupNames=rigidLinkGroupNames,
+                    vertexConnections=[conn for conn in connections if conn["geometry_type"] == "Vertex"],
+                    edgeConnections=[conn for conn in connections if conn["geometry_type"] == "Edge"],
+                    unifiedConnections=[conn for conn in connections if len(conn["unifiedGroupNames"]) > 1],
+                )
+            )
+
+            for case_instant in self.cases:
+                if case_instant == "LC":
+                    define_loads = self.env.get_template("codeaster/define_loads.jinja")
+                    f.write(
+                        define_loads.render(
+                            tuple=tuple,
+                            analysis_time=f"analysis_time_{case_instant}",
+                            load=f"load_{case_instant}",
+                            load_key=f"loads{case_instant}",
+                            start=1.0,
+                            end=float(len(self.data["load_cases"])),
+                            steps=len(self.data["load_cases"]) - 1,
+                            getGroupName=self.getGroupName,
+                            time=tuple([float(t) for t in (range(1, len(self.data["load_cases"]) + 1))]),
+                            vertexLoadElements=[
+                                item
+                                for item in connections
+                                if item["geometry_type"] == "Vertex" and item["loads"] is not None
+                            ],
+                            edgeLoadElements=[
+                                item
+                                for item in members + connections
+                                if item["geometry_type"] == "Edge" and item["loads"] is not None
+                            ],
+                            faceLoadElements=[
+                                item
+                                for item in members + connections
+                                if item["geometry_type"] == "Face" and item["loads"] is not None
+                            ],
+                        )
+                    )
+
+                elif case_instant == "COMB":
+                    define_loads = self.env.get_template("codeaster/define_loads.jinja")
+                    f.write(
+                        define_loads.render(
+                            tuple=tuple,
+                            analysis_time=f"analysis_time_{case_instant}",
+                            load=f"load_{case_instant}",
+                            load_key=f"loads{case_instant}",
+                            start=1.0,
+                            end=float(len(self.data["load_combinations"])),
+                            steps=len(self.data["load_combinations"]) - 1,
+                            getGroupName=self.getGroupName,
+                            time=tuple([float(t) for t in (range(1, len(self.data["load_combinations"]) + 1))]),
+                            vertexLoadElements=[
+                                item
+                                for item in connections
+                                if item["geometry_type"] == "Vertex" and item["loads"] is not None
+                            ],
+                            edgeLoadElements=[
+                                item
+                                for item in members + connections
+                                if item["geometry_type"] == "Edge" and item["loads"] is not None
+                            ],
+                            faceLoadElements=[
+                                item
+                                for item in members + connections
+                                if item["geometry_type"] == "Face" and item["loads"] is not None
+                            ],
+                        )
+                    )
+
+            for case_instant in self.cases:
+                run_analysis = self.env.get_template("codeaster/run_analysis.jinja")
+                if case_instant == "LC":
+                    f.write(
+                        run_analysis.render(
+                            analysis_time="analysis_time_LC",
+                            load=f"load_{case_instant}",
+                            res_Bld=f"res_Bld_{case_instant}",
+                        )
+                    )
+                elif case_instant == "COMB":
+                    f.write(
+                        run_analysis.render(
+                            analysis_time="analysis_time_COMB",
+                            load=f"load_{case_instant}",
+                            res_Bld=f"res_Bld_{case_instant}",
+                        )
+                    )
+
+            for case_instant in self.cases:
+                export_results = self.env.get_template("codeaster/export_results.jinja")
+                if case_instant == "LC":
+                    f.write(
+                        export_results.render(
+                            unit_number=80,
+                            res_Bld=f"res_Bld_{case_instant}",
+                        )
+                    )
+                elif case_instant == "COMB":
+                    f.write(
+                        export_results.render(
+                            unit_number=81,
+                            res_Bld=f"res_Bld_{case_instant}",
+                        )
+                    )
+
+            finish_process = self.env.get_template("codeaster/finish_process.jinja")
+            f.write(finish_process.render())

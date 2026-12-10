@@ -1,5 +1,71 @@
 # A change log of the ifc2ca files
 
+## 09/12/26
+
+- Read conditions that leave some stiffness values unset; an unset value is free
+
+## 06/12/26
+
+- The rigid arms of eccentric connections carry no mass: they take a material of their own, `mat_arm`, with unit stiffness (E = 1, NU = 0) and no density, in place of the first member material's; the solid links (`LIAISON_SOLIDE`) hold them rigid. The self-weight is written on the members alone, so no static result changes
+
+## 29/11/26
+
+- Read the self-weight a load case states, its `SelfWeightCoefficients`: every member carries its own weight along them, a curve member per length (density, g and its section's area) and a surface member per area (density, g and its thickness), with g = 9.81 m/s2 taken as the weight of the model's mass unit in its force unit, written as the members' other distributed loads; Code_Aster refuses gravity (`PESANTEUR`) beside another distributed load on a beam. The load conversion check counts the weight in the IFC's totals. A member whose material states no `MassDensity` is refused by name
+
+- Fix curve connections whose line has a point of a related member inside it, such as another connection ending on a joint between two slabs, which Code_Aster refused because the joint's nodes and the member's edge nodes did not pair up: the line and the edges of every member it relates are now split at those points before meshing, so they are meshed with the same nodes
+- Fix a curve connection meshed as one segment between two points where connections end, such as a short joint or any joint at a mesh size longer than it, which Code_Aster refused as a tie of no node: a tie row left out at points that hold all the line's nodes is not written, as the ties written at those points hold them
+- Fix connections that end inside a curve connection's line, such as a wall meeting another in a T, whose ties there were not checked and could be redundant: the line, and the edges of the members it relates, are split at every point where another connection ends inside it, and the relations there are written once, as where connections end
+- Fix curve connections that overlap along a stretch and tie their members in a loop there, such as two walls tied to each other and each to the same slab, which Code_Aster refused as redundant: the Salome script groups the nodes inside each stretch where lines overlap, and a relation that repeats others along the stretch is left out on them
+
+## 24/11/26
+
+- Read results straight from Code_Aster's result file, without writing IFC: `Ifc2CA.read_results` and `results --format csv|json`, one row per member, case and node, and per case and support point for reactions. CSV is written one file per field, each with its own columns, into the model's `_ifc2ca` folder and named as the run's files are, `<mesh>_<LC|COMB|LC_COMB>_<field>.csv`, so that the files of several models of one IFC file keep apart; `-o` names them otherwise, and `-o -` prints one field to standard output. JSON is one document per run beside them, `<mesh>_<LC|COMB|LC_COMB>_results.json`, nested by field, case and item keyed by its GlobalId, each column's values listed once in node order. Behaviour change: `results` writes CSV by default; `--format ifc` writes the results into the IFC file
+- Support reactions: Code_Aster computes the nodal forces and reactions (`FORC_NODA`, `REAC_NODA`) and writes them to the result file; ifc2ca reads them per support point, ground springs and the rigid links of eccentric members at a support included, and writes them to IFC as `IfcStructuralPointReaction` and `IfcStructuralCurveReaction` in a result group typed `SUPPORT_REACTION`
+- Report two checks of each case after every run, with a warning above a millionth of the load: the load conversion (the IFC model's own load totals against the loads Code_Aster received) and the solution equilibrium (the support reactions against those loads). The command line prints them on standard error; `read_results` and `results --fields` give them as rows, `LoadConversion` and `SolutionEquilibrium`
+- Fix line loads given per projected length, which were scaled by one less the cosine of the angle between the load and the member in place of its sine: at 45 degrees 0.29 of the load in place of 0.71. A load along its member is zero
+- Results are no longer rounded to four decimals, which cut displacements to 0.1 mm, and neither are the projection coefficients of loads given by projected length or the factors of load combinations, which changed the loads by up to 1e-4
+- The axes of members and connections are no longer rounded to six decimals, nor a Poisson's ratio derived from the shear modulus to three
+- Results are written to IFC, CSV and JSON with nine significant digits, which makes them 7 to 21 % shorter on the test models and changes each value by 5e-10 of itself at most; `Ifc2CA.read_results` returns every digit
+- The origins of members and connections and the points of eccentric connections are no longer rounded to six significant digits, which in a model at large coordinates moved them by up to 5e-6 of the coordinate: 0.12 at 500000.12
+- Combined loads are no longer rounded to six significant digits, which moved a combination by up to 5e-6 of the load: each is the float nearest to its exact decimal sum
+- Refuse a point load on a member, which was written as a load per length of the member, and a load with geometry of its own, which was applied over its whole item, naming the action and the item. `parse` and `mesh` stop with the message, as `run` does
+- Fix the results of surface members meshed with quadrangles only, which failed to be read
+- Run Code_Aster by default in `simvia/code_aster:17.4.22` with its `run_aster` launcher, in place of `aethereng/ifc2ca` and `as_run`. In the container, `/opt/activate.sh` is sourced before the launcher where the image has it, as images built with Code_Aster's spack recipe need
+- Run with IfcOpenShell releases that lack `ifcopenshell.util.placement.get_placement`, such as 0.9.0.post1: ifc2ca reads placements through `ifc2ca.placement.get_placement`, which calls IfcOpenShell's function where it exists and reads the placement itself otherwise
+
+## 19/11/26
+
+- Fix a model with a single load case or a single load combination, which Code_Aster refused: its single instant is listed by value and its loads are constants. Models with several instants are written as before
+- Fix connections that meet at a point, such as three joints at a corner of a box or two supports and a joint at its base, which Code_Aster refused as redundant relations: where connections end, a tie or a restraint is written only when it adds a relation, as a spanning tree over the nodes there and the ground
+- Refuse a model whose connections leave directions of their nodes that no relation, restraint or spring reaches, such as a pinned joint between shells with both relationships released or a point connection hinged to all its members, a zero pivot to Code_Aster: ifc2ca names each connection and the directions; make one relationship rigid in those directions or give them a spring. `run --skip-connection-check` (`run_code_aster(check_connections=False)`) writes and runs such a model as it is, with a warning
+- Write the springs of curve connections to members, which were computed and left out: the Salome script joins each connection node to the member node at the same place with a zero-length segment, a discrete element in the axes of the relationship
+- Fix the springs of curve connections, to the ground or to members, which took the stiffness by length as the stiffness of each node: each node takes it times its tributary length, read from the mesh
+- Fix the results of a single load case or combination, which could not be written to IFC: a result field of one instant is read by its name alone, as meshlane gives it
+- Fix a model lying at one z, such as a slab, which Code_Aster refused when ifc2ca selected nodes around a point: the points of such a model are written in the plane
+- Add tests that mesh models with Salome and analyse them with Code_Aster, marked `codeaster`: a box of shells with pinned, fixed and sprung joints and supports, a simply supported plate, two panels at a right angle, walls on springs and a frame with one load case
+- `CommandFileConstructor.create_comm` takes the mesh file (`mesh_path`), and `CommandFileConstructor.prepare` plans the relations without writing. Behaviour change: for a model whose curve connections carry springs, `create_comm` without `mesh_path` now raises `ValueError`, where it wrote the stiffness by length at every node; a curve connection meshed with quadratic segments is refused by name
+
+## 08/11/26
+
+- Breaking: elements are members in the API and the JSON (`get_members`, `parse_member`, `data["members"]`, `relating_member`, `related_members`), items where members and connections are handled together (`parse_item_loads`), and `model_id` is `structural_model_id`
+- Package in `src/ifc2ca/ifc2ca` with a `pyproject.toml`; templates renamed to `.jinja`
+- Add a command line interface: `python -m ifc2ca`
+- Accept an open IFC file (`Ifc2CA(ifc_file=...)`), `get_model` by GlobalId and `set_salome_path`
+- Export each entity's full attributes, all pset properties, a material set table and the products assigned to members
+- Read structural results from IFC (`parse_model_results`, `get_mesh_results`) and write them per load case and combination, in result groups typed as internal force or displacement
+- Run Code_Aster without Docker or in a given Docker image; one export file per run
+- Fix point loads, which failed on unset projection coefficients
+- Read topology outside a `GRAPH_VIEW` subcontext, as older exports write it
+- Read mapped `Vertex` and `Edge` topology, with the mapping applied
+- Skip, with a warning, actions that are in no load group
+- Solve the static analysis with `MULT_FRONT`
+- Log warnings, and raise `Ifc2CAError` for unsupported representations
+
+## 18/01/24
+
+- The pipeline from an IFC structural analysis model to Code_Aster and back: the model read into JSON, a Salome script that builds the geometry and the mesh, the Code_Aster command and export files written from templates, and the internal forces and displacements written back into the IFC model as structural results
+- The scripts of the first version, the bonded case included, move to `_deprecated`
+
 ## 01/03/21
 
 - Add salome and code_aster script files for a "bonded" case, meaning all connections between elements are considered fixed. This allows to consider exported ifc files from commercial software that do not include connections between surface elements (see building_02 example)

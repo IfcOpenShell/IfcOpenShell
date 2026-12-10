@@ -389,6 +389,10 @@ class CreateDrawing(bpy.types.Operator):
         if self.print_all:
             original_drawing_id = active_drawing_id
             drawings_to_print = [d.ifc_definition_id for d in self.props.drawings if d.is_selected and d.is_drawing]
+            # Only print drawings shown in the list, so respect the sheeted drawings filter.
+            if self.props.show_drawings_on_sheets_only:
+                sheeted_ids = tool.Drawing.get_sheeted_drawing_ids()
+                drawings_to_print = [d for d in drawings_to_print if d in sheeted_ids]
         else:
             drawings_to_print = [active_drawing_id]
 
@@ -1878,8 +1882,8 @@ class AddAnnotation(bpy.types.Operator, tool.Ifc.Operator):
         return tool.Ifc.get() and context.scene.camera
 
     @classmethod
-    def description(cls, context, operator):
-        return operator.description or ""
+    def description(cls, context, properties):
+        return properties.description or ""
 
     def _execute(self, context):
         props = tool.Drawing.get_annotation_props()

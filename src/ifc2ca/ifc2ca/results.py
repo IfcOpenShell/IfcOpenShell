@@ -1,0 +1,298 @@
+# Ifc2CA - IFC Code_Aster utility
+# Copyright (C) 2026 Ioannis P. Christovasilis <ipc@aethereng.com>
+#
+# This file is part of Ifc2CA.
+#
+# Ifc2CA is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Ifc2CA is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
+
+# This file was generated with the assistance of an AI coding tool.
+
+"""Results of a Code_Aster run read from its MED file, as rows for CSV or JSON.
+
+Each row is a dict. Displacements and internal forces have one row per member, case and mesh node of the
+member; reactions have one row per case and support point. Values are as Code_Aster wrote them, with every digit;
+the command line writes them to CSV or JSON with nine significant digits (ca2ifc.written).
+
+A support's reaction at a point is the sum of the constraint forces (REAC_NODA) over every mesh node at that
+point, where the ties between a connection's node and the members' nodes cancel and the restraints to the ground
+remain, less the internal force (FORC_NODA) of the springs to the ground at the support's own connection nodes:
+a sprung support reacts through its spring. Points shared by two supports, such as a corner, are one row naming
+both. A support joined to a member with an eccentricity also adds the nodes at the member's end of the rigid link,
+moved to the support point, so that the link's ties cancel as the ones at the point do. Not covered: a support
+whose relationship to a member carries springs, whose force is then counted with the ground springs.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .ca2ifc import field_labels, get_item_data, get_item_result_data, getGroupName
+
+FIELDS = ("Displacements", "InternalForces", "Reactions", "SolutionEquilibrium", "LoadConversion")
+# A residual or a difference above this fraction of the load is reported as a warning after a run.
+EQUILIBRIUM_TOLERANCE = 1e-6
+CURVE_FORCES = ("N", "VY", "VZ", "MT", "MFY", "MFZ")
+# QX and QY, the transverse shear forces, are read and not reported (no ruling yet).
+SURFACE_FORCES = ("NXX", "NYY", "NXY", "MXX", "MYY", "MXY")
+DISPLACEMENTS = ("DX", "DY", "DZ", "DRX", "DRY", "DRZ")
+REACTIONS = ("FX", "FY", "FZ", "MX", "MY", "MZ")
+
+
+def _cases(data: dict, scope: str) -> list[dict]:
+    return data["load_cases"] if scope == "LC" else data["load_combinations"]
+
+
+def member_rows(result, data: dict, scope: str, field: str) -> list[dict]:
+    """Displacements or internal forces of every member, per case and node of the member."""
+    cases = _cases(data, scope)
+    medium = "MODEL_DISP" if field == "Displacements" else "ELEMENT_FORCE"
+    rows = []
+    for member in data["members"]:
+        group = getGroupName(member["ref_id"])
+        info = get_item_data(result, group, member)
+        edge = member["geometry_type"] == "Edge"
+        components = DISPLACEMENTS if field == "Displacements" else CURVE_FORCES if edge else SURFACE_FORCES
+        for case, label in zip(cases, field_labels(result, medium, len(cases))):
+            values = get_item_result_data(result, label, group, member, field_type=field)
+            for i, (node, coords, local) in enumerate(zip(info["points"], info["coords"], info["local_coords"])):
+                row = {
+                    "result": field,
+                    "case": case["Name"],
+                    "item": member["Name"],
+                    "global_id": member.get("GlobalId"),
+                    "node": int(node),
+                    "x": coords[0],
+                    "y": coords[1],
+                    "z": coords[2],
+                }
+                row.update({"s": local[0]} if edge else {"u": local[0], "v": local[1]})
+                row.update({name: values[name][i] for name in components})
+                rows.append(row)
+    return rows
+
+
+def support_points(result, data: dict, tolerance: float) -> list[dict]:
+    """The points where supports are, each with the supports there, all mesh nodes at the point, the supports' own
+    connection nodes there, and the far ends of the supports' eccentric links: the nodes at each end and its offset
+    from the point."""
+    points = np.asarray(result.points, dtype=float)
+    links = {}
+    for member in data["members"]:
+        for rel in member["connections"]:
+            if rel["eccentricity"]:
+                end = getGroupName(rel["related_connection"]) + "_0DC_" + getGroupName(member["ref_id"])
+                links.setdefault(rel["related_connection"], []).append(end)
+    found = []
+    for conn in data["connections"]:
+        if not conn.get("appliedCondition"):
+            continue
+        group = getGroupName(conn["ref_id"])
+        if group not in result.point_sets:
+            raise ValueError(f"The result file has no node group {group} for {conn['ref_id']}")
+        for node in np.asarray(result.point_sets[group]).tolist():
+            place = points[node]
+            point = next((p for p in found if np.linalg.norm(p["coordinates"] - place) <= tolerance), None)
+            if point is None:
+                nodes = np.flatnonzero(np.linalg.norm(points - place, axis=1) <= tolerance).tolist()
+                point = {"coordinates": place, "supports": [], "nodes": nodes, "support_nodes": [], "link_ends": []}
+                found.append(point)
+            if conn not in point["supports"]:
+                point["supports"].append(conn)
+                for end in links.get(conn["ref_id"], []):
+                    if end not in result.point_sets:
+                        raise ValueError(f"The result file has no node group {end} for {conn['ref_id']}")
+                    far = points[np.asarray(result.point_sets[end])[0]]
+                    at = np.flatnonzero(np.linalg.norm(points - far, axis=1) <= tolerance).tolist()
+                    point["link_ends"].append({"nodes": at, "offset": far - place})
+            # Two supports meeting at a point can share a node; its spring counts once.
+            if node not in point["support_nodes"]:
+                point["support_nodes"].append(node)
+    return found
+
+
+def reaction_rows(result, data: dict, scope: str, tolerance: float) -> list[dict]:
+    """The reaction of the supports at each support point, per case, in global axes: forces and moments the
+    supports apply to the structure."""
+    cases = _cases(data, scope)
+    reactions = field_labels(result, "REACTIONS", len(cases))
+    forces = field_labels(result, "NODAL_FORCES", len(cases))
+    rows = []
+    points = support_points(result, data, tolerance)
+    for case, reaction_label, force_label in zip(cases, reactions, forces):
+        constraint = np.asarray(result.point_data[reaction_label], dtype=float)
+        internal = np.asarray(result.point_data[force_label], dtype=float)
+        for point in points:
+            value = constraint[point["nodes"], :6].sum(axis=0) - internal[point["support_nodes"], :6].sum(axis=0)
+            for end in point["link_ends"]:
+                force = constraint[end["nodes"], :3].sum(axis=0)
+                value[:3] += force
+                value[3:] += constraint[end["nodes"], 3:6].sum(axis=0) + np.cross(end["offset"], force)
+            row = {
+                "result": "Reactions",
+                "case": case["Name"],
+                "item": "; ".join(conn["Name"] or "" for conn in point["supports"]),
+                "global_id": "; ".join(conn.get("GlobalId") or "" for conn in point["supports"]),
+                "x": float(point["coordinates"][0]),
+                "y": float(point["coordinates"][1]),
+                "z": float(point["coordinates"][2]),
+            }
+            row.update({name: float(v) for name, v in zip(REACTIONS, value)})
+            rows.append(row)
+    return rows
+
+
+def solution_equilibrium_rows(result, data: dict, scope: str, tolerance: float) -> list[dict]:
+    """The solution equilibrium of each case: the loads Code_Aster received against the support reactions.
+
+    One of two checks of a run; the other is the load conversion (load_conversion_rows).
+
+    The applied loads are the sum over all nodes of the nodal forces less the constraint forces (FORC_NODA less
+    REAC_NODA, which Code_Aster defines as their difference), forces and moments about the global origin. The
+    reactions are those of reaction_rows. Their sum is the residual, given relative to the applied force and, for
+    moments, to the applied force times the model's extent. A residual shows a restraint or spring the support
+    points do not hold, or a solve out of equilibrium. Blind to a load lost before Code_Aster: it would be missing
+    from both sides."""
+    cases = _cases(data, scope)
+    points = np.asarray(result.points, dtype=float)
+    extent = _extent(points)
+    labels = zip(field_labels(result, "REACTIONS", len(cases)), field_labels(result, "NODAL_FORCES", len(cases)))
+    reactions = reaction_rows(result, data, scope, tolerance)
+    rows = []
+    for case, (reaction_label, force_label) in zip(cases, labels):
+        external = np.asarray(result.point_data[force_label], dtype=float)[:, :6]
+        external = external - np.asarray(result.point_data[reaction_label], dtype=float)[:, :6]
+        applied = np.concatenate(
+            [external[:, :3].sum(axis=0), (external[:, 3:] + np.cross(points, external[:, :3])).sum(axis=0)]
+        )
+        supported = np.zeros(6)
+        for row in reactions:
+            if row["case"] == case["Name"]:
+                force = np.array([row[k] for k in REACTIONS[:3]])
+                moment = np.array([row[k] for k in REACTIONS[3:]])
+                supported += np.concatenate([force, moment + np.cross([row["x"], row["y"], row["z"]], force)])
+        residual = applied + supported
+        load = max(float(np.linalg.norm(applied[:3])), 1e-300)
+        row = {"result": "SolutionEquilibrium", "case": case["Name"]}
+        row.update({f"applied_{k}": float(v) for k, v in zip(REACTIONS, applied)})
+        row.update({f"reaction_{k}": float(v) for k, v in zip(REACTIONS, supported)})
+        row.update({f"residual_{k}": float(v) for k, v in zip(REACTIONS, residual)})
+        row["relative_force"] = float(np.linalg.norm(residual[:3])) / load
+        row["relative_moment"] = float(np.linalg.norm(residual[3:])) / (load * max(extent, 1e-300))
+        rows.append(row)
+    return rows
+
+
+def _extent(points: np.ndarray) -> float:
+    """The diagonal of the box around the mesh, the length that makes a moment comparable with a force."""
+    return float(np.linalg.norm(points.max(axis=0) - points.min(axis=0))) if len(points) else 1.0
+
+
+def load_conversion_rows(result, data: dict, scope: str, equilibrium: list[dict]) -> list[dict]:
+    """The load conversion of each case: the IFC model's own load totals against the loads Code_Aster received.
+
+    One of two checks of a run; the other is the solution equilibrium (solution_equilibrium_rows), whose rows give
+    the received loads (applied_*). The IFC totals are read from the IFC apart from the conversion (see
+    Ifc2CA.get_load_totals), forces and moments about the global origin. Their difference is given relative to the
+    load, the larger of the IFC force and the IFC moment over the model's extent, and for moments relative to the
+    load times the extent. A difference shows a load lost, added or scaled between the IFC and Code_Aster, which the
+    solution equilibrium cannot see. Blind to a load the IFC states wrongly: it is on both sides. Empty for a model
+    parsed before the totals were recorded."""
+    cases = _cases(data, scope)
+    if not all("ifc_totals" in case for case in cases):
+        return []
+    extent = max(_extent(np.asarray(result.points, dtype=float)), 1e-300)
+    received_by_case = {row["case"]: row for row in equilibrium}
+    rows = []
+    for case in cases:
+        stated = np.asarray(case["ifc_totals"], dtype=float)
+        received = np.array([received_by_case[case["Name"]][f"applied_{k}"] for k in REACTIONS])
+        difference = received - stated
+        load = max(float(np.linalg.norm(stated[:3])), float(np.linalg.norm(stated[3:])) / extent)
+        row = {"result": "LoadConversion", "case": case["Name"]}
+        row.update({f"ifc_{k}": float(v) for k, v in zip(REACTIONS, stated)})
+        row.update({f"received_{k}": float(v) for k, v in zip(REACTIONS, received)})
+        row.update({f"difference_{k}": float(v) for k, v in zip(REACTIONS, difference)})
+        if load > 0.0:
+            row["relative_force"] = float(np.linalg.norm(difference[:3])) / load
+            row["relative_moment"] = float(np.linalg.norm(difference[3:])) / (load * extent)
+        else:
+            # No load in the IFC: whatever Code_Aster received is all difference.
+            row["relative_force"] = float("inf") if difference[:3].any() else 0.0
+            row["relative_moment"] = float("inf") if difference[3:].any() else 0.0
+        rows.append(row)
+    return rows
+
+
+def load_conversion_line(row: dict) -> str:
+    """The report line of a load conversion row."""
+
+    def vector(prefix):
+        return "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")"
+
+    return (
+        f"Load conversion {row['case']}: IFC {vector('ifc')}, received {vector('received')}, difference "
+        f"{row['relative_force']:.2g} of the load (moments {row['relative_moment']:.2g})"
+    )
+
+
+def solution_equilibrium_line(row: dict) -> str:
+    """The report line of an equilibrium row."""
+
+    def vector(prefix):
+        return "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")"
+
+    return (
+        f"Solution equilibrium {row['case']}: applied {vector('applied')}, reactions {vector('reaction')}, residual "
+        f"{row['relative_force']:.2g} of the load (moments {row['relative_moment']:.2g})"
+    )
+
+
+def totals(rows: list[dict]) -> dict[str, np.ndarray]:
+    """The sum of the reaction forces of each case, by case name: FX, FY and FZ."""
+    sums: dict[str, np.ndarray] = {}
+    for row in rows:
+        if row["result"] == "Reactions":
+            sums.setdefault(row["case"], np.zeros(3))
+            sums[row["case"]] += [row["FX"], row["FY"], row["FZ"]]
+    return sums
+
+
+def nested_rows(rows: list[dict]) -> dict:
+    """The rows of Ifc2CA.read_results nested as field, then case, then item: data["InternalForces"]["LC1"][<GlobalId>]
+    holds the item's name under "item", and each other column once, as the list of its values in the order of the
+    rows, which for a member is the order of its nodes. A check, which has no item, is field, then case, then its
+    values: data["SolutionEquilibrium"]["LC1"]["relative_force"]. Every value of every row is kept. Rows this cannot
+    keep apart raise ValueError: an item with no GlobalId, two names under one GlobalId, rows of one item with
+    different columns, and two check rows of one case."""
+    nested: dict = {}
+    for row in rows:
+        cases = nested.setdefault(row["result"], {})
+        values = {key: value for key, value in row.items() if key not in ("result", "case", "item", "global_id")}
+        if "item" not in row:
+            if row["case"] in cases:
+                raise ValueError(f"Two {row['result']} rows of {row['case']}")
+            cases[row["case"]] = values
+            continue
+        key = row.get("global_id")
+        if not key:
+            raise ValueError(f"A {row['result']} row of {row['item']!r} in {row['case']} has no GlobalId")
+        items = cases.setdefault(row["case"], {})
+        item = items.get(key)
+        if item is None:
+            items[key] = item = {"item": row["item"], **{column: [] for column in values}}
+        elif item["item"] != row["item"] or set(item) - {"item"} != set(values):
+            raise ValueError(f"The {row['result']} rows of {key} in {row['case']} differ in their item or columns")
+        for column, value in values.items():
+            item[column].append(value)
+    return nested

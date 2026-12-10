@@ -20,6 +20,9 @@ from typing import Literal
 
 import gpu
 
+# How far a force arrow's head flares to either side at its base, as a fraction of its length.
+ARROW_HEAD_FLARE = 0.55
+
 
 class DecorationShader:
     "shader for the load decorations"
@@ -36,6 +39,7 @@ class DecorationShader:
             "SINGLE FORCE",
             "SINGLE MOMENT",
             "PLANAR LOAD",
+            "DASHED LINE",
         ],
     ) -> gpu.types.GPUShader:
         """pattern: string description of the desired shader
@@ -48,6 +52,7 @@ class DecorationShader:
         SINGLE FORCE: pattern for single forces
         SINGLE MOMENT: pattern for single moments
         PLANAR LOAD: pattern for planar loads
+        DASHED LINE: pattern for construction lines, with dashes every spacing along coord y
         """
         valid_patterns = {
             "PERPENDICULAR DISTRIBUTED FORCE",
@@ -56,6 +61,7 @@ class DecorationShader:
             "SINGLE FORCE",
             "SINGLE MOMENT",
             "PLANAR LOAD",
+            "DASHED LINE",
         }
         if pattern not in valid_patterns:
             raise ValueError("""pattern must be one of:
@@ -64,11 +70,12 @@ class DecorationShader:
                              DISTRIBUTED MOMENT,
                              SINGLE FORCE,
                              SINGLE MOMENT,
-                             PLANAR LOAD""")
+                             PLANAR LOAD,
+                             DASHED LINE""")
         if "DISTRIBUTED" in pattern.upper():
             shader = self.get_linear_shader(pattern)
             return shader
-        elif "SINGLE" in pattern.upper():
+        elif "SINGLE" in pattern.upper() or pattern == "DASHED LINE":
             shader = self.get_point_shader(pattern)
             return shader
         elif "PLANAR" in pattern.upper():
@@ -199,10 +206,11 @@ class DecorationShader:
         del shader_info
         return shader
 
-    def get_point_shader(self, pattern: Literal["SINGLE FORCE", "SINGLE MOMENT"]) -> gpu.types.GPUShader:
+    def get_point_shader(self, pattern: Literal["SINGLE FORCE", "SINGLE MOMENT", "DASHED LINE"]) -> gpu.types.GPUShader:
         """param: pattern: type of pattern
         SINGLE FORCE,
-        SINGLE MOMENT"""
+        SINGLE MOMENT,
+        DASHED LINE"""
         vert_out = gpu.types.GPUStageInterfaceInfo("my_interface")
         vert_out.smooth("VEC3", "co")
 
@@ -226,8 +234,10 @@ class DecorationShader:
                 "void main()"
                 "{"
                 "float body = step(abs(co.x),0.2*spacing)*step(2.*spacing,co.y);"
-                "float arrow = step(3.5*abs(co.x)+0.02,abs(co.y))*step(co.y,2.*spacing)*step(0.,co.y);"
-                "float d = clamp(body+arrow,0.0,0.5);"
+                f"float arrow = step({1 / ARROW_HEAD_FLARE:.4f}*abs(co.x)+0.02,abs(co.y))"
+                "*step(co.y,2.*spacing)*step(0.,co.y);"
+                # Opaque, so that an arrow covers the dashed axes and construction lines drawn before it.
+                "float d = clamp(body+arrow,0.0,1.0);"
                 "if (d == 0.0) discard;"
                 "FragColor = vec4(color.xyz,d*color.w);"
                 "}"
@@ -244,6 +254,11 @@ class DecorationShader:
                 "if (d == 0.0) discard;"
                 "FragColor = vec4(color.xyz,d*color.w);"
                 "}"
+            )
+
+        elif pattern == "DASHED LINE":
+            shader_info.fragment_source(
+                "void main(){if (fract(co.y / spacing) > 0.5) discard;FragColor = vec4(color.xyz, 0.5 * color.w);}"
             )
 
         shader = gpu.shader.create_from_info(shader_info)

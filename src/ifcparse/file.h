@@ -78,6 +78,9 @@ namespace {
 
 namespace ifcopenshell {
 
+enum class hash_mode { id_sensitive, id_agnostic };
+enum class hash_algorithm { xxhash_h3_64, xxhash_h3_128 };
+
 enum filetype {
     FT_IFCSPF,
     FT_IFCXML,
@@ -176,6 +179,9 @@ private:
 
     ~instance_streamer() = default;
 
+    // Without IFOPSH_SAFE_INSTANCE, the caller owns returned DATA instances;
+    // HEADER instances remain owned by header(). Inline values are transferred
+    // by steal_instances(), or freed with the streamer.
     std::optional<std::tuple<size_t, const ifcopenshell::declaration*, shared_pointer_type>> read_instance();
 };
 
@@ -423,6 +429,13 @@ public:
 
     const spf_header& header() const { return *header_; }
     spf_header& header() { return *header_; }
+
+    /// Hexadecimal fingerprint of the IFC model, optionally including its header.
+    /// Aggregate order is retained. ID-agnostic mode traverses rooted trees and
+    /// allowlisted inverses, replacing STEP IDs with traversal ordinals.
+    std::string hash(hash_mode algo = hash_mode::id_sensitive,
+                     hash_algorithm hash_algo = hash_algorithm::xxhash_h3_128,
+                     bool include_header = false);
 
     static std::string create_timestamp();
 
