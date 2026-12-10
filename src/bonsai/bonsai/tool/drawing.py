@@ -2443,8 +2443,16 @@ class Drawing(bonsai.core.tool.Drawing):
     ) -> set[ifcopenshell.entity_instance]:
         """Return the openings of the elements that the drawing's Exclude filter matches,
         so the drawing can show their hosts uncut (#7472). An opening with no status of its
-        own follows its fillings: it counts as excluded when every filling is, e.g. a new window."""
-        openings = {rel.RelatedOpeningElement for e in elements for rel in getattr(e, "HasOpenings", ())}
+        own follows its fillings: it counts as excluded when every filling is, e.g. a new window.
+        An opening with a demolition infill stays cut, as the infill fills it."""
+        from bonsai.bim.module.void.demolition_infill import has_infill
+
+        openings = {
+            rel.RelatedOpeningElement
+            for e in elements
+            for rel in getattr(e, "HasOpenings", ())
+            if not has_infill(rel.RelatedOpeningElement)
+        }
         exclude = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude")
         if not openings or not exclude:
             return set()

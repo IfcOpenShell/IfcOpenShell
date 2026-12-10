@@ -1248,6 +1248,13 @@ class Geometry(bonsai.core.tool.Geometry):
 
                     change_data(obj, element, mesh)
 
+        # Every recut and reload of a host ends here, so its demolition infills follow its
+        # openings whichever operator changed them (#7472).
+        from bonsai.bim.module.void.demolition_infill import update_host_infills
+
+        for element in elements:
+            update_host_infills(element)
+
     @classmethod
     def does_shape_has_openings(
         cls, shape: Union[ifcopenshell.geom.ShapeElementType, ifcopenshell.geom.ShapeType]

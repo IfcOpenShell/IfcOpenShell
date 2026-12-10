@@ -1887,9 +1887,13 @@ class Sequence(bonsai.core.tool.Sequence):
     @classmethod
     def set_hidden_openings(cls, openings: set[ifcopenshell.entity_instance]) -> None:
         """Skip the cuts of these voiding openings, replacing any hidden before, and recut
-        the hosts whose openings changed.
+        the hosts whose openings changed. An opening with a demolition infill stays cut,
+        as the infill fills it.
 
         The IFC model is left unmodified, see ``status_hidden_openings_uncut``."""
+        from bonsai.bim.module.void.demolition_infill import has_infill
+
+        openings = {opening for opening in openings if not has_infill(opening)}
         ifc_file = tool.Ifc.get()
         previous = cls._status_hidden_openings if cls._status_hidden_openings_file is ifc_file else set()
         hosts: dict[int, ifcopenshell.entity_instance] = {}
