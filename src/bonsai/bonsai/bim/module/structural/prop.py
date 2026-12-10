@@ -53,6 +53,17 @@ def update_unused_loads_only(self: "BIMStructuralProperties", context: bpy.types
     bpy.ops.bim.load_structural_loads()
 
 
+def update_active_structural_load_index(self: "BIMStructuralProperties", context: bpy.types.Context) -> None:
+    if not 0 <= self.active_structural_load_index < len(self.structural_loads):
+        return
+    item = self.structural_loads[self.active_structural_load_index]
+    try:
+        load = tool.Ifc.get().by_id(item.ifc_definition_id)
+    except RuntimeError:
+        return
+    tool.Structural.select_load_items(load)
+
+
 def get_buildings(self: "BIMStructuralProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
     if not StructuralAnalysisModelsData.is_loaded:
         StructuralAnalysisModelsData.load()
@@ -262,11 +273,33 @@ class BIMStructuralProperties(PropertyGroup):
         update=updateApplicableStructuralLoadTypes,
     )
     applicable_structural_loads: EnumProperty(items=get_applicable_structural_loads, name="Applicable Structural Loads")
+    # How a line or area load chosen in the picker is applied: kept on each applied load, not on the load.
+    apply_load_axes: EnumProperty(
+        name="Axes",
+        description="The axes the components of the load are taken in, on each member it is applied to",
+        items=[
+            ("GLOBAL_COORDS", "Global", "The project's axes: Z is vertical"),
+            (
+                "LOCAL_COORDS",
+                "Local",
+                "The member's own axes: for a surface member Z is normal to its surface, "
+                "for a curve member X runs along it and Z follows its Axis",
+            ),
+        ],
+    )
+    apply_load_projected: BoolProperty(
+        name="Per Projected Length",
+        description="Apply the load per length or area of the member projected across its direction, as snow on a "
+        "rafter or a pitched roof is given per horizontal length or plan area, instead of per true length or area "
+        "of the member. Global axes only",
+    )
     load_group_activities: CollectionProperty(name="Load Group Activities", type=StructuralActivity)
     active_load_group_activity_index: IntProperty(name="Active Load Group Activity Index")
 
     structural_loads: CollectionProperty(name="Structural Loads", type=StructuralLoad)
-    active_structural_load_index: IntProperty(name="Active Structural Load Index")
+    active_structural_load_index: IntProperty(
+        name="Active Structural Load Index", update=update_active_structural_load_index
+    )
     active_structural_load_id: IntProperty(name="Active Structural Load Id")
     is_editing_loads: BoolProperty(name="Is Editing Loads", default=False)
     structural_load_types: EnumProperty(items=get_structural_load_types, name="Structural Load Types")
@@ -318,16 +351,6 @@ class BIMStructuralProperties(PropertyGroup):
             ("BOTH", "Both", "Show the resultant of point forces with their components"),
             ("RESULTANT", "Resultant", "Show only the resultant of point forces"),
             ("COMPONENTS", "Components", "Show only the X, Y and Z components of point forces"),
-            (
-                "PARALLELOGRAM",
-                "Parallelogram",
-                "Show each point force from its point, adding them into their resultant by the parallelogram law",
-            ),
-            (
-                "TIP_TO_TAIL",
-                "Tip-to-Tail",
-                "Show each point force tip to tail, with their resultant closing the chain",
-            ),
         ],
         name="Point Forces",
         default="BOTH",
@@ -367,25 +390,6 @@ class BIMStructuralProperties(PropertyGroup):
         step=10,
         update=update_loads_display,
     )
-    show_force_angles: BoolProperty(
-        name="Angles",
-        description="Mark the angle of each point force from a horizontal reference axis",
-        default=True,
-        update=update_loads_display,
-    )
-    angle_reference: EnumProperty(
-        items=[
-            (
-                "HORIZONTAL",
-                "Nearest Horizontal",
-                "The acute angle from the nearest horizontal axis, as statics texts draw",
-            ),
-            ("POSITIVE_X", "+X Axis", "The angle counter-clockwise from the +X axis"),
-        ],
-        name="Angle From",
-        default="HORIZONTAL",
-        update=update_loads_display,
-    )
     force_scale: FloatProperty(
         name="Force Scale",
         description="Force per unit length to draw point forces to scale. Zero fits them automatically",
@@ -412,6 +416,8 @@ class BIMStructuralProperties(PropertyGroup):
         active_load_group_id: int
         applicable_structural_load_types: str
         applicable_structural_loads: str
+        apply_load_axes: str
+        apply_load_projected: bool
         load_group_activities: bpy.types.bpy_prop_collection_idprop[StructuralActivity]
         active_load_group_activity_index: int
 
@@ -440,8 +446,6 @@ class BIMStructuralProperties(PropertyGroup):
         load_group_to_show: str
         force_display: str
         force_scale: float
-        show_force_angles: bool
-        angle_reference: str
         force_decimals: int
         angle_decimals: int
         arrow_thickness: float

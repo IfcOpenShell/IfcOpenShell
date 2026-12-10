@@ -13,8 +13,8 @@ endif()
 
 foreach(schema ${SCHEMA_VERSIONS})
     file(GLOB IFCGEOM_I_FILES *.i)
-    file(GLOB IFCGEOM_H_FILES *.h)
-    file(GLOB IFCGEOM_CPP_FILES *.cpp)
+    file(GLOB IFCGEOM_H_FILES CONFIGURE_DEPENDS *.h)
+    file(GLOB IFCGEOM_CPP_FILES CONFIGURE_DEPENDS *.cpp)
     set(IFCGEOM_FILES ${IFCGEOM_CPP_FILES} ${IFCGEOM_H_FILES} ${IFCGEOM_I_FILES})
 
     add_library(geometry_mapping_ifc${schema} SHARED ${IFCGEOM_FILES})

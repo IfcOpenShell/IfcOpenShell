@@ -21,7 +21,7 @@ message("Running CMakeLists.txt in /src/ifcviewer-minimal")
 
 find_package(Qt${QT_VERSION} COMPONENTS Widgets REQUIRED PATHS ${QT_DIR})
 
-file(GLOB IFCVIEWER_MIN_CPP_FILES ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+file(GLOB IFCVIEWER_MIN_CPP_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 
 add_executable(IfcViewerMinimal ${IFCVIEWER_MIN_CPP_FILES})
 

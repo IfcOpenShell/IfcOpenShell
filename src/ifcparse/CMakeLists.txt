@@ -1,5 +1,5 @@
-file(GLOB IFCPARSE_H_FILES_ALL *.h)
-file(GLOB IFCPARSE_CPP_FILES_ALL *.cpp)
+file(GLOB IFCPARSE_H_FILES_ALL CONFIGURE_DEPENDS *.h)
+file(GLOB IFCPARSE_CPP_FILES_ALL CONFIGURE_DEPENDS *.cpp)
 
 foreach(file ${IFCPARSE_H_FILES_ALL})
     get_filename_component(filename "${file}" NAME)
@@ -123,6 +123,10 @@ foreach(schema ${SCHEMA_VERSIONS})
 endforeach()
 
 # CMake installation targets
+install(FILES third_party/xxhash.LICENSE
+    DESTINATION ${INCLUDEDIR}/ifcparse/third_party
+)
+
 install(FILES ${IFCPARSE_H_FILES}
     DESTINATION ${INCLUDEDIR}/ifcparse
 )

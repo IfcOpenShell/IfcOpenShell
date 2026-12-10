@@ -11,6 +11,7 @@
 #include <functional>
 #include <ifcparse/exception.h>
 #include <ifcparse/file.h>
+#include <ifcparse/instance_data.h>
 #include <ifcparse/parse.h>
 #include <map>
 #include <plugin/plugin.h>
@@ -21,6 +22,39 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+TEST_CASE("Attribute visitors borrow const in-memory values", "[ifcparse][attribute][visitor]") {
+    ifcopenshell::in_memory_attribute_storage storage(1);
+    auto verify = [&](auto value) {
+        using T = std::decay_t<decltype(value)>;
+        storage.set(0, std::move(value));
+        const auto& stored = std::as_const(storage).get<T>(0);
+        bool called = false;
+        auto result = ifcopenshell::attribute_value(&storage, 0).apply_visitor([&](auto&& actual) -> int {
+            if constexpr (std::is_same_v<std::decay_t<decltype(actual)>, T>) {
+                CHECK(std::is_const_v<std::remove_reference_t<decltype(actual)>>);
+                CHECK(std::addressof(actual) == std::addressof(stored));
+                if constexpr (std::is_same_v<T, std::vector<std::vector<double>>>) {
+                    CHECK(actual[0].data() == stored[0].data());
+                    CHECK(actual[1].data() == stored[1].data());
+                }
+                called = true;
+            } else {
+                FAIL("Unexpected attribute value type");
+            }
+            return 17;
+        });
+        CHECK(called);
+        CHECK(result == 17);
+    };
+    verify(int64_t{42});
+    verify(std::string(256, 'x'));
+    verify(std::vector<double>{1., 2., 3.});
+    verify(std::vector<std::vector<double>>{{1., 2., 3.}, {4., 5., 6.}});
+    verify(std::vector<std::string>{"a", "b"});
+    verify(boost::dynamic_bitset<>(std::string("001101")));
+    verify(ifcopenshell::blank{});
+}
 
 TEST_CASE("SPF strings can be encoded and decoded", "[ifcparse]") {
     const std::string decoded = "Caf\xC3\xA9" "'s \\";

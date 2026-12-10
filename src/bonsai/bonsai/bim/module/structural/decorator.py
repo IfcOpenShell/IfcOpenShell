@@ -186,7 +186,10 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
         """draw the 3D representation of loads"""
         if not self.decoration_data.is_empty:
             hovered = self.hovered["info"] if self.hovered else -1
-            for i, info in enumerate(self.shader_info):
+            # Dashed lines first, as axes and construction are, so that arrows and solid lines cover them.
+            order = sorted(range(len(self.shader_info)), key=lambda i: not self.shader_info[i].get("dashed"))
+            for i in order:
+                info = self.shader_info[i]
                 if not self.is_visible(info):
                     continue
                 shader = info["shader"]
@@ -204,9 +207,9 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
                         rgb = [min(c, 1.0) for c in value[:3]]
                         # Highlight by contrast: light arrows, such as white resultants, darken; others brighten.
                         if 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 0.85:
-                            value = tuple(c * 0.5 for c in rgb) + (2,)
+                            value = tuple(c * 0.5 for c in rgb) + (1.0,)
                         else:
-                            value = tuple(c + (1 - c) * 0.6 for c in rgb) + (2,)
+                            value = tuple(c + (1 - c) * 0.6 for c in rgb) + (1.0,)
                     shader.uniform_float(key, value)
 
                 batch.draw(shader)

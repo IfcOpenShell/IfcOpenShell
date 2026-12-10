@@ -17,7 +17,8 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
-from collections.abc import Iterable
+import traceback
+from collections.abc import Callable, Iterable
 from math import sin
 from typing import Literal, TypedDict, Union
 
@@ -34,7 +35,7 @@ import numpy.typing as npt
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.structural.shader import DecorationShader
+from bonsai.bim.module.structural.shader import ARROW_HEAD_FLARE, DecorationShader
 
 
 class MemberInfo(TypedDict):
@@ -79,6 +80,9 @@ ProcessedLoad = TypedDict(
         "discrete loads": list[list[DiscreteConfigItem]],
     },
 )
+
+
+PLANAR_LOAD_COLOR = (0.2, 0.0, 1.0, 1.0)
 
 
 def box_crosses_segments(
@@ -154,6 +158,19 @@ class ScreenGrid:
 class ShaderInfo:
     # Values of a load being edited, by load id, shown in place of its own until the edit is confirmed or cancelled.
     preview: dict[int, dict[str, Union[float, None]]] = {}
+
+    # Other add-ons drawing the forces at a point their own way, such as added by the parallelogram law. Each is
+    # called as drawer(builder, forces, activities, location, axes, scale, size), after forces of no size are left
+    # out, for point loads and for the resultants of line loads alike:
+    #   forces: the X, Y and Z components of each force in Blender's axes, as numpy arrays;
+    #   activities: the id of the applied load each force is, or 0, to pass to add_force_arrow so it can be picked;
+    #   location: the point; axes: a matrix whose columns are the X, Y and Z axes shown, global or the item's own;
+    #   scale: Blender length per unit of force; size: the longest arrow's length, which heads and dashes suit.
+    # One that returns True has drawn them, and Bonsai draws nothing more there. One that raises is reported, what
+    # it drew is taken away, and the next drawer, or Bonsai, draws them instead. Of the builder, a drawer may use
+    # add_force_arrow, add_dashed_line, get_label_side, force_unit, and text_info, a list of labels each a dict of
+    # "position", "text", "color" and "away", the direction the label keeps to from its position.
+    point_force_drawers: list[Callable[..., bool]] = []
 
     def __init__(self) -> None:
         self.is_empty = True
@@ -367,12 +384,12 @@ class ShaderInfo:
     def get_planar_loads(self) -> None:
         """get the necessary information to render the planar load representation in 3D and its text information"""
 
-        list_of_surfaces = self.surface_members
         shader = self.shader.new("PLANAR LOAD")
-        maximum = 0
-        for value in list_of_surfaces.values():
+        props = tool.Structural.get_structural_props()
+        reference_frame = props.reference_frame
+        loaded = []
+        for value in self.surface_members.values():
             surf = value["member"]
-            self.tag_new_entries(tool.Ifc.get_object(surf))
             activity_list = value["activities"]
             if len(activity_list) == 0:
                 continue
@@ -380,12 +397,13 @@ class ShaderInfo:
             # Loads all per projected area are drawn as given, and labelled so; others are added per true area.
             projected = all(ifcopenshell.util.structural.is_projected(a) for a, _ in activity_list)
             values = self.get_planar_loads_values(activity_list, rotation, per_true_area=not projected)
-            if maximum == 0:
-                maximum = max([abs(float(i)) for i in values])
-                if maximum == 0:
-                    continue
-            props = tool.Structural.get_structural_props()
-            reference_frame = props.reference_frame
+            # A leftover such as RFEM's 1.9e-308 has no length (its square underflows): it is not a load to draw.
+            if np.linalg.norm(values):
+                loaded.append((surf, rotation, projected, values))
+        # One scale for every surface, so that their loads compare.
+        maximum = max((float(np.max(np.abs(values))) for *_, values in loaded), default=0.0)
+        for surf, rotation, projected, values in loaded:
+            self.tag_new_entries(tool.Ifc.get_object(surf))
             orientation = np.eye(3)
             if reference_frame == "LOCAL_COORDS":
                 orientation = rotation
@@ -424,7 +442,8 @@ class ShaderInfo:
             self.text_info.append(
                 {
                     "position": mat @ center - Vector((orientation @ values) * 0.2 / maximum),
-                    "text": f"{values[2]:.5f} {self.planar_force_unit}{' projected' if projected else ''}",
+                    "text": self.get_planar_load_label(values, props.force_decimals, projected),
+                    "color": PLANAR_LOAD_COLOR,
                 }
             )
 
@@ -433,9 +452,20 @@ class ShaderInfo:
                     "shader": shader,
                     "args": {"position": positions, "coord": coord},
                     "indices": indices,
-                    "uniforms": [["color", (0.2, 0, 1, 1)], ["spacing", 0.2]],
+                    "uniforms": [["color", PLANAR_LOAD_COLOR], ["spacing", 0.2]],
                 }
             )
+
+    def get_planar_load_label(self, values: np.ndarray, decimals: int, projected: bool = False) -> str:
+        """An area load's components in the reference frame shown, each named by its axis.
+
+        Only the components that show at the decimals chosen are given, or the largest to two significant figures if
+        none does. A load normal to a wall is horizontal, so a label of Z alone read 0 in global axes."""
+        parts = [f"{axis} {v:.{decimals}f}" for axis, v in zip("XYZ", values) if round(float(v), decimals) != 0]
+        if not parts:
+            i = int(np.argmax(np.abs(values)))
+            parts = [f"{'XYZ'[i]} {values[i]:.2g}"]
+        return f"{', '.join(parts)} {self.planar_force_unit}{' projected' if projected else ''}"
 
     def get_planar_loads_values(
         self,
@@ -600,8 +630,8 @@ class ShaderInfo:
         rotation: np.ndarray,
         activities: Union[list[int], None] = None,
     ) -> None:
-        """Draw point forces at a point from the point outwards, to scale, as chosen by force_display:
-        the components or resultant of their sum, or each force added by the parallelogram law or tip to tail.
+        """Draw point forces at a point from the point outwards, to scale, as chosen by force_display: the
+        components or the resultant of their sum, or both, unless one of point_force_drawers draws them.
 
         forces: the X, Y and Z components of each force, in the reference frame being shown
         activities: the id of the activity applying each force, if any
@@ -632,147 +662,49 @@ class ShaderInfo:
         # Arrowheads, shafts and dashes are sized to the longest arrow, so they read the same at any scale.
         size = longest * scale
 
-        # Components lie on the axes, so they get no angle.
         axes = rotation if props.reference_frame == "LOCAL_COORDS" else np.eye(3)
+        for drawer in self.point_force_drawers:
+            drawn = len(self.info), len(self.text_info), len(self.pickables)
+            try:
+                if drawer(self, forces, activities, location, axes, scale, size):
+                    return
+            except Exception:
+                # An add-on's error is its own: what it drew is taken away, and the loads are drawn without it.
+                traceback.print_exc()
+                del self.info[drawn[0] :], self.text_info[drawn[1] :], self.pickables[drawn[2] :]
+
         values = axes.T @ resultant
         axis_colors = [(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)]
-        components = [
-            (values[j] * axes[:, j], axis_colors[j], False, single) for j in range(3) if abs(values[j]) > 1e-9
-        ]
-        colors = [(0.3, 0.8, 1, 1), (1, 0.4, 0.8, 1), (1, 0.9, 0.3, 1), (0.5, 1, 0.5, 1)]
-
-        mode = props.force_display
-        if mode in ("PARALLELOGRAM", "TIP_TO_TAIL"):
-            # A single force has nothing to add to, so show it resolved into its components instead:
-            # they are the legs of its parallelogram, and it is the diagonal.
-            vectors = (
-                components
-                if len(forces) == 1
-                else [(f, colors[i % len(colors)], True, activities[i]) for i, f in enumerate(forces)]
-            )
-            show_resultant = len(vectors) > 1
-        elif mode == "RESULTANT":
+        components = [(values[j] * axes[:, j], axis_colors[j]) for j in range(3) if abs(values[j]) > 1e-9]
+        # A choice since removed, saved in a .blend, reads as none: drawn as the default.
+        mode = props.force_display or "BOTH"
+        if mode == "RESULTANT":
             vectors, show_resultant = [], True
         else:
             vectors = components
             # A resultant drawn over a single component would only hide it.
             show_resultant = mode == "BOTH" and len(components) > 1
 
-        start = location
-        running = np.zeros(3)
-        arcs_at_tail: dict[tuple, int] = {}
-        reference_axes: dict[tuple, tuple] = {}
-        # In a tip-to-tail chain every tip is the next tail, so labels go at the middle of each arrow, outside
-        # the polygon the chain and its resultant make; elsewhere tails are shared, so labels go at the tips.
-        chain = np.cumsum([np.zeros(3)] + [vector for vector, *_ in vectors], axis=0) * scale + location
-        centre = chain.mean(axis=0) if mode == "TIP_TO_TAIL" else None
-        for i, (vector, color, has_angle, activity) in enumerate(vectors):
-            tail = start if mode == "TIP_TO_TAIL" else location
-            if mode == "PARALLELOGRAM" and i:
-                # Complete the parallelogram of the vectors so far and this one. Each side is coloured
-                # as the vector it is parallel to; the sum of the vectors so far is a resultant, in white.
-                corner = location + (running + vector) * scale
-                running_color = vectors[0][1] if i == 1 else (1, 1, 1, 1)
-                self.add_dashed_line(location + running * scale, corner, size, color)
-                self.add_dashed_line(location + vector * scale, corner, size, running_color)
-                if i < len(vectors) - 1:
-                    self.add_dashed_line(location, corner, size, (1, 1, 1, 1))  # An intermediate resultant.
-            tip = tail + vector * scale
+        for vector, color in vectors:
             label = f"{np.linalg.norm(vector):.{props.force_decimals}f} {self.force_unit}"
-            if centre is None:
-                self.add_force_arrow(tail, tip, color, label, size, activity=activity)
-            else:
-                side = self.get_label_side(vector, (tail + tip) / 2 - centre)
-                self.add_force_arrow(
-                    tail, tip, color, label, size, label_away=side, label_at_middle=True, activity=activity
-                )
-            if props.show_force_angles and has_angle:
-                self.add_force_angle(tail, vector, size, color, arcs_at_tail, reference_axes)
-            start = tip
-            running = running + vector
+            self.add_force_arrow(location, location + vector * scale, color, label, size, activity=single)
 
         if show_resultant:
             label = f"{'R = ' if len(forces) > 1 else ''}{np.linalg.norm(resultant):.{props.force_decimals}f} {self.force_unit}"
-            if abs(resultant[1]) < 1e-9 and not props.show_force_angles:
+            if abs(resultant[1]) < 1e-9:
                 label += f" at {np.degrees(np.arctan2(resultant[2], resultant[0])):.{props.angle_decimals}f} deg"
             # Alpha 2 because the shader caps opacity at half of it; the resultant draws fully opaque.
-            # Labelled to the side, as a resultant often runs along one of the forces: outside the chain's
-            # polygon, or else above.
-            tip = location + resultant * scale
-            outside = np.array((0, 0, 1.0)) if centre is None else (location + tip) / 2 - centre
+            # Labelled to the side, above, as a resultant often runs along one of the forces.
             self.add_force_arrow(
                 location,
-                tip,
+                location + resultant * scale,
                 (1, 1, 1, 2),
                 label,
                 size,
                 spacing=0.3,
-                label_away=self.get_label_side(resultant, outside),
-                label_at_middle=centre is not None,
+                label_away=self.get_label_side(resultant, np.array((0, 0, 1.0))),
                 activity=single,
             )
-            if props.show_force_angles:
-                self.add_force_angle(location, resultant, size, (1, 1, 1, 1), arcs_at_tail, reference_axes)
-        self.add_reference_axes(reference_axes, size)
-
-    def add_force_angle(
-        self,
-        tail: np.ndarray,
-        vector: np.ndarray,
-        size: float,
-        color: tuple,
-        arcs_at_tail: dict[tuple, int],
-        reference_axes: dict[tuple, tuple],
-    ) -> None:
-        """Mark a force's angle from a horizontal reference axis, as an arc in the X-Z plane"""
-        if abs(vector[1]) > 1e-9 * np.linalg.norm(vector):
-            return  # Not in the X-Z plane, so one angle does not describe it.
-        props = tool.Structural.get_structural_props()
-        end = np.degrees(np.arctan2(vector[2], vector[0]))
-        start = 0.0
-        if props.angle_reference == "HORIZONTAL" and vector[0] < -1e-9 * np.linalg.norm(vector):
-            # Measured from -X, so that the angle is the acute one statics texts draw.
-            start = 180.0
-            end = end if end > 0 else end + 360
-        if abs(end - start) < 0.01:
-            return
-        key = tuple(np.round(tail, 6))
-        arcs_at_tail.setdefault(key, 0)
-        # Arcs sharing a tail get growing radii so that they do not overlap.
-        radius = size * (0.18 + 0.05 * arcs_at_tail[key])
-        arcs_at_tail[key] += 1
-        reference_axes.setdefault((key, start), (tail, start, []))[2].append((radius, color))
-        steps = max(4, int(abs(end - start) / 5))
-        points = [
-            tail + radius * np.array((np.cos(a), 0, np.sin(a))) for a in np.radians(np.linspace(start, end, steps + 1))
-        ]
-        for a, b in zip(points, points[1:]):
-            self.add_dashed_line(a, b, size, color, dashed=False)
-        middle = np.radians((start + end) / 2)
-        outward = np.array((np.cos(middle), 0, np.sin(middle)))
-        # Away from the arc, and above or below the reference axis so small angles keep off the lines.
-        away = outward + np.array((0, 0, np.sign(vector[2])))
-        angle = abs(end - start) if props.angle_reference == "HORIZONTAL" else end
-        self.text_info.append(
-            {
-                "position": tail + radius * outward,
-                "text": f"θ = {angle:.{props.angle_decimals}f}°",
-                "color": color,
-                "away": away / np.linalg.norm(away),
-            }
-        )
-
-    def add_reference_axes(self, reference_axes: dict[tuple, tuple], size: float) -> None:
-        """Draw the horizontal axes angles are measured from, each band coloured as the arc that starts in it"""
-        for tail, start, arcs in reference_axes.values():
-            direction = np.array((np.cos(np.radians(start)), 0, 0))
-            arcs.sort(key=lambda arc: arc[0])
-            band_start = 0.0
-            for i, (radius, color) in enumerate(arcs):
-                # Bands end just past their arc, before the next arc out; the last runs on to the axis' length.
-                band_end = radius + size * 0.04 if i < len(arcs) - 1 else max(radius + size * 0.04, size * 0.45)
-                self.add_dashed_line(tail + direction * band_start, tail + direction * band_end, size, color)
-                band_start = band_end
 
     def get_label_side(self, vector: np.ndarray, towards: np.ndarray) -> np.ndarray:
         """Get the direction square to a vector, in the X-Z plane where possible, on the side of towards"""
@@ -802,15 +734,24 @@ class ShaderInfo:
         label_at_middle: bool = False,
         activity: int = 0,
     ) -> None:
-        """Add an arrow from tail to tip, its head and shaft sized to size, the longest arrow drawn with it"""
+        """Add an arrow from tail to tip, its head and shaft sized to size, the longest arrow drawn with it.
+
+        spacing: the shaft's width, 0.2 for a force and 0.3 for a resultant, scaled by Arrow Thickness
+        label_away: the direction its label keeps to, along the arrow if None
+        label_at_middle: label it at its middle rather than its tip, as a tip-to-tail chain's arrows are
+        activity: the id of the applied load it is, if one, so that picking it edits that load
+        """
         length = np.linalg.norm(tip - tail)
         if not length:
             return
         direction = (tip - tail) / length
         # The shader works in units of a fifth of size: the head is 2 * spacing of them long.
         unit = size / 5
+        # The shader draws within a triangle from the tip, which is made wide enough at the head's base for its
+        # flare, ARROW_HEAD_FLARE of its length to either side: a long arrow's would otherwise narrow its head.
+        spread = max(1.0, 1.1 * ARROW_HEAD_FLARE * length / unit)
         d2, d3 = self.get_perpendicular_axes(direction)
-        d2, d3 = d2 * unit, d3 * unit
+        d2, d3 = d2 * unit * spread, d3 * unit * spread
         self.info.append(
             {
                 "shader": self.shader.new("SINGLE FORCE"),
@@ -818,10 +759,10 @@ class ShaderInfo:
                     "position": [tip, tail + d2, tail - d2, tail + d3, tail - d3],
                     "coord": [
                         (0, 0, 0),
-                        (1, length / unit, 0),
-                        (-1, length / unit, 0),
-                        (1, length / unit, 0),
-                        (-1, length / unit, 0),
+                        (spread, length / unit, 0),
+                        (-spread, length / unit, 0),
+                        (spread, length / unit, 0),
+                        (-spread, length / unit, 0),
                     ],
                 },
                 "indices": [(0, 1, 2), (0, 3, 4)],
@@ -845,6 +786,7 @@ class ShaderInfo:
     def add_dashed_line(
         self, start: np.ndarray, end: np.ndarray, size: float, color: tuple, dashed: bool = True
     ) -> None:
+        """Add a line from start to end, dashed unless not, its width and dashes suited to size"""
         width = size * 0.003
         length = np.linalg.norm(end - start)
         if not length:
@@ -864,6 +806,7 @@ class ShaderInfo:
                 "uniforms": [["color", color], ["spacing", size * 0.03 if dashed else size * 1000]],
                 # On screen, labels keep off a solid line, as an angle's arc; dashed guides they may cross.
                 "segment": None if dashed else (start, end),
+                "dashed": dashed,
             }
         )
 

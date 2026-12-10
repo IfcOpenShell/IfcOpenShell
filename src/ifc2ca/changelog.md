@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 06/12/26
+
+- The rigid arms of eccentric connections carry no mass: they take a material of their own, `mat_arm`, with unit stiffness (E = 1, NU = 0) and no density, in place of the first member material's; the solid links (`LIAISON_SOLIDE`) hold them rigid. The self-weight is written on the members alone, so no static result changes
+
 ## 29/11/26
 
 - Read the self-weight a load case states, its `SelfWeightCoefficients`: every member carries its own weight along them, a curve member per length (density, g and its section's area) and a surface member per area (density, g and its thickness), with g = 9.81 m/s2 taken as the weight of the model's mass unit in its force unit, written as the members' other distributed loads; Code_Aster refuses gravity (`PESANTEUR`) beside another distributed load on a beam. The load conversion check counts the weight in the IFC's totals. A member whose material states no `MassDensity` is refused by name
