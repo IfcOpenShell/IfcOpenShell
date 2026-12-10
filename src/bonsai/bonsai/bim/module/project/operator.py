@@ -724,6 +724,224 @@ class AppendLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
                 ifc_importer.create_style(element)
 
 
+UPDATE_CHOICE_LABELS = {
+    "attributes": "Attributes",
+    "geometry": "Geometry",
+    "materials": "Material",
+    "profiles": "Profiles",
+    "styles": "Styles",
+    "property_sets": "Property Sets",
+    "classifications": "Classifications",
+}
+
+UPDATE_SOURCE_ITEMS = [
+    ("PROJECT", "Project", "Keep the project's"),
+    ("LIBRARY", "Library", "Take the library's"),
+]
+
+
+class UpdateLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.update_library_element"
+    bl_label = "Update from Library"
+    bl_options = {"REGISTER", "UNDO"}
+    bl_description = (
+        "Update the project's copy of this type with the library's version, matched by GlobalId.\n\n"
+        "Choose which parts come from the library and which stay as they are in the project"
+    )
+    attributes: bpy.props.EnumProperty(
+        items=UPDATE_SOURCE_ITEMS, name="Attributes", default="LIBRARY", description="Name, description, type"
+    )
+    geometry: bpy.props.EnumProperty(
+        items=UPDATE_SOURCE_ITEMS, name="Geometry", default="LIBRARY", description="The type's representation maps"
+    )
+    materials: bpy.props.EnumProperty(
+        items=UPDATE_SOURCE_ITEMS,
+        name="Material",
+        default="LIBRARY",
+        description="The type's material. The library's also replaces same-named materials everywhere in the project",
+    )
+    profiles: bpy.props.EnumProperty(
+        items=UPDATE_SOURCE_ITEMS,
+        name="Profiles",
+        default="LIBRARY",
+        description="The library's replace same-named profiles everywhere in the project",
+    )
+    styles: bpy.props.EnumProperty(
+        items=UPDATE_SOURCE_ITEMS,
+        name="Styles",
+        default="LIBRARY",
+        description="The library's replace same-named styles everywhere in the project",
+    )
+    property_sets: bpy.props.EnumProperty(items=UPDATE_SOURCE_ITEMS, name="Property Sets", default="LIBRARY")
+    classifications: bpy.props.EnumProperty(items=UPDATE_SOURCE_ITEMS, name="Classifications", default="LIBRARY")
+    keep_project_property_sets: bpy.props.BoolProperty(
+        name="Keep Project-Only Property Sets",
+        description="Also keep property sets the library's version doesn't have",
+        default=False,
+    )
+    keep_project_classifications: bpy.props.BoolProperty(
+        name="Keep Project-Only Classifications",
+        description="Also keep classification references the library's version doesn't have",
+        default=False,
+    )
+    definition: bpy.props.IntProperty()
+
+    if TYPE_CHECKING:
+        definition: int
+        attributes: Literal["PROJECT", "LIBRARY"]
+        geometry: Literal["PROJECT", "LIBRARY"]
+        materials: Literal["PROJECT", "LIBRARY"]
+        profiles: Literal["PROJECT", "LIBRARY"]
+        styles: Literal["PROJECT", "LIBRARY"]
+        property_sets: Literal["PROJECT", "LIBRARY"]
+        classifications: Literal["PROJECT", "LIBRARY"]
+        keep_project_property_sets: bool
+        keep_project_classifications: bool
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get() or not IfcStore.library_file:
+            cls.poll_message_set("Load a project and a library first.")
+            return False
+        return True
+
+    def get_project_element(self) -> Union[ifcopenshell.entity_instance, None]:
+        library_file = IfcStore.library_file
+        if not library_file:
+            return None
+        try:
+            return tool.Ifc.get().by_guid(library_file.by_id(self.definition).GlobalId)
+        except RuntimeError:
+            return None
+
+    def invoke(self, context, event):
+        if not self.get_project_element():
+            self.report({"ERROR"}, "This asset isn't in the project yet. Append it first.")
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=420, confirm_text="Update")
+
+    def draw(self, context):
+        layout = self.layout
+        library_file = IfcStore.library_file
+        assert library_file
+        element = library_file.by_id(self.definition)
+        library_name = Path(IfcStore.library_path).stem
+        layout.label(text=f'Update "{element.Name or "Unnamed"}" from {library_name}', icon="FILE_REFRESH")
+        if project_element := self.get_project_element():
+            total = len(ifcopenshell.util.element.get_types(project_element))
+            layout.label(text=f"Used by {total} element{'' if total == 1 else 's'}")
+        for prop_name in ("attributes", "geometry", "materials", "profiles", "styles"):
+            self.draw_choice(layout, prop_name)
+        self.draw_choice(layout, "property_sets")
+        if self.property_sets == "LIBRARY":
+            layout.prop(self, "keep_project_property_sets")
+        self.draw_choice(layout, "classifications")
+        if self.classifications == "LIBRARY":
+            layout.prop(self, "keep_project_classifications")
+        if "LIBRARY" in (self.materials, self.profiles, self.styles):
+            layout.label(text="Library materials, profiles and styles replace", icon="INFO")
+            layout.label(text="same-named ones everywhere in the project.", icon="BLANK1")
+
+    def draw_choice(self, layout: bpy.types.UILayout, prop_name: str) -> None:
+        split = layout.split(factor=0.35)
+        split.label(text=UPDATE_CHOICE_LABELS[prop_name])
+        split.row(align=True).prop(self, prop_name, expand=True)
+
+    def _execute(self, context):
+        self.file = tool.Ifc.get()
+        library_file = IfcStore.library_file
+        assert library_file
+        element = library_file.by_id(self.definition)
+        old = self.get_project_element()
+        if old is None:
+            self.report({"ERROR"}, "This asset isn't in the project yet. Append it first.")
+            return {"CANCELLED"}
+        old_id = old.id()
+        old_obj = tool.Ifc.get_object(old)
+        style_materials = self.get_style_materials()
+
+        try:
+            new = ifcopenshell.api.project.update_asset(
+                self.file,
+                library=library_file,
+                element=element,
+                attributes=self.attributes,
+                geometry=self.geometry,
+                materials=self.materials,
+                profiles=self.profiles,
+                styles=self.styles,
+                property_sets=self.property_sets,
+                classifications=self.classifications,
+                keep_project_property_sets=self.keep_project_property_sets,
+                keep_project_classifications=self.keep_project_classifications,
+            )
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+
+        self.relink_style_materials(style_materials)
+        if old_obj:
+            tool.Ifc.unlink(obj=old_obj)
+            IfcStore.id_map.pop(old_id, None)
+            bpy.data.objects.remove(old_obj)
+        # Appending an asset that is already in the project only imports its Blender object.
+        bpy.ops.bim.append_library_element(definition=self.definition)
+        self.regenerate_occurrences(new)
+        self.regenerate_openings(new)
+        bonsai.bim.handler.refresh_ui_data()
+        self.report({"INFO"}, f"Updated {new.Name or 'Unnamed'} from the library.")
+        return {"FINISHED"}
+
+    def get_style_materials(self) -> list[tuple[bpy.types.Material, int, str]]:
+        results = []
+        for material in bpy.data.materials:
+            if (style := tool.Ifc.get_entity(material)) and style.is_a("IfcPresentationStyle"):
+                results.append((material, style.id(), style.Name))
+        return results
+
+    def relink_style_materials(self, style_materials: list[tuple[bpy.types.Material, int, str]]) -> None:
+        """Link Blender materials of styles the library replaced to their replacement."""
+        for material, style_id, name in style_materials:
+            if tool.Ifc.get_entity(material):
+                continue
+            replacement = next(
+                (s for s in self.file.by_type("IfcSurfaceStyle") if s.Name == name and not tool.Ifc.get_object(s)),
+                None,
+            )
+            if replacement is None:
+                continue
+            tool.Ifc.unlink(obj=material)
+            IfcStore.id_map.pop(style_id, None)
+            tool.Ifc.link(replacement, material)
+            tool.Style.reload_material_from_ifc(material)
+
+    def regenerate_openings(self, element_type: ifcopenshell.entity_instance) -> None:
+        """Resize openings filled by the occurrences, as assigning a type does, now the type's object exists."""
+        from bonsai.bim.module.model.opening import FilledOpeningGenerator
+
+        if occurrences := list(ifcopenshell.util.element.get_types(element_type)):
+            settings = {"relating_type": element_type, "related_objects": occurrences}
+            FilledOpeningGenerator().regenerate_from_type("type.assign_type", self.file, settings)
+
+    def regenerate_occurrences(self, element_type: ifcopenshell.entity_instance) -> None:
+        """Rebuild occurrence geometry the same way assigning a type does."""
+        objs = [o for e in ifcopenshell.util.element.get_types(element_type) if (o := tool.Ifc.get_object(e))]
+        if not objs:
+            return
+        usage = tool.Model.get_usage_type(element_type)
+        if usage == "PROFILE":
+            for obj in objs:
+                tool.Model.regenerate_profile(obj)
+        elif usage == "LAYER2":
+            tool.Model.recalculate_walls(objs)
+        elif usage == "LAYER3":
+            for obj in objs:
+                tool.Model.regenerate_slab(obj)
+        elif (type_obj := tool.Ifc.get_object(element_type)) and (type_data := tool.Type.get_object_data(type_obj)):
+            for obj in objs:
+                tool.Type.change_object_data(obj, type_data, is_global=False)
+
+
 class EditProjectLibrary(bpy.types.Operator):
     bl_idname = "bim.edit_project_library"
     bl_label = "Edit Project Library"
