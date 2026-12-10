@@ -260,3 +260,15 @@ def test_opening_face_tangent_to_wall_volume_487():
     shape = ifcopenshell.geom.create_shape(settings, wall, geometry_library="opencascade")
     # 3.96 when the door and the two slot items sharing its batch are dropped.
     assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(2.932, rel=0.005)
+
+
+def test_subtraction_coincident_with_the_body_394():
+    # The cutter's side faces lie on the slab's faces to within 1e-10 m. At the lowest fuzziness
+    # OpenCASCADE returns the slab untouched as a valid solid; that must not count as a success.
+    path = Path(__file__).parent.parent / "fixtures/geom/slab_coincident_cutter_394.ifc"
+    model = ifcopenshell.open(path)
+    slab = model.by_type("IfcSlab")[0]
+    settings = ifcopenshell.geom.settings()
+    shape = ifcopenshell.geom.create_shape(settings, slab, geometry_library="opencascade")
+    # 6.3882 is the uncut 300 x 3600 x 5915 box; Tekla's authored volume is 5.79505.
+    assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(5.795, rel=0.001)
