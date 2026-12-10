@@ -1753,16 +1753,22 @@ class CreateDrawing(bpy.types.Operator):
 
             while queue:
                 polygon, polygon_classes = queue.pop()
-                for polygon2, polygon2_classes in queue[:]:
-                    try:
-                        merged_polygon = shapely.union(polygon, polygon2)
-                    except:
-                        print("Warning. Portions of the merge failed. Please report a bug!", polygon, polygon2)
-                        continue
-                    if type(merged_polygon) == shapely.Polygon:
-                        polygon = merged_polygon
-                        polygon_classes.update(polygon2_classes)
-                        queue.remove((polygon2, polygon2_classes))
+                # Repeat until nothing merges: a piece checked before its neighbour joined
+                # the polygon would otherwise be left out, e.g. a wall between two infills.
+                has_merged = True
+                while has_merged:
+                    has_merged = False
+                    for polygon2, polygon2_classes in queue[:]:
+                        try:
+                            merged_polygon = shapely.union(polygon, polygon2)
+                        except:
+                            print("Warning. Portions of the merge failed. Please report a bug!", polygon, polygon2)
+                            continue
+                        if type(merged_polygon) == shapely.Polygon:
+                            polygon = merged_polygon
+                            polygon_classes.update(polygon2_classes)
+                            queue.remove((polygon2, polygon2_classes))
+                            has_merged = True
 
                 g = etree.Element("g")
                 path = etree.SubElement(g, "path")
