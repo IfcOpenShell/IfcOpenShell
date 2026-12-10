@@ -1092,7 +1092,6 @@ class ShaderInfo:
                     picked_activity = activity_list[int(key.split(":")[1])][0]
                 else:
                     picked_activity = activity_list[0][0] if len(activity_list) == 1 else None
-                outline = self.get_line_load_outline(linear_loads[key], start_co, x_axis, direction, member_length)
 
                 counter = 0
                 for i in range(len(polyline) - 1):
@@ -1163,8 +1162,11 @@ class ShaderInfo:
                             "uniforms": [["color", color_axis], ["spacing", 0.2], ["maxload", maxforce]],
                         }
                     )
-                    if picked_activity:
+                    if picked_activity is not None:
                         # Its outline is scaled once the largest load drawn is known, below.
+                        outline = self.get_line_load_outline(
+                            linear_loads[key], start_co, x_axis, direction, member_length
+                        )
                         line_load_pickables.append((self.add_load_pickable(picked_activity, []), outline))
                 position = []
                 sin_quad_lin = []
