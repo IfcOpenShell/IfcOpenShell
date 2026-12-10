@@ -153,6 +153,14 @@ Scenario: Apply a load from the Structural Tool - items of more than one kind ar
     When I press "bim.structural_hotkey(hotkey='S_L')"
     Then I evaluate expression "assert not tool.Ifc.get().by_type('IfcStructuralAction')"
 
+Scenario: Apply a load from the Structural Tool - items that take no loads are refused without an error
+    Given an empty IFC project
+    And I set "scene.BIMStructuralProperties.structural_item_class" to "IfcStructuralCurveConnection"
+    And I press "bim.add_structural_item"
+    And the object "IfcStructuralCurveConnection/Unnamed" is selected
+    When I press "bim.structural_hotkey(hotkey='S_L')"
+    Then I evaluate expression "assert not tool.Ifc.get().by_type('IfcStructuralAction')"
+
 Scenario: Update representation - a structural surface member stays a face with its local axes
     Given an empty IFC project
     And I trigger "Add Element"

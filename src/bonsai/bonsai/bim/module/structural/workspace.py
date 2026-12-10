@@ -171,7 +171,7 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
     def hotkey_S_L(self):
         # Called from here, the operator's own error for such a selection would be raised as a RuntimeError.
         if not ApplyStructuralLoad.get_targets(bpy.context)[0]:
-            self.report({"INFO"}, "Select point connections, curve members or surface members, but only one kind.")
+            self.report({"INFO"}, "Select point connections, curve members or surface members, all of one kind.")
             return
         bpy.ops.bim.apply_structural_load("INVOKE_DEFAULT")
 

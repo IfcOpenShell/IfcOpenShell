@@ -1435,7 +1435,7 @@ class ApplyStructuralLoad(bpy.types.Operator, tool.Ifc.Operator, StructuralForce
 
     def invoke(self, context, event):
         if not (category := self.get_targets(context)[0]):
-            self.report({"ERROR"}, "Select point connections, curve members or surface members, but only one kind.")
+            self.report({"ERROR"}, "Select point connections, curve members or surface members, all of one kind.")
             return {"CANCELLED"}
         self.load_category = category
         if shown := get_shown_apply_load_group(self, context):
@@ -1460,7 +1460,7 @@ class ApplyStructuralLoad(bpy.types.Operator, tool.Ifc.Operator, StructuralForce
     def _execute(self, context):
         category, elements = self.get_targets(context)
         if not category:
-            self.report({"ERROR"}, "Select point connections, curve members or surface members, but only one kind.")
+            self.report({"ERROR"}, "Select point connections, curve members or surface members, all of one kind.")
             return {"CANCELLED"}
         ifc_file = tool.Ifc.get()
         if not ifc_file.by_type("IfcStructuralAnalysisModel"):
