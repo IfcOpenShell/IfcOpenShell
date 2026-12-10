@@ -247,3 +247,16 @@ def test_center_line_profile_with_an_arc_2077(geometry_library, tolerance):
     arc = model.createIfcTrimmedCurve(circle, *trims, True, "PARAMETER")
     product = center_line_solid(model, context, placement, arc, 0.1)
     assert volume_of(product, geometry_library) == pytest.approx(math.pi / 2 * 0.1, rel=tolerance)
+
+
+def test_opening_face_tangent_to_wall_volume_487():
+    # The door's head recess has planes tangent to the wall's outer cylinder. The cut result
+    # carries the lines of contact as INTERNAL edges, which must not fail the manifold check.
+    path = Path(__file__).parent.parent / "fixtures/geom/curved_wall_tangent_door_487.ifc"
+    model = ifcopenshell.open(path)
+    wall = model.by_type("IfcWall")[0]
+    settings = ifcopenshell.geom.settings()
+    settings.set("use-world-coords", True)
+    shape = ifcopenshell.geom.create_shape(settings, wall, geometry_library="opencascade")
+    # 3.96 when the door and the two slot items sharing its batch are dropped.
+    assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(2.932, rel=0.005)
