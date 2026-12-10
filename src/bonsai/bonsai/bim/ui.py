@@ -839,13 +839,13 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
                 box.prop(self.gizmos, feature.name)
 
     def draw_model_settings(self, layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
-        layout.prop(self, "occurrence_name_style")
-        if self.occurrence_name_style == "CUSTOM":
-            layout.prop(self, "occurrence_name_function")
         row = layout.row(align=True)
         row.prop(self, "auto_demolition_infills")
         row.operator("bim.update_demolition_infills", text="", icon="FILE_REFRESH")
         layout.prop(self, "demolition_infill_status_pset")
+        layout.prop(self, "occurrence_name_style")
+        if self.occurrence_name_style == "CUSTOM":
+            layout.prop(self, "occurrence_name_function")
         bonsai.bim.helper.draw_expandable_panel(
             layout,
             context,

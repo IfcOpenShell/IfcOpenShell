@@ -539,16 +539,6 @@ class TestGetGroupDrawing(NewFile):
         assert subject.get_group_drawing(group) is None
 
 
-class TestGetDrawingTargetView(NewFile):
-    def test_run(self):
-        ifc = ifcopenshell.file()
-        tool.Ifc.set(ifc)
-        element = ifc.createIfcAnnotation()
-        pset = ifcopenshell.api.pset.add_pset(ifc, product=element, name="EPset_Drawing")
-        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"TargetView": "PLAN_VIEW"})
-        assert subject.get_drawing_target_view(element) == "PLAN_VIEW"
-
-
 class TestGetDrawingExcludedOpenings(NewFile):
     def create_wall_with_openings(self):
         ifc = ifcopenshell.file()
@@ -590,6 +580,16 @@ class TestGetDrawingExcludedOpenings(NewFile):
     def test_no_exclude_filter(self):
         ifc, wall, new, drawing = self.create_wall_with_openings()
         assert subject.get_drawing_excluded_openings(drawing, {wall}, ifc) == set()
+
+
+class TestGetDrawingTargetView(NewFile):
+    def test_run(self):
+        ifc = ifcopenshell.file()
+        tool.Ifc.set(ifc)
+        element = ifc.createIfcAnnotation()
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=element, name="EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"TargetView": "PLAN_VIEW"})
+        assert subject.get_drawing_target_view(element) == "PLAN_VIEW"
 
 
 class TestGetGroupElements(NewFile):
