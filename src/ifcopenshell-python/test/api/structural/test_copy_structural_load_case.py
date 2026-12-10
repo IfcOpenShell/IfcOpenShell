@@ -73,6 +73,21 @@ class TestCopyStructuralLoadCase(test.bootstrap.IFC4):
         copy = ifcopenshell.api.structural.copy_structural_load_case(self.file, load_case=load_case)
         assert set(model.LoadedBy) == {load_case, copy}
 
+    def test_the_copy_loads_a_model_loaded_only_by_its_combinations(self):
+        # As analysis-models' beam_01.ifc: the model's LoadedBy lists only the combinations.
+        model = ifcopenshell.api.structural.add_structural_analysis_model(self.file)
+        load_case = ifcopenshell.api.structural.add_structural_load_case(self.file)
+        combination = ifcopenshell.api.structural.add_structural_load_combination(self.file, name="ULS")
+        ifcopenshell.api.structural.assign_structural_load_combination(
+            self.file, load_case=load_case, load_combination=combination, factor=1.35
+        )
+        ifcopenshell.api.structural.assign_structural_load_group(
+            self.file, load_groups=[combination], structural_analysis_model=model
+        )
+        copy = ifcopenshell.api.structural.copy_structural_load_case(self.file, load_case=load_case)
+        assert set(model.LoadedBy) == {combination, copy}
+        assert get_members(combination) == [load_case]  # Still in no combination.
+
     def test_copying_activities_onto_the_same_items_sharing_their_loads(self):
         load_case = ifcopenshell.api.structural.add_structural_load_case(self.file)
         point, load, activity = self.add_point_load(load_case, "A")

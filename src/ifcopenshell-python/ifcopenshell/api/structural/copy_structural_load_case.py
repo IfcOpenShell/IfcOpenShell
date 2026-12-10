@@ -23,6 +23,7 @@ import ifcopenshell
 import ifcopenshell.api.root
 import ifcopenshell.api.structural
 import ifcopenshell.util.element
+import ifcopenshell.util.structural
 
 
 def copy_structural_load_case(
@@ -31,7 +32,9 @@ def copy_structural_load_case(
     """Copies a structural load case, with its load groups and activities
 
     The copy has the load case's attributes and its own copies of its
-    property sets, and loads the same structural analysis models. Each load
+    property sets, and loads the same structural analysis models: those the
+    load case loads, and those it loads through its load combinations, which
+    the copy then loads directly. Each load
     group in it is copied the same way, into the copy. Each structural
     activity in it is copied onto the same structural item, sharing its
     applied load, so that a load definition edited once changes in both.
@@ -58,6 +61,12 @@ def copy_structural_load_case(
         about_b = ifcopenshell.api.structural.copy_structural_load_case(model, load_case=about_a, name="About B")
     """
     copy = copy_load_group(file, load_case)
+    # A model loaded only by its combinations, as some files are, is loaded by the copy itself, as it joins none.
+    combinations = ifcopenshell.util.structural.get_load_case_combinations(load_case)
+    for model in {m for combination in combinations for m in combination.LoadGroupFor} - set(copy.LoadGroupFor):
+        ifcopenshell.api.structural.assign_structural_load_group(
+            file, load_groups=[copy], structural_analysis_model=model
+        )
     copy.Name = name if name is not None else get_copy_name(file, load_case.Name or "Unnamed")
     return copy
 
