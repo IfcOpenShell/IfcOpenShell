@@ -79,7 +79,7 @@ class TestAddInfill(NewFile):
         assert lower.tolist() == [-0.5, -1.0, -0.5]
         assert upper.tolist() == [0.5, 1.0, 0.5]
 
-    def test_the_infill_is_existing_and_demolished_and_linked_to_its_opening(self):
+    def test_the_infill_is_existing_and_demolished_and_linked_to_its_opening(self, common_statuses):
         wall_obj, wall, opening = create_wall_with_opening()
         infill = subject.add_infill(opening)
         status = ifcopenshell.util.element.get_pset(infill, "Pset_WallCommon", "Status")
@@ -120,6 +120,14 @@ class TestUpdateInfill(NewFile):
         body = subject.get_body(infill)
         tool.Model.reload_body_representation(wall_obj)
         assert subject.get_body(infill) == body
+
+    def test_update_reloads_an_infill_whose_object_is_missing(self):
+        wall_obj, wall, opening = create_wall_with_opening()
+        infill = subject.add_infill(opening)
+        bpy.data.objects.remove(tool.Ifc.get_object(infill))
+        assert not tool.Ifc.get_object(infill)
+        bpy.ops.bim.update_demolition_infills()
+        assert tool.Ifc.get_object(infill)
 
     def test_a_rebuild_leaves_only_the_infill_body(self):
         wall_obj, wall, opening = create_wall_with_opening()
@@ -167,3 +175,153 @@ class TestInfilledOpeningsStayCut(NewFile):
         pset = ifcopenshell.api.pset.add_pset(ifc, product=drawing, name="EPset_Drawing")
         ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Exclude": "IfcOpeningElement"})
         assert tool.Drawing.get_drawing_excluded_openings(drawing, {wall}, ifc) == set()
+
+
+def set_status(element, *statuses, pset_name=None):
+    pset_name = pset_name or ("Pset_WallCommon" if element.is_a("IfcWall") else "Pset_OpeningElementCommon")
+    ifc = tool.Ifc.get()
+    pset = ifcopenshell.util.element.get_pset(element, pset_name)
+    pset = ifc.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc, product=element, name=pset_name)
+    ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Status": list(statuses)})
+
+
+def set_auto_preference(value):
+    prefs = tool.Blender.get_addon_preferences()
+    original = prefs.auto_demolition_infills
+    prefs.auto_demolition_infills = value
+    return prefs, original
+
+
+@pytest.fixture
+def auto_infills():
+    prefs, original = set_auto_preference(True)
+    yield
+    prefs.auto_demolition_infills = original
+
+
+@pytest.fixture
+def no_auto_infills():
+    prefs, original = set_auto_preference(False)
+    yield
+    prefs.auto_demolition_infills = original
+
+
+def use_status_pset(value):
+    prefs = tool.Blender.get_addon_preferences()
+    original = prefs.demolition_infill_status_pset
+    prefs.demolition_infill_status_pset = value
+    yield
+    prefs.demolition_infill_status_pset = original
+
+
+@pytest.fixture
+def common_statuses():
+    yield from use_status_pset("COMMON")
+
+
+@pytest.fixture
+def epset_statuses():
+    yield from use_status_pset("EPSET")
+
+
+@pytest.mark.usefixtures("common_statuses")
+class TestAutoInfills(NewFile):
+    def test_assigning_existing_to_a_host_with_a_new_opening_adds_an_automatic_infill(self, auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(opening, "NEW")
+        bpy.ops.object.select_all(action="DESELECT")
+        wall_obj.select_set(True)
+        bpy.ops.bim.assign_status(status="EXISTING")
+        infill = subject.get_infill(opening)
+        assert infill and subject.get_data(infill)["auto"] is True
+
+    def test_unassigning_the_status_removes_the_automatic_infill(self, auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(opening, "NEW")
+        bpy.ops.object.select_all(action="DESELECT")
+        wall_obj.select_set(True)
+        bpy.ops.bim.assign_status(status="EXISTING")
+        bpy.ops.bim.assign_status(status="EXISTING", should_unassign_status=True)
+        assert subject.get_infill(opening) is None
+
+    def test_an_infill_added_by_hand_is_never_removed_automatically(self, auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        infill = subject.add_infill(opening)
+        subject.sync_auto_infills([wall])
+        assert subject.get_infill(opening) == infill
+
+    def test_a_host_reload_adds_an_automatic_infill(self, auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(wall, "EXISTING")
+        set_status(opening, "NEW")
+        tool.Model.reload_body_representation(wall_obj)
+        assert subject.get_infill(opening)
+
+    def test_removing_an_automatic_infill_by_hand_opts_the_opening_out(self, auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(wall, "EXISTING")
+        set_status(opening, "NEW")
+        subject.sync_auto_infills([wall])
+        bpy.ops.bim.remove_demolition_infill(opening_id=opening.id())
+        tool.Model.reload_body_representation(wall_obj)
+        assert subject.get_infill(opening) is None
+        bpy.ops.bim.add_demolition_infill(opening_id=opening.id())
+        assert subject.get_infill(opening)
+        assert not subject.get_data(opening).get("suppressed")
+
+    def test_nothing_is_added_when_the_preference_is_off(self, no_auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(wall, "EXISTING")
+        set_status(opening, "NEW")
+        subject.sync_auto_infills([wall])
+        tool.Model.reload_body_representation(wall_obj)
+        assert subject.get_infill(opening) is None
+
+    def test_update_applies_the_rule_to_every_opening(self, no_auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(wall, "EXISTING")
+        set_status(opening, "NEW")
+        bpy.ops.bim.update_demolition_infills()
+        assert subject.get_infill(opening)
+
+    def test_update_restores_an_infill_removed_by_hand(self, auto_infills):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(wall, "EXISTING")
+        set_status(opening, "NEW")
+        subject.sync_auto_infills([wall])
+        bpy.ops.bim.remove_demolition_infill(opening_id=opening.id())
+        bpy.ops.bim.update_demolition_infills()
+        assert subject.get_infill(opening)
+        assert not subject.get_data(opening).get("suppressed")
+
+
+class TestStatusPropertySet(NewFile):
+    def test_an_infill_writes_its_status_to_epset_status(self, epset_statuses):
+        wall_obj, wall, opening = create_wall_with_opening()
+        infill = subject.add_infill(opening)
+        assert sorted(ifcopenshell.util.element.get_pset(infill, "EPset_Status", "Status")) == ["DEMOLISH", "EXISTING"]
+        assert not ifcopenshell.util.element.get_pset(infill, "Pset_WallCommon")
+
+    def test_the_rule_reads_epset_status(self, auto_infills, epset_statuses):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(opening, "NEW", pset_name="EPset_Status")
+        set_status(wall, "EXISTING", pset_name="EPset_Status")
+        subject.sync_auto_infills([wall])
+        assert subject.get_infill(opening)
+
+    def test_the_rule_reads_the_common_set_when_writing_epset_status(self, auto_infills, epset_statuses):
+        # Bonsai's status buttons write to the common set wherever a class has one
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(opening, "NEW")
+        set_status(wall, "EXISTING")
+        subject.sync_auto_infills([wall])
+        status = ifcopenshell.util.element.get_pset(subject.get_infill(opening), "EPset_Status", "Status")
+        assert sorted(status) == ["DEMOLISH", "EXISTING"]
+
+    def test_the_rule_reads_epset_status_when_writing_the_common_set(self, auto_infills, common_statuses):
+        wall_obj, wall, opening = create_wall_with_opening()
+        set_status(opening, "NEW", pset_name="EPset_Status")
+        set_status(wall, "EXISTING", pset_name="EPset_Status")
+        subject.sync_auto_infills([wall])
+        status = ifcopenshell.util.element.get_pset(subject.get_infill(opening), "Pset_WallCommon", "Status")
+        assert sorted(status) == ["DEMOLISH", "EXISTING"]

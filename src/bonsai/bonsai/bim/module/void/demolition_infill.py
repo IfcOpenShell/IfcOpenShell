@@ -225,11 +225,16 @@ def assign_host_material(infill: ifcopenshell.entity_instance, host: ifcopenshel
             setattr(infill_usage, attribute, getattr(host_usage, attribute))
 
 
-def add_infill(opening: ifcopenshell.entity_instance) -> Optional[ifcopenshell.entity_instance]:
+def add_infill(opening: ifcopenshell.entity_instance, is_auto: bool = False) -> Optional[ifcopenshell.entity_instance]:
     """Add a demolition infill to an opening, with its Blender object. Returns the existing
-    infill if there is one, or None if the opening has no host or unsupported geometry."""
+    infill if there is one, or None if the opening has no host or unsupported geometry.
+
+    :param is_auto: Added by the automatic rules, which may remove it again. Otherwise it is
+        added by hand, which also lifts an opt-out of the automatic rules for the opening."""
     if existing := get_infill(opening):
         return existing
+    if not is_auto and get_data(opening).get("suppressed"):
+        set_data(opening, {})
     if not (host := get_host(opening)) or not (representation := create_infill_representation(host, opening)):
         return None
     ifc_file = tool.Ifc.get()
@@ -245,9 +250,13 @@ def add_infill(opening: ifcopenshell.entity_instance) -> Optional[ifcopenshell.e
     ifcopenshell.api.geometry.assign_representation(ifc_file, product=infill, representation=representation)
     assign_host_material(infill, host)
 
-    set_data(infill, {"opening": opening.GlobalId, "signature": get_signature(host, opening)})
+    data = {"opening": opening.GlobalId, "signature": get_signature(host, opening)}
+    set_data(infill, data | ({"auto": True} if is_auto else {}))
     # A new element has no status pset of its own yet; one inherited from the type is left alone.
-    status_pset_name = f"Pset_{get_infill_class(host).removeprefix('Ifc')}Common"
+    if get_status_source() == "EPSET":
+        status_pset_name = "EPset_Status"
+    else:
+        status_pset_name = f"Pset_{get_infill_class(host).removeprefix('Ifc')}Common"
     status_pset = ifcopenshell.api.pset.add_pset(ifc_file, product=infill, name=status_pset_name)
     ifcopenshell.api.pset.edit_pset(ifc_file, pset=status_pset, properties={"Status": STATUSES})
 
@@ -293,6 +302,8 @@ def update_infill(infill: ifcopenshell.entity_instance, host: ifcopenshell.entit
         return
     data = get_data(infill)
     if data.get("signature") == (signature := get_signature(host, opening)):
+        if not tool.Ifc.get_object(infill):
+            load_infill_object(infill)
         return
     if not (representation := create_infill_representation(host, opening)):
         return
@@ -307,30 +318,74 @@ def update_infill(infill: ifcopenshell.entity_instance, host: ifcopenshell.entit
         placement = ifcopenshell.util.placement.get_placement(infill.ObjectPlacement, should_return_si=True)
         obj.matrix_world = tool.Loader.apply_blender_offset_to_matrix_world(obj, placement)
         tool.Geometry.record_object_position(obj)
+    else:
+        load_infill_object(infill)
 
 
 def update_host_infills(host: ifcopenshell.entity_instance) -> None:
-    """Rebuild the infills of a host whose openings may have changed."""
+    """Rebuild the infills of a host whose openings may have changed, after adding or
+    removing automatic ones if those are enabled."""
     if host.is_a("IfcTypeObject"):
         return
+    if is_auto_enabled():
+        for rel in list(getattr(host, "HasOpenings", ())):
+            sync_auto_infill(rel.RelatedOpeningElement)
     for infill in get_host_infills(host):
         update_infill(infill, host)
+
+
+def is_auto_enabled() -> bool:
+    return bool(getattr(tool.Blender.get_addon_preferences(), "auto_demolition_infills", False))
+
+
+def get_status_source() -> str:
+    return getattr(tool.Blender.get_addon_preferences(), "demolition_infill_status_pset", "COMMON")
+
+
+def should_have_infill(opening: ifcopenshell.entity_instance) -> bool:
+    """The automatic rule: a new opening in an existing host. An opening with no status of
+    its own follows its fillings, e.g. a new window, as the drawing Exclude filter does."""
+    if not (host := get_host(opening)) or "EXISTING" not in tool.Sequence.get_element_status(host):
+        return False
+    if statuses := tool.Sequence.get_element_status(opening):
+        return "NEW" in statuses
+    fillings = [rel.RelatedBuildingElement for rel in getattr(opening, "HasFillings", ())]
+    return bool(fillings) and all("NEW" in tool.Sequence.get_element_status(f) for f in fillings)
+
+
+def sync_auto_infill(opening: ifcopenshell.entity_instance) -> None:
+    """Add an infill the automatic rule wants, unless the opening opted out, or remove one it
+    added that the rule no longer wants. Infills added by hand are left alone."""
+    infill = get_infill(opening)
+    if should_have_infill(opening):
+        if not infill and not get_data(opening).get("suppressed"):
+            add_infill(opening, is_auto=True)
+    elif infill and get_data(infill).get("auto"):
+        remove_infill(infill)
+
+
+def get_related_openings(element: ifcopenshell.entity_instance) -> set[ifcopenshell.entity_instance]:
+    """The opening itself, the openings a filling fills, or every opening of a host."""
+    openings = set()
+    if element.is_a("IfcOpeningElement"):
+        openings.add(element)
+    openings.update(rel.RelatingOpeningElement for rel in getattr(element, "FillsVoids", ()))
+    openings.update(rel.RelatedOpeningElement for rel in getattr(element, "HasOpenings", ()))
+    return openings
+
+
+def sync_auto_infills(elements: Iterable[ifcopenshell.entity_instance]) -> None:
+    """Apply the automatic rule to the openings of elements whose status changed."""
+    if not is_auto_enabled():
+        return
+    for opening in {o for element in elements for o in get_related_openings(element)}:
+        sync_auto_infill(opening)
 
 
 def get_selected_openings(context: bpy.types.Context) -> set[ifcopenshell.entity_instance]:
     """Openings of the selected objects: openings themselves, the openings their fillings
     fill, or every opening of a selected host."""
-    openings = set()
-    for obj in context.selected_objects:
-        if not (element := tool.Ifc.get_entity(obj)):
-            continue
-        if element.is_a("IfcOpeningElement"):
-            openings.add(element)
-        for rel in getattr(element, "FillsVoids", ()):
-            openings.add(rel.RelatingOpeningElement)
-        for rel in getattr(element, "HasOpenings", ()):
-            openings.add(rel.RelatedOpeningElement)
-    return openings
+    return {o for obj in context.selected_objects if (e := tool.Ifc.get_entity(obj)) for o in get_related_openings(e)}
 
 
 class AddDemolitionInfill(bpy.types.Operator, tool.Ifc.Operator):
@@ -367,6 +422,33 @@ class RemoveDemolitionInfill(bpy.types.Operator, tool.Ifc.Operator):
     opening_id: bpy.props.IntProperty(options={"SKIP_SAVE"})
 
     def _execute(self, context):
-        if infill := get_infill(tool.Ifc.get().by_id(self.opening_id)):
+        opening = tool.Ifc.get().by_id(self.opening_id)
+        if infill := get_infill(opening):
             remove_infill(infill)
+        if is_auto_enabled() and should_have_infill(opening):
+            # Otherwise the automatic rule adds it straight back. Adding one by hand undoes this.
+            set_data(opening, {"suppressed": True})
+        return {"FINISHED"}
+
+
+class UpdateDemolitionInfills(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.update_demolition_infills"
+    bl_label = "Update Demolition Infills"
+    bl_options = {"REGISTER", "UNDO"}
+    bl_description = (
+        "Apply the automatic demolition infill rule to every opening in the project: add an infill to "
+        "each new opening in an existing host, including openings whose infill was removed by hand, and "
+        "remove automatic ones that no longer apply. Then rebuild every infill from its opening"
+    )
+
+    def _execute(self, context):
+        ifc_file = tool.Ifc.get()
+        for opening in ifc_file.by_type("IfcOpeningElement"):
+            if get_data(opening).get("suppressed"):
+                set_data(opening, {})
+            sync_auto_infill(opening)
+        hosts = {host for opening in ifc_file.by_type("IfcOpeningElement") if (host := get_host(opening))}
+        for host in hosts:
+            for infill in get_host_infills(host):
+                update_infill(infill, host)
         return {"FINISHED"}

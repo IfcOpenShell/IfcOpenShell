@@ -1048,12 +1048,13 @@ class Model(bonsai.core.tool.Model):
     def get_usage_type(
         cls, element: ifcopenshell.entity_instance
     ) -> Optional[Literal["LAYER1", "LAYER2", "LAYER3", "PROFILE"]]:
-        from bonsai.bim.module.void.demolition_infill import PSET_NAME
-
-        if ifcopenshell.util.element.get_pset(element, PSET_NAME, "Data"):
-            return None  # A demolition infill is derived from its opening, not a parametric layered element
         material = ifcopenshell.util.element.get_material(element, should_inherit=False)
         if material:
+            if material.is_a("IfcMaterialLayerSetUsage") or material.is_a("IfcMaterialLayerSet"):
+                from bonsai.bim.module.void.demolition_infill import PSET_NAME
+
+                if ifcopenshell.util.element.get_pset(element, PSET_NAME, "Data"):
+                    return None  # A demolition infill is derived from its opening, not a parametric layered element
             if material.is_a("IfcMaterialLayerSetUsage"):
                 return f"LAYER{material.LayerSetDirection[-1]}"
             elif material.is_a("IfcMaterialLayerSet"):
