@@ -7,7 +7,7 @@ from ifcopenshell.geom.stats import StatsCollector
 
 @pytest.mark.parametrize(
     "file",
-    [os.path.join(os.path.dirname(__file__), "../../../../test/input/Allplan 2017 Test Bauteil-Oberflächen.ifc")],
+    [os.path.join(os.path.dirname(__file__), "../../../../test/input/509--materialLayerSet--wrong-styles--augmented.ifc")],
 )
 def test_stats(file):
     collector = StatsCollector.fromFilePath(file)
