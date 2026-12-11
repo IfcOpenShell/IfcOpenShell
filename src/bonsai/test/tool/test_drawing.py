@@ -127,7 +127,6 @@ class TestImportCameraProps(NewFile):
         assert props.render_sharp is True
         assert props.ridge_angle_min_degrees == pytest.approx(45.0)
         assert props.render_flush is False
-        assert props.render_hidden is False
 
     def test_imports_edge_classification_props_from_drawing_pset(self):
         ifc = ifcopenshell.file()
@@ -144,7 +143,6 @@ class TestImportCameraProps(NewFile):
                 "RenderSharp": False,
                 "RidgeAngleMinDegrees": 30.0,
                 "RenderFlush": True,
-                "RenderHidden": True,
             },
         )
         camera = bpy.data.cameras.new("Camera")
@@ -158,7 +156,6 @@ class TestImportCameraProps(NewFile):
         assert props.render_sharp is False
         assert props.ridge_angle_min_degrees == pytest.approx(30.0)
         assert props.render_flush is True
-        assert props.render_hidden is True
 
 
 class TestSyncPerspectiveCameraShifts(NewFile):
@@ -1142,3 +1139,50 @@ class TestIsDrawingActive(NewFile):
         # addresses, so this assertion documents that assumption.
         assert bpy.app.background is True
         assert subject.is_drawing_active() is True
+
+
+def hidden_linework_svg(groups: dict[str, list[tuple[str, str]]]):
+    """Build a serializer-like SVG: one projection group per GlobalId, holding (class, d) paths."""
+    from lxml import etree
+
+    svg = "http://www.w3.org/2000/svg"
+    ifc = "http://www.ifcopenshell.org/ns"
+    root = etree.Element(f"{{{svg}}}svg", nsmap={None: svg, "ifc": ifc})
+    main = etree.SubElement(root, f"{{{svg}}}g")
+    for guid, paths in groups.items():
+        group = etree.SubElement(main, f"{{{svg}}}g", {"class": "projection IfcBeam", f"{{{ifc}}}guid": guid})
+        for cls, d in paths:
+            attrib = {"d": d}
+            if cls:
+                attrib["class"] = cls
+            etree.SubElement(group, f"{{{svg}}}path", attrib)
+    return root
+
+
+def path_data(root, guid):
+    group = next(g for g in subject.get_projection_groups(root) if g.get("{http://www.ifcopenshell.org/ns}guid") == guid)
+    return [(p.get("class"), p.get("d")) for p in group.iter("{*}path")]
+
+
+class TestFilterHiddenLinework(NewFile):
+    def test_keeps_hidden_linework_only_for_given_elements(self):
+        root = hidden_linework_svg(
+            {
+                "beam": [("hidden", "M0,0 L10,0"), (None, "M0,5 L10,5")],
+                "slab": [("hidden", "M0,0 L0,10"), (None, "M0,5 L5,5")],
+            }
+        )
+        subject.filter_hidden_linework(root, {"beam"})
+        assert path_data(root, "beam") == [("hidden", "M0,0 L10,0"), (None, "M0,5 L10,5")]
+        assert path_data(root, "slab") == [(None, "M0,5 L5,5")]
+
+
+class TestExtractHiddenLinework(NewFile):
+    def test_moves_hidden_paths_into_detached_group_copies(self):
+        root = hidden_linework_svg({"beam": [("hidden", "M0,0 L10,0"), (None, "M0,5 L10,5")], "slab": []})
+        extracted = subject.extract_hidden_linework(root)
+        assert path_data(root, "beam") == [(None, "M0,5 L10,5")]
+        assert len(extracted) == 1
+        assert extracted[0].get("{http://www.ifcopenshell.org/ns}guid") == "beam"
+        assert extracted[0].get("class") == "projection IfcBeam"
+        assert [p.get("d") for p in extracted[0]] == ["M0,0 L10,0"]

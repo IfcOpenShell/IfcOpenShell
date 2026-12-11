@@ -78,6 +78,10 @@ if TYPE_CHECKING:
     from bonsai.bim.module.drawing.prop import Drawing as DrawingProperties
 
 
+SVG_NS = "http://www.w3.org/2000/svg"
+IFC_NS = "http://www.ifcopenshell.org/ns"
+
+
 class Drawing(bonsai.core.tool.Drawing):
     ANNOTATION_DATA_TYPE = Literal["empty", "curve", "mesh"]
     PERSPECTIVE_CAMERA_SHIFT_PROPERTIES = ("PerspectiveShiftX", "PerspectiveShiftY")
@@ -1089,7 +1093,6 @@ class Drawing(bonsai.core.tool.Drawing):
         camera_props.render_sharp = True
         camera_props.ridge_angle_min_degrees = 45.0
         camera_props.render_flush = False
-        camera_props.render_hidden = False
         camera.shift_x = 0.0
         camera.shift_y = 0.0
 
@@ -1131,8 +1134,6 @@ class Drawing(bonsai.core.tool.Drawing):
                 camera_props.ridge_angle_min_degrees = float(pset["RidgeAngleMinDegrees"])
             if "RenderFlush" in pset:
                 camera_props.render_flush = bool(pset["RenderFlush"])
-            if "RenderHidden" in pset:
-                camera_props.render_hidden = bool(pset["RenderHidden"])
             if "DPI" in pset:
                 camera_props.dpi = int(pset["DPI"])
             if "LineworkMode" in pset:
@@ -2879,6 +2880,46 @@ class Drawing(bonsai.core.tool.Drawing):
         direction = end - start
         offset = distance * (direction / np.linalg.norm(direction))
         return (start - offset).tolist(), (end + offset).tolist()
+
+    @classmethod
+    def is_hidden_path(cls, path: etree._Element) -> bool:
+        return "hidden" in path.get("class", "").split()
+
+    @classmethod
+    def get_projection_groups(cls, root: etree._Element) -> list[etree._Element]:
+        return [g for g in root.iter(f"{{{SVG_NS}}}g") if "projection" in g.get("class", "").split()]
+
+    @classmethod
+    def filter_hidden_linework(cls, root: etree._Element, guids: set[str]) -> None:
+        """Remove hidden linework from every projected element whose GlobalId is not in guids.
+
+        The serializer emits hidden linework for every projected element; EPset_Drawing.HiddenLinework
+        decides which elements actually show it.
+        """
+        for group in cls.get_projection_groups(root):
+            if group.get(f"{{{IFC_NS}}}guid") in guids:
+                continue
+            for path in group.findall(f"{{{SVG_NS}}}path"):
+                if cls.is_hidden_path(path):
+                    group.remove(path)
+
+    @classmethod
+    def extract_hidden_linework(cls, root: etree._Element) -> list[etree._Element]:
+        """Move hidden paths out of projection groups into detached copies of those groups.
+
+        Used around processing which rebuilds projection groups and would otherwise lose them.
+        """
+        extracted = []
+        for group in cls.get_projection_groups(root):
+            hidden = [p for p in group.findall(f"{{{SVG_NS}}}path") if cls.is_hidden_path(p)]
+            if not hidden:
+                continue
+            copy = etree.Element(group.tag, attrib=dict(group.attrib))
+            for path in hidden:
+                group.remove(path)
+                copy.append(path)
+            extracted.append(copy)
+        return extracted
 
     @classmethod
     def get_sheet_references(cls, drawing: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:

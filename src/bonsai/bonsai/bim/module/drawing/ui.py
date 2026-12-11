@@ -127,9 +127,6 @@ class BIM_PT_camera(Panel):
             row.prop(props, "render_flush")
 
         row = self.layout.row()
-        row.prop(props, "render_hidden")
-
-        row = self.layout.row()
         row.prop(props, "width")
         row = self.layout.row()
         row.prop(props, "height")
@@ -207,6 +204,15 @@ class BIM_PT_element_filters(Panel):
                 "bim.edit_element_filter", icon="CHECKMARK", text="Save Exclude Filter"
             ).filter_mode = "EXCLUDE"
             row.operator("bim.enable_editing_element_filter", icon="CANCEL", text="").filter_mode = "NONE"
+        elif props.filter_mode == "HIDDEN_LINEWORK":
+            bonsai.bim.helper.draw_filter(
+                self.layout, props.hidden_linework_filter_groups, ElementFiltersData, "drawing_hidden_linework"
+            )
+            row = self.layout.row(align=True)
+            row.operator(
+                "bim.edit_element_filter", icon="CHECKMARK", text="Save Hidden Linework Filter"
+            ).filter_mode = "HIDDEN_LINEWORK"
+            row.operator("bim.enable_editing_element_filter", icon="CANCEL", text="").filter_mode = "NONE"
         else:
             row = self.layout.row(align=True)
             text = "Include Filter" if ElementFiltersData.data["has_include_filter"] else "No Include Filter Found"
@@ -219,6 +225,12 @@ class BIM_PT_element_filters(Panel):
             row.label(text=text, icon="FILTER")
             row.operator("bim.exclude_annotation", icon="REMOVE", text="")
             row.operator("bim.enable_editing_element_filter", icon=icon, text="").filter_mode = "EXCLUDE"
+            row = self.layout.row(align=True)
+            has_filter = ElementFiltersData.data["has_hidden_linework_filter"]
+            text = "Hidden Linework Filter" if has_filter else "No Hidden Linework Filter Found"
+            icon = "GREASEPENCIL" if has_filter else "ADD"
+            row.label(text=text, icon="FILTER")
+            row.operator("bim.enable_editing_element_filter", icon=icon, text="").filter_mode = "HIDDEN_LINEWORK"
 
 
 class BIM_PT_drawing_underlay(Panel):

@@ -726,6 +726,11 @@ class CreateDrawing(bpy.types.Operator):
                     tree.add_element(elem)
                 drawing_elements -= processed
 
+    def process_hidden_linework(self, root: etree._Element, hidden_linework_elements: dict[str, set]) -> None:
+        """Keep hidden linework only where EPset_Drawing.HiddenLinework asks for it (issue #6424)."""
+        guids = {e.GlobalId for elements in hidden_linework_elements.values() for e in elements}
+        tool.Drawing.filter_hidden_linework(root, guids)
+
     def generate_bisect_linework(self, context: bpy.types.Context, root) -> None:
         camera_matrix_i = context.scene.camera.matrix_world.inverted()
 
@@ -1047,7 +1052,15 @@ class CreateDrawing(bpy.types.Operator):
             files[link.filepath] = (self.get_linked_file(link), link_matrix)
 
         target_view = ifcopenshell.util.element.get_psets(self.camera_element)["EPset_Drawing"]["TargetView"]
-        self.setup_serialiser(target_view)
+
+        # Issue #6424: elements whose linework hidden by other elements is drawn, per file.
+        hidden_linework_elements: dict[str, set[ifcopenshell.entity_instance]] = {}
+        if query := ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "HiddenLinework"):
+            for ifc_path, (ifc, _) in files.items():
+                if elements := ifcopenshell.util.selector.filter_elements(ifc, query):
+                    hidden_linework_elements[ifc_path] = elements
+
+        self.setup_serialiser(target_view, render_hidden=bool(hidden_linework_elements))
 
         tree = ifcopenshell.geom.tree()
         tree.enable_face_styles(True)
@@ -1103,6 +1116,10 @@ class CreateDrawing(bpy.types.Operator):
                 svg.write(etree.tostring(root))
 
             return svg_path
+
+        if hidden_linework_elements:
+            with profile("Hidden linework"):
+                self.process_hidden_linework(root, hidden_linework_elements)
 
         # Add target_view and scale classes to the parent group from IFC data
         if group is not None:
@@ -1209,6 +1226,9 @@ class CreateDrawing(bpy.types.Operator):
                             group.insert(0, path)
 
         if self.cprops.fill_mode == "SVGFILL":
+            # Issue #6424: hidden linework would split cells, and the projection groups holding it
+            # are replaced below, so set it aside and restore it afterwards.
+            hidden_linework = tool.Drawing.extract_hidden_linework(root)
             results = etree.tostring(root).decode("utf8")
             svg_data_1 = results
             from xml.dom.minidom import parseString
@@ -1357,6 +1377,15 @@ class CreateDrawing(bpy.types.Operator):
             results = results.encode("ascii", "xmlcharrefreplace")
             root = etree.fromstring(results)
 
+            # Above the cells, which are filled, but below the cut.
+            if hidden_linework:
+                if projections := tool.Drawing.get_projection_groups(root):
+                    for group in reversed(hidden_linework):
+                        projections[0].addnext(group)
+                elif (main_group := root.find("{http://www.w3.org/2000/svg}g")) is not None:
+                    for group in reversed(hidden_linework):
+                        main_group.insert(0, group)
+
         # Spaces are handled as a special case, since they are often overlayed
         # in addition to elements. For example, a space should not obscure
         # other elements in projection. Spaces should also not override cut
@@ -1405,7 +1434,7 @@ class CreateDrawing(bpy.types.Operator):
 
         return svg_path
 
-    def setup_serialiser(self, target_view):
+    def setup_serialiser(self, target_view, render_hidden: bool = False):
         self.svg_settings = ifcopenshell.geom.settings()
         self.svg_settings.set("dimensionality", ifcopenshell.ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS)
         self.svg_settings.set("iterator-output", ifcopenshell.ifcopenshell_wrapper.NATIVE)
@@ -1418,8 +1447,9 @@ class CreateDrawing(bpy.types.Operator):
             self.svg_settings.set("svg-render-sharp-edges", self.cprops.render_sharp)
             self.svg_settings.set("svg-ridge-angle-min-degrees", self.cprops.ridge_angle_min_degrees)
             self.svg_settings.set("svg-emit-flush-edges", self.cprops.render_flush)
-            # Issue #6424: emit occluded linework instead of dropping it.
-            self.svg_settings.set("svg-render-hidden-edges", self.cprops.render_hidden)
+            # Issue #6424: emit occluded linework instead of dropping it. Which elements keep it is
+            # decided afterwards by EPset_Drawing.HiddenLinework, see process_hidden_linework.
+            self.svg_settings.set("svg-render-hidden-edges", render_hidden)
         except Exception:
             # Backwards compatibility with older ifcopenshell builds that don't expose these keys.
             pass
@@ -3968,7 +3998,7 @@ class EnableEditingElementFilter(bpy.types.Operator, tool.Ifc.Operator):
     def description(cls, context, properties):
         if properties.filter_mode == "NONE":
             return "Cancel filter"
-        return "Enable editing options for the include or exclude filter"
+        return "Enable editing options for the include, exclude or hidden linework filter"
 
     def _execute(self, context):
         assert context.scene
@@ -3980,7 +4010,9 @@ class EnableEditingElementFilter(bpy.types.Operator, tool.Ifc.Operator):
         props.filter_mode = self.filter_mode
         element = tool.Ifc.get_entity(obj)
         assert element
-        if query := ifcopenshell.util.element.get_pset(element, "EPset_Drawing", self.filter_mode.title()):
+        # E.g. INCLUDE -> Include, HIDDEN_LINEWORK -> HiddenLinework.
+        prop_name = self.filter_mode.title().replace("_", "")
+        if query := ifcopenshell.util.element.get_pset(element, "EPset_Drawing", prop_name):
             filter_groups = tool.Search.get_filter_groups(f"drawing_{self.filter_mode.lower()}")
             try:
                 tool.Search.import_filter_query(query, filter_groups)
@@ -4010,6 +4042,9 @@ class EditElementFilter(bpy.types.Operator, tool.Ifc.Operator):
         elif self.filter_mode == "EXCLUDE":
             query = tool.Search.export_filter_query(props.exclude_filter_groups) or None
             ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"Exclude": query})
+        elif self.filter_mode == "HIDDEN_LINEWORK":
+            query = tool.Search.export_filter_query(props.hidden_linework_filter_groups) or None
+            ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"HiddenLinework": query})
         props.filter_mode = "NONE"
         bpy.ops.bim.activate_drawing(drawing=element.id(), should_view_from_camera=False)
 
