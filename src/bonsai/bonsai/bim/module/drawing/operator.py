@@ -6076,7 +6076,7 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
         return candidates
 
     @staticmethod
-    def _snap_on_coplanar_faces(obj, hit_pt_world, tol_z=1e-3, cam_view=None):
+    def _snap_on_coplanar_faces(obj, hit_pt_world, tol_z=1e-3, cam_view=None, view_dir=None, clip=None):
         """Return FACE snap candidates by projecting hit_pt onto each edge-on face plane.
 
         Without cam_view, accepts any face with a near-horizontal normal (wall-like
@@ -6089,8 +6089,16 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
         cam_view: normalized camera forward vector. When provided, back-facing polygons
         (normal.dot(cam_view) > 0) are skipped so section/elevation views don't snap to
         the rear surface of a cut wall.
+
+        view_dir: normalized viewport direction. hit_pt must lie on the cursor's line
+        of sight along it; each snap is then the face point nearest that line.
+
+        clip: (camera position, view direction, clip_start, clip_end). Faces are
+        trimmed to that depth range first, so snaps and outlines stay in view and
+        faces wholly outside it are skipped.
         """
         from mathutils import Vector
+        from mathutils.geometry import closest_point_on_tri, tessellate_polygon
         mx = obj.matrix_world
         mesh = obj.data
         hit_pt = Vector(hit_pt_world)
@@ -6113,16 +6121,38 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
                 if score < 0.5:
                     continue
             verts_w = [mx @ mesh.vertices[vi].co for vi in poly.vertices]
+            if clip is not None:
+                verts_w = _clip_polygon_to_depth_range(verts_w, *clip)
+                if len(verts_w) < 3:
+                    continue
             n = len(verts_w)
             face_center_w = sum(verts_w, Vector((0.0, 0.0, 0.0))) / n
             dist = (hit_pt - face_center_w).dot(normal_w)
             snapped_pt = hit_pt - normal_w * dist
+            # Keep the snap on the face itself, not its infinite plane, so a face
+            # elsewhere whose plane happens to pass the cursor cannot win. Faces
+            # can be concave n-gons (e.g. a floor slab's top), so tessellate them
+            # properly rather than fanning from one corner.
+            tris = [(0, 1, 2)] if n == 3 else tessellate_polygon([verts_w])
+            if view_dir is not None:
+                # hit_pt's depth is arbitrary (a plane through the origin), so take
+                # the face point nearest the cursor's line of sight, not nearest hit_pt.
+                found = _closest_point_on_polygon_to_line(verts_w, tris, hit_pt, view_dir)
+                if found is not None:
+                    snapped_pt = found[1]
+            else:
+                snapped_pt = min(
+                    (closest_point_on_tri(snapped_pt, verts_w[a], verts_w[b], verts_w[c]) for a, b, c in tris),
+                    key=lambda p: (p - snapped_pt).length_squared,
+                    default=snapped_pt,
+                )
             candidates.append({
                 "type": "FACE",
                 "snap_world": (snapped_pt.x, snapped_pt.y, snapped_pt.z),
                 "snap": "FACE",
                 "face_verts": [tuple(v) for v in verts_w],
                 "face_normal_world": (normal_w.x, normal_w.y, normal_w.z),
+                "face_index": poly.index,
             })
         return candidates
 
@@ -6195,13 +6225,35 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
                 if _fresh is not None:
                     hit_pt = _fresh
 
+            # Looking through the drawing camera, ignore objects wholly outside its
+            # clip range: they are not in the drawing, yet an edge-on face there
+            # (e.g. a countertop behind the camera at the same height) can win.
+            _clip = None
+            if _cam and rv3d and rv3d.view_perspective == "CAMERA":
+                _clip = (_cam.matrix_world.translation.copy(), _face_cam_view,
+                         _cam.data.clip_start, _cam.data.clip_end)
+
+            def _in_clip_range(obj):
+                if _clip is None:
+                    return True
+                depths = [(obj.matrix_world @ _Vec(c) - _clip[0]).dot(_clip[1]) for c in obj.bound_box]
+                return max(depths) >= _clip[2] and min(depths) <= _clip[3]
+
+            # The cursor's line of sight in this viewport (camera view or not).
+            _view_dir = None
+            if rv3d is not None and not rv3d.is_perspective:
+                from mathutils import Vector as _Vec
+                _view_dir = (rv3d.view_rotation @ _Vec((0.0, 0.0, -1.0))).normalized()
+
             nearby_cands = []  # (cand, elem, obj, max_screen_tol)
             # Check hit_obj itself first: handles the case where the cursor
             # lands exactly on the wall/edge boundary (hit_obj IS the wall).
-            if hit_obj and hit_obj.data and isinstance(hit_obj.data, bpy.types.Mesh):
+            if hit_obj and hit_obj.data and isinstance(hit_obj.data, bpy.types.Mesh) and _in_clip_range(hit_obj):
                 hit_elem = tool.Ifc.get_entity(hit_obj)
                 if hit_elem and hasattr(hit_elem, "GlobalId"):
-                    for c in self._snap_on_coplanar_faces(hit_obj, hit_pt, cam_view=_face_cam_view):
+                    for c in self._snap_on_coplanar_faces(
+                        hit_obj, hit_pt, cam_view=_face_cam_view, view_dir=_view_dir, clip=_clip
+                    ):
                         nearby_cands.append((c, hit_elem, hit_obj, 30))
             extra_count = 0
             for obj, _bbox2d in self.objs_2d_bbox:
@@ -6218,20 +6270,32 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
                 _SCREEN_TOL = max(30, 100 - min(sx1 - sx0, sy1 - sy0))
                 if not (sx0 - _SCREEN_TOL <= mx <= sx1 + _SCREEN_TOL and sy0 - _SCREEN_TOL <= my <= sy1 + _SCREEN_TOL):
                     continue
+                if not _in_clip_range(obj):
+                    continue
                 nearby_cands.extend(
                     (c, extra_elem, obj, _SCREEN_TOL)
-                    for c in self._snap_on_coplanar_faces(obj, hit_pt, cam_view=_face_cam_view)
+                    for c in self._snap_on_coplanar_faces(
+                        obj, hit_pt, cam_view=_face_cam_view, view_dir=_view_dir, clip=_clip
+                    )
                 )
                 extra_count += 1
 
             best_cand, best_elem, best_obj, best_d2 = None, None, None, float("inf")
+            best_depth = float("inf")
             for cand, elem, obj, max_tol in nearby_cands:
-                sp = location_3d_to_region_2d(region, rv3d, Vector(cand["snap_world"]))
+                sw = Vector(cand["snap_world"])
+                sp = location_3d_to_region_2d(region, rv3d, sw)
                 if sp is None:
                     continue
                 d2 = (sp.x - mx) ** 2 + (sp.y - my) ** 2
-                if d2 < best_d2 and d2 < max_tol * max_tol:
+                if d2 >= max_tol * max_tol:
+                    continue
+                # Faces at the same spot on screen (e.g. a sink rim flush with a
+                # countertop): the one nearer the camera wins.
+                depth = (sw - _clip[0]).dot(_clip[1]) if _clip is not None else 0.0
+                if d2 < best_d2 - 0.5 or (d2 <= best_d2 + 0.5 and depth < best_depth):
                     best_d2 = d2
+                    best_depth = depth
                     best_cand = cand
                     best_elem = elem
                     best_obj = obj
@@ -6240,6 +6304,21 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
             result = dict(best_cand)
             result["element"] = best_elem
             result["obj"] = best_obj
+            # Outline the whole flat region (e.g. both triangles of a rectangle),
+            # not just the one triangle the snap landed on.
+            fi = result.get("face_index")
+            if fi is not None and fi < len(best_obj.data.polygons):
+                seed = best_obj.data.polygons[fi]
+                outline = SetDimensionAnchor._coplanar_face_outline(best_obj, best_obj.matrix_world, seed)
+                # The boundary walk can stop short where regions touch at a corner;
+                # then keep the snapped face's own outline.
+                if len(outline) >= len(seed.vertices):
+                    if _clip is not None:
+                        # Only the part the camera can see; the rest is clipped away
+                        # when drawn, which can leave nothing visible at all.
+                        outline = [tuple(v) for v in _clip_polygon_to_depth_range(outline, *_clip)]
+                    if len(outline) >= 3:
+                        result["face_verts"] = outline
             return result
 
         # ----------------------------------------------------------------
@@ -6752,6 +6831,71 @@ def _prefer_perp_face_index(
 _RAY_FACE_SCAN_MAX_POLYS = 5000
 
 
+def _clip_polygon_to_depth_range(verts, origin, direction, near, far):
+    """Clip a planar polygon to the slab of space between two depth planes.
+
+    Depth is measured from *origin* along the unit vector *direction* (a camera's
+    position and view direction); *near*/*far* are its clip distances. Both are
+    pulled in slightly so the result is not lost to GPU clipping when drawn.
+    Returns the clipped corners as Vectors, fewer than 3 when nothing is left.
+    """
+    from mathutils import Vector
+
+    lo = near + max(1e-4, abs(near) * 1e-3)
+    hi = far - max(1e-4, abs(far) * 1e-3)
+    pts = [Vector(v) for v in verts]
+    for plane_depth, sign in ((lo, 1.0), (hi, -1.0)):
+        out = []
+        n = len(pts)
+        for i in range(n):
+            a, b = pts[i], pts[(i + 1) % n]
+            da = sign * ((a - origin).dot(direction) - plane_depth)
+            db = sign * ((b - origin).dot(direction) - plane_depth)
+            if da >= 0:
+                out.append(a)
+            if (da >= 0) != (db >= 0):
+                out.append(a + (b - a) * (da / (da - db)))
+        pts = out
+        if len(pts) < 3:
+            return pts
+    return pts
+
+
+def _closest_point_on_polygon_to_line(verts, tris, origin, direction):
+    """Return (dist, point) for the point of a polygon nearest a line.
+
+    *verts* are the polygon's world-space corners in order, *tris* its
+    triangulation (index triples), and the line passes through *origin* along
+    the unit vector *direction*. Distance is measured perpendicular to the line,
+    i.e. on screen for a view ray, so a polygon seen edge-on (a line on screen)
+    is judged by how close the cursor is to that line. Returns dist 0 and the
+    crossing point when the line passes through the polygon.
+    """
+    from mathutils.geometry import intersect_ray_tri
+
+    for a, b, c in tris:
+        for ray in (direction, -direction):
+            hit = intersect_ray_tri(verts[a], verts[b], verts[c], ray, origin, True)
+            if hit is not None:
+                return 0.0, hit
+
+    def _perp(v):
+        return v - v.dot(direction) * direction
+
+    best = None
+    n = len(verts)
+    for j in range(n):
+        a, b = verts[j], verts[(j + 1) % n]
+        pa, pb = _perp(a - origin), _perp(b - origin)
+        ab = pb - pa
+        ll = ab.length_squared
+        s = 0.0 if ll < 1e-12 else min(max(-pa.dot(ab) / ll, 0.0), 1.0)
+        d = (pa + s * ab).length
+        if best is None or d < best[0]:
+            best = (d, a + s * (b - a))
+    return best
+
+
 def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip):
     """Return (ray_dist, t, loc_w, normal_w, face_index) of the face nearest the ray.
 
@@ -6761,7 +6905,7 @@ def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip):
     cursor is to that line. Ties within 0.1 mm go to the face nearer the camera.
     Returns None when no face qualifies.
     """
-    from mathutils.geometry import intersect_ray_tri
+    from mathutils.geometry import intersect_ray_tri, tessellate_polygon
 
     def _perp(v):
         return v - v.dot(direction) * direction
@@ -6775,8 +6919,10 @@ def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip):
             continue
         pts = [verts_w[i] for i in poly.vertices]
         hit = None
-        for j in range(1, len(pts) - 1):
-            hit = intersect_ray_tri(pts[0], pts[j], pts[j + 1], direction, origin, False)
+        # clip=True: only hits inside the triangle count, not on its infinite plane.
+        # Tessellate rather than fan so concave n-gons are covered correctly.
+        for a, b, c in [(0, 1, 2)] if len(pts) == 3 else tessellate_polygon([pts]):
+            hit = intersect_ray_tri(pts[a], pts[b], pts[c], direction, origin, True)
             if hit is not None and in_clip(hit):
                 break
             hit = None
