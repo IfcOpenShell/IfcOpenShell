@@ -1177,6 +1177,53 @@ class TestFilterHiddenLinework(NewFile):
         assert path_data(root, "slab") == [(None, "M0,5 L5,5")]
 
 
+class TestParseSvgPathLines(NewFile):
+    def test_parses_moves_lines_and_closes(self):
+        lines = subject.parse_svg_path_lines("M0,0 L10,0 L10,10 Z M20,0 L30,0")
+        assert [list(line.coords) for line in lines] == [
+            [(0, 0), (10, 0), (10, 10), (0, 0)],
+            [(20, 0), (30, 0)],
+        ]
+
+    def test_returns_none_for_arcs(self):
+        assert subject.parse_svg_path_lines("M0,0 A5,5 0 0,1 10,0") is None
+
+
+class TestBatchNonOverlapping(NewFile):
+    def test_separates_overlapping_and_shares_the_rest(self):
+        bboxes = {
+            "a": (0, 0, 10, 10),
+            "b": (5, 5, 15, 15),  # Overlaps a.
+            "c": (20, 0, 30, 10),  # Clear of both.
+            "d": None,  # Nothing drawn.
+        }
+        assert subject.batch_non_overlapping(bboxes) == [["a", "c"], ["b"]]
+
+
+class TestRemoveSelfHiddenLinework(NewFile):
+    def test_keeps_only_linework_hidden_by_others(self):
+        # 0-10 is hidden in the whole drawing, but 0-4 is hidden by the element itself.
+        root = hidden_linework_svg({"beam": [("hidden outline", "M0,0 L10,0"), (None, "M0,5 L10,5")]})
+        group = subject.get_projection_groups(root)[0]
+        self_hidden = subject.parse_svg_path_lines("M0,0 L4,0")
+        subject.remove_self_hidden_linework(group, self_hidden)
+        assert path_data(root, "beam") == [
+            ("hidden outline", "M4.0000,0.0000 L10.0000,0.0000"),
+            (None, "M0,5 L10,5"),
+        ]
+
+    def test_removes_linework_only_hidden_by_itself(self):
+        root = hidden_linework_svg({"beam": [("hidden", "M0,0 L10,0")]})
+        group = subject.get_projection_groups(root)[0]
+        subject.remove_self_hidden_linework(group, subject.parse_svg_path_lines("M0,0 L10,0"))
+        assert path_data(root, "beam") == []
+
+    def test_does_nothing_without_self_hidden_linework(self):
+        root = hidden_linework_svg({"beam": [("hidden", "M0,0 L10,0")]})
+        subject.remove_self_hidden_linework(subject.get_projection_groups(root)[0], [])
+        assert path_data(root, "beam") == [("hidden", "M0,0 L10,0")]
+
+
 class TestExtractHiddenLinework(NewFile):
     def test_moves_hidden_paths_into_detached_group_copies(self):
         root = hidden_linework_svg({"beam": [("hidden", "M0,0 L10,0"), (None, "M0,5 L10,5")], "slab": []})
