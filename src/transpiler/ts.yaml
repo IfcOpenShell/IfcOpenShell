@@ -427,6 +427,10 @@ rules:
   - input: {node: UnaryOp, op: {node: USub}, operand: $value}
     when: value | kind == "decimal"
     output: '{{ value | emit }}.neg()'
+  # ~ on a boolean numpy array is the element-wise not.
+  - input: {node: UnaryOp, op: {node: Invert}, operand: $value}
+    when: value | kind == "ndarray"
+    output: '{{ "helpers.linalg" | use("linalg") }}.logicalNot({{ value | emit }})'
   - input: {node: Call, func: {node: Name, id: $name}, args: [$value], keywords: []}
     when: name in ["int", "float", "str", "round"] and name not in shadowed and value | kind == "decimal"
     output: '{{ value | emit }}.{{ {"int": "toInt", "float": "toNumber", "str": "toString", "round": "round"}[name] }}()'
@@ -834,9 +838,13 @@ rules:
   - input: {node: Attribute, value: $value, attr: Dim}
     when: node.ctx.__class__.__name__ == "Load"
     output: '{{ "helpers.derived" | use("derived") }}.dim({{ value | emit }})'
+  # The transactions of the file: methods of File in ifcopenshell-js.
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: $name}, args: $args, keywords: []}
+    when: name in ["begin_transaction", "end_transaction", "discard_transaction", "undo", "redo"] and value | kind == "file"
+    output: '{{ value | emit }}.{{ name | camel }}({{ args | map("emit") | join(", ") }})'
   # Methods of the native file that ifcopenshell-js does not expose.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $name}}
-    when: name in ["assign_header_from", "begin_transaction", "end_transaction", "discard_transaction", "undo", "redo"] and value | kind == "file"
+    when: name == "assign_header_from" and value | kind == "file"
     output: '{{ ("ifcopenshell.file." ~ name ~ " is not exposed") | unsupported }}'
   - input: {node: Attribute, attr: $name}
     when: name in geom_constants and ((node | source).startswith("ifcopenshell.ifcopenshell_wrapper.") or (node | source).startswith("ifcopenshell_wrapper."))
@@ -1568,6 +1576,10 @@ rules:
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in ["BitOr", "Sub", "BitAnd"] and (left | kind == "set" or right | kind == "set")
     output: '{% set name = op.__class__.__name__ %}{% if name == "BitOr" %}new Set<any>([...{{ left | emit }}, ...{{ right | iterable }}]){% else %}((other: Set<any>) => new Set<any>([...{{ left | emit }}].filter((v: any) => {{ "!" if name == "Sub" else "" }}other.has(v))))(new Set<any>({{ right | iterable }})){% endif %}'
+  # mask | mask and mask & mask on numpy arrays, such as (a > 0) | (b < 0), are element-wise.
+  - input: {node: BinOp, left: $left, op: $op, right: $right}
+    when: op.__class__.__name__ in ["BitOr", "BitAnd"] and (left | kind == "ndarray" or right | kind == "ndarray" or (left.__class__.__name__ == "Compare" and left.left | kind == "ndarray") or (right.__class__.__name__ == "Compare" and right.left | kind == "ndarray"))
+    output: '{{ "helpers.linalg" | use("linalg") }}.{{ "logicalOr" if op.__class__.__name__ == "BitOr" else "logicalAnd" }}({{ left | emit }}, {{ right | emit }})'
   # d1 | d2: a new dict with the items of both; d2 wins.
   - input: {node: BinOp, left: $left, op: {node: BitOr}, right: $right}
     when: left | kind in ["dict", "map"] and right | kind in ["dict", "map"]

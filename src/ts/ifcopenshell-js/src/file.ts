@@ -207,6 +207,11 @@ export class File extends IfcOpenshellFile {
     return this.ids.length;
   }
 
+  /** Entities in id order, as iterating a Python `ifcopenshell.file`. */
+  *[Symbol.iterator](): IterableIterator<EntityInstance> {
+    for (const id of this.ids) yield this.byId(id) as EntityInstance;
+  }
+
   declare byId: (id: number) => EntityInstance;
   declare byGuid: (guid: string) => EntityInstance;
   declare byType: (typeName: string) => EntityInstance[];

@@ -98,7 +98,11 @@ def _operator_placement(inst: ifcopenshell.entity_instance, should_return_si: bo
     if should_return_si:
         origin *= ifcopenshell.util.unit.calculate_unit_scale(inst.file)
     axes = np.eye(3)
-    directions: tuple[Optional[ifcopenshell.entity_instance], ...] = (inst.Axis1, inst.Axis2, getattr(inst, "Axis3", None))
+    directions: tuple[Optional[ifcopenshell.entity_instance], ...] = (
+        inst.Axis1,
+        inst.Axis2,
+        getattr(inst, "Axis3", None),
+    )
     for axis, direction in zip(axes, directions):
         if direction:
             ratios: tuple[float, ...] = direction.DirectionRatios
