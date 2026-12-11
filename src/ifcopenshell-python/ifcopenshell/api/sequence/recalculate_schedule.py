@@ -17,8 +17,7 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import datetime
-
-import networkx as nx
+from typing import Optional, TypedDict, Union
 
 import ifcopenshell.api.sequence
 import ifcopenshell.util.date
@@ -53,6 +52,26 @@ def recalculate_schedule(file: ifcopenshell.file, work_schedule: ifcopenshell.en
     return usecase.execute(work_schedule)
 
 
+NodeId = Union[int, str]
+
+
+class NodeData(TypedDict, total=False):
+    duration: int
+    duration_type: str
+    calendar: Optional[ifcopenshell.entity_instance]
+    early_start: datetime.datetime
+    early_finish: datetime.datetime
+    late_start: datetime.datetime
+    late_finish: datetime.datetime
+    total_float: datetime.timedelta
+    free_float: datetime.timedelta
+
+
+class EdgeData(TypedDict):
+    lag_time: int
+    type: str
+
+
 class Usecase:
     file: ifcopenshell.file
 
@@ -60,7 +79,7 @@ class Usecase:
         self.work_schedule = work_schedule
         # The method implemented is the same as shown here:
         # https://www.youtube.com/watch?v=qTErIV6OqLg
-        self.start_dates = []
+        self.start_dates: list[datetime.datetime] = []
         self.build_network_graph()
 
         if not self.start_dates:
@@ -68,7 +87,7 @@ class Usecase:
 
         is_cyclic = False
         attempts = 0
-        self.pending_nodes = set(self.g.nodes)
+        self.pending_nodes = set(self.nodes)
         max_worst_case_attempts = pow(len(self.pending_nodes), 2)
         while self.pending_nodes:
             attempts += 1
@@ -91,7 +110,7 @@ class Usecase:
         if is_cyclic:
             raise RecursionError("Task graph is cyclic and so critical path method cannot be performed.")
 
-        self.pending_nodes = set(self.g.nodes)
+        self.pending_nodes = set(self.nodes)
         while self.pending_nodes:
             remaining_nodes = set()
             for pending_node in self.pending_nodes:
@@ -111,16 +130,33 @@ class Usecase:
             "USERDEFINED": "FS",
             "NOTDEFINED": "FS",
         }
-        self.g = nx.DiGraph()
-        self.edges = []
-        self.g.add_node("start", duration=0, duration_type="ELAPSEDTIME", calendar=None)
-        self.g.add_node("finish", duration=0, duration_type="ELAPSEDTIME", calendar=None)
+        # The network: the data of each node, and the data of each link by predecessor and by successor.
+        self.nodes: dict[NodeId, NodeData] = {}
+        self.successors: dict[NodeId, dict[NodeId, EdgeData]] = {}
+        self.predecessors: dict[NodeId, dict[NodeId, EdgeData]] = {}
+        self.edges: list[tuple[NodeId, NodeId, EdgeData]] = []
+        self.add_graph_node("start", {"duration": 0, "duration_type": "ELAPSEDTIME", "calendar": None})
+        self.add_graph_node("finish", {"duration": 0, "duration_type": "ELAPSEDTIME", "calendar": None})
         for rel in self.work_schedule.Controls:
             for related_object in rel.RelatedObjects:
                 if not related_object.is_a("IfcTask"):
                     continue
                 self.add_node(related_object)
-        self.g.add_edges_from(self.edges)
+        for predecessor, successor, edge in self.edges:
+            self.add_graph_node(predecessor, {})
+            self.add_graph_node(successor, {})
+            # A second link between the same two nodes updates the data of the first.
+            if successor in self.successors[predecessor]:
+                self.successors[predecessor][successor].update(edge)
+            else:
+                self.successors[predecessor][successor] = edge
+                self.predecessors[successor][predecessor] = edge
+
+    def add_graph_node(self, node: NodeId, data: NodeData) -> None:
+        # A node added again keeps its data and takes the new values.
+        self.nodes.setdefault(node, {}).update(data)
+        self.successors.setdefault(node, {})
+        self.predecessors.setdefault(node, {})
 
     def add_node(self, task: ifcopenshell.entity_instance) -> None:
         if task.IsNestedBy:
@@ -135,11 +171,13 @@ class Usecase:
             duration = 0
             duration_type = "ELAPSEDTIME"
 
-        self.g.add_node(
+        self.add_graph_node(
             task.id(),
-            duration=duration,
-            duration_type=duration_type,
-            calendar=ifcopenshell.util.sequence.derive_calendar(task),
+            {
+                "duration": duration,
+                "duration_type": duration_type,
+                "calendar": ifcopenshell.util.sequence.derive_calendar(task),
+            },
         )
 
         self.edges.extend(
@@ -171,17 +209,18 @@ class Usecase:
             self.edges.append(("start", task.id(), {"lag_time": 0, "type": "FS"}))
             if task.TaskTime and task.TaskTime.ScheduleStart:
                 self.start_dates.append(ifcopenshell.util.date.ifc2datetime(task.TaskTime.ScheduleStart))
-                self.g.nodes[task.id()]["early_start"] = ifcopenshell.util.date.ifc2datetime(
+                self.nodes[task.id()]["early_start"] = ifcopenshell.util.date.ifc2datetime(
                     task.TaskTime.ScheduleStart
                 )  # we assume this task is constrained to start on this date
         if not successor_types:
             self.edges.append((task.id(), "finish", {"lag_time": 0, "type": "FF"}))
 
     def update_task_times(self) -> None:
-        for ifc_definition_id in self.g.nodes:
-            if ifc_definition_id in ("start", "finish"):
+        for ifc_definition_id in self.nodes:
+            # The virtual "start" and "finish" nodes are the only nodes that are not task ids.
+            if isinstance(ifc_definition_id, str):
                 continue
-            data = self.g.nodes[ifc_definition_id]
+            data = self.nodes[ifc_definition_id]
             task = self.file.by_id(ifc_definition_id)
             if not task.TaskTime:
                 continue
@@ -199,21 +238,21 @@ class Usecase:
                 },
             )
 
-    def offset_date(self, date: datetime.datetime, days: int, node: dict) -> datetime.datetime:
+    def offset_date(self, date: datetime.date, days: int, node: NodeData) -> datetime.datetime:
         return ifcopenshell.util.sequence.offset_date(
             date, datetime.timedelta(days=days), node["duration_type"], node["calendar"]
         )
 
-    def forward_pass(self, node) -> bool:
-        successors = self.g.successors(node)
-        predecessors = list(self.g.predecessors(node))
-        data = self.g.nodes[node]
+    def forward_pass(self, node: NodeId) -> bool:
+        successors = list(self.successors[node])
+        predecessors = list(self.predecessors[node])
+        data = self.nodes[node]
 
         if node == "start":
             data["early_start"] = min(self.start_dates)
         else:
-            finishes = []
-            starts = []
+            finishes: list[datetime.datetime] = []
+            starts: list[datetime.datetime] = []
             if data.get("early_start") is not None:
                 data["early_finish"] = ifcopenshell.util.sequence.get_start_or_finish_date(
                     data["early_start"],
@@ -225,8 +264,8 @@ class Usecase:
                 return True  # we're done! We assume this task is constrained and finish processing it
 
             for predecessor in predecessors:
-                predecessor_data = self.g.nodes[predecessor]
-                edge = self.g[predecessor][node]
+                predecessor_data = self.nodes[predecessor]
+                edge = self.successors[predecessor][node]
                 if edge["type"] == "FS":
                     finish = predecessor_data.get("early_finish")
                     if finish is None:
@@ -284,7 +323,7 @@ class Usecase:
             if starts and finishes:
                 data["early_start"] = max(starts)
                 data["early_finish"] = max(finishes)
-                potential_finish = ifcopenshell.util.sequence.get_start_or_finish_date(
+                potential_finish: datetime.datetime = ifcopenshell.util.sequence.get_start_or_finish_date(
                     data["early_start"],
                     datetime.timedelta(days=data["duration"]),
                     data["duration_type"],
@@ -327,20 +366,20 @@ class Usecase:
 
         return True
 
-    def backward_pass(self, node) -> bool:
-        successors = list(self.g.successors(node))
-        predecessors = self.g.predecessors(node)
-        data = self.g.nodes[node]
-        free_floats = []
+    def backward_pass(self, node: NodeId) -> bool:
+        successors = list(self.successors[node])
+        predecessors = list(self.predecessors[node])
+        data = self.nodes[node]
+        free_floats: list[datetime.timedelta] = []
 
         if node == "finish":
             data["late_finish"] = data["early_finish"]
         else:
-            finishes = []
-            starts = []
+            finishes: list[datetime.datetime] = []
+            starts: list[datetime.datetime] = []
             for successor in successors:
-                successor_data = self.g.nodes[successor]
-                edge = self.g[node][successor]
+                successor_data = self.nodes[successor]
+                edge = self.successors[node][successor]
                 if edge["type"] == "FS":
                     start = successor_data.get("late_start")
                     if start is None:
@@ -497,8 +536,8 @@ class Usecase:
 
     def calculate_free_float(
         self,
-        predecessor_date: datetime.datetime,
-        successor_date: datetime.datetime,
+        predecessor_date: datetime.date,
+        successor_date: datetime.date,
         lag_time: int,
         predecessor_data: dict,
         successor_data: dict,
