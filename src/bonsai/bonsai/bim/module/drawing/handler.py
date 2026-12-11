@@ -269,6 +269,34 @@ def _sync_dimension_anchors_to_curve(file, annotation, obj) -> bool:
     return True
 
 
+_follow_handler_running = False
+
+
+@persistent
+def annotations_follow_camera_handler(scene, depsgraph):
+    """Carry annotations at a drawing's annotation depth along with its moved camera (opt-in preference)."""
+    global _follow_handler_running
+    if _follow_handler_running or not tool.Ifc.get() or not tool.Drawing.should_annotations_follow_camera():
+        return
+    cameras = []
+    for update in depsgraph.updates:
+        if not update.is_updated_transform or not isinstance(update.id, bpy.types.Object):
+            continue
+        camera = update.id.original
+        if camera.type != "CAMERA" or not (element := tool.Ifc.get_entity(camera)):
+            continue
+        if element.is_a("IfcAnnotation") and element.ObjectType == "DRAWING":
+            cameras.append(camera)
+    if not cameras:
+        return
+    _follow_handler_running = True
+    try:
+        for camera in cameras:
+            tool.Drawing.follow_camera_with_annotations(camera)
+    finally:
+        _follow_handler_running = False
+
+
 @persistent
 def depsgraph_update_post_handler(scene, depsgraph):
     """Auto-regenerate parametric dimensions when referenced elements are moved."""

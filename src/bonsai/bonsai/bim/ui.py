@@ -296,6 +296,14 @@ assert _gizmo_pref_entry is not None
 del _gizmo_pref_entry
 
 
+def update_annotations_follow_camera(self, context):
+    # Start from where the cameras are now, so moves made while this was off are not replayed.
+    if self.annotations_follow_camera and tool.Ifc.get():
+        for obj in bpy.data.objects:
+            if obj.type == "CAMERA" and (element := tool.Ifc.get_entity(obj)) and element.ObjectType == "DRAWING":
+                tool.Drawing.record_camera_follow_matrix(obj)
+
+
 class DocPreferences(bpy.types.PropertyGroup):
     sheets_dir: StringProperty(
         default=os.path.join("sheets") + os.path.sep,
@@ -367,6 +375,15 @@ class DocPreferences(bpy.types.PropertyGroup):
         name="Classes that are not cut",
         description="The cut decorator will be turned off for these classes\nEx: IfcVirtualElement, IfcSpace",
     )
+    annotations_follow_camera: BoolProperty(
+        name="Annotations Follow Drawing Camera",
+        default=False,
+        description=(
+            "When a drawing camera is moved, its annotations at the drawing's annotation depth "
+            "(EPset_Drawing.AnnotationDepth) move with it. Annotations at other depths stay put"
+        ),
+        update=update_annotations_follow_camera,
+    )
 
     if TYPE_CHECKING:
         sheets_dir: str
@@ -386,6 +403,7 @@ class DocPreferences(bpy.types.PropertyGroup):
         tolerance: float
         classes_to_wireframe: str
         classes_no_cut: str
+        annotations_follow_camera: bool
 
 
 class DefaultParameters(bpy.types.PropertyGroup):
@@ -841,6 +859,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         layout.prop(dprops, "tolerance")
         layout.prop(dprops, "classes_to_wireframe")
         layout.prop(dprops, "classes_no_cut")
+        layout.prop(dprops, "annotations_follow_camera")
 
     def draw_decorator_colors(self, layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
         layout.row().prop(self, "decorations_colour")

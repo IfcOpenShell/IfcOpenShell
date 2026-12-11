@@ -131,6 +131,72 @@ class TestGetAnnotationDepth(AnnotationDepthCase):
         assert self.get_depth(camera, level.matrix_world) == pytest.approx(level_depth)
 
 
+class TestFollowCameraWithAnnotations(AnnotationDepthCase):
+    @pytest.fixture(autouse=True)
+    def preference_off(self):
+        # Start from the default whatever the user's own preference is, and put theirs back afterwards.
+        prefs = tool.Blender.get_addon_preferences().doc
+        original = prefs.annotations_follow_camera
+        prefs.annotations_follow_camera = False
+        yield
+        prefs.annotations_follow_camera = original
+
+    def setup_annotations(self):
+        import bonsai.core.drawing
+
+        drawing, camera = self.setup_drawing()
+        add = lambda object_type: bonsai.core.drawing.add_annotation(
+            tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing, object_type=object_type, relating_type=None
+        )
+        at_depth, off_depth, level = add("TEXT"), add("TEXT"), add("PLAN_LEVEL")
+        off_depth.matrix_world = camera.matrix_world @ mathutils.Matrix.Translation((0.3, 0.2, -1.5))
+        bpy.context.view_layer.update()
+        subject.record_camera_follow_matrix(camera)
+        return camera, at_depth, off_depth, level
+
+    def move_camera(self, camera):
+        move = mathutils.Matrix.Translation((2.0, -1.0, 0.5)) @ mathutils.Matrix.Rotation(0.3, 4, "Z")
+        camera.matrix_world = move @ camera.matrix_world
+        bpy.context.view_layer.update()
+        return move
+
+    def test_annotations_at_depth_follow_the_camera_and_others_stay(self):
+        camera, at_depth, off_depth, level = self.setup_annotations()
+        relative = camera.matrix_world.inverted() @ at_depth.matrix_world
+        off_before, level_before = off_depth.matrix_world.copy(), level.matrix_world.copy()
+        self.move_camera(camera)
+        moved = subject.follow_camera_with_annotations(camera)
+        assert moved == [at_depth]
+        after = camera.matrix_world.inverted() @ at_depth.matrix_world
+        assert all(a == pytest.approx(b, abs=1e-5) for ra, rb in zip(after, relative) for a, b in zip(ra, rb))
+        assert off_depth.matrix_world == off_before
+        assert level.matrix_world == level_before
+
+    def test_nothing_moves_again_when_the_camera_has_not_moved_since(self):
+        camera, at_depth, off_depth, level = self.setup_annotations()
+        self.move_camera(camera)
+        subject.follow_camera_with_annotations(camera)
+        assert subject.follow_camera_with_annotations(camera) == []
+
+    def test_handler_only_acts_when_the_preference_is_on(self):
+        camera, at_depth, off_depth, level = self.setup_annotations()
+        prefs = tool.Blender.get_addon_preferences().doc
+        before, camera_before = at_depth.matrix_world.copy(), camera.matrix_world.copy()
+        assert prefs.annotations_follow_camera is False
+        self.move_camera(camera)
+        assert at_depth.matrix_world == before
+        camera.matrix_world = camera_before
+        bpy.context.view_layer.update()
+        try:
+            prefs.annotations_follow_camera = True
+            relative = camera.matrix_world.inverted() @ at_depth.matrix_world
+            self.move_camera(camera)
+            after = camera.matrix_world.inverted() @ at_depth.matrix_world
+            assert all(a == pytest.approx(b, abs=1e-5) for ra, rb in zip(after, relative) for a, b in zip(ra, rb))
+        finally:
+            prefs.annotations_follow_camera = False
+
+
 class TestCreateCamera(NewFile):
     def test_run(self):
         obj = subject.create_camera("Name", mathutils.Matrix(), "PERSPECTIVE", "PLAN_VIEW")

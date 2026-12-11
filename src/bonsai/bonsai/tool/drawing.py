@@ -2238,6 +2238,80 @@ class Drawing(bonsai.core.tool.Drawing):
         matrix_world.translation = camera.matrix_world @ local
         obj.matrix_world = matrix_world
 
+    # Where the camera was when its annotations last followed it, so the next move can be applied as a delta.
+    # Stored on the camera, not in memory, so that Blender's undo restores it together with the camera.
+    FOLLOW_MATRIX_PROP = "BBIM_AnnotationFollowMatrix"
+
+    @classmethod
+    def should_annotations_follow_camera(cls) -> bool:
+        return bool(getattr(tool.Blender.get_addon_preferences().doc, "annotations_follow_camera", False))
+
+    @classmethod
+    def record_camera_follow_matrix(cls, camera: bpy.types.Object) -> None:
+        camera[cls.FOLLOW_MATRIX_PROP] = [v for row in camera.matrix_world for v in row]
+
+    @classmethod
+    def get_camera_follow_matrix(cls, camera: bpy.types.Object) -> Optional[Matrix]:
+        if (values := camera.get(cls.FOLLOW_MATRIX_PROP)) is not None and len(values) == 16:
+            return Matrix([values[i : i + 4] for i in range(0, 16, 4)])
+        # Never followed yet: fall back to the camera's last committed placement.
+        props = tool.Blender.get_object_bim_props(camera)
+        if not props.location_checksum or not props.rotation_checksum:
+            return None
+        location = tool.Blender.np_frombuffer_legacy(eval(props.location_checksum), 3)
+        rotation = tool.Blender.np_frombuffer_legacy(eval(props.rotation_checksum), 9).reshape(3, 3)
+        matrix = Matrix(rotation.tolist()).to_4x4()
+        matrix.translation = Vector(location.tolist())
+        return matrix
+
+    @classmethod
+    def is_annotation_shared(cls, element: ifcopenshell.entity_instance) -> bool:
+        """Whether the annotation is assigned to more than one drawing's group."""
+        groups = {
+            rel.RelatingGroup
+            for rel in element.HasAssignments or []
+            if rel.is_a("IfcRelAssignsToGroup") and rel.RelatingGroup.ObjectType == "DRAWING"
+        }
+        return len(groups) > 1
+
+    @classmethod
+    def follow_camera_with_annotations(cls, camera: bpy.types.Object) -> list[bpy.types.Object]:
+        """Carry the drawing's annotations along with a camera that has moved.
+
+        Only annotations sitting at the drawing's annotation depth (as seen from where the camera was) follow.
+        Parametric dimensions measure the model, so they only slide back to the depth. Annotations shared with
+        other drawings stay put, as do plan levels and elevation markers. Returns the moved objects.
+        """
+        old_matrix = cls.get_camera_follow_matrix(camera)
+        new_matrix = camera.matrix_world.copy()
+        cls.record_camera_follow_matrix(camera)
+        if old_matrix is None or old_matrix == new_matrix:
+            return []
+        drawing = tool.Ifc.get_entity(camera)
+        group = cls.get_drawing_group(drawing) if drawing else None
+        if not group:
+            return []
+        depth = cls.get_annotation_depth(camera)
+        old_inverse = old_matrix.inverted()
+        delta = new_matrix @ old_inverse
+        moved = []
+        for element in cls.get_group_elements(group):
+            if not element.is_a("IfcAnnotation") or element.ObjectType == "DRAWING":
+                continue
+            if ifcopenshell.util.element.get_predefined_type(element) in cls.ANNOTATION_TYPES_KEEP_DEPTH:
+                continue
+            if not (obj := tool.Ifc.get_object(element)) or cls.is_annotation_shared(element):
+                continue
+            if abs((old_inverse @ obj.matrix_world.translation).z + depth) > 1e-3:
+                continue
+            pset = ifcopenshell.util.element.get_pset(element, "BBIM_Dimension")
+            if pset and pset.get("Anchors"):
+                cls.move_annotation_to_depth(obj, camera)
+            else:
+                obj.matrix_world = delta @ obj.matrix_world
+            moved.append(obj)
+        return moved
+
     @classmethod
     def is_perpendicular(cls, a: bpy.types.Object, b: bpy.types.Object) -> bool:
         axes = [mathutils.Vector((1, 0, 0)), mathutils.Vector((0, 1, 0)), mathutils.Vector((0, 0, 1))]
