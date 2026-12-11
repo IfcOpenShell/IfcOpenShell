@@ -79,6 +79,12 @@ export class EntityInstance extends IfcOpenshellInstance {
     return this.getAttributeNames();
   }
 
+  /** The attribute values in order, as iterating an entity_instance in Python. */
+  *[Symbol.iterator](): IterableIterator<AttributeValueType> {
+    const count = this.getAttributeNames().length;
+    for (let i = 0; i < count; i++) yield this.getArgument(i) as AttributeValueType;
+  }
+
   /** The open File that contains this entity, or null. */
   override file(): File | null {
     return File.byPointer(this.filePointer());
@@ -222,14 +228,23 @@ export function adoptInstance(handle: IfcOpenshellInstance): EntityInstance {
   return entity;
 }
 
+/** The attributes that IfcGeometricRepresentationSubContext derives from its ParentContext. */
+const SUBCONTEXT_DERIVED = new Set(['WorldCoordinateSystem', 'CoordinateSpaceDimension', 'TrueNorth', 'Precision']);
+
 /** Non-enumerable, so listing an entity does not read every attribute. */
 function defineAttributeAccessors(prototype: EntityInstance, handle: IfcOpenshellInstance): void {
+  const subcontext = handle.isA('IfcGeometricRepresentationSubContext');
   for (const name of handle.getAttributeNames()) {
     if (name in prototype) continue;
     const index = handle.getArgumentIndex(name);
+    // A subcontext derives these attributes from its parent context, as Python's EXPRESS rules compute them.
+    const fromParent = subcontext && SUBCONTEXT_DERIVED.has(name);
     Object.defineProperty(prototype, name, {
       get(this: EntityInstance) {
-        return this.getArgument(index);
+        const value = this.getArgument(index);
+        if (value !== null || !fromParent) return value;
+        const parent = (this as unknown as { ParentContext?: Record<string, AttributeValueType> | null }).ParentContext;
+        return parent ? parent[name] ?? null : null;
       },
       set(this: EntityInstance, value: AttributeValueType) {
         this.setArgument(index, value);

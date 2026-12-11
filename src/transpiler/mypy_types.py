@@ -86,9 +86,23 @@ def sources():
     return [path for path in paths if path.stem != "__init__"]
 
 
+def test_sources():
+    """(module, text) of the Python tests as tests.py rewrites them for translation, so that mypy types the code
+    the transpiler reads (positions included)."""
+    import tests
+
+    for path, _relative, _tested in tests.test_sources():
+        code, _suites = tests.rewrite(path.read_text(encoding="utf-8"))
+        yield "test." + ".".join(path.relative_to(tests.TEST_ROOT).with_suffix("").parts), code
+
+
 def fingerprint():
+    import tests
+
     digest = hashlib.sha256()
-    for path in [Path(__file__), ATTRIBUTES, *sources()]:
+    for path in [Path(__file__), Path(tests.__file__), tests.BOOTSTRAP, ATTRIBUTES, *sources()]:
+        digest.update(path.read_bytes())
+    for path, _relative, _tested in tests.test_sources():
         digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -167,16 +181,23 @@ def classify(proper, types):
         return "string", False
     if name in SEQUENCES:
         return "array", False
+    if name in ("typing.Iterator", "collections.abc.Iterator", "builtins.list_iterator", "builtins.tuple_iterator"):
+        return "iterator", False  # iter() of a list: a JS iterator, read with next().
     if name in SETS:
         return "set", False
     if name in ("builtins.dict", "typing.Mapping", "typing.MutableMapping"):
         # dict[str, ...] is a JS object in the generated code; other keys (entities, numbers, tuples) a Map.
         key = types.get_proper_type(proper.args[0]) if proper.args else None
-        if not isinstance(key, types.Instance):
+        if isinstance(key, types.TupleType):
+            return "map", False  # Tuple keys: a Map, with helpers/collections key() for equal tuples.
+        keys = [types.get_proper_type(k) for k in key.items] if isinstance(key, types.UnionType) else [key]
+        keys = [k for k in keys if not isinstance(k, types.NoneType)]
+        if not keys or not all(isinstance(k, types.Instance) for k in keys):
             return None
-        if key.type.fullname == "builtins.str":
+        names = {k.type.fullname for k in keys}
+        if names == {"builtins.str"}:
             return "dict", False
-        if key.type.fullname in ("builtins.int",) or key.type.fullname.endswith(".entity_instance"):
+        if all(n in ("builtins.int", "builtins.float", "builtins.tuple", "builtins.str") or n.endswith(".entity_instance") for n in names):
             return "map", False
         return None
     if name in ("numpy.bool", "numpy.bool_"):
@@ -196,6 +217,8 @@ def classify(proper, types):
         return "number", False
     if name.endswith((".entity_instance", ".entity_instance_mixin")):
         return "entity", False
+    if name == "decimal.Decimal":
+        return "decimal", False  # A Decimal of helpers/decimal: always true, as an object (Python: unless 0).
     if name == "re.Match":
         return "match", False  # A RegExpExecArray in TS.
     if name == "re.Pattern":
@@ -241,10 +264,24 @@ def analyze():
 
     package = PYTHON / "ifcopenshell"
     modules = [BuildSource(str(path), ".".join(path.relative_to(PYTHON).with_suffix("").parts)) for path in sources()]
+    # The tests, as tests.py rewrites them, written to a temporary folder (mypy needs a path for each module);
+    # their module names start with test., as the transpiler gives them.
+    import tempfile
+
+    test_folder = Path(tempfile.mkdtemp(prefix="ifcopenshell-test-types-"))
+    for module, code in test_sources():
+        # Not test.: the repository's own test package would be a second module of the same name.
+        module = "rewritten_" + module
+        path = test_folder.joinpath(*module.split(".")).with_suffix(".py")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(code, encoding="utf-8")
+        modules.append(BuildSource(str(path), module))
     settings = options.Options()
     settings.export_types = True
     settings.preserve_asts = True
     settings.check_untyped_defs = True
+    # A parameter with a None default may be None, whatever its annotation says (x: list[int] = None).
+    settings.implicit_optional = True
     settings.ignore_missing_imports = True
     settings.follow_imports = "silent"
     settings.incremental = False
@@ -289,7 +326,7 @@ def analyze():
         if module.module in result.files:
             expressions = Expressions()
             result.files[module.module].accept(expressions)
-            found[module.module.removeprefix("ifcopenshell.")] = expressions.kinds
+            found[module.module.removeprefix("ifcopenshell.").removeprefix("rewritten_")] = expressions.kinds
     return found
 
 

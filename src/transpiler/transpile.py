@@ -274,6 +274,16 @@ def drop_native_fallbacks(tree, names):
     visit(tree.body)
 
 
+def own_statements(function):
+    """The nodes of a function, without those of the functions and lambdas nested in it."""
+    pending = list(ast.iter_child_nodes(function))
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            pending.extend(ast.iter_child_nodes(node))
+
+
 def value_path(node):
     """Key of a dict value in symbols: `d[]` for d[k], d.get(k) and d.setdefault(k, v); `d[][]` one level down."""
     if isinstance(node, ast.Name):
@@ -396,7 +406,7 @@ def attribute_kinds():
 # ({} in str.format, {expression} in an f-string) is marked as \x01index\x01.
 FORMAT_SPEC = re.compile(
     r"(?:(?P<fill>.)?(?P<align>[<>^=]))?(?P<sign>[+ -])?(?P<zero>0)?(?P<width>\d+|\x01\d+\x01)?(?P<comma>,)?"
-    r"(?:\.(?P<precision>\d+|\x01\d+\x01))?(?P<type>[dfF%xXs])?"
+    r"(?:\.(?P<precision>\d+|\x01\d+\x01))?(?P<type>[dfF%xXsg])?"
 )
 
 
@@ -409,7 +419,7 @@ def format_field(value, spec, nested=()):
         return value
     match = FORMAT_SPEC.fullmatch(spec)
     groups = match.groupdict() if match else {}
-    if not match or groups["comma"] or groups["sign"] or groups["align"] in ("^", "="):
+    if not match or groups["sign"] or groups["align"] in ("^", "="):
         unsupported(f"format specification {spec!r}")
 
     def part(text):
@@ -422,8 +432,15 @@ def format_field(value, spec, nested=()):
         number = lambda v: f'({v} * 100).toFixed({precision or 6}) + "%"'
     elif kind in ("x", "X"):
         number = lambda v: f"{v}.toString(16)" + (".toUpperCase()" if kind == "X" else "")
-    elif kind == "d":
+    elif kind == "d" or kind == "" and groups["comma"]:
         number = lambda v: f"String({v})"
+    elif kind == "g":
+        # Six significant digits (or the precision), no trailing zeros; an exponent below 1e-4 or from 1e6.
+        digits = precision or 6
+        number = lambda v: (
+            f"((v: number) => {{ const t = Number(v.toPrecision({digits})); const e = t === 0 ? 0 : Math.floor(Math.log10(Math.abs(t))); "
+            f"return e < -4 || e >= {digits} ? t.toExponential().replace(/e([+-])(\\d)$/, \"e$10$2\") : String(t); }})({v})"
+        )
     elif kind == "s" and not groups["zero"]:
         number = None
     else:
@@ -436,6 +453,12 @@ def format_field(value, spec, nested=()):
         return f"{text}.{'padStart' if groups['align'] == '>' else 'padEnd'}({width}, {fill})"
     if precision and kind in ("d", "x", "X"):
         unsupported(f"format specification {spec!r}")
+    if groups["comma"]:
+        if kind not in ("", "d", "f", "F"):
+            unsupported(f"format specification {spec!r}")
+        # Thousands separated by commas in the integer part, as Python's , option.
+        inner = number
+        number = lambda v: f'{inner(v)}.replace(/^(-?\\d+)/, (m: string) => m.replace(/\\B(?=(\\d{{3}})+(?!\\d))/g, ","))'
     if not width:
         return number(value)
     if groups["zero"] and not groups["align"]:
@@ -564,6 +587,9 @@ class Transpiler:
             nullable=self.nullable,
             returns_kind=self.returns_kind,
             condition=lambda n: self.emit(n, context="condition"),
+            mapkey=self.mapkey,
+            np_args=self.np_args,
+            np_index=self.np_index,
             iterable=lambda n: self.emit(n, context="iterable"),
             literal=json.dumps,
             unsupported=unsupported,
@@ -1072,6 +1098,8 @@ class Transpiler:
     def emit(self, node, mode="rules", context="expression"):
         if isinstance(node, list):
             return "\n".join(filter(None, (self.emit(n, mode) for n in node)))
+        if mode == "rules" and isinstance(node, ast.FunctionDef) and (text := self.cached(node)) is not None:
+            return text
         for rule in self.rules[mode]:
             if rule.get("context", "expression") != context:
                 continue
@@ -1087,10 +1115,9 @@ class Transpiler:
                     bindings = {
                         n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
                     }
-                    # Names declared nonlocal or global refer to the enclosing scope's variable.
-                    bindings -= {
-                        name for n in ast.walk(node) if isinstance(n, (ast.Nonlocal, ast.Global)) for name in n.names
-                    }
+                    # Names this function declares nonlocal or global refer to the enclosing scope's variable. A
+                    # nonlocal of a nested function names a variable of this one, which this one declares.
+                    bindings -= {name for n in own_statements(node) if isinstance(n, (ast.Nonlocal, ast.Global)) for name in n.names}
                     nested = {n.name for n in ast.walk(node) if isinstance(n, ast.FunctionDef) and n is not node}
                     arguments = node.args
                     parameters = {
@@ -1111,6 +1138,7 @@ class Transpiler:
                     }
                 outer_class = self.current_class
                 outer_generator = self.generator
+                outer_return = self.return_annotation
                 loop = isinstance(node, (ast.For, ast.While))
                 if loop:
                     # A loop with an else clause is a labelled block; break leaves the block.
@@ -1122,6 +1150,8 @@ class Transpiler:
                     self.current_class = node.name
                 if isinstance(node, (ast.FunctionDef, ast.Lambda)):
                     self.generator = isinstance(node, ast.FunctionDef) and self.is_generator(node)
+                    # The return annotation of the function whose body is emitted (nested functions have their own).
+                    self.return_annotation = node.returns if isinstance(node, ast.FunctionDef) else None
                 self.depth += 1
                 try:
                     output = self.render(rule["output"], captures)
@@ -1132,6 +1162,7 @@ class Transpiler:
                     self.depth -= 1
                     self.current_class = outer_class
                     self.generator = outer_generator
+                    self.return_annotation = outer_return
                     if loop:
                         self.loops.pop()
                     elif isinstance(node, (ast.FunctionDef, ast.Lambda)):
@@ -1294,6 +1325,84 @@ class Transpiler:
             if proven := self.types.get(self.module, {}).get(position):
                 return proven[0]
         return "unknown"
+
+    def np_args(self, name, args, keywords, method=False):
+        """The arguments of a numpy function or array method in the order of helpers/linalg, from the
+        numpy parameter names of `numpy_signatures`: keywords go to their position, dtype= is dropped
+        where the function has no dtype parameter, and missing parameters before a given one are undefined."""
+        signature = self.rules["numpy_signatures"].get(name)
+        if signature is None:
+            if keywords:
+                unsupported(f"numpy {name} with keyword arguments")
+            return [self.emit(a) for a in args]
+        parameters = signature[1:] if method else signature
+        if any(isinstance(a, ast.Starred) for a in args) or any(k.arg is None for k in keywords):
+            unsupported(f"numpy {name} with *values or **values")
+        values = [self.emit(a) for a in args]
+        if parameters and parameters[-1].startswith("*"):  # reshape(*shape): the given numbers as one list.
+            return values if not keywords else unsupported(f"numpy {name} with keyword arguments")
+        values += ["undefined"] * (len(parameters) - len(values))
+        for keyword in keywords:
+            if keyword.arg not in parameters:
+                if keyword.arg == "dtype":
+                    continue
+                unsupported(f"numpy {name} with the keyword {keyword.arg}")
+            values[parameters.index(keyword.arg)] = self.emit(keyword.value)
+        while values and values[-1] == "undefined":
+            values.pop()
+        return values
+
+    CACHE_DECORATORS = {"functools.cache", "functools.lru_cache", "cache", "lru_cache"}
+    PLAIN_ANNOTATIONS = {"str", "int", "bool", "IFC_SCHEMA", "ifcopenshell.util.schema.IFC_SCHEMA"}
+
+    def cached(self, node):
+        """The text of a module function with a cache decorator whose arguments are plain values, or None: the
+        function without the decorator, named name_uncached, and the cached_function template around it."""
+        arguments = node.args
+        if not (
+            self.depth == 0
+            and {ast.unparse(d) for d in node.decorator_list} & self.CACHE_DECORATORS
+            and arguments.args
+            and not (arguments.vararg or arguments.kwarg or arguments.kwonlyargs or arguments.posonlyargs)
+            and all(a.annotation is not None and ast.unparse(a.annotation) in self.PLAIN_ANNOTATIONS for a in arguments.args)
+        ):
+            return None
+        # The node itself is emitted, as the facts about its names are kept by node.
+        name, decorators = node.name, node.decorator_list
+        node.name, node.decorator_list = name + "_uncached", []
+        try:
+            inner = self.emit(node)
+        finally:
+            node.name, node.decorator_list = name, decorators
+        return inner + "\n" + self.render(self.rules["cached_function"], {"name": name})
+
+    def np_index(self, node):
+        """The items of a numpy index for get() and set() of helpers/linalg: numbers, slices, np.newaxis
+        (null) and arrays of integers or booleans."""
+        linalg = self.use("helpers.linalg", "linalg")
+        items = node.elts if isinstance(node, ast.Tuple) else [node]
+        out = []
+        for item in items:
+            if isinstance(item, ast.Slice):
+                bounds = [self.emit(b) if b is not None else "null" for b in (item.lower, item.upper, item.step)]
+                while bounds and bounds[-1] == "null":
+                    bounds.pop()
+                out.append(f"{linalg}.slice({', '.join(bounds)})")
+            elif isinstance(item, ast.Constant) and item.value is None or ast.unparse(item) in ("np.newaxis", "numpy.newaxis"):
+                out.append("null")
+            elif isinstance(item, ast.Constant) and item.value is Ellipsis:
+                unsupported("numpy indexing with ...")
+            else:
+                out.append(self.emit(item))
+        return out
+
+    def mapkey(self, node):
+        """A key of a Map or an item of a Set: a tuple goes through helpers/collections key(), which gives
+        one array for equal tuples, as Python compares tuples by value."""
+        code = self.emit(node)
+        if isinstance(node, ast.Tuple) or self.kind(node) in ("array", "sequence"):
+            return f"{self.use('helpers.collections', 'tupleKeys')}.key({code})"
+        return code
 
     def nullable(self, node):
         proven = self.proven(node)
@@ -1499,9 +1608,11 @@ class Transpiler:
                         self.annotate(
                             f"self.{n.target.id if isinstance(n.target, ast.Name) else n.target.attr}", n.annotation
                         )
+            # A declaration with no value (x: T, then x = ... in branches) gives the kind of the name; with a
+            # value, the bindings below decide it.
             for n in ast.walk(node):
                 if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
-                    self.annotate(n.target.id, n.annotation, values_only=True)
+                    self.annotate(n.target.id, n.annotation, values_only=n.value is not None)
             for function in functions:
                 self.symbols.update(
                     {
@@ -1675,6 +1786,11 @@ class Transpiler:
                                 self.symbols[target.id + key[len(prefix) :]] = self.symbols[key]
                 if previous == self.symbols:
                     break
+            # A local that mypy proves a dict with entity or number keys at one of its uses is a Map at
+            # all of them, also where its value is an empty {} that mypy cannot type.
+            for n in ast.walk(node):
+                if isinstance(n, ast.Name) and self.symbols.get(n.id) == "dict" and (self.proven(n) or [None])[0] == "map":
+                    self.symbols[n.id] = "map"
             # A parameter rebound to another kind of value (products = set(products)) is typed any, as is
             # one of unknown kind (a union) that the function narrows, by rebinding it (thickness = [thickness] * 4)
             # or with isinstance/hasattr, which TypeScript does not follow.

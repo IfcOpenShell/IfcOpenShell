@@ -45,6 +45,7 @@ NOT_PORTED = {
     "util/space": "2D geometry with shapely, the geometry iterator and processes",
     "util/brick": "Brick schema with rdflib and local files",
     "util/file": "reads files from disk",
+    "util/mvd_info": "the file.mvd helper of ifcopenshell.file: property setters, __getattr__, list and dict subclasses",
     "api/alignment/create_from_csv": "reads a CSV file from disk",
     "api/geometry/add_representation": "Blender objects (Bonsai)",
     "api/style/add_surface_textures": "Blender materials (Bonsai)",
@@ -68,6 +69,37 @@ def polish(code):
     return re.sub(removed, r"\1\2\3\4 = \5.filter((item: any) => item !== \6);", code, flags=re.M)
 
 
+def scoped_dotall(code):
+    """Python's (?s:...) as (?:...) with each `.` in it as [\\s\\S], in the patterns lark-js serializes:
+    JS regexes have no scoped flags before ES2025 (Node 22 rejects them)."""
+
+    def rewrite(pattern):
+        out, i = [], 0
+        while (start := pattern.find("(?s:", i)) >= 0:
+            out.append(pattern[i:start] + "(?:")
+            depth, j, in_class = 1, start + 4, False
+            while depth:
+                c = pattern[j]
+                if c == "\\":  # An escape in the JS string: \\ then the escaped character.
+                    out.append(pattern[j : j + 3] if pattern[j + 1] == "\\" else pattern[j : j + 2])
+                    j += 3 if pattern[j + 1] == "\\" else 2
+                    continue
+                if in_class:
+                    in_class = c != "]"
+                elif c == "[":
+                    in_class = True
+                elif c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+                out.append("[\\\\s\\\\S]" if c == "." and not in_class else c)
+                j += 1
+            i = j
+        return "".join(out) + pattern[i:]
+
+    return re.sub(r'("value": ")((?:[^"\\]|\\.)*)(")', lambda m: m[1] + rewrite(m[2]) + m[3], code)
+
+
 def write_parsers(grammars, folder, source_path):
     """Write a Lark.js parser and its type declarations for each LALR grammar of a module."""
     for name, grammar in grammars.items():
@@ -82,7 +114,8 @@ def write_parsers(grammars, folder, source_path):
             code = output.read_text(encoding="utf-8")
             if code.count("module.exports = {") != 1:
                 raise ValueError(f"Unexpected lark-js output for {name}")
-            (folder / f"{name}.js").write_text(code.replace("module.exports = {", "export {"), encoding="utf-8")
+            code = scoped_dotall(code.replace("module.exports = {", "export {"))
+            (folder / f"{name}.js").write_text(code, encoding="utf-8")
         (folder / f"{name}.d.ts").write_text(
             f"// Lark.js parser of a grammar in ifcopenshell/{source_path.relative_to(PACKAGE).as_posix()}; written by generate.py.\n"
             "export function get_parser(options?: object): { parse(text: string): any };\n",

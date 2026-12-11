@@ -37,6 +37,7 @@ Pass `--rules another.yaml` to use a different rule set. Treat rule files as tru
 
 Patterns use Python AST field names, with `node` specifying the AST class.
 `$name` captures a field; lists match exactly; omitted fields are unconstrained.
+Write a pattern in YAML flow style, `input: {node: Call, func: $callee, args: [$value]}`.
 Rules run in order, first match wins. `where` optionally restricts a captured
 receiver to a Python parameter annotation. `when` is a Jinja expression that
 can further restrict a match. Templates use `emit` for recursive translation,
@@ -91,8 +92,11 @@ that mypy types as a numpy array, the rules map `np.cross(a, b)`, `a @ b`, `a + 
 `m[:3, 3] = v` to `src/helpers/linalg.ts`, a small module of vector and matrix functions
 (`runtime_modules` lists its names). It is not numpy: an operation takes two operands of the same
 shape, or one of them and a number. numpy functions of numbers (`np.cos(x)`) become `Math` functions.
-A function that uses another numpy name or form (`axis` arguments, arrays of indices, reshapes)
-stays a stub.
+Reductions along an axis (`np.sum(m, axis=0)`) and boolean or index masks are also in the module.
+A function that uses another numpy name or form (reshapes, dtypes) stays a stub.
+
+A top-level function with `functools.cache` or `lru_cache` whose arguments are strings, numbers or
+booleans keeps its cache: its results are stored in a `Map` by the JSON text of its arguments.
 
 The rules write native TS for the kinds they know (`mypy_types.py` proves them): a truth
 test of a list is `.length > 0`, a set is a `Set`, a dict with entity or number keys is a `Map`,
@@ -127,7 +131,7 @@ The tests of the generated code are the Python tests of `util` and `api`
 (`src/ifcopenshell-python/test`), transpiled with the same rules by `generate.py --tests`
 (`tests.py`). Each test class becomes a plain class: its base classes are inlined (the setup
 fixture of `test/bootstrap.py` and the test classes of the same file that it extends), and each
-test method becomes a vitest test. A test method that the rules cannot translate becomes a
+test method becomes a vitest test (`setup_class` runs once per class, as in pytest). A test method that the rules cannot translate becomes a
 skipped test with the reason. The `test_modules` and `test_suite` entries and the pytest rules
 of `ts.yaml` cover pytest (`pytest.raises`, `pytest.approx`, `pytest.mark.parametrize`).
 

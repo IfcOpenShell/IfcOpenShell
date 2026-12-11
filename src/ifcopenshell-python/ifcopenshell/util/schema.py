@@ -617,7 +617,8 @@ class Migrator:
             return
 
         # print("Continuing migration of {} to migrate from {} to {}".format(attribute.name(), element, new_element))
-        if value is None and not attribute.optional():
+        is_optional: bool = attribute.optional()
+        if value is None and not is_optional:
             value = self.generate_default_value(attribute, new_file)
             if value is None:
                 print("Failed to generate default value for {} on {}".format(attribute.name(), element))

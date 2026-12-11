@@ -74,10 +74,29 @@ def test_function(item, method):
     }
 
 
+class SplitChainedComparisons(ast.NodeTransformer):
+    """a == b == c as a == b and b == c, so that each pair is compared by the rules of its kinds. Only for middle
+    operands that are names, attributes or constants, which are safe to read twice. del a, b as del a; del b."""
+
+    def visit_Delete(self, node):
+        if len(node.targets) < 2:
+            return node
+        return [ast.copy_location(ast.Delete([target]), node) for target in node.targets]
+
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        middle = node.comparators[:-1]
+        if len(node.ops) < 2 or not all(isinstance(m, (ast.Name, ast.Attribute, ast.Constant)) for m in middle):
+            return node
+        operands = [node.left, *node.comparators]
+        pairs = [ast.Compare(operands[i], [op], [operands[i + 1]]) for i, op in enumerate(node.ops)]
+        return ast.copy_location(ast.BoolOp(ast.And(), pairs), node)
+
+
 def rewrite(source):
     """The module with each test class as a plain class, and the suites that the test_suite template runs: one per
     test class, and one (with no name) for the test functions of the module."""
-    tree = ast.parse(source)
+    tree = SplitChainedComparisons().visit(ast.parse(source))
     bootstrap = {
         n.name: n for n in ast.parse(BOOTSTRAP.read_text(encoding="utf-8")).body if isinstance(n, ast.ClassDef)
     }
@@ -129,7 +148,7 @@ def rewrite(source):
                 result[key] = item
         return result
 
-    functions = {"name": None, "tests": [], "setup": False}
+    functions = {"name": None, "tests": [], "setup": False, "setup_class": False}
     suites, body = [functions], []
     for node in nodes:
         if isinstance(node, ast.FunctionDef):
@@ -141,6 +160,14 @@ def rewrite(source):
         items, tests = [], []
         for item in members(node).values():
             item = copy.deepcopy(item)
+            if isinstance(item, ast.FunctionDef) and item.name == "setup_class":
+                # The class fixture sets attributes of the class: here of one instance, whose attributes each test copies.
+                item.decorator_list = []
+                cls = item.args.args[0].arg
+                item.args.args[0].arg = "self"
+                for name in ast.walk(item):
+                    if isinstance(name, ast.Name) and name.id == cls:
+                        name.id = "self"
             if isinstance(item, ast.FunctionDef) and (test := test_function(item, method=True)):
                 tests.append(test)
             items.append(item)
@@ -154,6 +181,7 @@ def rewrite(source):
                 "name": node.name,
                 "tests": tests,
                 "setup": "setup" in {i.name for i in items if isinstance(i, ast.FunctionDef)},
+                "setup_class": "setup_class" in {i.name for i in items if isinstance(i, ast.FunctionDef)},
             }
         )
     tree.body = body
@@ -178,12 +206,32 @@ def translate(compiler, path, output, tested_module):
     for diagnostic in compiler.unsupported:
         name, _, reason = str(diagnostic).partition(": ")
         stubs[name] = reason
+    # A test of a module that is not ported, or that calls one, tests code that the package does not have.
+    import generate
+
+    not_ported = {
+        "ifcopenshell." + key.replace("/", "."): reason for key, reason in generate.NOT_PORTED.items()
+    }
+    sources = {
+        f"{suite['name']}.{item.name}" if suite["name"] else item.name: ast.unparse(item)
+        for suite in suites
+        for item in ast.walk(ast.parse(code))
+        if isinstance(item, ast.FunctionDef)
+    }
+    if tested_module.replace("/", ".") in {key.replace("ifcopenshell.", "") for key in not_ported}:
+        reason_of_module = f"not ported: {not_ported['ifcopenshell.' + tested_module.replace('/', '.')]}"
+    else:
+        reason_of_module = None
     for suite in suites:
         whole = stubs.get(suite["name"]) if suite["name"] else None
         for test in suite["tests"]:
             name = f"{suite['name']}.{test['name']}" if suite["name"] else test["name"]
             reason = whole or stubs.get(name) or (stubs.get(f"{suite['name']}.setup") if suite["setup"] else None)
-            test["skip"] = test["skip"] or reason
+            text = sources.get(name, "")
+            uses = [m for m in not_ported if m + "." in text or m + "(" in text or m.startswith("ifcopenshell.api.") and "." + m.rsplit(".", 1)[1] + "(" in text]
+            if uses:
+                reason = reason or f"calls {uses[0]}, which is not ported: {not_ported[uses[0]]}"
+            test["skip"] = test["skip"] or reason_of_module or reason
     suite_code = compiler.render(
         rules["test_suite"],
         {

@@ -974,61 +974,56 @@ def format_length(
 
         # Create a fraction based on the rounded value and the precision
         frac = Fraction(nearest, precision)
+        numerator: int = frac.numerator
+        denominator: int = frac.denominator
 
         # If fraction is a whole number, format it accordingly
-        if frac.denominator == 1:
-            if suppress_zero_inches and frac.numerator == 0:
+        if denominator == 1:
+            if suppress_zero_inches and numerator == 0:
                 if output_unit == "foot":
                     return f"{feet}'"
                 return f'{feet * 12}"'
             if output_unit == "foot":
-                return f"{feet}' - {frac.numerator}\""
-            return f'{(feet * 12) + frac.numerator}"'
-        if frac.numerator > frac.denominator:
-            remainder = frac.numerator % frac.denominator
-            whole = int((frac.numerator - remainder) / frac.denominator)
+                return f"{feet}' - {numerator}\""
+            return f'{(feet * 12) + numerator}"'
+        if numerator > denominator:
+            remainder = numerator % denominator
+            whole = int((numerator - remainder) / denominator)
             if output_unit == "foot":
-                return f"{feet}' - {whole} {remainder}/{frac.denominator}\""
-            return f'{(feet * 12) + whole} {remainder}/{frac.denominator}"'
+                return f"{feet}' - {whole} {remainder}/{denominator}\""
+            return f'{(feet * 12) + whole} {remainder}/{denominator}"'
         # When we have a proper fraction (numerator < denominator), show "0 frac"
         if output_unit == "foot":
-            return f"{feet}' - 0 {frac.numerator}/{frac.denominator}\""
-        return f'{feet * 12} {frac.numerator}/{frac.denominator}"'
+            return f"{feet}' - 0 {numerator}/{denominator}\""
+        return f'{feet * 12} {numerator}/{denominator}"'
     elif unit_system == "metric":
         rounded_val = round(value / precision) * precision
         return f"{rounded_val:.{decimal_places}f}"
 
 
 def is_attr_type(
-    content_type: ifcopenshell_wrapper.parameter_type,
+    content_type: Union[ifcopenshell_wrapper.parameter_type, ifcopenshell_wrapper.declaration],
     ifc_unit_type_name: str,
     include_select_types: bool = True,
-) -> Union[ifcopenshell_wrapper.type_declaration, None]:
+) -> Union[ifcopenshell_wrapper.declaration, None]:
+    """The declaration named ifc_unit_type_name that a type is, or is through named types, select types (when
+    include_select_types), type declarations and aggregates; None if there is none."""
     cur_decl = content_type
-
-    if hasattr(cur_decl, "name") and cur_decl.name() == ifc_unit_type_name:
+    if isinstance(cur_decl, ifcopenshell_wrapper.parameter_type):
+        if aggregation := cur_decl.as_aggregation_type():
+            # Support aggregates of aggregates, as in IfcCartesianPointList3D.CoordList.
+            return is_attr_type(aggregation.type_of_element(), ifc_unit_type_name, include_select_types)
+        if not (named_type := cur_decl.as_named_type()):
+            return None  # A simple type (string, real...) names no declaration.
+        cur_decl = named_type.declared_type()
+    if cur_decl.name() == ifc_unit_type_name:
         return cur_decl
-
-    if include_select_types:
-        if hasattr(cur_decl, "select_list"):
-            for select_item in cur_decl.select_list():
-                if is_attr_type(select_item, ifc_unit_type_name):
-                    return select_item
-
-    if hasattr(cur_decl, "declared_type"):
-        return is_attr_type(cur_decl.declared_type(), ifc_unit_type_name, include_select_types)
-
-    if isinstance(cur_decl, ifcopenshell_wrapper.aggregation_type):
-        # support aggregate of aggregates, as in IfcCartesianPointList3D.CoordList
-        def get_declared_type_from_aggregate(cur_decl):
-            cur_decl = cur_decl.type_of_element()
-            if not isinstance(cur_decl, ifcopenshell_wrapper.aggregation_type):
-                return cur_decl.declared_type()
-            return get_declared_type_from_aggregate(cur_decl)
-
-        cur_decl = get_declared_type_from_aggregate(cur_decl)
-        return is_attr_type(cur_decl, ifc_unit_type_name, include_select_types)
-
+    if include_select_types and (select_type := cur_decl.as_select_type()):
+        for select_item in select_type.select_list():
+            if is_attr_type(select_item, ifc_unit_type_name):
+                return select_item
+    if type_declaration := cur_decl.as_type_declaration():
+        return is_attr_type(type_declaration.declared_type(), ifc_unit_type_name, include_select_types)
     return None
 
 

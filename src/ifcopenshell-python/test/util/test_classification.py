@@ -31,18 +31,18 @@ class TestGetReferences(test.bootstrap.IFC4):
         reference2 = library.createIfcClassificationReference(Identification="2", ReferencedSource=classification)
         project = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
         element = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
-        ifcopenshell.api.classification.add_classification(self.file, classification=classification)
+        project_classification = ifcopenshell.api.classification.add_classification(self.file, classification=classification)
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element],
             reference=reference1,
-            classification=classification,
+            classification=project_classification,
         )
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element],
             reference=reference2,
-            classification=classification,
+            classification=project_classification,
         )
         assert subject.get_references(element) == set(self.file.by_type("IfcClassificationReference"))
 
@@ -68,18 +68,18 @@ class TestGetReferences(test.bootstrap.IFC4):
         element = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
         element_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWallType")
         ifcopenshell.api.type.assign_type(self.file, related_objects=[element], relating_type=element_type)
-        ifcopenshell.api.classification.add_classification(self.file, classification=classification)
+        project_classification = ifcopenshell.api.classification.add_classification(self.file, classification=classification)
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element],
             reference=reference1,
-            classification=classification,
+            classification=project_classification,
         )
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element_type],
             reference=reference2,
-            classification=classification,
+            classification=project_classification,
         )
         reference1 = next(r for r in self.file.by_type("IfcClassificationReference") if r.Identification == "1")
         reference2 = next(r for r in self.file.by_type("IfcClassificationReference") if r.Identification == "2")
@@ -95,18 +95,18 @@ class TestGetReferences(test.bootstrap.IFC4):
         element = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
         element_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWallType")
         ifcopenshell.api.type.assign_type(self.file, related_objects=[element], relating_type=element_type)
-        ifcopenshell.api.classification.add_classification(self.file, classification=classification)
+        project_classification = ifcopenshell.api.classification.add_classification(self.file, classification=classification)
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element],
             reference=reference1,
-            classification=classification,
+            classification=project_classification,
         )
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element_type],
             reference=reference2,
-            classification=classification,
+            classification=project_classification,
         )
         results = list(subject.get_references(element, should_inherit=False))
         assert len(results) == 1

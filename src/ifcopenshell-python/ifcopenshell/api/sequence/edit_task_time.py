@@ -17,7 +17,7 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import datetime
-from typing import Any
+from typing import Union, Any
 
 import ifcopenshell.api.resource
 import ifcopenshell.api.sequence
@@ -71,11 +71,12 @@ class Usecase:
         self.calendar = ifcopenshell.util.sequence.derive_calendar(self.task)
 
         # If the user specifies both an end date and a duration, the duration takes priority
-        if attributes.get("ScheduleDuration", None) and "ScheduleFinish" in attributes.keys():
+        schedule_duration: Union[str, datetime.timedelta, None] = attributes.get("ScheduleDuration", None)
+        if schedule_duration and "ScheduleFinish" in attributes.keys():
             del attributes["ScheduleFinish"]
 
         duration_type = attributes.get("DurationType", self.task_time.DurationType)
-        finish = attributes.get("ScheduleFinish", None)
+        finish: Union[str, datetime.date, None] = attributes.get("ScheduleFinish", None)
         if finish:
             if isinstance(finish, str):
                 finish = datetime.datetime.fromisoformat(finish)
@@ -83,7 +84,7 @@ class Usecase:
                 ifcopenshell.util.sequence.get_soonest_working_day(finish, duration_type, self.calendar),
                 datetime.time(17),
             )
-        start = attributes.get("ScheduleStart", None)
+        start: Union[str, datetime.date, None] = attributes.get("ScheduleStart", None)
         if start:
             if isinstance(start, str):
                 start = datetime.datetime.fromisoformat(start)
@@ -100,11 +101,13 @@ class Usecase:
                     value = ifcopenshell.util.date.datetime2ifc(value, "IfcDuration")
             setattr(self.task_time, name, value)
 
+        new_start: Union[str, datetime.date, None] = attributes.get("ScheduleStart", None)
+        new_finish: Union[str, datetime.date, None] = attributes.get("ScheduleFinish", None)
         if "ScheduleDuration" in attributes.keys() and task_time.ScheduleDuration and task_time.ScheduleStart:
             self.calculate_finish()
-        elif attributes.get("ScheduleStart", None) and task_time.ScheduleDuration:
+        elif new_start and task_time.ScheduleDuration:
             self.calculate_finish()
-        elif attributes.get("ScheduleFinish", None) and task_time.ScheduleStart:
+        elif new_finish and task_time.ScheduleStart:
             self.calculate_duration()
 
         if task_time.ScheduleDuration and (
@@ -127,8 +130,8 @@ class Usecase:
         self.task_time.ScheduleFinish = ifcopenshell.util.date.datetime2ifc(finish, "IfcDateTime")
 
     def calculate_duration(self):
-        start = ifcopenshell.util.date.ifc2datetime(self.task_time.ScheduleStart)
-        finish = ifcopenshell.util.date.ifc2datetime(self.task_time.ScheduleFinish)
+        start: datetime.datetime = ifcopenshell.util.date.ifc2datetime(self.task_time.ScheduleStart)
+        finish: datetime.datetime = ifcopenshell.util.date.ifc2datetime(self.task_time.ScheduleFinish)
         current_date = datetime.date(start.year, start.month, start.day)
         finish_date = datetime.date(finish.year, finish.month, finish.day)
         duration = datetime.timedelta(days=1)

@@ -46,7 +46,8 @@ export function functionItemEvaluator(settings: Settings, item: IfcOpenshellGeom
 /** The 4x4 matrix (rows) at the parameter u of a function item evaluator: Python's evaluator.evaluate(u). */
 export function evaluateAt(evaluator: IfcOpenshellGeomFunctionItemEvaluator, u: number): number[][] {
   const data = evaluator.evaluateAt(u);
-  return [0, 1, 2, 3].map(row => [0, 1, 2, 3].map(column => data[column * 4 + row]!));
+  // The binding gives the matrix row by row, as the Python typemap does.
+  return [0, 1, 2, 3].map(row => [0, 1, 2, 3].map(column => data[row * 4 + column]!));
 }
 
 /** The first and last parameter (distance along) of a function item that mapShape gives. */

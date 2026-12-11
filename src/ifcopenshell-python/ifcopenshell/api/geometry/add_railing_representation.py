@@ -227,9 +227,8 @@ def _add_arcs_on_turning_points(
                 )
             except (ZeroDivisionError, FloatingPointError):
                 fillet_points = None
-            else:
-                if any(np.any(np.isnan(fp)) or np.any(np.isinf(fp)) for fp in fillet_points):
-                    fillet_points = None
+            if fillet_points is not None and any(np.any(np.isnan(fp)) or np.any(np.isinf(fp)) for fp in fillet_points):
+                fillet_points = None
 
             if fillet_points is None:
                 output_points.append(base_points[i])
