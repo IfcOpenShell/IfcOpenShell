@@ -6077,10 +6077,11 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
 
     @staticmethod
     def _snap_on_coplanar_faces(obj, hit_pt_world, tol_z=1e-3, cam_view=None):
-        """Return FACE snap candidates by projecting hit_pt onto each vertical face plane.
+        """Return FACE snap candidates by projecting hit_pt onto each edge-on face plane.
 
-        Accepts any face with a near-horizontal normal (wall-like faces) regardless of
-        the face's Z elevation.  The screen-space bbox filter on the caller side and the
+        Without cam_view, accepts any face with a near-horizontal normal (wall-like
+        faces, as seen in plan) regardless of the face's Z elevation. With cam_view,
+        accepts faces the camera sees edge-on, including horizontal ones in elevation.  The screen-space bbox filter on the caller side and the
         final per-candidate screen-distance gate already prevent false positives, so no
         Z-based filtering is needed here.  (Z is also irrelevant for 2D annotation
         projections.)
@@ -6097,11 +6098,16 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
         cam_is_plan = abs(cam_view.z) > 0.7 if cam_view is not None else True
         for poly in mesh.polygons:
             normal_w = (mx.to_3x3() @ poly.normal).normalized()
-            if abs(normal_w.z) > 0.9:
+            # Without a camera, assume plan view: only wall-like faces are edge-on.
+            # With one, the camera score below decides, so in elevation and section
+            # horizontal faces seen edge-on (e.g. the underside of a range hood) count.
+            if cam_view is None and abs(normal_w.z) > 0.9:
                 continue
             if cam_view is not None:
                 dot = normal_w.dot(cam_view)
-                if dot > 0:
+                # Edge-on faces have dot ~0 and land either side of it by rounding
+                # error, so only skip faces that clearly point away from the camera.
+                if dot > 1e-3:
                     continue
                 score = _face_score_for_cam(abs(dot), cam_is_plan)
                 if score < 0.5:
