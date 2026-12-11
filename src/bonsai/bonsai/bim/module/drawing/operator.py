@@ -5806,6 +5806,7 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
         self._snap_cand_obj_ptr: int = -1   # Blender object pointer for cached snap cands
         self._snap_cand_cache: list = []    # cached get_layer/profile_snap_candidates result
         self._snap_cand_multi_cache: dict = {}  # ptr → candidates for coplanar-edge nearby objects
+        self._line_place: Optional[dict] = None  # set while placing LinePosition after ENTER
 
     # ------------------------------------------------------------------
     # Snap → anchor bridge
@@ -6538,7 +6539,8 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
     # ------------------------------------------------------------------
     # Finalize: create IfcAnnotation + BBIM_Dimension pset
 
-    def _create_dimension_from_polyline(self, context) -> None:
+    def _create_dimension_from_polyline(self, context) -> Optional[bpy.types.Object]:
+        """Create the dimension from the drawn polyline; return its object, or None."""
         import ifcopenshell.api.drawing as drawing_api
 
         polyline_props = tool.Model.get_polyline_props()
@@ -6634,6 +6636,93 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         context.view_layer.objects.active = obj
+        return obj
+
+    # ------------------------------------------------------------------
+    # LinePosition placement after ENTER: the new dimension line follows the
+    # cursor across the view; a click stores BBIM_Dimension.LinePosition there.
+
+    def _start_line_placement(self, context, obj) -> bool:
+        """Enter the line-placement phase for *obj*; False if it cannot be placed."""
+        import importlib
+
+        if not obj.data or not getattr(obj.data, "splines", None):
+            return False
+        base = [obj.matrix_world @ p.co.to_3d() for p in obj.data.splines[0].points]
+        if len(base) < 2:
+            return False
+        cam = context.scene.camera
+        cam_dir = tuple((cam.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()) if cam else None
+        # Same offset axis regenerate_dimension applies LinePosition along.
+        regen = importlib.import_module("ifcopenshell.api.drawing.regenerate_dimension")
+        offset_dir = regen._get_line_offset_direction(None, [tuple(p) for p in base], cam_dir)
+        if offset_dir is None:
+            return False
+        rv3d = context.region_data
+        if rv3d is not None:
+            plane_normal = (rv3d.view_rotation @ Vector((0.0, 0.0, -1.0))).normalized()
+        elif cam_dir is not None:
+            plane_normal = Vector(cam_dir)
+        else:
+            plane_normal = Vector((0.0, 0.0, 1.0))
+        self._line_place = {
+            "obj": obj,
+            "base": base,
+            "offset_dir": Vector(offset_dir),
+            "plane_normal": plane_normal,
+            "value": None,
+        }
+        _snap_draw_data.clear()
+        context.workspace.status_text_set(
+            "Move: dimension line position  |  LMB/ENTER: set  |  RMB/ESC: keep it where it is"
+        )
+        return True
+
+    def _preview_line_position(self, value: float) -> None:
+        """Move the dimension's Blender curve to *value* without touching IFC."""
+        st = self._line_place
+        obj = st["obj"]
+        od = st["offset_dir"]
+        inv = obj.matrix_world.inverted()
+        for point, base in zip(obj.data.splines[0].points, st["base"]):
+            local = inv @ (base + od * (value - base.dot(od)))
+            point.co = (local.x, local.y, local.z, 1.0)
+
+    def _modal_place_line(self, context, event):
+        st = self._line_place
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "TRACKPADPAN", "TRACKPADZOOM"}:
+            return {"PASS_THROUGH"}
+
+        if event.type == "MOUSEMOVE":
+            cursor = tool.Raycast.ray_cast_to_plane(context, event, st["base"][0], st["plane_normal"])
+            if cursor is not None:
+                st["value"] = float(Vector(cursor).dot(st["offset_dir"]))
+                self._preview_line_position(st["value"])
+                tool.Blender.update_viewport()
+            return {"RUNNING_MODAL"}
+
+        confirm = (event.type == "LEFTMOUSE" and event.value == "PRESS") or (
+            event.type in {"RET", "NUMPAD_ENTER"} and event.value == "RELEASE"
+        )
+        cancel = event.type in {"RIGHTMOUSE", "ESC"} and event.value == "PRESS"
+        if not (confirm or cancel):
+            return {"RUNNING_MODAL"}
+
+        if confirm and st["value"] is not None:
+            from bonsai.bim.module.drawing.prop import _set_line_position
+
+            # Writes LinePosition to the selected dimension (the new one) and regenerates it.
+            _set_line_position(None, st["value"])
+        else:
+            # Keep the dimension where it was created.
+            inv = st["obj"].matrix_world.inverted()
+            for point, base in zip(st["obj"].data.splines[0].points, st["base"]):
+                local = inv @ base
+                point.co = (local.x, local.y, local.z, 1.0)
+        self._line_place = None
+        self._cleanup(context)
+        tool.Blender.update_viewport()
+        return {"FINISHED"}
 
     # ------------------------------------------------------------------
     # Modal loop — same pattern as DrawPolylineWall
@@ -6642,6 +6731,9 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
         return IfcStore.execute_ifc_operator(self, context, event, method="MODAL")
 
     def _modal(self, context, event):
+        if self._line_place is not None:
+            return self._modal_place_line(context, event)
+
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 
@@ -6688,10 +6780,14 @@ class DrawParametricDimension(bpy.types.Operator, PolylineOperator, tool.Ifc.Ope
             and event.value == "RELEASE"
             and event.type in {"RET", "NUMPAD_ENTER", "RIGHTMOUSE"}
         ):
-            self._create_dimension_from_polyline(context)
+            obj = self._create_dimension_from_polyline(context)
             self.tool_state.plane_method = None
             PolylineDecorator.uninstall()
             tool.Polyline.clear_polyline()
+            # ENTER: let the user place the dimension line before finishing.
+            if obj is not None and event.type in {"RET", "NUMPAD_ENTER"} and self._start_line_placement(context, obj):
+                tool.Blender.update_viewport()
+                return {"RUNNING_MODAL"}
             self._cleanup(context)
             tool.Blender.update_viewport()
             return {"FINISHED"}
