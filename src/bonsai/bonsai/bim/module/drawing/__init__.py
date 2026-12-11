@@ -51,6 +51,7 @@ classes = (
     operator.ContractSheet,
     operator.ConvertSVGToDXF,
     operator.CopyAnnotationToDrawing,
+    operator.MoveAnnotationsToDepth,
     operator.CopyTextToSelection,
     operator.CreateDrawing,
     operator.CreateSheets,
@@ -218,6 +219,7 @@ def register():
     bpy.app.handlers.load_post.append(handler.load_post)
     bpy.app.handlers.depsgraph_update_pre.append(handler.depsgraph_update_pre_handler)
     bpy.app.handlers.depsgraph_update_post.append(handler.depsgraph_update_post_handler)
+    bpy.app.handlers.depsgraph_update_post.append(handler.annotations_follow_camera_handler)
     bpy.types.VIEW3D_MT_image_add.append(ui.add_object_button)
     bpy.types.VIEW3D_MT_object_context_menu.append(menu_func)
 
@@ -245,6 +247,7 @@ def unregister():
     bpy.app.handlers.load_post.remove(handler.load_post)
     bpy.app.handlers.depsgraph_update_pre.remove(handler.depsgraph_update_pre_handler)
     bpy.app.handlers.depsgraph_update_post.remove(handler.depsgraph_update_post_handler)
+    bpy.app.handlers.depsgraph_update_post.remove(handler.annotations_follow_camera_handler)
 
     for km, kmi in _keymaps:
         km.keymap_items.remove(kmi)

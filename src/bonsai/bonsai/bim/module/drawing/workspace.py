@@ -236,6 +236,9 @@ class AnnotationToolUI:
         if bpy.ops.bim.copy_annotation_to_drawing.poll():
             row = cls.layout.row(align=True)
             row.operator("bim.copy_annotation_to_drawing", icon="PASTEDOWN", text="Copy To Drawing")
+        if bpy.ops.bim.move_annotations_to_depth.poll():
+            row = cls.layout.row(align=True)
+            row.operator("bim.move_annotations_to_depth", icon="EMPTY_SINGLE_ARROW", text="Move To Annotation Depth")
 
         obj = context.active_object
         element = tool.Ifc.get_entity(obj) if obj else None

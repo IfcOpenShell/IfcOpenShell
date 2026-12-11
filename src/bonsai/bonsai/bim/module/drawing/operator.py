@@ -314,6 +314,51 @@ class CopyAnnotationToDrawing(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, message)
 
 
+class MoveAnnotationsToDepth(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.move_annotations_to_depth"
+    bl_label = "Move Annotations To Depth"
+    bl_description = (
+        "Move the selected annotations along their drawing's view direction to the drawing's "
+        "annotation depth (EPset_Drawing.AnnotationDepth, or just past the clip start if unset).\n\n"
+        "Plan levels and elevation markers are skipped, as their depth is meaningful"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get():
+            cls.poll_message_set("No IFC project loaded.")
+            return False
+        if not CopyAnnotationToDrawing.get_selected_annotations(context):
+            cls.poll_message_set("No annotation selected.")
+            return False
+        return True
+
+    def _execute(self, context):
+        moved, kept, no_drawing = [], 0, 0
+        for element in CopyAnnotationToDrawing.get_selected_annotations(context):
+            if ifcopenshell.util.element.get_predefined_type(element) in tool.Drawing.ANNOTATION_TYPES_KEEP_DEPTH:
+                kept += 1
+                continue
+            drawing = tool.Drawing.get_annotation_drawing(element)
+            camera = tool.Ifc.get_object(drawing) if drawing else None
+            obj = tool.Ifc.get_object(element)
+            if not camera or not obj:
+                no_drawing += 1
+                continue
+            tool.Drawing.move_annotation_to_depth(obj, camera)
+            moved.append(obj)
+        context.view_layer.update()
+        for obj in moved:
+            bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+        message = f"Moved {len(moved)} annotations to their drawing's annotation depth."
+        if kept:
+            message += f" Skipped {kept} plan levels or elevation markers."
+        if no_drawing:
+            message += f" Skipped {no_drawing} whose drawing is not loaded."
+        self.report({"INFO"}, message)
+
+
 class CreateDrawing(bpy.types.Operator):
     """Creates/refreshes a .svg drawing
 

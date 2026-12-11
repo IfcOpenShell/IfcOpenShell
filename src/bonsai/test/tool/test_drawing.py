@@ -28,6 +28,8 @@ import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.guid
 import ifcopenshell.util.element
+import ifcopenshell.util.placement
+import ifcopenshell.util.unit
 import mathutils
 import numpy as np
 import pytest
@@ -59,6 +61,140 @@ class TestCopyRepresentation(NewFile):
 class TestCreateAnnotationObject(NewFile):
     def test_nothing(self):
         pass
+
+
+class AnnotationDepthCase(NewFile):
+    def setup_drawing(self):
+        bpy.ops.bim.create_project()
+        tool.Project.save_test_project()
+        ifc = tool.Ifc.get()
+        bpy.ops.bim.load_drawings()
+        bpy.ops.bim.add_drawing()
+        drawing = next(a for a in ifc.by_type("IfcAnnotation") if a.ObjectType == "DRAWING")
+        camera = tool.Ifc.get_object(drawing)
+        bpy.context.scene.camera = camera
+        return drawing, camera
+
+    def get_depth(self, camera, matrix_world):
+        return -(camera.matrix_world.inverted() @ matrix_world.translation).z
+
+
+class TestGetAnnotationDepth(AnnotationDepthCase):
+    def test_defaults_to_just_past_clip_start(self):
+        drawing, camera = self.setup_drawing()
+        assert subject.get_annotation_depth(camera) == pytest.approx(camera.data.clip_start + 0.05)
+
+    def test_reads_depth_from_drawing_pset_in_project_units(self):
+        drawing, camera = self.setup_drawing()
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"AnnotationDepth": 2.5 / unit_scale})
+        assert subject.get_annotation_depth(camera) == pytest.approx(2.5)
+
+    def test_new_annotations_are_placed_at_the_depth(self):
+        drawing, camera = self.setup_drawing()
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"AnnotationDepth": 2.5 / unit_scale})
+        text = subject.create_annotation_object(drawing, "TEXT")
+        assert self.get_depth(camera, text.matrix_world) == pytest.approx(2.5)
+        fill = subject.create_annotation_object(drawing, "FILL_AREA")
+        for v in fill.data.vertices:
+            assert -(camera.matrix_world.inverted() @ (fill.matrix_world @ v.co)).z == pytest.approx(2.5)
+        assert self.get_depth(camera, subject.get_default_annotation_matrix(camera)) == pytest.approx(2.5)
+        obj = bpy.data.objects.new("Annotation", None)
+        subject.ensure_annotation_in_drawing_plane(obj, camera)
+        assert self.get_depth(camera, mathutils.Matrix.Translation(obj.location)) == pytest.approx(2.5)
+
+    def test_operator_moves_selected_annotations_to_the_depth_and_keeps_plan_levels(self):
+        import bonsai.core.drawing
+
+        drawing, camera = self.setup_drawing()
+        add = lambda object_type: bonsai.core.drawing.add_annotation(
+            tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing, object_type=object_type, relating_type=None
+        )
+        text, level = add("TEXT"), add("PLAN_LEVEL")
+        level_depth = self.get_depth(camera, level.matrix_world)
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"AnnotationDepth": 2.5 / unit_scale})
+        for obj in bpy.context.selected_objects:
+            obj.select_set(False)
+        text.select_set(True)
+        level.select_set(True)
+        bpy.context.view_layer.objects.active = text
+        bpy.ops.bim.move_annotations_to_depth()
+        assert self.get_depth(camera, text.matrix_world) == pytest.approx(2.5)
+        placement = ifcopenshell.util.placement.get_placement(tool.Ifc.get_entity(text).ObjectPlacement)
+        ifc_location = mathutils.Vector(placement[:3, 3]) * unit_scale
+        assert self.get_depth(camera, mathutils.Matrix.Translation(ifc_location)) == pytest.approx(2.5, abs=1e-4)
+        assert self.get_depth(camera, level.matrix_world) == pytest.approx(level_depth)
+
+
+class TestFollowCameraWithAnnotations(AnnotationDepthCase):
+    @pytest.fixture(autouse=True)
+    def preference_off(self):
+        # Start from the default whatever the user's own preference is, and put theirs back afterwards.
+        prefs = tool.Blender.get_addon_preferences().doc
+        original = prefs.annotations_follow_camera
+        prefs.annotations_follow_camera = False
+        yield
+        prefs.annotations_follow_camera = original
+
+    def setup_annotations(self):
+        import bonsai.core.drawing
+
+        drawing, camera = self.setup_drawing()
+        add = lambda object_type: bonsai.core.drawing.add_annotation(
+            tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing, object_type=object_type, relating_type=None
+        )
+        at_depth, off_depth, level = add("TEXT"), add("TEXT"), add("PLAN_LEVEL")
+        off_depth.matrix_world = camera.matrix_world @ mathutils.Matrix.Translation((0.3, 0.2, -1.5))
+        bpy.context.view_layer.update()
+        subject.record_camera_follow_matrix(camera)
+        return camera, at_depth, off_depth, level
+
+    def move_camera(self, camera):
+        move = mathutils.Matrix.Translation((2.0, -1.0, 0.5)) @ mathutils.Matrix.Rotation(0.3, 4, "Z")
+        camera.matrix_world = move @ camera.matrix_world
+        bpy.context.view_layer.update()
+        return move
+
+    def test_annotations_at_depth_follow_the_camera_and_others_stay(self):
+        camera, at_depth, off_depth, level = self.setup_annotations()
+        relative = camera.matrix_world.inverted() @ at_depth.matrix_world
+        off_before, level_before = off_depth.matrix_world.copy(), level.matrix_world.copy()
+        self.move_camera(camera)
+        moved = subject.follow_camera_with_annotations(camera)
+        assert moved == [at_depth]
+        after = camera.matrix_world.inverted() @ at_depth.matrix_world
+        assert all(a == pytest.approx(b, abs=1e-5) for ra, rb in zip(after, relative) for a, b in zip(ra, rb))
+        assert off_depth.matrix_world == off_before
+        assert level.matrix_world == level_before
+
+    def test_nothing_moves_again_when_the_camera_has_not_moved_since(self):
+        camera, at_depth, off_depth, level = self.setup_annotations()
+        self.move_camera(camera)
+        subject.follow_camera_with_annotations(camera)
+        assert subject.follow_camera_with_annotations(camera) == []
+
+    def test_handler_only_acts_when_the_preference_is_on(self):
+        camera, at_depth, off_depth, level = self.setup_annotations()
+        prefs = tool.Blender.get_addon_preferences().doc
+        before, camera_before = at_depth.matrix_world.copy(), camera.matrix_world.copy()
+        assert prefs.annotations_follow_camera is False
+        self.move_camera(camera)
+        assert at_depth.matrix_world == before
+        camera.matrix_world = camera_before
+        bpy.context.view_layer.update()
+        try:
+            prefs.annotations_follow_camera = True
+            relative = camera.matrix_world.inverted() @ at_depth.matrix_world
+            self.move_camera(camera)
+            after = camera.matrix_world.inverted() @ at_depth.matrix_world
+            assert all(a == pytest.approx(b, abs=1e-5) for ra, rb in zip(after, relative) for a, b in zip(ra, rb))
+        finally:
+            prefs.annotations_follow_camera = False
 
 
 class TestCreateCamera(NewFile):
