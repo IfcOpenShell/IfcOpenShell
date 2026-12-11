@@ -277,7 +277,8 @@ def get_activity_load_cases(activity: ifcopenshell.entity_instance) -> list[ifco
     :param activity: An IfcStructuralActivity
     :return: Its load cases, IfcStructuralLoadGroups of type LOAD_CASE
     """
-    cases = {}
+    # Load cases in the order they are found (a dict keeps the order, a set does not).
+    cases: dict[ifcopenshell.entity_instance, None] = {}
     groups, seen = _load_groups_of(activity), set()
     while groups:
         group = groups.pop(0)

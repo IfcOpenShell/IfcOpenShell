@@ -17,6 +17,8 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 # This file was generated with the assistance of an AI coding tool.
 
+from typing import Optional
+
 import pytest
 
 import ifcopenshell.api.root
@@ -26,11 +28,16 @@ import test.bootstrap
 
 
 class TestAddStructuralActivity(test.bootstrap.IFC4):
-    def add_activity(self, ifc_class="IfcStructuralLinearAction", item_class="IfcStructuralCurveMember", **values):
+    def add_activity(
+        self,
+        ifc_class: str = "IfcStructuralLinearAction",
+        item_class: str = "IfcStructuralCurveMember",
+        predefined_type: str = "CONST", global_or_local: str = "GLOBAL_COORDS", projected_or_true: Optional[str] = None,
+    ):
         item = ifcopenshell.api.root.create_entity(self.file, ifc_class=item_class)
         load = ifcopenshell.api.structural.add_structural_load(self.file, ifc_class="IfcStructuralLoadLinearForce")
         return ifcopenshell.api.structural.add_structural_activity(
-            self.file, applied_load=load, structural_member=item, ifc_class=ifc_class, **values
+            self.file, applied_load=load, structural_member=item, ifc_class=ifc_class, predefined_type=predefined_type, global_or_local=global_or_local, projected_or_true=projected_or_true
         )
 
     def test_run(self):

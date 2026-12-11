@@ -202,7 +202,7 @@ def np_rotation_matrix(
     if size == 2:
         return np.array([[cos_theta, -sin_theta], [sin_theta, cos_theta]])
 
-    assert axis, "For non-2D matrices 'axis' argument is not optional."
+    assert axis is not None, "For non-2D matrices 'axis' argument is not optional."
     if isinstance(axis, str):
         if axis == "X":
             matrix = np.array([[1, 0, 0], [0, cos_theta, -sin_theta], [0, sin_theta, cos_theta]])
@@ -229,7 +229,7 @@ def np_matrix_to_euler(matrix: np.ndarray) -> tuple[float, float, float]:
     Designed to work similar to `mathutils.Matrix.to_euler`.
     Currently only XYZ rotation is supported.
     """
-    if matrix.shape not in ((3, 3), (4, 4)):
+    if matrix.shape != (3, 3) and matrix.shape != (4, 4):
         raise ValueError(f"Matrix must be 3x3 or 4x4, got {matrix.shape}.")
 
     matrix = np_matrix_normalized(matrix)
@@ -334,9 +334,12 @@ def arc_to_polyline_points(
                 f"arc_to_polyline_points only handles arcs in the XY plane; "
                 f"got mismatched Z coordinates ({start[2]}, {mid[2]}, {end[2]})."
             )
-    sx, sy = start[0], start[1]
-    mx, my = mid[0], mid[1]
-    ex, ey = end[0], end[1]
+    sx: float = start[0]
+    sy: float = start[1]
+    mx: float = mid[0]
+    my: float = mid[1]
+    ex: float = end[0]
+    ey: float = end[1]
     d = 2 * (sx * (my - ey) + mx * (ey - sy) + ex * (sy - my))
     if abs(d) < 1e-12:
         return [tuple(start), tuple(end)]
@@ -475,22 +478,22 @@ class ShapeBuilder:
         if arc_points and self.file.schema == "IFC2X3":
             raise Exception("Arcs are not supported for IFC2X3.")
 
-        points = np.array(points)
+        coords: np.ndarray = np.array(points)
         if position_offset is not None:
-            points = points + position_offset
+            coords = coords + position_offset
 
         if self.file.schema == "IFC2X3":
-            ifc_points = [self.file.create_entity("IfcCartesianPoint", p) for p in points.tolist()]
+            ifc_points = [self.file.create_entity("IfcCartesianPoint", p) for p in coords.tolist()]
             if closed:
                 ifc_points.append(ifc_points[0])
             ifc_curve = self.file.createIfcPolyline(Points=ifc_points)
             return ifc_curve
 
-        dimensions = len(points[0])
+        dimensions = len(coords[0])
         if dimensions == 2:
-            ifc_points = self.file.create_entity("IfcCartesianPointList2D", points.tolist())
+            ifc_points = self.file.create_entity("IfcCartesianPointList2D", coords.tolist())
         elif dimensions == 3:
-            ifc_points = self.file.create_entity("IfcCartesianPointList3D", points.tolist())
+            ifc_points = self.file.create_entity("IfcCartesianPointList3D", coords.tolist())
         else:
             raise Exception(f"Point has unexpected number of dimensions - {dimensions}.")
 
@@ -498,15 +501,15 @@ class ShapeBuilder:
             ifc_curve = self.file.createIfcIndexedPolyCurve(Points=ifc_points)
             return ifc_curve
 
-        # if curve is closed or we have arc points
+        # if curve is closed or we have arc coords
         # then we do need to create segments
         segments = []
         cur_i = 0
         closed_by_arc = False
-        while cur_i < len(points) - 1:
+        while cur_i < len(coords) - 1:
             cur_i_ifc = cur_i + 1
             if cur_i + 1 in arc_points:
-                if cur_i_ifc + 1 < len(points):
+                if cur_i_ifc + 1 < len(coords):
                     segments.append((cur_i_ifc, cur_i_ifc + 1, cur_i_ifc + 2))
                 else:
                     segments.append((cur_i_ifc, cur_i_ifc + 1, 1))
@@ -517,10 +520,10 @@ class ShapeBuilder:
                 cur_i += 1
 
         if closed and not closed_by_arc:
-            segments.append((len(points), 1))
+            segments.append((len(coords), 1))
 
         ifc_segments = []
-        # because IfcLineIndex support 2+ points
+        # because IfcLineIndex support 2+ coords
         # we merge neighbor line segments into one
         current_line_segment = []
         last_segment = len(segments) - 1
@@ -842,9 +845,10 @@ class ShapeBuilder:
         :return: Rotated 2D point as a numpy array.
         """
         angle_rad = radians(angle) * (1 if counter_clockwise else -1)
-        relative_point = np.array(point_2d) - pivot_point
+        pivot: np.ndarray = np.array(pivot_point)
+        relative_point: np.ndarray = np.array(point_2d) - pivot
         relative_point = np_rotation_matrix(angle_rad, 2) @ relative_point
-        final_point = relative_point + pivot_point
+        final_point = relative_point + pivot
         return final_point
 
     def rotate(
@@ -918,11 +922,11 @@ class ShapeBuilder:
         :param mirror_point: Origin of the mirror operation.
         :return: Mirrored 2D point as a numpy array.
         """
-        mirror_axes: np.ndarray = np.where(np.array(mirror_axes) > 0, -1, 1)
-        mirror_point: np.ndarray = np.array(mirror_point)
-        relative_point = point_2d - mirror_point
-        relative_point = relative_point * mirror_axes
-        point_2d_res = relative_point + mirror_point
+        axes_factors: np.ndarray = np.where(np.array(mirror_axes) > 0, -1, 1)
+        origin: np.ndarray = np.array(mirror_point)
+        relative_point: np.ndarray = np.array(point_2d) - origin
+        relative_point = relative_point * axes_factors
+        point_2d_res = relative_point + origin
         return point_2d_res
 
     def create_axis2_placement_3d(
@@ -1234,7 +1238,7 @@ class ShapeBuilder:
                     )
                     coords = []
                     for co in original_coords:
-                        co_base = co.copy()
+                        co_base = np.array(co)
                         if placement_matrix is not None:
                             # TODO: add support for Z-axis too
                             co_base = placement_matrix @ np_to_3d(co_base)
@@ -1295,7 +1299,7 @@ class ShapeBuilder:
 
                     # if mirror only by 1 axis we need to preserve the counter-clockwise order
                     # for the trim points
-                    if 0 in mirror_axes:
+                    if 0 in list(mirror_axes):
                         trim_coords = [trim_coords[1], trim_coords[0]]
 
                     trim_coords = ifc_safe_vector_type(np.array(trim_coords))
@@ -1609,7 +1613,7 @@ class ShapeBuilder:
         if isinstance(fillet_radius, (float, int)):
             fillet_radius = [fillet_radius] * len(fillets)
 
-        fillets: dict[int, float] = dict(zip(fillets, fillet_radius))
+        fillets: dict[int, float] = {fillet: radius for fillet, radius in zip(fillets, fillet_radius)}
         segments: list[list[int]] = []
         points: list[VectorType] = []
 
@@ -1881,7 +1885,7 @@ class ShapeBuilder:
 
         # prevent mutating arguments, deepcopy doesn't work
         start_points = np.array(points)
-        if offset is not None and offset.any():
+        if offset is not None and np.any(offset):
             start_points += offset
         extrusion_offset = np.multiply(extrusion_vector, magnitude)
         end_points = start_points + extrusion_offset
@@ -2233,6 +2237,8 @@ class ShapeBuilder:
 
         np_X, np_Y = 0, 1
         np_YX = [1, 0]
+        diff = np.asarray(diff)
+        offset = np.asarray(offset)
 
         if end_profile:
             diff, offset = diff[np_YX], offset[np_YX]
@@ -2407,7 +2413,7 @@ class ShapeBuilder:
             return tangent
 
         def get_bend_representation_item() -> ifcopenshell.entity_instance:
-            r = radius
+            r: float = radius
             theta_segments = np.array([0.0, theta / 2, theta])
             points: np.ndarray
             if is_circular_profile:

@@ -19,7 +19,6 @@
 import re
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
-from types import EllipsisType
 from typing import Any, Optional, Union
 
 import lark
@@ -449,12 +448,12 @@ def format(query: str, element: Optional[ifcopenshell.entity_instance] = None) -
 
 
 def get_element_value(element: ifcopenshell.entity_instance, query: str) -> Any:
-    keys: list[str] = GetElementTransformer().transform(get_element_grammar.parse(query))
+    keys: list[Union[str, re.Pattern[str]]] = GetElementTransformer().transform(get_element_grammar.parse(query))
     return _get_element_value(element, keys)
 
 
-def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -> Any:
-    value = element
+def _get_element_value(element: ifcopenshell.entity_instance, keys: list[Union[str, re.Pattern[str]]]) -> Any:
+    value: Any = element
     for key in keys:
         if value is None:
             return
@@ -490,10 +489,9 @@ def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -
         elif key in ("types", "occurrences"):
             value = ifcopenshell.util.element.get_types(value)
         elif key == "count":
-            if isinstance(value, set):
-                value = len(list(value))
-            elif isinstance(value, (list, tuple)):
-                value = len(value)
+            if isinstance(value, (set, list, tuple)):
+                counted: Union[set[Any], list[Any], tuple[Any, ...]] = value
+                value = len(counted)
             else:
                 value = 1
         elif key == "class":
@@ -517,7 +515,7 @@ def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -
                 if key in ("x", "y", "z"):
                     value = xyz["xyz".index(key)]
                 else:
-                    enh = ifcopenshell.util.geolocation.auto_xyz2enh(element.file, *xyz)
+                    enh = ifcopenshell.util.geolocation.auto_xyz2enh(element.file, xyz[0], xyz[1], xyz[2])
                     value = enh[("easting", "northing", "elevation").index(key)]
             else:
                 value = None
@@ -529,70 +527,69 @@ def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -
             else:
                 value = None
         elif isinstance(value, ifcopenshell.entity_instance):
-            if key == "Name" and value.is_a("IfcMaterialLayerSet"):
+            entity: ifcopenshell.entity_instance = value
+            if key == "Name" and entity.is_a("IfcMaterialLayerSet"):
                 key = "LayerSetName"  # This oddity in the IFC spec is annoying so we account for it.
 
-            if isinstance(key, re.Pattern):
-                attribute = None  # Should we support regex attributes? Probably not for now.
-            else:
-                attribute = getattr(value, key, None)
+            attribute: Any = None  # Should we support regex attributes? Probably not for now.
+            if isinstance(key, str):
+                attribute = getattr(entity, key, None)
 
             if attribute is not None:
                 value = attribute
-            else:
+            elif isinstance(key, re.Pattern):
                 # Try to extract pset
-                if isinstance(key, re.Pattern):
-                    psets = ifcopenshell.util.element.get_psets(value)
-                    matching_psets = []
-                    for pset_name, pset in psets.items():
-                        if key.match(pset_name):
-                            del pset["id"]
-                            matching_psets.append(pset)
-                    result = matching_psets or None
-                    if result and len(result) == 1:
-                        result = result[0]
-                else:
-                    result = ifcopenshell.util.element.get_pset(value, key)
-                    if result:
-                        del result["id"]
-
+                matching_psets: list[dict[str, Any]] = []
+                for pset_name, pset in ifcopenshell.util.element.get_psets(entity).items():
+                    if key.match(pset_name):
+                        del pset["id"]
+                        matching_psets.append(pset)
+                value = matching_psets[0] if len(matching_psets) == 1 else (matching_psets or None)
+            else:
+                result: Optional[dict[str, Any]] = ifcopenshell.util.element.get_pset(entity, key)
+                if result:
+                    del result["id"]
                 value = result
         elif isinstance(value, dict):  # Such as from the result of a prior get_pset
+            mapping: dict[str, Any] = value
             if isinstance(key, re.Pattern):
-                results = []
-                for prop_name, prop_value in value.items():
+                results: list[Any] = []
+                for prop_name, prop_value in mapping.items():
                     if key.match(prop_name):
                         if isinstance(prop_value, (list, tuple)):
                             results.extend(prop_value)
                         else:
                             results.append(prop_value)
-                value = results or None
-                if value and len(value) == 1:
-                    value = value[0]
-            elif key in value:
-                value = value[key]
+                value = results[0] if len(results) == 1 else (results or None)
+            elif key in mapping:
+                value = mapping[key]
             else:
                 # A nested complex quantity/property (IfcPhysicalComplexQuantity /
                 # IfcComplexProperty) is represented as a dict whose nested members
                 # live under a "properties" sub-dict. Descend into it so that nested
                 # values are reachable with the natural "Qto.Complex.Nested" path.
-                subprops = value.get("properties")
-                value = subprops.get(key, None) if isinstance(subprops, dict) else None
+                subprops = mapping.get("properties")
+                if isinstance(subprops, dict):
+                    nested: dict[str, Any] = subprops
+                    value = nested.get(key, None)
+                else:
+                    value = None
         elif isinstance(value, (list, tuple, set)):  # If we use regex
+            items: list[Any] = list(value)
             if isinstance(key, str) and key.isnumeric():
-                try:
-                    value = value[int(key)]
-                except IndexError:
+                index = int(key)
+                if index >= len(items):
                     return
+                value = items[index]
             else:
-                results = []
-                for v in value:
+                found: list[Any] = []
+                for v in items:
                     subvalue = _get_element_value(v, [key])
                     if isinstance(subvalue, list):
-                        results.extend(subvalue)
+                        found.extend(subvalue)
                     else:
-                        results.append(subvalue)
-                value = results
+                        found.append(subvalue)
+                value = found
     return value
 
 
@@ -644,12 +641,7 @@ class SetElementValueException(Exception): ...
 
 def set_element_value(
     ifc_file: ifcopenshell.file,
-    element: Union[
-        ifcopenshell.entity_instance,
-        dict[str, Any],
-        Iterable[ifcopenshell.entity_instance],
-        None,
-    ],
+    element: Any,
     query: Union[str, list[str]],
     value: Any,
     *,
@@ -657,15 +649,16 @@ def set_element_value(
 ) -> None:
     """Set element value based on the provided query.
 
-    :param element: IFC element to change.
+    :param element: IFC element to change: an entity, a dict of a prior get_pset, a list of entities, or None.
     :param query: String query to identify the attribute to change.
     :param value: Value to set.
     :param concat: Concatenation symbol, used only to deserialize property
         set enum values from string values.
     """
     original_element = element
+    keys: list[Union[str, re.Pattern[str]]]
     if isinstance(query, (list, tuple)):
-        keys = query
+        keys = list(query)
     else:
         keys = GetElementTransformer().transform(get_element_grammar.parse(query))
 
@@ -714,8 +707,7 @@ def set_element_value(
                 element: ifcopenshell.entity_instance, value: Union[str, None], *, is_type: bool
             ) -> None:
                 predefined_type = element.PredefinedType
-                declaration = element.declaration
-                entity = declaration
+                entity = element.declaration.as_entity()
                 enum_attr = next(attr for attr in entity.attributes() if attr.name() == "PredefinedType")
                 enum_items = ifcopenshell.util.attribute.get_enum_items(enum_attr)
 
@@ -767,7 +759,8 @@ def set_element_value(
             # check if value is within tolerance to avoid api calls
             coord_i = "xyz".index(key)
             prev_value = matrix[coord_i][3]
-            new_value = float(value) if value else 0.0
+            coordinate: Union[str, float, int, None] = value
+            new_value = float(coordinate) if coordinate else 0.0
             if ifcopenshell.util.shape.is_x(new_value, prev_value):
                 return
 
@@ -803,12 +796,13 @@ def set_element_value(
                         elif data_type == "integer":
                             value = int(value)
                         elif data_type == "boolean":
-                            if value in ("True", "true", "TRUE", "Yes", "1"):
+                            flag: Union[str, float, int, bool, None] = value
+                            if str(flag) in ("True", "true", "TRUE", "Yes", "1"):
                                 value = True
-                            elif value in ("False", "false", "FALSE", "No", "0"):
+                            elif str(flag) in ("False", "false", "FALSE", "No", "0"):
                                 value = False
                             else:
-                                value = bool(value)
+                                value = bool(flag)
                         elif data_type == "entity":
                             value = ifc_file.by_guid(value)
                         if current_value == value:
@@ -816,19 +810,18 @@ def set_element_value(
                         return setattr(element, key, value)
             else:
                 # Try to extract pset
+                result: Any
                 if isinstance(key, re.Pattern):
-                    psets = ifcopenshell.util.element.get_psets(element)
-                    matching_psets = []
-                    for pset_name, pset in psets.items():
+                    matching_psets: list[dict[str, Any]] = []
+                    for pset_name, pset in ifcopenshell.util.element.get_psets(element).items():
                         if key.match(pset_name):
                             matching_psets.append(pset)
-                    result = matching_psets or None
-                    if result and len(result) == 1:
-                        result = result[0]
+                    result = matching_psets[0] if len(matching_psets) == 1 else (matching_psets or None)
                 else:
-                    result = ifcopenshell.util.element.get_pset(element, key)
-
-                    if value and not result and len(keys) == i + 2:  # The next key is the prop name
+                    found_pset: Optional[dict[str, Any]] = ifcopenshell.util.element.get_pset(element, key)
+                    result = found_pset
+                    new_value: Union[str, float, int, bool, None] = value
+                    if new_value and not found_pset and len(keys) == i + 2:  # The next key is the prop name
                         if "qto" in key.lower() or "quantity" in key.lower() or "quantities" in key.lower():
                             pset = ifcopenshell.api.pset.add_qto(ifc_file, product=element, name=key)
                         else:
@@ -837,44 +830,43 @@ def set_element_value(
 
                 element = result
         elif isinstance(element, dict):  # Such as from the result of a prior get_pset
-            pset = ifc_file.by_id(element["id"])
+            pset_data: dict[str, Any] = element
+            pset = ifc_file.by_id(pset_data["id"])
             if isinstance(key, re.Pattern):
-                for prop, prop_value in element.items():
+                for prop, prop_value in pset_data.items():
                     if key.match(prop):
                         if pset.is_a("IfcPropertySet") and prop_value != value:
                             ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={prop: value})
                         elif pset.is_a("IfcElementQuantity") and prop_value != float(value):
                             ifcopenshell.api.pset.edit_qto(ifc_file, qto=pset, properties={prop: float(value)})
-            elif pset.is_a("IfcPropertySet") and element.get(key, None) != value:
+            elif pset.is_a("IfcPropertySet") and pset_data.get(key, None) != value:
 
-                def process_pset_prop_value(
-                    pset: ifcopenshell.entity_instance, prop: str, value: Any
-                ) -> Union[Any, EllipsisType]:
+                def process_pset_prop_value(pset: ifcopenshell.entity_instance, prop: str, value: Any) -> tuple[bool, Any]:
                     """Try to process value for edit_pset.
 
                     `edit_pset` is expecting a sequence of values
                     for enum properties, not just a string of some-symbol-separated values.
 
-                    Return `...` if property can be skipped as it has the same value.
+                    Return False and the value if the property can be skipped as it has the same value.
                     """
                     if not isinstance(value, str):
-                        return value
+                        return True, value
 
-                    current_value = element.get(key, ...)
                     # Check if previous value is a list as a fast way to identify enum properties.
-                    if not isinstance(current_value, (EllipsisType, list)):
-                        return value
+                    current_value = pset_data.get(key)
+                    if key in pset_data and not isinstance(current_value, list):
+                        return True, value
 
                     if isinstance(current_value, list):
                         # Value won't change, safe to skip editing IFC.
                         enum_values = value.split(concat)
                         if len(enum_values) == len(current_value) and set(enum_values) == set(current_value):
-                            return ...
+                            return False, value
 
                     template = ifcopenshell.util.pset.get_template(ifc_file.schema_identifier)
                     pset_template = template.get_by_name(pset.Name)
                     if pset_template is None:
-                        return value
+                        return True, value
                     for prop_template in pset_template.HasPropertyTemplates:
                         # 2 IfcSimplePropertyTemplate.Name
                         if prop_template[2] != prop:
@@ -883,19 +875,19 @@ def set_element_value(
                         # 4 IfcSimplePropertyTemplate.TemplateType
                         if prop_template[4] != "P_ENUMERATEDVALUE":
                             # Not a enum property.
-                            return value
+                            return True, value
 
                         # 7 IfcSimplePropertyTemplate.Enumerators
                         if (enumeration := prop_template[7]) is None:
                             # Enum property but without enumerators,
                             # make it a sequence to keep it assignable as a enum.
-                            return (value,)
+                            return True, (value,)
 
                         # 1 IfcPropertyEnumeration.EnumerationValues
                         available_enum_values = {v.wrappedValue for v in enumeration[1]}
                         if value in available_enum_values:
                             # Valid enum item, just keep it a sequence.
-                            return (value,)
+                            return True, (value,)
 
                         # Taking a wild guess that it's `concat` separated list.
                         enum_values = value.split(concat)
@@ -905,31 +897,31 @@ def set_element_value(
                                 f"Invalid enum values for property '{prop} in pset '{pset}': '{', '.join(enum_values)}'.\n"
                                 f"Possible enum values for this property: {', '.join(available_enum_values)}."
                             )
-                        return enum_values
+                        return True, enum_values
 
                     # Couldn't find property template for this prop - delegate decision to edit_pset.
-                    return value
+                    return True, value
 
-                value = process_pset_prop_value(pset, key, value)
-                if value == ...:
+                should_edit, value = process_pset_prop_value(pset, key, value)
+                if not should_edit:
                     return
                 ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={key: value})
             elif pset.is_a("IfcElementQuantity"):
                 try:
                     value = float(value)
-                    if element.get(key, None) != value:
+                    if pset_data.get(key, None) != value:
                         ifcopenshell.api.pset.edit_qto(ifc_file, qto=pset, properties={key: value})
                 except:
                     pass
             return
         elif isinstance(element, (list, tuple, set)):  # If we use regex
-            if key.isnumeric():
-                try:
-                    element = element[int(key)]
-                except IndexError:
+            members: list[Any] = list(element)
+            if isinstance(key, str) and key.isnumeric():
+                if int(key) >= len(members):
                     return
+                element = members[int(key)]
             else:
-                for v in element:
+                for v in members:
                     set_element_value(ifc_file, v, keys[i:], value)
                 return
 
@@ -1225,9 +1217,9 @@ class FacetTransformer(lark.Transformer):
             tree.append(container)
             container = ifcopenshell.util.element.get_aggregate(container)
 
-        tree_copy = tree.copy()
-        while tree_copy:
-            self.container_trees[tree_copy.pop(0)] = tree_copy.copy()
+        # Each container of the tree starts its own tree.
+        for i, item in enumerate(tree):
+            self.container_trees[item] = tree[i:]
         return tree
 
     def comparison(self, args: list[Any]):

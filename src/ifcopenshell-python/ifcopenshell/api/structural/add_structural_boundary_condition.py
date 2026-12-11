@@ -43,7 +43,7 @@ def _get_held_stiffnesses(
         if not (_is_translational(name) or (support == "FIXED" and name.startswith("Rotational"))):
             continue
         named = attribute.type_of_attribute().as_named_type()
-        if not (named and named.declared_type().as_select_type()) or "IfcBoolean" not in [
+        if not (named is not None and named.declared_type().as_select_type() is not None) or "IfcBoolean" not in [
             s.name() for s in ifcopenshell.util.attribute.get_select_items(attribute)
         ]:
             raise ValueError(f"{ifc_class} cannot say that a stiffness is rigid in {file.schema}")
@@ -56,7 +56,7 @@ def _initialize_stiffnesses(file: ifcopenshell.file, condition: ifcopenshell.ent
         attr_decl = condition.declaration.all_attributes()[i]
         attr_name = condition.attribute_name(i)
         named = attr_decl.type_of_attribute().as_named_type()
-        if named and named.declared_type().as_select_type():
+        if named is not None and named.declared_type().as_select_type() is not None:
             select_items = [s.name() for s in ifcopenshell.util.attribute.get_select_items(attr_decl)]
             if "IfcBoolean" in select_items:
                 setattr(condition, attr_name, file.createIfcBoolean(attr_name in held))

@@ -17,9 +17,9 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from math import cos, sin
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, TypedDict
 
 import numpy as np
 
@@ -39,6 +39,14 @@ import ifcopenshell.util.unit
 class PrioritisedLayer(NamedTuple):
     priority: int
     thickness: float
+
+
+class WallVectors(TypedDict):
+    z: np.ndarray
+    y: np.ndarray
+    a: float
+    d: float
+    h: float
 
 
 def regenerate_wall_representation(
@@ -106,7 +114,7 @@ def regenerate_wall_representation(
 
 
 class Regenerator:
-    def __init__(self, file):
+    def __init__(self, file: ifcopenshell.file):
         self.file = file
         self.body = ifcopenshell.util.representation.get_context(file, "Model", "Body", "MODEL_VIEW")
         self.axis = ifcopenshell.util.representation.get_context(file, "Plan", "Axis", "GRAPH_VIEW")
@@ -120,30 +128,37 @@ class Regenerator:
                 file, context_type="Plan", context_identifier="Axis", target_view="GRAPH_VIEW", parent=plan
             )
 
-    def regenerate(self, wall, length=1.0, height=1.0, angle=None):
+    def regenerate(
+        self,
+        wall: ifcopenshell.entity_instance,
+        length: float = 1.0,
+        height: float = 1.0,
+        angle: Optional[float] = None,
+    ) -> Optional[ifcopenshell.entity_instance]:
         self.fallback_length = length / self.unit_scale
         self.fallback_height = height / self.unit_scale
-        self.fallback_angle = angle
+        self.fallback_angle: Optional[float] = angle
         layers = self.get_layers(wall)
         if not layers:
             return
         reference = ifcopenshell.util.representation.get_reference_line(wall, self.fallback_length)
-        self.reference_p1, self.reference_p2 = reference
+        self.reference_p1: np.ndarray = reference[0]
+        self.reference_p2: np.ndarray = reference[1]
         self.wall_vectors = self.get_wall_vectors(wall)
         axes = self.get_axes(wall, reference, layers, self.wall_vectors["a"])
-        self.miny = axes[0][0][1]
-        self.maxy = axes[-1][0][1]
-        self.end_point = None
-        self.start_points = []
-        self.start_vector = np.array((0.0, 0.0, 1.0))
-        self.start_offset = 0.0
-        self.atpath_points = []
-        self.split_points = []
-        self.maxpath_points = []
-        self.minpath_points = []
-        self.end_points = []
-        self.end_vector = np.array((0.0, 0.0, 1.0))
-        self.end_offset = 0.0
+        self.miny: float = axes[0][0][1]
+        self.maxy: float = axes[-1][0][1]
+        self.end_point: Optional[np.ndarray] = None
+        self.start_points: list[np.ndarray] = []
+        self.start_vector: np.ndarray = np.array((0.0, 0.0, 1.0))
+        self.start_offset: float = 0.0
+        self.atpath_points: list[tuple[np.ndarray, list[np.ndarray]]] = []
+        self.split_points: list[list[np.ndarray]] = []
+        self.maxpath_points: list[list[np.ndarray]] = []
+        self.minpath_points: list[list[np.ndarray]] = []
+        self.end_points: list[np.ndarray] = []
+        self.end_vector: np.ndarray = np.array((0.0, 0.0, 1.0))
+        self.end_offset: float = 0.0
         manual_booleans = self.get_manual_booleans(wall)
 
         for rel in wall.ConnectedTo:
@@ -164,8 +179,8 @@ class Regenerator:
                     continue
                 self.join(wall, wall2, layers1, layers2, rel.RelatedConnectionType, rel.RelatingConnectionType)
 
-        miny = axes[-2][0][1]
-        maxy = axes[-1][0][1]
+        miny: float = axes[-2][0][1]
+        maxy: float = axes[-1][0][1]
         if not self.start_points:
             minx = axes[0][0][0]
             self.start_points = [
@@ -198,7 +213,7 @@ class Regenerator:
             if self.start_offset < 0:
                 for point in start_points:
                     point[0] += self.start_offset
-            points = []
+            points: list[np.ndarray] = []
             points.extend(start_points)
             end_points.reverse()
             points.extend(end_points)
@@ -208,7 +223,7 @@ class Regenerator:
                 extrusion_vector=self.wall_vectors["z"],
             )
 
-            operands = []
+            operands: list[ifcopenshell.entity_instance] = []
             if not np.allclose(self.start_vector, np.array((0.0, 0.0, 1.0))):
                 points = self.start_points.copy()
                 while ifcopenshell.util.shape_builder.is_x(points[0][1], points[1][1]):
@@ -268,10 +283,10 @@ class Regenerator:
                 item = ifcopenshell.api.geometry.add_boolean(self.file, first_item=item, second_items=operands)[-1]
         else:
             # A wall footprint may be multiple profiles if the wall is split into two due to an ATPATH connection
-            profiles = []
-            minx = max([p[0] for p in self.start_points])
-            maxx = min([p[0] for p in self.end_points])
-            split_points = []
+            profiles: list[ifcopenshell.entity_instance] = []
+            minx: float = max([p[0] for p in self.start_points])
+            maxx: float = min([p[0] for p in self.end_points])
+            split_points: list[list[np.ndarray]] = []
             for points in sorted(self.split_points, key=lambda x: x[0][0]):  # Sort islands in the +X direction
                 if any([p[0] > maxx or p[0] < minx for p in points]):  # Can't have anything outside our start/end
                     continue
@@ -280,7 +295,7 @@ class Regenerator:
             end_points = [p.copy() for p in self.end_points]
             split_points.insert(0, start_points)
             split_points.append(end_points)
-            split_points = iter(split_points)
+            splits: Iterator[list[np.ndarray]] = iter(split_points)
 
             if maxy < miny:
                 self.maxpath_points, self.minpath_points = self.minpath_points, self.maxpath_points
@@ -291,20 +306,20 @@ class Regenerator:
 
             while True:
                 # Draw each profile as clockwise starting from (minx, miny)
-                start_split = next(split_points, None)
+                start_split = next(splits, None)
                 if not start_split:
                     break
-                end_split = next(split_points, None)
+                end_split = next(splits, None)
                 if not end_split:
                     break
-                maxy_minx = start_split[-1][0]
-                maxy_maxx = end_split[-1][0]
-                miny_minx = start_split[0][0]
-                miny_maxx = end_split[0][0]
+                maxy_minx: float = start_split[-1][0]
+                maxy_maxx: float = end_split[-1][0]
+                miny_minx: float = start_split[0][0]
+                miny_maxx: float = end_split[0][0]
                 # Do more defensive checks here?
                 points = start_split
 
-                remaining_path_points = []
+                remaining_path_points: list[list[np.ndarray]] = []
                 for maxpath_points in self.maxpath_points:
                     if maxpath_points[0][0] > maxy_minx and maxpath_points[-1][0] < maxy_maxx:
                         points.extend(maxpath_points)
@@ -353,7 +368,7 @@ class Regenerator:
             ifcopenshell.api.geometry.assign_representation(self.file, product=wall, representation=axis_rep)
 
         if not np.allclose(self.reference_p1, np.array((0.0, 0.0))) and not manual_booleans:
-            children = []
+            children: list[tuple[np.ndarray, tuple[ifcopenshell.entity_instance, ...]]] = []
             for referenced_placement in wall.ObjectPlacement.ReferencedByPlacements:
                 matrix = ifcopenshell.util.placement.get_placement(referenced_placement)
                 children.append((matrix, referenced_placement.PlacesObject))
@@ -373,7 +388,15 @@ class Regenerator:
 
         return body_rep
 
-    def join(self, wall1, wall2, layers1, layers2, connection1, connection2):
+    def join(
+        self,
+        wall1: ifcopenshell.entity_instance,
+        wall2: ifcopenshell.entity_instance,
+        layers1: list[PrioritisedLayer],
+        layers2: list[PrioritisedLayer],
+        connection1: str,
+        connection2: str,
+    ) -> None:
         if connection1 == "NOTDEFINED" or connection2 == "NOTDEFINED":
             return
         if connection1 == "ATPATH" and connection2 == "ATPATH":
@@ -425,24 +448,24 @@ class Regenerator:
         if connection1 == "ATPATH":
             first_axis2 = axes2[0]
             last_axis2 = axes2[-1]
-            first_y = axes1[0][0][1]
-            last_y = axes1[-1][0][1]
+            first_y: float = axes1[0][0][1]
+            last_y: float = axes1[-1][0][1]
             p0 = np.array((ifcopenshell.util.shape_builder.intersect_x_axis_2d(*first_axis2, y=first_y), first_y))
             pN = np.array((ifcopenshell.util.shape_builder.intersect_x_axis_2d(*last_axis2, y=first_y), first_y))
 
             # Generate CurveOnRelating/RelatedElement
-            points = [p0]
-            axes2 = iter(axes2)
-            axis2 = next(axes2)
+            points: list[np.ndarray] = [p0]
+            axes2_iter: Iterator[list[np.ndarray]] = iter(axes2)
+            axis2 = next(axes2_iter)
             for layer2 in layers2:
-                ys = iter([a[0][1] for a in axes1])
+                ys: Iterator[float] = iter([a[0][1] for a in axes1])
                 y = next(ys)
                 for layer1 in layers1:
                     if layer2.priority <= layer1.priority:
                         break
                     y = next(ys)
                 p1 = np.array((ifcopenshell.util.shape_builder.intersect_x_axis_2d(*axis2, y=y), y))
-                axis2 = next(axes2)
+                axis2 = next(axes2_iter)
                 p2 = np.array((ifcopenshell.util.shape_builder.intersect_x_axis_2d(*axis2, y=y), y))
                 if points and np.allclose(points[-1], p1):
                     points[-1] = p2  # Just slide along previous point
@@ -455,7 +478,7 @@ class Regenerator:
 
             # Categorise our points into a segment that either splits or cuts the wall
             split_ys = {first_y, last_y}
-            segment = []
+            segment: list[np.ndarray] = []
             atpath_vector = self.get_join_vector(self.wall_vectors["y"], wall_vectors2["y"])
             self.atpath_points.append((atpath_vector, points))
             for point in points:
@@ -517,32 +540,34 @@ class Regenerator:
             ys = iter([a[0][1] for a in axes1])
 
             last_axis2 = axes2[-1]
-            axes2 = iter(axes2)
-            axis2 = next(axes2)
+            axes2_iter = iter(axes2)
+            axis2 = next(axes2_iter)
             y = next(ys)
             x = ifcopenshell.util.shape_builder.intersect_x_axis_2d(*axis2, y=y)
             points = [np.array((x, y))]
 
-            layers1 = iter(layers1)
-            layers2 = iter(layers2)
-            layer1 = next(layers1, None)
-            layer2 = next(layers2, None)
+            layers1_iter: Iterator[PrioritisedLayer] = iter(layers1)
+            layers2_iter: Iterator[PrioritisedLayer] = iter(layers2)
+            next_layer1: Optional[PrioritisedLayer] = next(layers1_iter, None)
+            next_layer2: Optional[PrioritisedLayer] = next(layers2_iter, None)
 
             # This creates "mitering" behaviour which is an ambiguity by bSI.
-            while layer1 and layer2:
-                if layer1.priority > layer2.priority:
-                    axis2 = next(axes2)
+            while True:
+                if next_layer1 is None or next_layer2 is None:
+                    break
+                if next_layer1.priority > next_layer2.priority:
+                    axis2 = next(axes2_iter)
                     x = ifcopenshell.util.shape_builder.intersect_x_axis_2d(*axis2, y=y)
-                    layer2 = next(layers2, None)
-                elif layer2.priority > layer1.priority:
+                    next_layer2 = next(layers2_iter, None)
+                elif next_layer2.priority > next_layer1.priority:
                     y = next(ys)
                     x = ifcopenshell.util.shape_builder.intersect_x_axis_2d(*axis2, y=y)
-                    layer1 = next(layers1, None)
+                    next_layer1 = next(layers1_iter, None)
                 else:
                     y = next(ys)
-                    x = ifcopenshell.util.shape_builder.intersect_x_axis_2d(*next(axes2), y=y)
-                    layer1 = next(layers1, None)
-                    layer2 = next(layers2, None)
+                    x = ifcopenshell.util.shape_builder.intersect_x_axis_2d(*next(axes2_iter), y=y)
+                    next_layer1 = next(layers1_iter, None)
+                    next_layer2 = next(layers2_iter, None)
                 points.append(np.array((x, y)))
 
             if points[-1][1] != last_y:
@@ -565,7 +590,7 @@ class Regenerator:
                     *reference2, y=reference1[0][1]
                 )
 
-    def get_layers(self, wall) -> list:
+    def get_layers(self, wall: ifcopenshell.entity_instance) -> list[PrioritisedLayer]:
         material = ifcopenshell.util.element.get_material(wall, should_skip_usage=True)
         if not material or not material.is_a("IfcMaterialLayerSet"):
             return []
@@ -574,7 +599,7 @@ class Regenerator:
     def combine_layers(
         self, layers: list[PrioritisedLayer], override_priorities: Optional[Sequence[int]]
     ) -> list[PrioritisedLayer]:
-        results = []
+        results: list[PrioritisedLayer] = []
         if override_priorities:
             for i, priority in enumerate(override_priorities[: len(layers)]):
                 layers[i] = PrioritisedLayer(priority, layers[i].thickness)
@@ -590,7 +615,7 @@ class Regenerator:
                 results.append(layer)
         return results
 
-    def get_wall_vectors(self, wall):
+    def get_wall_vectors(self, wall: ifcopenshell.entity_instance) -> WallVectors:
         if body := ifcopenshell.util.representation.get_representation(wall, "Model", "Body", "MODEL_VIEW"):
             for item in ifcopenshell.util.representation.resolve_representation(body).Items:
                 while item.is_a("IfcBooleanResult"):
@@ -622,14 +647,20 @@ class Regenerator:
             "h": self.fallback_height,
         }
 
-    def get_join_vector(self, y1, y2):
+    def get_join_vector(self, y1: np.ndarray, y2: np.ndarray) -> np.ndarray:
         result = np.cross(y1, y2)
         if result[2] < 0:
             return result * -1
         return result
 
-    def get_axes(self, wall: ifcopenshell.entity_instance, reference, layers: list[PrioritisedLayer], angle: float):
-        axes = [[p.copy() for p in reference]]
+    def get_axes(
+        self,
+        wall: ifcopenshell.entity_instance,
+        reference: Sequence[np.ndarray],
+        layers: list[PrioritisedLayer],
+        angle: float,
+    ) -> list[list[np.ndarray]]:
+        axes: list[list[np.ndarray]] = [[p.copy() for p in reference]]
         # Apply usage to convert the Reference line into MlsBase
         sense_factor = 1
         if (usage := ifcopenshell.util.element.get_material(wall)) and usage.is_a("IfcMaterialLayerSetUsage"):
@@ -642,7 +673,7 @@ class Regenerator:
             axes.append([p.copy() + np.array((0.0, y_offset)) for p in axes[-1]])
         return axes
 
-    def get_manual_booleans(self, element: ifcopenshell.entity_instance):
+    def get_manual_booleans(self, element: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
         if pset := ifcopenshell.util.element.get_pset(element, "BBIM_Boolean"):
             try:
                 return [self.file.by_id(boolean_id) for boolean_id in json.loads(pset["Data"])]

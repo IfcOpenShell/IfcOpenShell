@@ -52,7 +52,7 @@ def get_curve_segment_transition_code(
         raise TypeError("Both segments must belong to the same curve")
 
     settings = ifcopenshell.geom.settings()
-    settings.set("COMPUTE_CURVATURE", True)
+    settings.set("compute-curvature", True)
 
     segment_fn = ifcopenshell_wrapper.map_shape(settings, segment)
     segment_evaluator = ifcopenshell_wrapper.function_item_evaluator(settings, segment_fn)

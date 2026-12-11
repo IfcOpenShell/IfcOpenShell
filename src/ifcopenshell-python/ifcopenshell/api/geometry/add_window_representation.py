@@ -709,7 +709,7 @@ class Usecase:
                 base_frame_clear = lining_to_panel_offset_x + frame_thickness - lining_thickness
                 current_offset_x = base_frame_clear - frame_thickness + mullion_thickness
                 current_offset_z = base_frame_clear - frame_thickness + transom_thickness
-                x_offsets = [
+                x_offsets: list[float] = [
                     current_offset_x if right_to_mullion  else lining_to_panel_offset_x,  # LEFT
                     current_offset_z if bottom_to_transom else lining_to_panel_offset_x,  # TOP
                     current_offset_x if left_to_mullion   else lining_to_panel_offset_x,  # RIGHT
