@@ -28,6 +28,7 @@ import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.guid
 import ifcopenshell.util.element
+import ifcopenshell.util.unit
 import mathutils
 import numpy as np
 import pytest
@@ -59,6 +60,50 @@ class TestCopyRepresentation(NewFile):
 class TestCreateAnnotationObject(NewFile):
     def test_nothing(self):
         pass
+
+
+class AnnotationDepthCase(NewFile):
+    def setup_drawing(self):
+        bpy.ops.bim.create_project()
+        tool.Project.save_test_project()
+        ifc = tool.Ifc.get()
+        bpy.ops.bim.load_drawings()
+        bpy.ops.bim.add_drawing()
+        drawing = next(a for a in ifc.by_type("IfcAnnotation") if a.ObjectType == "DRAWING")
+        camera = tool.Ifc.get_object(drawing)
+        bpy.context.scene.camera = camera
+        return drawing, camera
+
+    def get_depth(self, camera, matrix_world):
+        return -(camera.matrix_world.inverted() @ matrix_world.translation).z
+
+
+class TestGetAnnotationDepth(AnnotationDepthCase):
+    def test_defaults_to_just_past_clip_start(self):
+        drawing, camera = self.setup_drawing()
+        assert subject.get_annotation_depth(camera) == pytest.approx(camera.data.clip_start + 0.05)
+
+    def test_reads_depth_from_drawing_pset_in_project_units(self):
+        drawing, camera = self.setup_drawing()
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"AnnotationDepth": 2.5 / unit_scale})
+        assert subject.get_annotation_depth(camera) == pytest.approx(2.5)
+
+    def test_new_annotations_are_placed_at_the_depth(self):
+        drawing, camera = self.setup_drawing()
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"AnnotationDepth": 2.5 / unit_scale})
+        text = subject.create_annotation_object(drawing, "TEXT")
+        assert self.get_depth(camera, text.matrix_world) == pytest.approx(2.5)
+        fill = subject.create_annotation_object(drawing, "FILL_AREA")
+        for v in fill.data.vertices:
+            assert -(camera.matrix_world.inverted() @ (fill.matrix_world @ v.co)).z == pytest.approx(2.5)
+        assert self.get_depth(camera, subject.get_default_annotation_matrix(camera)) == pytest.approx(2.5)
+        obj = bpy.data.objects.new("Annotation", None)
+        subject.ensure_annotation_in_drawing_plane(obj, camera)
+        assert self.get_depth(camera, mathutils.Matrix.Translation(obj.location)) == pytest.approx(2.5)
 
 
 class TestCreateCamera(NewFile):

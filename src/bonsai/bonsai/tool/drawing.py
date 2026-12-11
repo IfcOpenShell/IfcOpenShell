@@ -280,7 +280,7 @@ class Drawing(bonsai.core.tool.Drawing):
             camera = get_camera_from_annotation_object(obj) or bpy.context.scene.camera
 
         current_pos = camera.matrix_world.inverted() @ obj.location
-        current_pos.z = -camera.data.clip_start - 0.05
+        current_pos.z = -cls.get_annotation_depth(camera)
         current_pos = camera.matrix_world @ current_pos
         obj.location = current_pos
 
@@ -2209,10 +2209,22 @@ class Drawing(bonsai.core.tool.Drawing):
         # For RCP, the offset needs to be positive instead of negative
         # because the Z axis is flipped 180° in get_camera_matrix
         offset_direction = 1 if is_rcp else -1
-        annotation_offset = Vector((0, 0, offset_direction * (camera.data.clip_start + 0.05)))
+        annotation_offset = Vector((0, 0, offset_direction * cls.get_annotation_depth(camera)))
         annotation_offset = matrix_world.to_quaternion() @ annotation_offset
         matrix_world.translation += annotation_offset
         return matrix_world
+
+    @classmethod
+    def get_annotation_depth(cls, camera: bpy.types.Object) -> float:
+        """Distance in Blender units from the camera origin, along its view direction, to place new annotations.
+
+        Read from EPset_Drawing.AnnotationDepth (project units); defaults to just past the near clip plane.
+        """
+        if (element := tool.Ifc.get_entity(camera)) and (
+            depth := ifcopenshell.util.element.get_pset(element, "EPset_Drawing", "AnnotationDepth")
+        ) is not None:
+            return depth * ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        return camera.data.clip_start + 0.05
 
     @classmethod
     def is_perpendicular(cls, a: bpy.types.Object, b: bpy.types.Object) -> bool:
