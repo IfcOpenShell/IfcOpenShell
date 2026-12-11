@@ -6992,7 +6992,7 @@ def _closest_point_on_polygon_to_line(verts, tris, origin, direction):
     return best
 
 
-def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip):
+def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip, clip=None):
     """Return (ray_dist, t, loc_w, normal_w, face_index) of the face nearest the ray.
 
     Only faces whose world normal passes *face_ok* and points that pass *in_clip*
@@ -7000,6 +7000,10 @@ def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip):
     so a face seen edge-on (which projects to a line) is found by how close the
     cursor is to that line. Ties within 0.1 mm go to the face nearer the camera.
     Returns None when no face qualifies.
+
+    *clip* (camera position, view direction, clip_start, clip_end) trims each
+    face to that depth range first, so a face reaching past the clip planes
+    (e.g. a floor slab the camera cuts through) is judged by its visible part.
     """
     from mathutils.geometry import intersect_ray_tri, tessellate_polygon
 
@@ -7014,6 +7018,10 @@ def _closest_usable_face_to_ray(obj, mx, origin, direction, face_ok, in_clip):
         if not face_ok(normal):
             continue
         pts = [verts_w[i] for i in poly.vertices]
+        if clip is not None:
+            pts = _clip_polygon_to_depth_range(pts, *clip)
+            if len(pts) < 3:
+                continue
         hit = None
         # clip=True: only hits inside the triangle count, not on its infinite plane.
         # Tessellate rather than fan so concave n-gons are covered correctly.
@@ -7775,7 +7783,7 @@ class SetDimensionAnchor(bpy.types.Operator, tool.Ifc.Operator):
                     continue
             best = None  # (ray_dist, t_hit, loc_w, normal, fi)
             if len(ifc_obj.data.polygons) <= _RAY_FACE_SCAN_MAX_POLYS:
-                best = _closest_usable_face_to_ray(ifc_obj, mx, origin, direction, _face_perp_ok, _in_clip)
+                best = _closest_usable_face_to_ray(ifc_obj, mx, origin, direction, _face_perp_ok, _in_clip, _clip)
                 if best is not None and self._snap_mode != "FACE":
                     _fi = _prefer_perp_face_index(ifc_obj, best[2], best[4], world_matrix=mx, prefer_facing=_prefer_facing)
                     _n = (mx.to_3x3() @ ifc_obj.data.polygons[_fi].normal).normalized() if _fi is not None else best[3]
