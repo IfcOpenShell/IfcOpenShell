@@ -27,6 +27,8 @@ function isArrayLike(value: unknown): value is ArrayLike<unknown> {
 }
 
 /** numpy's np.array(value): a copy as nested arrays (also of typed arrays, tuples and iterables). */
+// The dtype argument is accepted as numpy accepts it, and ignored.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function array(value: any, _dtype?: unknown): NDArray {
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (value === null || value === undefined) return value;
@@ -126,7 +128,10 @@ export function full(dims: number | number[], value: Scalar): NDArray {
   const s = shapeOf(dims);
   return build(new Array<Scalar>(s.reduce((p, d) => p * d, 1)).fill(value), s);
 }
+// The dtype argument is accepted as numpy accepts it, and ignored.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const zeros = (dims: number | number[], _dtype?: unknown): NDArray => full(dims, 0);
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const ones = (dims: number | number[], _dtype?: unknown): NDArray => full(dims, 1);
 export const empty = zeros;
 export const zerosLike = (a: NDArray): NDArray => map(a, () => 0);

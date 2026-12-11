@@ -209,9 +209,7 @@ def translate(compiler, path, output, tested_module):
     # A test of a module that is not ported, or that calls one, tests code that the package does not have.
     import generate
 
-    not_ported = {
-        "ifcopenshell." + key.replace("/", "."): reason for key, reason in generate.NOT_PORTED.items()
-    }
+    not_ported = {"ifcopenshell." + key.replace("/", "."): reason for key, reason in generate.NOT_PORTED.items()}
     sources = {
         f"{suite['name']}.{item.name}" if suite["name"] else item.name: ast.unparse(item)
         for suite in suites
@@ -228,7 +226,14 @@ def translate(compiler, path, output, tested_module):
             name = f"{suite['name']}.{test['name']}" if suite["name"] else test["name"]
             reason = whole or stubs.get(name) or (stubs.get(f"{suite['name']}.setup") if suite["setup"] else None)
             text = sources.get(name, "")
-            uses = [m for m in not_ported if m + "." in text or m + "(" in text or m.startswith("ifcopenshell.api.") and "." + m.rsplit(".", 1)[1] + "(" in text]
+            uses = [
+                m
+                for m in not_ported
+                if m + "." in text
+                or m + "(" in text
+                or m.startswith("ifcopenshell.api.")
+                and "." + m.rsplit(".", 1)[1] + "(" in text
+            ]
             if uses:
                 reason = reason or f"calls {uses[0]}, which is not ported: {not_ported[uses[0]]}"
             test["skip"] = test["skip"] or reason_of_module or reason

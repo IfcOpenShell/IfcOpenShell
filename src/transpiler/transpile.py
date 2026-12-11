@@ -439,7 +439,7 @@ def format_field(value, spec, nested=()):
         digits = precision or 6
         number = lambda v: (
             f"((v: number) => {{ const t = Number(v.toPrecision({digits})); const e = t === 0 ? 0 : Math.floor(Math.log10(Math.abs(t))); "
-            f"return e < -4 || e >= {digits} ? t.toExponential().replace(/e([+-])(\\d)$/, \"e$10$2\") : String(t); }})({v})"
+            f'return e < -4 || e >= {digits} ? t.toExponential().replace(/e([+-])(\\d)$/, "e$10$2") : String(t); }})({v})'
         )
     elif kind == "s" and not groups["zero"]:
         number = None
@@ -458,7 +458,9 @@ def format_field(value, spec, nested=()):
             unsupported(f"format specification {spec!r}")
         # Thousands separated by commas in the integer part, as Python's , option.
         inner = number
-        number = lambda v: f'{inner(v)}.replace(/^(-?\\d+)/, (m: string) => m.replace(/\\B(?=(\\d{{3}})+(?!\\d))/g, ","))'
+        number = lambda v: (
+            f'{inner(v)}.replace(/^(-?\\d+)/, (m: string) => m.replace(/\\B(?=(\\d{{3}})+(?!\\d))/g, ","))'
+        )
     if not width:
         return number(value)
     if groups["zero"] and not groups["align"]:
@@ -1117,7 +1119,12 @@ class Transpiler:
                     }
                     # Names this function declares nonlocal or global refer to the enclosing scope's variable. A
                     # nonlocal of a nested function names a variable of this one, which this one declares.
-                    bindings -= {name for n in own_statements(node) if isinstance(n, (ast.Nonlocal, ast.Global)) for name in n.names}
+                    bindings -= {
+                        name
+                        for n in own_statements(node)
+                        if isinstance(n, (ast.Nonlocal, ast.Global))
+                        for name in n.names
+                    }
                     nested = {n.name for n in ast.walk(node) if isinstance(n, ast.FunctionDef) and n is not node}
                     arguments = node.args
                     parameters = {
@@ -1364,7 +1371,9 @@ class Transpiler:
             and {ast.unparse(d) for d in node.decorator_list} & self.CACHE_DECORATORS
             and arguments.args
             and not (arguments.vararg or arguments.kwarg or arguments.kwonlyargs or arguments.posonlyargs)
-            and all(a.annotation is not None and ast.unparse(a.annotation) in self.PLAIN_ANNOTATIONS for a in arguments.args)
+            and all(
+                a.annotation is not None and ast.unparse(a.annotation) in self.PLAIN_ANNOTATIONS for a in arguments.args
+            )
         ):
             return None
         # The node itself is emitted, as the facts about its names are kept by node.
@@ -1388,7 +1397,11 @@ class Transpiler:
                 while bounds and bounds[-1] == "null":
                     bounds.pop()
                 out.append(f"{linalg}.slice({', '.join(bounds)})")
-            elif isinstance(item, ast.Constant) and item.value is None or ast.unparse(item) in ("np.newaxis", "numpy.newaxis"):
+            elif (
+                isinstance(item, ast.Constant)
+                and item.value is None
+                or ast.unparse(item) in ("np.newaxis", "numpy.newaxis")
+            ):
                 out.append("null")
             elif isinstance(item, ast.Constant) and item.value is Ellipsis:
                 unsupported("numpy indexing with ...")
@@ -1789,7 +1802,11 @@ class Transpiler:
             # A local that mypy proves a dict with entity or number keys at one of its uses is a Map at
             # all of them, also where its value is an empty {} that mypy cannot type.
             for n in ast.walk(node):
-                if isinstance(n, ast.Name) and self.symbols.get(n.id) == "dict" and (self.proven(n) or [None])[0] == "map":
+                if (
+                    isinstance(n, ast.Name)
+                    and self.symbols.get(n.id) == "dict"
+                    and (self.proven(n) or [None])[0] == "map"
+                ):
                     self.symbols[n.id] = "map"
             # A parameter rebound to another kind of value (products = set(products)) is typed any, as is
             # one of unknown kind (a union) that the function narrows, by rebinding it (thickness = [thickness] * 4)

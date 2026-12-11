@@ -197,7 +197,10 @@ def classify(proper, types):
         names = {k.type.fullname for k in keys}
         if names == {"builtins.str"}:
             return "dict", False
-        if all(n in ("builtins.int", "builtins.float", "builtins.tuple", "builtins.str") or n.endswith(".entity_instance") for n in names):
+        if all(
+            n in ("builtins.int", "builtins.float", "builtins.tuple", "builtins.str") or n.endswith(".entity_instance")
+            for n in names
+        ):
             return "map", False
         return None
     if name in ("numpy.bool", "numpy.bool_"):
