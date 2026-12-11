@@ -2226,6 +2226,18 @@ class Drawing(bonsai.core.tool.Drawing):
             return depth * ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
         return camera.data.clip_start + 0.05
 
+    # Their depth is meaningful: a plan level reports its elevation, and elevation markers sit at the cursor.
+    ANNOTATION_TYPES_KEEP_DEPTH = ("PLAN_LEVEL", "ELEVATION")
+
+    @classmethod
+    def move_annotation_to_depth(cls, obj: bpy.types.Object, camera: bpy.types.Object) -> None:
+        """Slide an annotation along the camera's view direction to the drawing's annotation depth."""
+        matrix_world = obj.matrix_world.copy()
+        local = camera.matrix_world.inverted() @ matrix_world.translation
+        local.z = -cls.get_annotation_depth(camera)
+        matrix_world.translation = camera.matrix_world @ local
+        obj.matrix_world = matrix_world
+
     @classmethod
     def is_perpendicular(cls, a: bpy.types.Object, b: bpy.types.Object) -> bool:
         axes = [mathutils.Vector((1, 0, 0)), mathutils.Vector((0, 1, 0)), mathutils.Vector((0, 0, 1))]

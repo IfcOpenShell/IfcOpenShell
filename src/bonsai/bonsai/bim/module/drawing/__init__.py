@@ -51,6 +51,7 @@ classes = (
     operator.ContractSheet,
     operator.ConvertSVGToDXF,
     operator.CopyAnnotationToDrawing,
+    operator.MoveAnnotationsToDepth,
     operator.CopyTextToSelection,
     operator.CreateDrawing,
     operator.CreateSheets,

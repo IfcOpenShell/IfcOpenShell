@@ -28,6 +28,7 @@ import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.guid
 import ifcopenshell.util.element
+import ifcopenshell.util.placement
 import ifcopenshell.util.unit
 import mathutils
 import numpy as np
@@ -104,6 +105,30 @@ class TestGetAnnotationDepth(AnnotationDepthCase):
         obj = bpy.data.objects.new("Annotation", None)
         subject.ensure_annotation_in_drawing_plane(obj, camera)
         assert self.get_depth(camera, mathutils.Matrix.Translation(obj.location)) == pytest.approx(2.5)
+
+    def test_operator_moves_selected_annotations_to_the_depth_and_keeps_plan_levels(self):
+        import bonsai.core.drawing
+
+        drawing, camera = self.setup_drawing()
+        add = lambda object_type: bonsai.core.drawing.add_annotation(
+            tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing, object_type=object_type, relating_type=None
+        )
+        text, level = add("TEXT"), add("PLAN_LEVEL")
+        level_depth = self.get_depth(camera, level.matrix_world)
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"AnnotationDepth": 2.5 / unit_scale})
+        for obj in bpy.context.selected_objects:
+            obj.select_set(False)
+        text.select_set(True)
+        level.select_set(True)
+        bpy.context.view_layer.objects.active = text
+        bpy.ops.bim.move_annotations_to_depth()
+        assert self.get_depth(camera, text.matrix_world) == pytest.approx(2.5)
+        placement = ifcopenshell.util.placement.get_placement(tool.Ifc.get_entity(text).ObjectPlacement)
+        ifc_location = mathutils.Vector(placement[:3, 3]) * unit_scale
+        assert self.get_depth(camera, mathutils.Matrix.Translation(ifc_location)) == pytest.approx(2.5, abs=1e-4)
+        assert self.get_depth(camera, level.matrix_world) == pytest.approx(level_depth)
 
 
 class TestCreateCamera(NewFile):
