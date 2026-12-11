@@ -33,6 +33,9 @@ Anchor schema (JSON-serialisable dict stored in BBIM_Dimension.Anchors):
       # Rotation-invariant: moving/rotating the element does not invalidate the anchor.
       "method":       "FACE_NORMAL",
       "normal_local": [float, float, float],  # element-local unit normal
+      # Optional: the face plane's offset along normal_local from the element
+      # origin, metres. Tells parallel faces apart (e.g. a countertop notch).
+      "plane_offset_local": float,
 
       # PROFILE_LOCAL — point in IfcExtrudedAreaSolid profile-local space.
       # profile_x_m / profile_y_m are in the profile's 2-D local frame, metres.
@@ -169,7 +172,12 @@ def resolve_anchor(
     # Support both new FACE_NORMAL (addr.normal_local) and legacy fingerprint field.
     normal_local = addr.get("normal_local") or (addr.get("fingerprint") or {}).get("normal_local")
     hint = anchor.get("hint")
-    pt = _find_by_local_normal(group_props, world_group_props, normal_local, hint) if normal_local else None
+    plane_offset_local = addr.get("plane_offset_local")
+    pt = (
+        _find_by_local_normal(group_props, world_group_props, normal_local, hint, plane_offset_local)
+        if normal_local
+        else None
+    )
     return pt if pt is not None else _pt_or_none(anchor.get("pt"))
 
 
@@ -200,6 +208,7 @@ def build_anchor_from_hit(
     """
     shape = _get_shape(file, element, settings, shape_cache)
     normal_local: list = list(hit_normal_ifc)  # fallback: world normal as approximation
+    plane_offset_local: Optional[float] = None
 
     if shape is not None:
         verts, tris = _extract_mesh(shape)
@@ -217,6 +226,7 @@ def build_anchor_from_hit(
         if best is not None:
             best_idx, _ = best
             normal_local = list(local_group_props[best_idx]["normal"])
+            plane_offset_local = _plane_offset(local_group_props[best_idx])
 
     return {
         "guid": element.GlobalId,
@@ -224,6 +234,7 @@ def build_anchor_from_hit(
         "addr": {
             "method": "FACE_NORMAL",
             "normal_local": normal_local,
+            **({"plane_offset_local": plane_offset_local} if plane_offset_local is not None else {}),
         },
         "hint": list(hit_location_ifc),
         "pt": list(hit_location_ifc),
@@ -1160,23 +1171,43 @@ def _dist(a, b) -> float:
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
 
 
+def _plane_dist(props: dict, pt) -> float:
+    """Distance from *pt* to the plane of a face group (same space as *props*)."""
+    c = props["centroid"]
+    return abs(_dot(props["normal"], (pt[0] - c[0], pt[1] - c[1], pt[2] - c[2])))
+
+
+def _plane_offset(props: dict) -> float:
+    """Signed offset of a face group's plane from its space's origin along its normal."""
+    return _dot(props["normal"], props["centroid"])
+
+
+# Centroid distance only breaks ties between faces on (nearly) the same plane.
+_CENTROID_TIE_WEIGHT = 1e-3
+
+
 def _best_group(
     group_props: list[dict],
     hit_normal: tuple,
     hit_location: tuple,
 ) -> Optional[tuple[int, dict]]:
-    """Return (index, props) for the best face group matching a ray-cast hit."""
-    best_score = -1.0
+    """Return (index, props) for the face group a ray-cast hit lies on.
+
+    Among groups whose normal matches the hit normal, pick the one whose plane
+    the hit point is closest to. Distance to the group centroid only breaks ties:
+    on a long face the centroid can be farther from the hit than the centroid of
+    a small parallel face elsewhere (e.g. a notch in a countertop).
+    """
+    best_key = None
     best = None
 
     for i, props in enumerate(group_props):
         dot_val = _dot(props["normal"], hit_normal)
         if dot_val < 1.0 - _NORMAL_MATCH_THRESHOLD:
             continue
-        dist = _dist(props["centroid"], hit_location)
-        score = dot_val - dist / max(_CENTROID_MAX_DIST, 0.001) * 0.2
-        if score > best_score:
-            best_score = score
+        key = _plane_dist(props, hit_location) + _dist(props["centroid"], hit_location) * _CENTROID_TIE_WEIGHT
+        if best_key is None or key < best_key:
+            best_key = key
             best = (i, props)
 
     return best
@@ -1187,24 +1218,34 @@ def _find_by_local_normal(
     world_group_props: list[dict],
     fp_normal_local: list,
     hint: Optional[list],
+    plane_offset_local: Optional[float] = None,
 ) -> Optional[tuple[float, float, float]]:
     """Return the world-space centroid of the face group whose element-local normal
     best matches *fp_normal_local*.  Matching in local space is rotation-invariant —
     moving or rotating the element does not change local normals, so the anchor
-    correctly tracks the same face through placement changes and profile edits."""
-    best_score = -1.0
+    correctly tracks the same face through placement changes and profile edits.
+
+    Several parallel faces can share that normal. They are told apart by plane:
+    *plane_offset_local* (stored when the anchor was built, element-local metres)
+    picks the face whose plane offset is nearest it, which survives moving the
+    element. Older anchors without it fall back to the plane nearest *hint*, the
+    world-space click point. Centroid distance to *hint* only breaks ties."""
+    best_key = None
     best_centroid = None
 
     for i, lp in enumerate(local_group_props):
         dot_val = _dot(lp["normal"], fp_normal_local)
         if dot_val < 1.0 - _NORMAL_MATCH_THRESHOLD:
             continue
-        score = dot_val
+        key = 1.0 - dot_val
+        if plane_offset_local is not None:
+            key += abs(_plane_offset(lp) - plane_offset_local)
+        elif hint:
+            key += _plane_dist(world_group_props[i], hint)
         if hint:
-            hint_dist = _dist(world_group_props[i]["centroid"], hint)
-            score -= hint_dist / max(_CENTROID_MAX_DIST, 0.001) * 0.1
-        if score > best_score:
-            best_score = score
+            key += _dist(world_group_props[i]["centroid"], hint) * _CENTROID_TIE_WEIGHT
+        if best_key is None or key < best_key:
+            best_key = key
             best_centroid = world_group_props[i]["centroid"]
 
     return best_centroid
