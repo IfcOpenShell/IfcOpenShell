@@ -17,7 +17,6 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import re
-from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional, Union
 
@@ -841,7 +840,9 @@ def set_element_value(
                             ifcopenshell.api.pset.edit_qto(ifc_file, qto=pset, properties={prop: float(value)})
             elif pset.is_a("IfcPropertySet") and pset_data.get(key, None) != value:
 
-                def process_pset_prop_value(pset: ifcopenshell.entity_instance, prop: str, value: Any) -> tuple[bool, Any]:
+                def process_pset_prop_value(
+                    pset: ifcopenshell.entity_instance, prop: str, value: Any
+                ) -> tuple[bool, Any]:
                     """Try to process value for edit_pset.
 
                     `edit_pset` is expecting a sequence of values

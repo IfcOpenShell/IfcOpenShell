@@ -17,7 +17,7 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import datetime
-from typing import Union, Any
+from typing import Any, Union
 
 import ifcopenshell.api.resource
 import ifcopenshell.api.sequence

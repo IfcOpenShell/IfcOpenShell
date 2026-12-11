@@ -29,7 +29,9 @@ import ifcopenshell
 def timedelta2duration(timedelta: datetime.timedelta):
     # A timedelta keeps days, and the seconds of less than a day.
     seconds = timedelta.seconds
-    return isodate.Duration(days=timedelta.days, hours=seconds // 3600, minutes=seconds % 3600 // 60, seconds=seconds % 60)
+    return isodate.Duration(
+        days=timedelta.days, hours=seconds // 3600, minutes=seconds % 3600 // 60, seconds=seconds % 60
+    )
 
 
 def ifc2datetime(element: Union[str, int, ifcopenshell.entity_instance]):

@@ -111,7 +111,7 @@ class Usecase:
     file: ifcopenshell.file
 
     def execute(self, task: ifcopenshell.entity_instance):
-        self.calendar_cache = {}
+        self.calendar_cache: dict[int, Optional[ifcopenshell.entity_instance]] = {}
         self.cascade_task(task, is_first_task=True)
 
     def cascade_task(
@@ -136,18 +136,18 @@ class Usecase:
         if not task.TaskTime:
             return
 
-        duration = (
+        duration: datetime.timedelta = (
             ifcopenshell.util.date.ifc2datetime(task.TaskTime.ScheduleDuration)
             if task.TaskTime.ScheduleDuration
             else datetime.timedelta()
         )
 
-        finishes = []
-        starts = []
+        finishes: list[datetime.datetime] = []
+        starts: list[datetime.datetime] = []
 
         for rel in ifcopenshell.util.sequence.get_sequence_assignment(task, "predecessor"):
             predecessor = rel.RelatingProcess
-            predecessor_duration = (
+            predecessor_duration: datetime.timedelta = (
                 ifcopenshell.util.date.ifc2datetime(predecessor.TaskTime.ScheduleDuration)
                 if predecessor.TaskTime and predecessor.TaskTime.ScheduleDuration
                 else datetime.timedelta()
@@ -156,15 +156,10 @@ class Usecase:
                 finish = self.get_task_time_attribute(predecessor, "ScheduleFinish")
                 if not finish:
                     continue
-                days = 0 if predecessor_duration.days == 0 else 1
+                days: float = 0 if predecessor_duration.days == 0 else 1
                 duration_type = "WORKTIME"
                 if rel.TimeLag:
-                    # updated to handle IfcRatioMeasure as a TimeLag value
-                    days += (
-                        self.get_lag_time_days(rel.TimeLag)
-                        if rel.TimeLag.LagValue.is_a("IfcDuration")
-                        else predecessor_duration.days * rel.TimeLag.LagValue.wrappedValue
-                    )
+                    days += self.get_lag_days(rel.TimeLag, predecessor_duration)
                     duration_type = rel.TimeLag.DurationType
                 if days:
                     starts.append(
@@ -191,11 +186,7 @@ class Usecase:
                 if not start:
                     continue
                 if rel.TimeLag:
-                    days = (
-                        self.get_lag_time_days(rel.TimeLag)
-                        if rel.TimeLag.LagValue.is_a("IfcDuration")
-                        else predecessor_duration.days * rel.TimeLag.LagValue.wrappedValue
-                    )
+                    days = self.get_lag_days(rel.TimeLag, predecessor_duration)
                     duration_type = rel.TimeLag.DurationType
                     starts.append(self.offset_date(start, days, duration_type, self.get_calendar(task)))
                     starts.append(self.offset_date(start, days, duration_type, self.get_calendar(predecessor)))
@@ -206,11 +197,7 @@ class Usecase:
                 if not finish:
                     continue
                 if rel.TimeLag:
-                    days = (
-                        self.get_lag_time_days(rel.TimeLag)
-                        if rel.TimeLag.LagValue.is_a("IfcDuration")
-                        else predecessor_duration.days * rel.TimeLag.LagValue.wrappedValue
-                    )
+                    days = self.get_lag_days(rel.TimeLag, predecessor_duration)
                     duration_type = rel.TimeLag.DurationType
                     finishes.append(self.offset_date(finish, days, duration_type, self.get_calendar(task)))
                     finishes.append(self.offset_date(finish, days, duration_type, self.get_calendar(predecessor)))
@@ -223,11 +210,7 @@ class Usecase:
                 days = -1
                 duration_type = "WORKTIME"
                 if rel.TimeLag:
-                    days += (
-                        self.get_lag_time_days(rel.TimeLag)
-                        if rel.TimeLag.LagValue.is_a("IfcDuration")
-                        else predecessor_duration.days * rel.TimeLag.LagValue.wrappedValue
-                    )
+                    days += self.get_lag_days(rel.TimeLag, predecessor_duration)
                     duration_type = rel.TimeLag.DurationType
                 if days or rel.TimeLag:
                     finishes.append(
@@ -253,7 +236,7 @@ class Usecase:
         if starts and finishes:
             start = max(starts)
             finish = max(finishes)
-            potential_finish = ifcopenshell.util.sequence.get_start_or_finish_date(
+            potential_finish: datetime.datetime = ifcopenshell.util.sequence.get_start_or_finish_date(
                 start,
                 duration,
                 task.TaskTime.DurationType,
@@ -322,6 +305,12 @@ class Usecase:
                 self.cascade_task(nested_task, task_sequence=task_sequence + [task])
                 for nested_task in rel.RelatedObjects or []
             ]
+
+    def get_lag_days(self, lag_time: ifcopenshell.entity_instance, predecessor_duration: datetime.timedelta) -> float:
+        # An IfcRatioMeasure lag is a ratio of the predecessor duration
+        if lag_time.LagValue.is_a("IfcDuration"):
+            return self.get_lag_time_days(lag_time)
+        return predecessor_duration.days * lag_time.LagValue.wrappedValue
 
     def get_lag_time_days(self, lag_time: ifcopenshell.entity_instance) -> int:
         return ifcopenshell.util.date.ifc2datetime(lag_time.LagValue.wrappedValue).days

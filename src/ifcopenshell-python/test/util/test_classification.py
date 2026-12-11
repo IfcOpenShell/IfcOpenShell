@@ -31,7 +31,9 @@ class TestGetReferences(test.bootstrap.IFC4):
         reference2 = library.createIfcClassificationReference(Identification="2", ReferencedSource=classification)
         project = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
         element = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
-        project_classification = ifcopenshell.api.classification.add_classification(self.file, classification=classification)
+        project_classification = ifcopenshell.api.classification.add_classification(
+            self.file, classification=classification
+        )
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element],
@@ -68,7 +70,9 @@ class TestGetReferences(test.bootstrap.IFC4):
         element = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
         element_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWallType")
         ifcopenshell.api.type.assign_type(self.file, related_objects=[element], relating_type=element_type)
-        project_classification = ifcopenshell.api.classification.add_classification(self.file, classification=classification)
+        project_classification = ifcopenshell.api.classification.add_classification(
+            self.file, classification=classification
+        )
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element],
@@ -95,7 +99,9 @@ class TestGetReferences(test.bootstrap.IFC4):
         element = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
         element_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWallType")
         ifcopenshell.api.type.assign_type(self.file, related_objects=[element], relating_type=element_type)
-        project_classification = ifcopenshell.api.classification.add_classification(self.file, classification=classification)
+        project_classification = ifcopenshell.api.classification.add_classification(
+            self.file, classification=classification
+        )
         ifcopenshell.api.classification.add_reference(
             self.file,
             products=[element],
