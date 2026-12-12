@@ -407,7 +407,7 @@ class ShaderInfo:
             bm.verts.ensure_lookup_table()
             bm.faces.ensure_lookup_table()
 
-            outline = []
+            outline, edges = [], []
             for v in bm.verts:
                 p1 = np.array(mat @ v.co)
                 positions.append(p1)
@@ -421,6 +421,7 @@ class ShaderInfo:
                 indices.append((2 * e.verts[0].index, 2 * e.verts[0].index + 1, 2 * e.verts[1].index))
                 indices.append((2 * e.verts[0].index + 1, 2 * e.verts[1].index, 2 * e.verts[1].index + 1))
                 outline.append((positions[2 * e.verts[0].index + 1], positions[2 * e.verts[1].index + 1]))
+                edges.append((positions[2 * e.verts[0].index], positions[2 * e.verts[1].index]))
             for p in bm.faces:
                 indices.append((2 * p.verts[0].index + 1, 2 * p.verts[1].index + 1, 2 * p.verts[2].index + 1))
             bmesh.ops.dissolve_limit(bm, angle_limit=0.01, verts=bm.verts, edges=bm.edges)
@@ -445,7 +446,7 @@ class ShaderInfo:
             )
             # The drawing is of the loads' sum, so it can be clicked to edit a load only when it is of one.
             if len(activity_list) == 1:
-                self.add_load_pickable(activity_list[0][0], outline)
+                self.add_load_pickable(activity_list[0][0], outline, edges)
 
     def get_planar_load_label(self, values: np.ndarray, decimals: int, projected: bool = False) -> str:
         """An area load's components in the reference frame shown, each named by its axis.
@@ -1167,7 +1168,8 @@ class ShaderInfo:
                         outline = self.get_line_load_outline(
                             linear_loads[key], start_co, x_axis, direction, member_length
                         )
-                        line_load_pickables.append((self.add_load_pickable(picked_activity, []), outline))
+                        pickable = self.add_load_pickable(picked_activity, [], [(start_co, end_co)])
+                        line_load_pickables.append((pickable, outline))
                 position = []
                 sin_quad_lin = []
                 coords_for_shader = []
@@ -1184,12 +1186,13 @@ class ShaderInfo:
             if points:
                 pickable["tail"], pickable["tip"] = points[0], points[-1]
 
-    def add_load_pickable(self, activity: ifcopenshell.entity_instance, segments: list) -> dict:
+    def add_load_pickable(self, activity: ifcopenshell.entity_instance, segments: list, edges: list = ()) -> dict:
         """Make the drawing just added pickable as its applied load, along segments, anywhere on them: hovered, it
-        highlights, and clicked, it opens Edit Structural Load, as a point force's arrow does"""
+        highlights, and clicked, it opens Edit Structural Load, as a point force's arrow does. Edges are those of the
+        item it stands off, whose clicks stay the item's where the drawing is no nearer, as when a load is small"""
         start, end = segments[0] if segments else (np.zeros(3), np.zeros(3))
         pickable = {"activity": activity.id(), "info": len(self.info) - 1, "segments": segments}
-        pickable |= {"tail": start, "tip": end, "anywhere": True}
+        pickable |= {"tail": start, "tip": end, "anywhere": True, "edges": list(edges)}
         self.pickables.append(pickable)
         return pickable
 

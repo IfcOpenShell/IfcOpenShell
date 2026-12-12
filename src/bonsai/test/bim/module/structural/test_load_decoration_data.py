@@ -605,6 +605,24 @@ class TestPickingLineAndAreaLoads(NewIfc):
         assert pickable["anywhere"] and len(pickable["segments"]) >= 4  # Round the surface, at the load's edge.
         assert all(not np.allclose(a, b) for a, b in pickable["segments"])
 
+    def test_a_load_keeps_the_edges_of_what_it_stands_off(self):
+        # Where the drawing is no nearer than these, as when a load is small and drawn flat, clicks are the item's.
+        surface = self.make_item("IfcStructuralSurfaceMember")
+        self.apply(z=-2.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        (pickable,) = self.draw(linear=False).pickables
+        obj = tool.Ifc.get_object(surface)
+        corners = {tuple(np.round(obj.matrix_world @ v.co, 6)) for v in obj.data.vertices}
+        assert len(pickable["edges"]) == len(pickable["segments"])
+        assert {tuple(np.round(p, 6)) for edge in pickable["edges"] for p in edge} <= corners
+        member = self.make_item("IfcStructuralCurveMember", location=(0.0, 10.0, 0.0))
+        self.apply(z=-5.0)
+        obj = tool.Ifc.get_object(member)
+        ends = [obj.matrix_world @ v.co for v in obj.data.vertices]
+        (pickable,) = self.draw().pickables
+        ((start, end),) = pickable["edges"]
+        assert np.allclose(start, ends[0]) and np.allclose(end, ends[1])
+
     def test_an_area_load_drawn_with_another_is_no_one_load(self):
         self.make_item("IfcStructuralSurfaceMember")
         self.apply(z=-2.0)
