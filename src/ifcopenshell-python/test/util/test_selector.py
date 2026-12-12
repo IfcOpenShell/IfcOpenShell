@@ -383,6 +383,8 @@ class TestFilterElements(test.bootstrap.IFC4):
         assert subject.filter_elements(self.file, "IfcWall, classification=X") == {element}
         assert subject.filter_elements(self.file, "IfcWall, classification=Foobar") == {element}
         assert subject.filter_elements(self.file, "IfcWall, classification!=X") == {element2}
+        assert subject.filter_elements(self.file, "IfcWall, classification!=NULL") == {element}
+        assert subject.filter_elements(self.file, "IfcWall, classification!=Baz") == {element, element2}
 
     def test_selecting_by_location(self):
         element = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
