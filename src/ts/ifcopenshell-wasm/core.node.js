@@ -1,4 +1,4 @@
-
+// Node variant of core.js: reads the core and plugin wasm from the filesystem.
 import moduleFactory from './wasm/ifcopenshell_wasm.node.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';

@@ -85,27 +85,4 @@ export async function resolveWasmAssets(root = WASM_ROOT) {
   };
 }
 
-/**
- * Return browser-friendly URLs for WASM assets served from `baseUrl`.
- *
- * @param {string} baseUrl Base URL ending with `/` that serves the wasm directory.
- * @returns {Promise<import('./index.d.ts').BrowserWasmUrls>}
- */
-export async function resolveUrls(baseUrl) {
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-  const manifestResponse = await fetch(new URL('ifcopenshell_plugins.json', normalizedBase));
-  if (!manifestResponse.ok) {
-    throw new Error(`Failed to load WASM plugin manifest: ${manifestResponse.status}`);
-  }
-  const manifest = await manifestResponse.json();
-  const initModuleUrl = new URL('ifcopenshell_wasm.mjs', normalizedBase).href;
-  const initModule = (await import(/* @vite-ignore */ /* webpackIgnore: true */ initModuleUrl)).default;
-
-  return {
-    initModule,
-    wasmUrl: new URL('ifcopenshell_wasm.wasm', normalizedBase).href,
-    pluginBaseUrl: normalizedBase,
-    manifest,
-    apiModuleUrl: new URL('ifcopenshell_api.mjs', normalizedBase).href,
-  };
-}
+export { resolveUrls } from './urls.js';
