@@ -348,11 +348,27 @@ class BIMStructuralProperties(PropertyGroup):
     load_group_to_show: EnumProperty(items=get_load_groups_to_show, name="Load Case", update=update_loads_display)
     force_display: EnumProperty(
         items=[
-            ("BOTH", "Both", "Show the resultant of point forces with their components"),
-            ("RESULTANT", "Resultant", "Show only the resultant of point forces"),
-            ("COMPONENTS", "Components", "Show only the X, Y and Z components of point forces"),
+            (
+                "BOTH",
+                "Both",
+                "Point forces at a point: the resultant of their sum, with its X, Y and Z components. "
+                "Line loads: each force on its own, along its direction",
+            ),
+            (
+                "RESULTANT",
+                "Resultant",
+                "Point forces at a point: only the resultant of their sum. "
+                "Line loads: each force on its own, along its direction",
+            ),
+            (
+                "COMPONENTS",
+                "Components",
+                "Point forces at a point: only the X, Y and Z components of their sum. "
+                "Line loads on a member: forces added up along each axis",
+            ),
         ],
-        name="Point Forces",
+        name="Forces",
+        description="How point forces and line loads are drawn",
         default="BOTH",
         update=update_loads_display,
     )
