@@ -1238,50 +1238,82 @@ bool cgal_kernel::boolean_operation(const std::list<std::pair<express::base, std
         }
     }
 
-    // Corefinement modifies both inputs, so work on copies and restart from the
-    // original operands if any stage fails or produces a non-manifold boundary.
+    // Corefinement checks that its operands are closed, manifold and free of
+    // self-intersections; Nef_polyhedron_3 assumes the same and crashes on
+    // anything else. An open surface is the exception: mesh_to_nef unions its
+    // facets, so it may still enter the Nef fallback, except as a subtraction
+    // operand where it encloses no volume to subtract.
+    bool corefinable = true;
     try {
-        IFOPSH_CGAL_PROFILE_SCOPE(attempt, logger(), "corefine.attempt", operands.front().first);
-        cgal_polyhedron accumulated;
-        bool first = true;
-        bool success = true;
-        for (const auto& operand : operands) {
-            IFOPSH_CGAL_PROFILE_SCOPE(operand_timer, logger(), "corefine.operand", operand.first);
-            logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL accumulated vertices=" + std::to_string(accumulated.size_of_vertices()) + " facets=" + std::to_string(accumulated.size_of_facets()), operand.first);
-            cgal_polyhedron group;
-            for (auto mesh : operand.second) {
-                cgal_polyhedron joined;
-                IFOPSH_CGAL_PROFILE_SCOPE(mesh_timer, logger(), "corefine.prepare_and_group", operand.first);
-                logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL input vertices=" + std::to_string(mesh.size_of_vertices()) + " facets=" + std::to_string(mesh.size_of_facets()), operand.first);
-                if (!prepare_corefinement(mesh, logger(), operand.first) || !corefine_boolean(group, mesh, boolean::UNION, joined, logger(), operand.first)) {
-                    success = false;
-                    break;
+        IFOPSH_CGAL_PROFILE_SCOPE(timer, logger(), "boolean.prepare_operands", operands.front().first);
+        for (auto operand = operands.begin(); operand != operands.end(); ++operand) {
+            const bool first = operand == operands.begin();
+            for (auto mesh = operand->second.begin(); mesh != operand->second.end();) {
+                logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL input vertices=" + std::to_string(mesh->size_of_vertices()) + " facets=" + std::to_string(mesh->size_of_facets()), operand->first);
+                if (prepare_corefinement(*mesh, logger(), operand->first)) {
+                    ++mesh;
+                } else if (!first && operation == boolean::SUBTRACTION) {
+                    logger().message(ifcopenshell::logger::LOG_WARNING, mesh->is_closed() ? "Skipping non-manifold or self-intersecting subtraction operand" : "Skipping open subtraction operand", operand->first);
+                    mesh = operand->second.erase(mesh);
+                } else if (!mesh->is_closed()) {
+                    corefinable = false;
+                    ++mesh;
+                } else {
+                    logger().message(ifcopenshell::logger::LOG_ERROR, "Non-manifold or self-intersecting boolean operand", operand->first);
+                    return false;
                 }
-                group = std::move(joined);
             }
-            if (!success) {
-                break;
-            }
-            if (first) {
-                accumulated = std::move(group);
-                first = false;
-            } else {
-                cgal_polyhedron output;
-                IFOPSH_CGAL_PROFILE_SCOPE(timer, logger(), "corefine.compute_with_copies", operand.first);
-                if (!corefine_boolean(accumulated, group, operation, output, logger(), operand.first)) {
-                    logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL corefinement returned false; restarting with Nef", operand.first);
-                    success = false;
-                    break;
-                }
-                accumulated = std::move(output);
-            }
-        }
-        if (success) {
-            result = std::move(accumulated);
-            return true;
         }
     } catch (const std::exception& e) {
-        logger().message(ifcopenshell::logger::LOG_NOTICE, e.what(), operands.front().first);
+        logger().message(ifcopenshell::logger::LOG_ERROR, e.what(), operands.front().first);
+        return false;
+    }
+
+    // Corefinement modifies both inputs, so work on copies and restart from the
+    // original operands if any stage fails or produces a non-manifold boundary.
+    if (corefinable) {
+        try {
+            IFOPSH_CGAL_PROFILE_SCOPE(attempt, logger(), "corefine.attempt", operands.front().first);
+            cgal_polyhedron accumulated;
+            bool first = true;
+            bool success = true;
+            for (const auto& operand : operands) {
+                IFOPSH_CGAL_PROFILE_SCOPE(operand_timer, logger(), "corefine.operand", operand.first);
+                logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL accumulated vertices=" + std::to_string(accumulated.size_of_vertices()) + " facets=" + std::to_string(accumulated.size_of_facets()), operand.first);
+                cgal_polyhedron group;
+                for (const auto& mesh : operand.second) {
+                    cgal_polyhedron joined;
+                    IFOPSH_CGAL_PROFILE_SCOPE(mesh_timer, logger(), "corefine.group", operand.first);
+                    if (!corefine_boolean(group, mesh, boolean::UNION, joined, logger(), operand.first)) {
+                        success = false;
+                        break;
+                    }
+                    group = std::move(joined);
+                }
+                if (!success) {
+                    break;
+                }
+                if (first) {
+                    accumulated = std::move(group);
+                    first = false;
+                } else {
+                    cgal_polyhedron output;
+                    IFOPSH_CGAL_PROFILE_SCOPE(timer, logger(), "corefine.compute_with_copies", operand.first);
+                    if (!corefine_boolean(accumulated, group, operation, output, logger(), operand.first)) {
+                        logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL corefinement returned false; restarting with Nef", operand.first);
+                        success = false;
+                        break;
+                    }
+                    accumulated = std::move(output);
+                }
+            }
+            if (success) {
+                result = std::move(accumulated);
+                return true;
+            }
+        } catch (const std::exception& e) {
+            logger().message(ifcopenshell::logger::LOG_NOTICE, e.what(), operands.front().first);
+        }
     }
 
     logger().message(ifcopenshell::logger::LOG_NOTICE, "Using Nef fallback for boolean operation", operands.front().first);
