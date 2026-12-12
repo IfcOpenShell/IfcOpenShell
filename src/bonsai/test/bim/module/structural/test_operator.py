@@ -175,6 +175,21 @@ class TestLinkingBuildingElements(NewFile):
         self.select(wall, member)
         assert not bpy.ops.bim.assign_structural_building_elements.poll()
 
+    def test_not_linking_openings_or_virtual_elements(self):
+        member, wall = self.setup_member_and_wall()
+        others = []
+        for ifc_class in ("IfcOpeningElement", "IfcVirtualElement"):
+            obj = bpy.data.objects.new(ifc_class, None)
+            bpy.context.scene.collection.objects.link(obj)
+            bpy.ops.bim.assign_class(obj=obj.name, ifc_class=ifc_class)
+            others.append(tool.Ifc.get_entity(obj))
+        self.select(member, *others)
+        assert not bpy.ops.bim.assign_structural_building_elements.poll()
+        self.select(member, wall, *others)
+        bpy.ops.bim.assign_structural_building_elements()
+        (rel,) = tool.Ifc.get().by_type("IfcRelAssignsToProduct")
+        assert rel.RelatedObjects == (wall,)
+
     def test_not_linking_again_what_is_linked_the_other_way_round(self):
         member, wall = self.setup_member_and_wall()
         ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=wall, related_object=member)

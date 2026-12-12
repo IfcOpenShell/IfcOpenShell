@@ -607,8 +607,13 @@ class AssignStructuralBuildingElements(bpy.types.Operator, tool.Ifc.Operator):
 
     @staticmethod
     def get_elements(context) -> list[ifcopenshell.entity_instance]:
+        # A structural member never stands for an opening, projection, surface feature or virtual element.
         elements = (tool.Ifc.get_entity(obj) for obj in context.selected_objects)
-        return [e for e in elements if e and e.is_a("IfcElement")]
+        return [
+            e
+            for e in elements
+            if e and e.is_a("IfcElement") and not e.is_a("IfcFeatureElement") and not e.is_a("IfcVirtualElement")
+        ]
 
     def _execute(self, context):
         member = self.get_member(context)
