@@ -628,9 +628,15 @@ class UnassignStructuralBuildingElement(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
     element: bpy.props.IntProperty()
 
+    @classmethod
+    def poll(cls, context):
+        if not AssignStructuralBuildingElements.get_member(context):
+            cls.poll_message_set("Make a structural member the active object.")
+            return False
+        return True
+
     def _execute(self, context):
         member = AssignStructuralBuildingElements.get_member(context)
-        assert member
         core.unassign_building_element(tool.Ifc, member, tool.Ifc.get().by_id(self.element))
 
 

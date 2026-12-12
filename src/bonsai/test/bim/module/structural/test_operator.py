@@ -190,6 +190,14 @@ class TestLinkingBuildingElements(NewFile):
         (rel,) = tool.Ifc.get().by_type("IfcRelAssignsToProduct")
         assert rel.RelatedObjects == (wall,)
 
+    def test_nothing_to_unlink_without_an_active_member(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=member, related_object=wall)
+        self.select(wall)
+        assert not bpy.ops.bim.unassign_structural_building_element.poll()
+        bpy.context.view_layer.objects.active = None
+        assert not bpy.ops.bim.unassign_structural_building_element.poll()
+
     def test_not_linking_again_what_is_linked_the_other_way_round(self):
         member, wall = self.setup_member_and_wall()
         ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=wall, related_object=member)
