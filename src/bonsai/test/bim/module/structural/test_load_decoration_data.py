@@ -637,3 +637,68 @@ class TestAreaLoadLabels(NewIfc):
         info = self.get_planar_loads()
         assert info.text_info == []
         assert info.info == []
+
+
+class TestConnectionEccentricities(NewIfc):
+    def test_rigid_arm_drawn_for_eccentric_point_connection(self):
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        mesh = bpy.data.meshes.new("Column")
+        mesh.from_pydata([(0.0, 0.0, 0.0), (0.0, 0.0, 3.0)], [(0, 1)], [])
+        mobj = bpy.data.objects.new("Column", mesh)
+        cobj = bpy.data.objects.new("Joint", None)
+        cobj.location = (0.0, 0.0, 3.6)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        bpy.context.view_layer.update()
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc,
+            relating_structural_member=member,
+            related_structural_connection=connection,
+            eccentricity=(0.0, 0.0, -0.6),
+        )
+        assert rel.is_a("IfcRelConnectsWithEccentricity")
+
+        info = ShaderInfo()
+        info.shader.new = lambda pattern: None
+        info.get_connection_eccentricities()
+        assert len(info.info) == 1
+        assert info.info[0]["color"] == (0.1, 0.85, 0.85, 1.0)
+        assert info.info[0]["object"] == mobj.name
+
+    def test_operator_edits_and_clears_eccentricity(self):
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        mobj = bpy.data.objects.new("Beam", bpy.data.meshes.new("Beam"))
+        cobj = bpy.data.objects.new("Conn", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        bpy.context.view_layer.objects.active = cobj
+        bpy.ops.bim.enable_editing_structural_connection_condition(connects_structural_member=rel.id())
+        props = tool.Structural.get_object_structural_props(cobj)
+        props.connection_eccentricity = (0.25, 0.0, -0.4)
+        bpy.ops.bim.edit_structural_connection_eccentricity(connects_structural_member=rel.id(), remove=False)
+
+        updated = ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(updated) == 1
+        assert props.active_connects_structural_member == updated[0].id()
+        c = updated[0].ConnectionConstraint
+        assert (round(c.EccentricityInX, 4), round(c.EccentricityInY, 4), round(c.EccentricityInZ, 4)) == (
+            0.25,
+            0.0,
+            -0.4,
+        )
+
+        bpy.ops.bim.edit_structural_connection_eccentricity(connects_structural_member=updated[0].id(), remove=True)
+        assert not ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1

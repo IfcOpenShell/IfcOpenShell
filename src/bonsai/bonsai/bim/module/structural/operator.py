@@ -187,6 +187,44 @@ class EnableEditingStructuralConnectionCondition(bpy.types.Operator):
         assert obj
         props = tool.Structural.get_object_structural_props(obj)
         props.active_connects_structural_member = self.connects_structural_member
+        rel = tool.Ifc.get().by_id(self.connects_structural_member)
+        if (
+            rel.is_a("IfcRelConnectsWithEccentricity")
+            and (constraint := rel.ConnectionConstraint)
+            and constraint.is_a("IfcConnectionPointEccentricity")
+        ):
+            props.connection_eccentricity = (
+                constraint.EccentricityInX or 0.0,
+                constraint.EccentricityInY or 0.0,
+                constraint.EccentricityInZ or 0.0,
+            )
+        else:
+            props.connection_eccentricity = (0.0, 0.0, 0.0)
+        return {"FINISHED"}
+
+
+class EditStructuralConnectionEccentricity(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.edit_structural_connection_eccentricity"
+    bl_label = "Edit Structural Connection Eccentricity"
+    bl_description = "Set or clear the point connection eccentricity (dX, dY, dZ) in the member's local axes"
+    bl_options = {"REGISTER", "UNDO"}
+    connects_structural_member: bpy.props.IntProperty()
+    remove: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
+
+    def _execute(self, context):
+        obj = context.active_object
+        assert obj
+        props = tool.Structural.get_object_structural_props(obj)
+        file = tool.Ifc.get()
+        relation = file.by_id(self.connects_structural_member)
+        eccentricity = None if self.remove else tuple(props.connection_eccentricity)
+        updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
+            file, relation=relation, eccentricity=eccentricity
+        )
+        if props.active_connects_structural_member == self.connects_structural_member:
+            props.active_connects_structural_member = updated.id()
+        if self.remove:
+            props.connection_eccentricity = (0.0, 0.0, 0.0)
         return {"FINISHED"}
 
 

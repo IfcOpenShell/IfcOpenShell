@@ -203,6 +203,7 @@ class ShaderInfo:
         self.get_point_loads()
         self.get_planar_loads()
         self.get_temperature_loads()
+        self.get_connection_eccentricities()
         self.tag_new_entries(None)
         if len(self.info) or len(self.text_info):
             self.is_empty = False
@@ -1085,6 +1086,43 @@ class ShaderInfo:
                     if uniform[0] == "maxload":
                         uniform[1] = maxforce
                         break
+
+    def get_connection_eccentricities(self) -> None:
+        """Draw rigid offset arms for IfcRelConnectsWithEccentricity point connections."""
+        ifc_file = tool.Ifc.get()
+        if not ifc_file:
+            return
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "LENGTHUNIT")
+        ecc_color = (0.1, 0.85, 0.85, 1.0)
+        for rel in ifc_file.by_type("IfcRelConnectsWithEccentricity"):
+            constraint = getattr(rel, "ConnectionConstraint", None)
+            if not constraint or not constraint.is_a("IfcConnectionPointEccentricity"):
+                continue
+            dx = (constraint.EccentricityInX or 0.0) * unit_scale
+            dy = (constraint.EccentricityInY or 0.0) * unit_scale
+            dz = (constraint.EccentricityInZ or 0.0) * unit_scale
+            ecc_vec = np.array([dx, dy, dz], dtype=float)
+            conn_obj = tool.Ifc.get_object(rel.RelatedStructuralConnection)
+            member_obj = tool.Ifc.get_object(rel.RelatingStructuralMember)
+            if not conn_obj or not member_obj:
+                continue
+            conn_pos = np.array(conn_obj.matrix_world.translation, dtype=float)
+            arm_end = None
+            if getattr(member_obj, "type", None) == "MESH" and member_obj.data and len(member_obj.data.vertices) > 0:
+                world_verts = [np.array(member_obj.matrix_world @ v.co, dtype=float) for v in member_obj.data.vertices]
+                nearest = min(world_verts, key=lambda v: float(np.linalg.norm(v - conn_pos)))
+                if float(np.linalg.norm(nearest - conn_pos)) > 1e-6:
+                    arm_end = nearest
+            if arm_end is None:
+                if float(np.linalg.norm(ecc_vec)) <= 1e-9:
+                    continue
+                rot = np.array(member_obj.matrix_world.to_3x3(), dtype=float)
+                arm_end = conn_pos + rot @ ecc_vec
+            arm_len = float(np.linalg.norm(arm_end - conn_pos))
+            if arm_len <= 1e-9:
+                continue
+            self.tag_new_entries(member_obj)
+            self.add_dashed_line(conn_pos, arm_end, size=max(arm_len * 2.0, 1.0), color=ecc_color, dashed=False)
 
     def get_temperature_loads(self) -> None:
         props = tool.Structural.get_structural_props()

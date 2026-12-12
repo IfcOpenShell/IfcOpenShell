@@ -47,6 +47,7 @@ classes = (
     operator.AddStructuralMemberConnection,
     operator.EnableEditingStructuralConnectionCondition,
     operator.DisableEditingStructuralConnectionCondition,
+    operator.EditStructuralConnectionEccentricity,
     operator.RemoveStructuralConnectionCondition,
     operator.EnableEditingStructuralItemAxis,
     operator.DisableEditingStructuralItemAxis,
