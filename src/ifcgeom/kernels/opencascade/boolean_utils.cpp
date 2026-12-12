@@ -10,6 +10,8 @@
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
 #include <Bnd_Box.hxx>
+#include <limits>
+#include <BRepBndLib.hxx>
 #include <Extrema_ExtPC.hxx>
 #include <Geom_Plane.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -23,7 +25,10 @@
 #include <BOPAlgo_Alerts.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepTools.hxx>
 #include <BRepCheck.hxx>
+#include <BRepTools_ReShape.hxx>
+#include <NCollection_DataMap.hxx>
 #include <ShapeAnalysis_Edge.hxx>
 #include <Bnd_OBB.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -40,6 +45,92 @@
 #include <optional>
 
 namespace {
+	// Removes the INTERNAL edges directly below a face or wire.
+	bool remove_internal_edges(TopoDS_Shape parent) {
+		NCollection_List<TopoDS_Shape> internals;
+		for (TopoDS_Iterator it(parent); it.More(); it.Next()) {
+			if (it.Value().ShapeType() == TopAbs_EDGE && it.Value().Orientation() == TopAbs_INTERNAL) {
+				internals.Append(it.Value());
+			}
+		}
+		if (internals.IsEmpty()) {
+			return false;
+		}
+		BRep_Builder builder;
+		const bool was_free = parent.Free();
+		parent.Free(true);
+		for (NCollection_List<TopoDS_Shape>::Iterator it(internals); it.More(); it.Next()) {
+			builder.Remove(parent, it.Value());
+		}
+		parent.Free(was_free);
+		return true;
+	}
+
+	// A subtraction that hands the first operand back untouched although a
+	// tool reaches into it is not a failure in OpenCASCADE's terms: the result
+	// is valid and manifold, so the fuzziness ladder would stop here. Tools
+	// coincident with the operand's faces to within the fuzziness produce
+	// exactly this (#380, #394). Tools that only touch the operand are left
+	// alone, an unchanged volume is the correct result for them.
+	bool subtraction_removed_nothing(const TopoDS_Shape& a, const NCollection_List<TopoDS_Shape>& b, const TopoDS_Shape& r, double tol) {
+		Bnd_Box box_a;
+		BRepBndLib::AddOptimal(a, box_a, false, false);
+		if (box_a.IsVoid()) {
+			return false;
+		}
+		double a_min[3], a_max[3];
+		box_a.Get(a_min[0], a_min[1], a_min[2], a_max[0], a_max[1], a_max[2]);
+		bool reaches_inside = false;
+		for (NCollection_List<TopoDS_Shape>::Iterator it(b); it.More() && !reaches_inside; it.Next()) {
+			Bnd_Box box_b;
+			BRepBndLib::AddOptimal(it.Value(), box_b, false, false);
+			if (box_b.IsVoid()) {
+				continue;
+			}
+			double b_min[3], b_max[3];
+			box_b.Get(b_min[0], b_min[1], b_min[2], b_max[0], b_max[1], b_max[2]);
+			reaches_inside = true;
+			for (int i = 0; i < 3; ++i) {
+				reaches_inside = reaches_inside && std::min(a_max[i], b_max[i]) - std::max(a_min[i], b_min[i]) > tol;
+			}
+		}
+		if (!reaches_inside) {
+			return false;
+		}
+		const double va = ifcopenshell::geom::util::shape_volume(a);
+		return va > 0. && std::fabs(va - ifcopenshell::geom::util::shape_volume(r)) <= va * 1.e-9;
+	}
+
+	// A tool face tangent to an argument face leaves the line of contact
+	// behind as a dangling INTERNAL edge in a boundary wire of the result
+	// face. Such an edge bounds nothing, but counts as a single-face edge in
+	// is_manifold() and gets a correct result rejected. INTERNAL wires are
+	// kept: a closed one outlines a region the operation failed to split
+	// off, which is_manifold() has to keep rejecting.
+	bool remove_dangling_internal_edges(const TopoDS_Shape& shape) {
+		bool removed = false;
+		for (TopExp_Explorer exp(shape, TopAbs_FACE); exp.More(); exp.Next()) {
+			removed |= remove_internal_edges(exp.Current());
+			for (TopoDS_Iterator it(exp.Current()); it.More(); it.Next()) {
+				if (it.Value().ShapeType() == TopAbs_WIRE && it.Value().Orientation() != TopAbs_INTERNAL) {
+					removed |= remove_internal_edges(it.Value());
+				}
+			}
+		}
+		return removed;
+	}
+
+	bool solids_share_face(const TopoDS_Shape& shape) {
+		NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> map;
+		TopExp::MapShapesAndAncestors(shape, TopAbs_FACE, TopAbs_SOLID, map);
+		for (int i = 1; i <= map.Extent(); ++i) {
+			if (map.FindFromIndex(i).Extent() > 1) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	// A degenerate or nearly planar solid can make AddOBB fall back to an
 	// axis-aligned box. Retain the polygonal shell test in native coordinates:
 	// use the support plane of the face with the largest vertex bounding box.
@@ -72,6 +163,56 @@ namespace {
 			deviation = (std::max)(deviation, distance);
 		}
 		return deviation;
+	}
+
+	// A subtraction can leave, next to the body, a thin solid that touches it only
+	// along an edge. In #347 the lateral face of an IfcPolygonalBoundedHalfSpace is
+	// tilted 0.35 degrees against the slab side and 0.1 mm inside it at the cut
+	// plane, so a 0.1-0.3 mm wedge of slab should remain on the body above the
+	// cut. OCCT intersects the two nearly coplanar faces with a tangential
+	// tolerance of about 2 * tol / sin(angle) = 3.3 mm, which merges the base of
+	// the wedge onto the edge of the body: the wedge comes back as a separate
+	// solid sharing that edge. Every shell on its own is manifold and BRepCheck
+	// accepts the compound, but the triangulation has edges with four faces.
+	// Returns the solids thinner than the bound that share an edge with a
+	// thicker one; the caller reports them and, with the eliminate-slivers
+	// setting, removes them as a narrow operand would have been removed
+	// before the operation.
+	NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> glued_sliver_solids(const TopoDS_Shape& shape, double max_thickness) {
+		NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edge_solids;
+		TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_SOLID, edge_solids);
+
+		NCollection_DataMap<TopoDS_Shape, double, TopTools_ShapeMapHasher> thickness;
+		auto thickness_of = [&thickness](const TopoDS_Shape& solid) {
+			if (!thickness.IsBound(solid)) {
+				GProp_GProps volume, surface;
+				BRepGProp::VolumeProperties(solid, volume);
+				BRepGProp::SurfaceProperties(solid, surface);
+				// Thickness of a thin plate or wedge: twice the volume over the area.
+				thickness.Bind(solid, surface.Mass() > 0. ? 2. * std::abs(volume.Mass()) / surface.Mass() : 0.);
+			}
+			return thickness.Find(solid);
+		};
+
+		NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> slivers;
+		for (int i = 1; i <= edge_solids.Extent(); ++i) {
+			NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
+			for (NCollection_List<TopoDS_Shape>::Iterator it(edge_solids.FindFromIndex(i)); it.More(); it.Next()) {
+				solids.Add(it.Value());
+			}
+			if (solids.Extent() < 2) continue;
+			bool glued_to_body = false;
+			for (int j = 1; j <= solids.Extent(); ++j) {
+				glued_to_body = glued_to_body || thickness_of(solids.FindKey(j)) >= max_thickness;
+			}
+			if (!glued_to_body) continue;
+			for (int j = 1; j <= solids.Extent(); ++j) {
+				if (thickness_of(solids.FindKey(j)) < max_thickness) {
+					slivers.Add(solids.FindKey(j));
+				}
+			}
+		}
+		return slivers;
 	}
 }
 
@@ -895,6 +1036,82 @@ bool ifcopenshell::geom::util::points_on_planar_face_generator::operator()(gp_Pn
 }
 
 
+namespace {
+	struct planar_face {
+		gp_Pln pln;
+		Bnd_Box box;
+	};
+
+	std::vector<planar_face> planar_faces(const TopoDS_Shape& s) {
+		std::vector<planar_face> fs;
+		for (TopExp_Explorer exp(s, TopAbs_FACE); exp.More(); exp.Next()) {
+			const TopoDS_Face& f = TopoDS::Face(exp.Current());
+			auto plane = Handle(Geom_Plane)::DownCast(BRep_Tool::Surface(f));
+			if (plane.IsNull()) {
+				continue;
+			}
+			planar_face pf;
+			pf.pln = plane->Pln();
+			BRepBndLib::Add(f, pf.box, false);
+			fs.push_back(pf);
+		}
+		return fs;
+	}
+}
+
+bool ifcopenshell::geom::util::drifting_contact(const TopoDS_Shape& a, const TopoDS_Shape& b, double prec, gp_Pln& face_a, gp_Pln& face_b, double& drift) {
+	// A tool face that touches an operand face along a line and drifts away from it at a
+	// small angle (an export rounding the plane normal) is coincident within prec on one
+	// part of the contact and crossing on the rest, which OpenCASCADE's face/face
+	// intersection does not reconcile (#349). Report the pair with the largest drift so
+	// the caller can turn the tool onto the operand face.
+	const double cos_parallel = std::cos(0.01);
+	const auto fas = planar_faces(a);
+	const auto fbs = planar_faces(b);
+	drift = 0.;
+	for (const auto& fa : fas) {
+		for (const auto& fb : fbs) {
+			if (std::abs(fa.pln.Axis().Direction().Dot(fb.pln.Axis().Direction())) < cos_parallel) {
+				continue;
+			}
+			// The gap between two planes is linear, so over the shared extent of the
+			// two faces its extremes are at the corners of the overlap of their boxes.
+			double lo[2][3], hi[2][3];
+			fa.box.Get(lo[0][0], lo[0][1], lo[0][2], hi[0][0], hi[0][1], hi[0][2]);
+			fb.box.Get(lo[1][0], lo[1][1], lo[1][2], hi[1][0], hi[1][1], hi[1][2]);
+			double o0[3], o1[3];
+			bool apart = false;
+			for (int k = 0; k < 3; ++k) {
+				o0[k] = (std::max)(lo[0][k], lo[1][k]);
+				o1[k] = (std::min)(hi[0][k], hi[1][k]);
+				if (o0[k] > o1[k] + prec) {
+					apart = true;
+				}
+			}
+			if (apart) {
+				continue;
+			}
+			const gp_Dir& na = fa.pln.Axis().Direction();
+			double dmin = std::numeric_limits<double>::infinity(), dmax = 0.;
+			for (int i = 0; i < 8; ++i) {
+				gp_Pnt p(i & 1 ? o1[0] : o0[0], i & 2 ? o1[1] : o0[1], i & 4 ? o1[2] : o0[2]);
+				// Project the corner onto the first plane before measuring to the second.
+				const double h = gp_Vec(fa.pln.Location(), p).Dot(na);
+				p.Translate(gp_Vec(na) * -h);
+				const double d = fb.pln.Distance(p);
+				dmin = (std::min)(dmin, d);
+				dmax = (std::max)(dmax, d);
+			}
+			if (dmin < prec && dmax > drift) {
+				drift = dmax;
+				face_a = fa.pln;
+				face_b = fb.pln;
+			}
+		}
+	}
+	return drift > prec;
+}
+
 bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& settings, const TopoDS_Shape& a_input, const NCollection_List<TopoDS_Shape>& b_input, BOPAlgo_Operation op, TopoDS_Shape& result, double fuzziness) {
 	using namespace std::string_literals;
 
@@ -1220,9 +1437,12 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 			success = false;
 		} else {
 			TopoDS_Shape r = *builder;
+			bool dropped_internal_edges = false;
 
 			{
 				PERF("boolean operation: shape healing", settings.log());
+
+				dropped_internal_edges = remove_dangling_internal_edges(r);
 
 				ShapeFix_Shape fix(r);
 				try {
@@ -1272,6 +1492,31 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 					dump(r);
 
 					settings.log().notice("GEO", 148, str.str());
+				}
+			}
+
+			if (success && op == BOPAlgo_CUT && count(r, TopAbs_SOLID) > count(a, TopAbs_SOLID)) {
+				PERF("boolean operation: glued sliver solid check", settings.log());
+
+				// The merged wedge is thinner than the tolerance OCCT applied to the
+				// section, which is orders of magnitude above the precision; the
+				// face-face interference check below distrusts distances under ten
+				// times the default precision, use the same bound for the thickness.
+				const double max_thickness = settings.precision * 10.;
+				const auto slivers = glued_sliver_solids(r, max_thickness);
+				if (!slivers.IsEmpty()) {
+					std::ostringstream message;
+					message << "Boolean result has " << slivers.Extent() << " solid(s) thinner than " << max_thickness
+						<< " m glued to a thicker solid along an edge; the manifoldness check does not see edges shared between shells";
+					settings.log().notice("GEO", 155, message.str());
+					if (settings.eliminate_slivers) {
+						BRepTools_ReShape reshape;
+						for (int i = 1; i <= slivers.Extent(); ++i) {
+							reshape.Remove(slivers.FindKey(i));
+						}
+						r = reshape.Apply(r);
+						settings.log().notice("GEO", 177, "Removed " + std::to_string(slivers.Extent()) + " glued sliver solid(s) from the boolean result (eliminate-slivers)");
+					}
 				}
 			}
 
@@ -1393,7 +1638,16 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 					int result_n_faces = count(r, TopAbs_FACE);
 					int first_op_n_faces = count(a, TopAbs_FACE);
 
-					if (op == BOPAlgo_CUT && has_open_shells && all_faces_included_in_result && result_n_faces > first_op_n_faces) {
+					if (op == BOPAlgo_CUT && subtraction_removed_nothing(a, b, r, settings.precision)) {
+						success = false;
+						settings.log().notice("GEO", 144, "Boolean subtraction left the first operand unchanged while a tool reaches into it");
+					} else if (dropped_internal_edges && solids_share_face(r)) {
+						// Without the dangling edges this result would have been accepted
+						// although the first operand was split along a tool face with
+						// nothing removed. A higher fuzziness resolves the coincidence.
+						success = false;
+						settings.log().notice("GEO", 155, "Boolean result discarded because its solids share a face");
+					} else if (op == BOPAlgo_CUT && has_open_shells && all_faces_included_in_result && result_n_faces > first_op_n_faces) {
 						success = false;
 						settings.log().notice("GEO", 149, "Boolean result discarded because subtractions results in only the addition of faces");
 					} else {

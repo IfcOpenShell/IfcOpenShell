@@ -26,6 +26,17 @@ Iterator instance settings
 
 These settings are specific to an individual instance of an iterator object.
 
+eliminate-slivers
+^^^^^^^^^^^^^^^^^
+
++------+-------------------------+---------+
+| Type | IfcConvert Option       | Default |
++======+=========================+=========+
+| BOOL | ``--eliminate-slivers`` | False   |
++------+-------------------------+---------+
+
+A boolean subtraction can return, next to the body, a thin solid that is glued to it along an edge, for example the sub-millimetre wedge that remains when the lateral face of a half space is a fraction of a degree off the side of a slab. Such solids are always reported (``GEO155``). With this setting they are removed from the result when they are thinner than ten times the precision.
+
 exclude
 ^^^^^^^
 
