@@ -95,6 +95,7 @@ namespace ifcopenshell::geom {
 
 		struct boolean_settings {
 			bool debug, attempt_2d;
+			bool eliminate_slivers = false;
 			double precision;
 			// Set by callers that carry a per-conversion logger (e.g. kernels deriving
 			// from abstract_kernel). Falls back to the global ifcopenshell::logger::root() singleton.
