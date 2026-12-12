@@ -151,11 +151,11 @@ def update_filter_mode(self: "BIMProjectProperties", context: bpy.types.Context)
 
 
 def update_library_element_name(self: "LibraryElement", context: bpy.types.Context) -> None:
-    library_file = IfcStore.library_file
+    library_file = tool.Project.get_library_file(self.library_path)
     assert library_file
 
-    if self.element_type == "CLASS":
-        raise Exception("Unexpected element type for rename: 'CLASS'.")
+    if self.element_type in ("CLASS", "FILE"):
+        raise Exception(f"Unexpected element type for rename: '{self.element_type}'.")
 
     def update_element_name(ifc_definition_id: int, name: str) -> None:
         element = library_file.by_id(ifc_definition_id)
@@ -174,7 +174,7 @@ def update_library_element_name(self: "LibraryElement", context: bpy.types.Conte
         assert_never(self.element_type)
 
 
-LibraryElementType = Literal["ASSET", "CLASS", "LIBRARY"]
+LibraryElementType = Literal["ASSET", "CLASS", "LIBRARY", "FILE"]
 
 
 class LibraryElement(PropertyGroup):
@@ -188,6 +188,16 @@ class LibraryElement(PropertyGroup):
     ifc_definition_id: IntProperty(name="IFC Definition ID")
     is_declared: BoolProperty(name="Is Declared", default=False)
     is_appended: BoolProperty(name="Is Appended", default=False)
+    library_path: StringProperty(
+        name="Library Path",
+        description="Library file the asset belongs to. Empty means the active library file",
+    )
+    library_name: StringProperty(name="Library Name")
+    parent_key: StringProperty(
+        name="Parent Key",
+        description="Library list level the row belongs to, built from the breadcrumbs leading to it",
+    )
+    is_checked: BoolProperty(name="Is Checked", description="Include this asset in Append Checked", default=False)
     is_declarable: BoolProperty(
         name="Is Declarable",
         description="Whether element support being declared as part of IfcProjectLibrary",
@@ -203,6 +213,10 @@ class LibraryElement(PropertyGroup):
         is_declared: bool
         is_appended: bool
         is_declarable: bool
+        library_path: str
+        library_name: str
+        parent_key: str
+        is_checked: bool
 
 
 class FilterCategory(PropertyGroup):
@@ -290,16 +304,18 @@ class EditedObj(PropertyGroup):
         obj: Union[bpy.types.Object, None]
 
 
-BreadcrumbType = Literal["LIBRARY", "CLASS"]
+BreadcrumbType = Literal["LIBRARY", "CLASS", "FILE"]
 
 
 class LibraryBreadcrumb(PropertyGroup):
     breadcrumb_type: EnumProperty(items=[(i, i, "") for i in get_args(BreadcrumbType)])
     library_id: IntProperty(description="IFC Definition ID for libraries.")
+    library_path: StringProperty(description="Library file path for files.")
 
     if TYPE_CHECKING:
         breadcrumb_type: BreadcrumbType
         library_id: int
+        library_path: str
 
 
 class PendingOpeningRecut(PropertyGroup):
