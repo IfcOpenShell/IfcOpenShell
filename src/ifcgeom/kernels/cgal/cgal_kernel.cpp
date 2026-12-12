@@ -336,6 +336,67 @@ CGAL::Nef_polyhedron_3<kernel_> ifcopenshell::geom::utils::create_nef_polyhedron
 }
 #endif
 
+namespace {
+	// Whether the outer bounds of a face enclose less than min_area. Two kinds of
+	// bound qualify:
+	// - one that only goes back over its own points, such as A, B, C, B
+	// - one that fits in a strip with a smaller area than min_area
+	// The signed area is not used, because that also cancels out on a bound that
+	// crosses itself and does enclose an area.
+	bool is_degenerate_face(const taxonomy::face::ptr& face, const ifcopenshell::geom::settings& settings, double min_area) {
+		bool has_outer_bound = false;
+		for (auto& bound : face->children) {
+			if (!(bound->external.value_or(false) || face->children.size() == 1)) {
+				continue;
+			}
+			has_outer_bound = true;
+
+			std::vector<Eigen::Vector3d> points;
+			for (auto& p : bound->to_polygon(settings)) {
+				points.push_back(p.ccomponents());
+			}
+
+			// Take out the points at which the bound turns back onto itself, and the
+			// repeated points this leaves behind, until there are none left.
+			std::vector<Eigen::Vector3d> remaining = points;
+			for (bool changed = true; changed && remaining.size() > 1;) {
+				changed = false;
+				for (size_t i = 0; i < remaining.size(); ++i) {
+					const auto& prev = remaining[(i + remaining.size() - 1) % remaining.size()];
+					const auto& next = remaining[(i + 1) % remaining.size()];
+					if (remaining[i] == prev || prev == next) {
+						remaining.erase(remaining.begin() + i);
+						changed = true;
+						break;
+					}
+				}
+			}
+			if (remaining.size() < 3) {
+				continue;
+			}
+
+			const Eigen::Vector3d& origin = points.front();
+			Eigen::Vector3d axis = Eigen::Vector3d::Zero();
+			for (auto& p : points) {
+				if ((p - origin).squaredNorm() > axis.squaredNorm()) {
+					axis = p - origin;
+				}
+			}
+			const double extent = axis.norm();
+			double width = 0.;
+			for (auto& p : points) {
+				width = (std::max)(width, (p - origin).cross(axis).norm() / extent);
+			}
+			// The points are within extent of the first point along the axis, on
+			// either side of it, and within width of the axis.
+			if (2. * extent * 2. * width >= min_area) {
+				return false;
+			}
+		}
+		return has_outer_bound;
+	}
+}
+
 bool cgal_kernel::convert(const taxonomy::shell::ptr l, cgal_polyhedron& shape) {
 	for (auto& f : l->children) {
 		if (f->basis && f->basis->kind() != taxonomy::PLANE) {
@@ -386,6 +447,9 @@ bool cgal_kernel::convert(const taxonomy::shell::ptr l, cgal_polyhedron& shape) 
 	}
 #endif
 
+	// The same threshold as in the OpenCASCADE kernel
+	const double min_face_area = settings_.get<settings::Precision>().get() * settings_.get<settings::Precision>().get() * 0.5;
+
 	std::list<cgal_face> face_list;
 	for (auto& f : l->children) {
 		bool success = false;
@@ -394,6 +458,17 @@ bool cgal_kernel::convert(const taxonomy::shell::ptr l, cgal_polyhedron& shape) 
 		} catch (...) {}
 
 		if (!success) {
+			// A face without area contributes nothing to the shell: leaving it out is not
+			// a partial result, so it is no reason to fail the shell. The OpenCASCADE
+			// kernel leaves such faces out as well.
+			bool degenerate = false;
+			try {
+				degenerate = is_degenerate_face(f, settings_, min_face_area);
+			} catch (...) {}
+			if (degenerate) {
+				logger().message(ifcopenshell::logger::LOG_WARNING, "GEO", 417, "Degenerate face:", f->instance);
+				continue;
+			}
 			if (this->partial_success_is_success) {
 				logger().message(ifcopenshell::logger::LOG_WARNING, "Failed to convert face, skipping:", f->instance);
                 continue;
