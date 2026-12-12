@@ -349,7 +349,7 @@ class TestFaceSurface(test.bootstrap.IFC4):
 
 class TestGetMeshBoundaries:
     # A square of 3 x 3 vertices, numbered row by row, in eight triangles winding anticlockwise seen from +Z
-    VERTICES = [(x, y, 0) for y in range(3) for x in range(3)]
+    VERTICES = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0), (0, 2, 0), (1, 2, 0), (2, 2, 0)]
     TRIANGLES = [
         (0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4), (3, 4, 7), (3, 7, 6), (4, 5, 8), (4, 8, 7)
     ]  # fmt: skip
@@ -389,6 +389,8 @@ class TestGetMeshBoundaries:
 
 
 class TestCalculateTransitions(test.bootstrap.IFC4):
+    builder: ShapeBuilder
+
     def calculate_and_test(self, params: dict[str, Any], length: Union[float, None]):
         np_X, np_Y = 0, 1
         np_XY = slice(2)
@@ -445,9 +447,8 @@ class TestCalculateTransitions(test.bootstrap.IFC4):
             tested_angle = degrees(np_angle(H - A, D - A))
             assert is_x(tested_angle, angle)
 
-        calculated_angle = self.builder.mep_transition_calculate(
-            **params | {"angle": None, "length": calculated_length}
-        )
+        angle_params = params | {"angle": None, "length": calculated_length}
+        calculated_angle = self.builder.mep_transition_calculate(**angle_params)
         assert calculated_angle is not None
         assert is_x(calculated_angle, angle)
 

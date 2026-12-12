@@ -17,9 +17,7 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import re
-from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
-from types import EllipsisType
 from typing import Any, Optional, Union
 
 import lark
@@ -40,14 +38,15 @@ import ifcopenshell.util.shape_builder
 import ifcopenshell.util.system
 import ifcopenshell.util.unit
 
-filter_elements_grammar = lark.Lark("""start: filter_group
+filter_elements_grammar = lark.Lark(
+    """start: filter_group
     filter_group: facet_list ("+" facet_list)* "+"?
     facet_list: facet ("," facet)*
 
     facet: instance | entity | attribute | type | material | query | classification | location | property | group | parent
 
     instance: not? globalid
-    globalid: /[0-3][a-zA-Z0-9_$]{21}/
+    globalid: GLOBALID
     entity: not? ifc_class
     attribute: attribute_name comparison value
     type: "type" comparison value
@@ -57,20 +56,31 @@ filter_elements_grammar = lark.Lark("""start: filter_group
     location: "location" comparison value
     group: "group" comparison value
     parent: "parent" comparison value
-    query: "query:" keys comparison value
+    query: _QUERY keys comparison value
 
     pset: quoted_string | regex_string | unquoted_string
     prop: quoted_string | regex_string | unquoted_string
     keys: quoted_string | unquoted_string
 
-    attribute_name: /[A-Z]\\w+/
-    ifc_class: /Ifc\\w+/
+    attribute_name: ATTRIBUTE_NAME | IFC_CLASS
+    ifc_class: IFC_CLASS
 
     value: special | quoted_string | regex_string | decimal_string | unquoted_string
-    unquoted_string: /[^,.=><*!\\s]+/
+    // The LALR lexer gives one terminal for each word, so a word that is also a GlobalId, a class
+    // or an attribute name is an unquoted string where the grammar expects one.
+    unquoted_string: UNQUOTED | ATTRIBUTE_NAME | IFC_CLASS | GLOBALID
     decimal_string: SIGNED_DECIMAL
-    SIGNED_DECIMAL: ["+"|"-"] (INT "." INT | "." INT)
-    regex_string: "/" /[^\\/]+/ "/"
+
+    // Terminals that match the same text are tried in the order of their priorities. A name ends
+    // at a separator: , . = > < * ! + or white space. Terminals that start with _ are not in the tree.
+    GLOBALID.5: /[0-3][a-zA-Z0-9_$]{21}(?![^,.=><*!\\s+])/
+    IFC_CLASS.4: /Ifc\\w+(?![^,.=><*!\\s+])/
+    ATTRIBUTE_NAME.3: /[A-Z]\\w+(?![^,.=><*!\\s+])/
+    SIGNED_DECIMAL.2: /[+-]?(\\d+\\.\\d+|\\.\\d+)/
+    UNQUOTED: /[^,.=><*!\\s]+/
+    _QUERY.5: "query:"
+    _SLASH.1: "/"
+    regex_string: _SLASH /[^\\/]+/ _SLASH
     quoted_string: ESCAPED_STRING
 
     special: null | true | false
@@ -83,9 +93,12 @@ filter_elements_grammar = lark.Lark("""start: filter_group
     morethan: ">"
     lessthan: "<"
     contains: "*="
-    null: "NULL"
-    true: "TRUE"
-    false: "FALSE"
+    null: _NULL
+    true: _TRUE
+    false: _FALSE
+    _NULL.6: /NULL(?![^,.=><*!\\s+])/
+    _TRUE.6: /TRUE(?![^,.=><*!\\s+])/
+    _FALSE.6: /FALSE(?![^,.=><*!\\s+])/
 
     // Embed common.lark for packaging
     DIGIT: "0".."9"
@@ -111,13 +124,16 @@ filter_elements_grammar = lark.Lark("""start: filter_group
     CR : /\\r/
     LF : /\\n/
     NEWLINE: (CR? LF)+
-    COMMENT: "/*" /.*?/s "*/"
+    COMMENT.7: "/*" /.*?/s "*/"
 
     %ignore WS // Disregard spaces in text
     %ignore COMMENT // Allow /* ... */ block comments to toggle parts of a query
-""")
+""",
+    parser="lalr",
+)
 
-get_element_grammar = lark.Lark("""start: keys
+get_element_grammar = lark.Lark(
+    """start: keys
 
     keys: key ("." key)*
     key: quoted_string | regex_string | unquoted_string
@@ -132,9 +148,12 @@ get_element_grammar = lark.Lark("""start: keys
     WS: /[ \\t\\f\\r\\n]/+
 
     %ignore WS // Disregard spaces in text
- """)
+ """,
+    parser="lalr",
+)
 
-format_grammar = lark.Lark("""start: expression
+format_grammar = lark.Lark(
+    """start: expression
 
     ?expression: add_sub
     ?add_sub: mul_div
@@ -194,24 +213,26 @@ format_grammar = lark.Lark("""start: expression
     NEWLINE: (CR? LF)+
 
     %ignore WS // Disregard spaces in text
-""")
+""",
+    parser="lalr",
+)
 
 
 class FormatTransformer(lark.Transformer):
-    def __init__(self, element=None):
+    def __init__(self, element: Optional[ifcopenshell.entity_instance] = None):
         """Initialize transformer with optional element for variable substitution"""
         super().__init__()
         self.element = element
 
-    def start(self, args):
+    def start(self, args: list[Any]):
         if isinstance(args[0], (list, tuple)):
             return ", ".join(args[0])
         return args[0]
 
-    def expression(self, args):
+    def expression(self, args: list[Any]):
         return args[0]
 
-    def variable(self, args):
+    def variable(self, args: list[Any]):
         """Handle variable substitution like {{z}} or {{Pset_Wall.FireRating}}"""
         if self.element:
             try:
@@ -219,11 +240,11 @@ class FormatTransformer(lark.Transformer):
             except:
                 pass
 
-    def query_path(self, args):
+    def query_path(self, args: list[Any]):
         """Extract the query path from variable"""
         return str(args[0]).strip()
 
-    def add(self, args):
+    def add(self, args: list[Any]):
         """Handle addition operation"""
         left, right = args
         try:
@@ -238,7 +259,7 @@ class FormatTransformer(lark.Transformer):
             # If can't convert to numbers, concatenate as strings
             return str(left) + str(right)
 
-    def subtract(self, args):
+    def subtract(self, args: list[Any]):
         """Handle subtraction operation"""
         left, right = args
         left_val = float(left) if left != "None" and left is not None else 0.0
@@ -248,7 +269,7 @@ class FormatTransformer(lark.Transformer):
             return str(int(result))
         return str(result)
 
-    def multiply(self, args):
+    def multiply(self, args: list[Any]):
         """Handle multiplication operation"""
         left, right = args
         left_val = float(left) if left != "None" and left is not None else 0.0
@@ -258,7 +279,7 @@ class FormatTransformer(lark.Transformer):
             return str(int(result))
         return str(result)
 
-    def divide(self, args):
+    def divide(self, args: list[Any]):
         """Handle division operation"""
         left, right = args
         left_val = float(left) if left != "None" and left is not None else 0.0
@@ -270,28 +291,28 @@ class FormatTransformer(lark.Transformer):
             return str(int(result))
         return str(result)
 
-    def function(self, args):
+    def function(self, args: list[Any]):
         return args[0]
 
-    def ESCAPED_STRING(self, args):
+    def ESCAPED_STRING(self, args: str):
         return args[1:-1].replace("\\", "")
 
-    def NUMBER(self, args):
+    def NUMBER(self, args: str):
         return str(args)
 
-    def lower(self, args):
+    def lower(self, args: list[Any]):
         return str(args[0]).lower()
 
-    def upper(self, args):
+    def upper(self, args: list[Any]):
         return str(args[0]).upper()
 
-    def title(self, args):
+    def title(self, args: list[Any]):
         return str(args[0]).title()
 
-    def concat(self, args):
+    def concat(self, args: list[Any]):
         return "".join(str(arg) for arg in args)
 
-    def substr(self, args):
+    def substr(self, args: list[Any]):
         if len(args) == 3:
             if args[2] is None:
                 return str(args[0])[int(args[1]) :]
@@ -299,19 +320,19 @@ class FormatTransformer(lark.Transformer):
         elif len(args) == 2:
             return str(args[0])[int(args[1]) :]
 
-    def replace(self, args):
+    def replace(self, args: list[Any]):
         return str(args[0]).replace(str(args[1]), str(args[2]))
 
-    def sort(self, args):
+    def sort(self, args: list[list[str]]) -> list[str]:
         return sorted(args[0])
 
-    def reverse(self, args):
+    def reverse(self, args: list[Any]):
         return list(reversed(args[0]))
 
-    def join(self, args):
+    def join(self, args: list[Any]):
         return args[0].join(args[1])
 
-    def boolean(self, args):
+    def boolean(self, args: list[Any]):
         if not args:
             return True
         token = args[0]
@@ -322,7 +343,7 @@ class FormatTransformer(lark.Transformer):
             value = str(token.value).lower()
         return value in ("true", "1", "yes")
 
-    def round(self, args):
+    def round(self, args: list[Any]):
         try:
             value = Decimal(0.0 if args[0] == "None" else args[0] or 0.0)
         except InvalidOperation:
@@ -336,7 +357,7 @@ class FormatTransformer(lark.Transformer):
             return str(int(result))
         return str(result)
 
-    def number(self, args):
+    def number(self, args: list[Union[str, int, float, None]]) -> str:
         arg_val = args[0]
         if isinstance(arg_val, str):
             arg_val = float(arg_val) if "." in arg_val else int(arg_val)
@@ -346,16 +367,16 @@ class FormatTransformer(lark.Transformer):
             return "{}".format(arg_val).replace(".", args[1])
         return "{:,}".format(arg_val)
 
-    def format_length(self, args):
+    def format_length(self, args: list[Any]):
         return args[0]
 
-    def metric_length(self, args):
+    def metric_length(self, args: list[Any]):
         value, precision, decimal_places = args
         return ifcopenshell.util.unit.format_length(
             float(value), float(precision), int(decimal_places), unit_system="metric"
         )
 
-    def imperial_length(self, args):
+    def imperial_length(self, args: list[Any]):
         args = list(filter(lambda x: x is not None, args))
         if len(args) == 2:
             input_unit, output_unit = "foot", "foot"
@@ -389,25 +410,25 @@ class FormatTransformer(lark.Transformer):
 
 
 class GetElementTransformer(lark.Transformer):
-    def start(self, args):
+    def start(self, args: list[Any]):
         return args[0]
 
-    def keys(self, args):
+    def keys(self, args: list[Any]):
         return args
 
-    def key(self, args):
+    def key(self, args: list[Any]):
         return args[0]
 
-    def quoted_string(self, args):
+    def quoted_string(self, args: list[Any]):
         return str(args[0])
 
-    def regex_string(self, args):
+    def regex_string(self, args: list[Any]):
         return re.compile(args[0])
 
-    def unquoted_string(self, args):
+    def unquoted_string(self, args: list[Any]):
         return str(args[0])
 
-    def ESCAPED_STRING(self, args):
+    def ESCAPED_STRING(self, args: str):
         return args[1:-1].replace("\\", "")
 
 
@@ -426,12 +447,12 @@ def format(query: str, element: Optional[ifcopenshell.entity_instance] = None) -
 
 
 def get_element_value(element: ifcopenshell.entity_instance, query: str) -> Any:
-    keys: list[str] = GetElementTransformer().transform(get_element_grammar.parse(query))
+    keys: list[Union[str, re.Pattern[str]]] = GetElementTransformer().transform(get_element_grammar.parse(query))
     return _get_element_value(element, keys)
 
 
-def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -> Any:
-    value = element
+def _get_element_value(element: ifcopenshell.entity_instance, keys: list[Union[str, re.Pattern[str]]]) -> Any:
+    value: Any = element
     for key in keys:
         if value is None:
             return
@@ -467,10 +488,9 @@ def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -
         elif key in ("types", "occurrences"):
             value = ifcopenshell.util.element.get_types(value)
         elif key == "count":
-            if isinstance(value, set):
-                value = len(list(value))
-            elif isinstance(value, (list, tuple)):
-                value = len(value)
+            if isinstance(value, (set, list, tuple)):
+                counted: Union[set[Any], list[Any], tuple[Any, ...]] = value
+                value = len(counted)
             else:
                 value = 1
         elif key == "class":
@@ -494,7 +514,7 @@ def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -
                 if key in ("x", "y", "z"):
                     value = xyz["xyz".index(key)]
                 else:
-                    enh = ifcopenshell.util.geolocation.auto_xyz2enh(element.file, *xyz)
+                    enh = ifcopenshell.util.geolocation.auto_xyz2enh(element.file, xyz[0], xyz[1], xyz[2])
                     value = enh[("easting", "northing", "elevation").index(key)]
             else:
                 value = None
@@ -506,70 +526,69 @@ def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -
             else:
                 value = None
         elif isinstance(value, ifcopenshell.entity_instance):
-            if key == "Name" and value.is_a("IfcMaterialLayerSet"):
+            entity: ifcopenshell.entity_instance = value
+            if key == "Name" and entity.is_a("IfcMaterialLayerSet"):
                 key = "LayerSetName"  # This oddity in the IFC spec is annoying so we account for it.
 
-            if isinstance(key, re.Pattern):
-                attribute = None  # Should we support regex attributes? Probably not for now.
-            else:
-                attribute = getattr(value, key, None)
+            attribute: Any = None  # Should we support regex attributes? Probably not for now.
+            if isinstance(key, str):
+                attribute = getattr(entity, key, None)
 
             if attribute is not None:
                 value = attribute
-            else:
+            elif isinstance(key, re.Pattern):
                 # Try to extract pset
-                if isinstance(key, re.Pattern):
-                    psets = ifcopenshell.util.element.get_psets(value)
-                    matching_psets = []
-                    for pset_name, pset in psets.items():
-                        if key.match(pset_name):
-                            del pset["id"]
-                            matching_psets.append(pset)
-                    result = matching_psets or None
-                    if result and len(result) == 1:
-                        result = result[0]
-                else:
-                    result = ifcopenshell.util.element.get_pset(value, key)
-                    if result:
-                        del result["id"]
-
+                matching_psets: list[dict[str, Any]] = []
+                for pset_name, pset in ifcopenshell.util.element.get_psets(entity).items():
+                    if key.match(pset_name):
+                        del pset["id"]
+                        matching_psets.append(pset)
+                value = matching_psets[0] if len(matching_psets) == 1 else (matching_psets or None)
+            else:
+                result: Optional[dict[str, Any]] = ifcopenshell.util.element.get_pset(entity, key)
+                if result:
+                    del result["id"]
                 value = result
         elif isinstance(value, dict):  # Such as from the result of a prior get_pset
+            mapping: dict[str, Any] = value
             if isinstance(key, re.Pattern):
-                results = []
-                for prop_name, prop_value in value.items():
+                results: list[Any] = []
+                for prop_name, prop_value in mapping.items():
                     if key.match(prop_name):
                         if isinstance(prop_value, (list, tuple)):
                             results.extend(prop_value)
                         else:
                             results.append(prop_value)
-                value = results or None
-                if value and len(value) == 1:
-                    value = value[0]
-            elif key in value:
-                value = value[key]
+                value = results[0] if len(results) == 1 else (results or None)
+            elif key in mapping:
+                value = mapping[key]
             else:
                 # A nested complex quantity/property (IfcPhysicalComplexQuantity /
                 # IfcComplexProperty) is represented as a dict whose nested members
                 # live under a "properties" sub-dict. Descend into it so that nested
                 # values are reachable with the natural "Qto.Complex.Nested" path.
-                subprops = value.get("properties")
-                value = subprops.get(key, None) if isinstance(subprops, dict) else None
+                subprops = mapping.get("properties")
+                if isinstance(subprops, dict):
+                    nested: dict[str, Any] = subprops
+                    value = nested.get(key, None)
+                else:
+                    value = None
         elif isinstance(value, (list, tuple, set)):  # If we use regex
+            items: list[Any] = list(value)
             if isinstance(key, str) and key.isnumeric():
-                try:
-                    value = value[int(key)]
-                except IndexError:
+                index = int(key)
+                if index >= len(items):
                     return
+                value = items[index]
             else:
-                results = []
-                for v in value:
+                found: list[Any] = []
+                for v in items:
                     subvalue = _get_element_value(v, [key])
                     if isinstance(subvalue, list):
-                        results.extend(subvalue)
+                        found.extend(subvalue)
                     else:
-                        results.append(subvalue)
-                value = results
+                        found.append(subvalue)
+                value = found
     return value
 
 
@@ -621,12 +640,7 @@ class SetElementValueException(Exception): ...
 
 def set_element_value(
     ifc_file: ifcopenshell.file,
-    element: Union[
-        ifcopenshell.entity_instance,
-        dict[str, Any],
-        Iterable[ifcopenshell.entity_instance],
-        None,
-    ],
+    element: Any,
     query: Union[str, list[str]],
     value: Any,
     *,
@@ -634,15 +648,16 @@ def set_element_value(
 ) -> None:
     """Set element value based on the provided query.
 
-    :param element: IFC element to change.
+    :param element: IFC element to change: an entity, a dict of a prior get_pset, a list of entities, or None.
     :param query: String query to identify the attribute to change.
     :param value: Value to set.
     :param concat: Concatenation symbol, used only to deserialize property
         set enum values from string values.
     """
     original_element = element
+    keys: list[Union[str, re.Pattern[str]]]
     if isinstance(query, (list, tuple)):
-        keys = query
+        keys = list(query)
     else:
         keys = GetElementTransformer().transform(get_element_grammar.parse(query))
 
@@ -691,8 +706,7 @@ def set_element_value(
                 element: ifcopenshell.entity_instance, value: Union[str, None], *, is_type: bool
             ) -> None:
                 predefined_type = element.PredefinedType
-                declaration = element.declaration
-                entity = declaration
+                entity = element.declaration.as_entity()
                 enum_attr = next(attr for attr in entity.attributes() if attr.name() == "PredefinedType")
                 enum_items = ifcopenshell.util.attribute.get_enum_items(enum_attr)
 
@@ -744,7 +758,8 @@ def set_element_value(
             # check if value is within tolerance to avoid api calls
             coord_i = "xyz".index(key)
             prev_value = matrix[coord_i][3]
-            new_value = float(value) if value else 0.0
+            coordinate: Union[str, float, int, None] = value
+            new_value = float(coordinate) if coordinate else 0.0
             if ifcopenshell.util.shape.is_x(new_value, prev_value):
                 return
 
@@ -780,12 +795,13 @@ def set_element_value(
                         elif data_type == "integer":
                             value = int(value)
                         elif data_type == "boolean":
-                            if value in ("True", "true", "TRUE", "Yes", "1"):
+                            flag: Union[str, float, int, bool, None] = value
+                            if str(flag) in ("True", "true", "TRUE", "Yes", "1"):
                                 value = True
-                            elif value in ("False", "false", "FALSE", "No", "0"):
+                            elif str(flag) in ("False", "false", "FALSE", "No", "0"):
                                 value = False
                             else:
-                                value = bool(value)
+                                value = bool(flag)
                         elif data_type == "entity":
                             value = ifc_file.by_guid(value)
                         if current_value == value:
@@ -793,19 +809,18 @@ def set_element_value(
                         return setattr(element, key, value)
             else:
                 # Try to extract pset
+                result: Any
                 if isinstance(key, re.Pattern):
-                    psets = ifcopenshell.util.element.get_psets(element)
-                    matching_psets = []
-                    for pset_name, pset in psets.items():
+                    matching_psets: list[dict[str, Any]] = []
+                    for pset_name, pset in ifcopenshell.util.element.get_psets(element).items():
                         if key.match(pset_name):
                             matching_psets.append(pset)
-                    result = matching_psets or None
-                    if result and len(result) == 1:
-                        result = result[0]
+                    result = matching_psets[0] if len(matching_psets) == 1 else (matching_psets or None)
                 else:
-                    result = ifcopenshell.util.element.get_pset(element, key)
-
-                    if value and not result and len(keys) == i + 2:  # The next key is the prop name
+                    found_pset: Optional[dict[str, Any]] = ifcopenshell.util.element.get_pset(element, key)
+                    result = found_pset
+                    new_value: Union[str, float, int, bool, None] = value
+                    if new_value and not found_pset and len(keys) == i + 2:  # The next key is the prop name
                         if "qto" in key.lower() or "quantity" in key.lower() or "quantities" in key.lower():
                             pset = ifcopenshell.api.pset.add_qto(ifc_file, product=element, name=key)
                         else:
@@ -814,44 +829,45 @@ def set_element_value(
 
                 element = result
         elif isinstance(element, dict):  # Such as from the result of a prior get_pset
-            pset = ifc_file.by_id(element["id"])
+            pset_data: dict[str, Any] = element
+            pset = ifc_file.by_id(pset_data["id"])
             if isinstance(key, re.Pattern):
-                for prop, prop_value in element.items():
+                for prop, prop_value in pset_data.items():
                     if key.match(prop):
                         if pset.is_a("IfcPropertySet") and prop_value != value:
                             ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={prop: value})
                         elif pset.is_a("IfcElementQuantity") and prop_value != float(value):
                             ifcopenshell.api.pset.edit_qto(ifc_file, qto=pset, properties={prop: float(value)})
-            elif pset.is_a("IfcPropertySet") and element.get(key, None) != value:
+            elif pset.is_a("IfcPropertySet") and pset_data.get(key, None) != value:
 
                 def process_pset_prop_value(
                     pset: ifcopenshell.entity_instance, prop: str, value: Any
-                ) -> Union[Any, EllipsisType]:
+                ) -> tuple[bool, Any]:
                     """Try to process value for edit_pset.
 
                     `edit_pset` is expecting a sequence of values
                     for enum properties, not just a string of some-symbol-separated values.
 
-                    Return `...` if property can be skipped as it has the same value.
+                    Return False and the value if the property can be skipped as it has the same value.
                     """
                     if not isinstance(value, str):
-                        return value
+                        return True, value
 
-                    current_value = element.get(key, ...)
                     # Check if previous value is a list as a fast way to identify enum properties.
-                    if not isinstance(current_value, (EllipsisType, list)):
-                        return value
+                    current_value = pset_data.get(key)
+                    if key in pset_data and not isinstance(current_value, list):
+                        return True, value
 
                     if isinstance(current_value, list):
                         # Value won't change, safe to skip editing IFC.
                         enum_values = value.split(concat)
                         if len(enum_values) == len(current_value) and set(enum_values) == set(current_value):
-                            return ...
+                            return False, value
 
                     template = ifcopenshell.util.pset.get_template(ifc_file.schema_identifier)
                     pset_template = template.get_by_name(pset.Name)
                     if pset_template is None:
-                        return value
+                        return True, value
                     for prop_template in pset_template.HasPropertyTemplates:
                         # 2 IfcSimplePropertyTemplate.Name
                         if prop_template[2] != prop:
@@ -860,19 +876,19 @@ def set_element_value(
                         # 4 IfcSimplePropertyTemplate.TemplateType
                         if prop_template[4] != "P_ENUMERATEDVALUE":
                             # Not a enum property.
-                            return value
+                            return True, value
 
                         # 7 IfcSimplePropertyTemplate.Enumerators
                         if (enumeration := prop_template[7]) is None:
                             # Enum property but without enumerators,
                             # make it a sequence to keep it assignable as a enum.
-                            return (value,)
+                            return True, (value,)
 
                         # 1 IfcPropertyEnumeration.EnumerationValues
                         available_enum_values = {v.wrappedValue for v in enumeration[1]}
                         if value in available_enum_values:
                             # Valid enum item, just keep it a sequence.
-                            return (value,)
+                            return True, (value,)
 
                         # Taking a wild guess that it's `concat` separated list.
                         enum_values = value.split(concat)
@@ -882,31 +898,31 @@ def set_element_value(
                                 f"Invalid enum values for property '{prop} in pset '{pset}': '{', '.join(enum_values)}'.\n"
                                 f"Possible enum values for this property: {', '.join(available_enum_values)}."
                             )
-                        return enum_values
+                        return True, enum_values
 
                     # Couldn't find property template for this prop - delegate decision to edit_pset.
-                    return value
+                    return True, value
 
-                value = process_pset_prop_value(pset, key, value)
-                if value == ...:
+                should_edit, value = process_pset_prop_value(pset, key, value)
+                if not should_edit:
                     return
                 ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={key: value})
             elif pset.is_a("IfcElementQuantity"):
                 try:
                     value = float(value)
-                    if element.get(key, None) != value:
+                    if pset_data.get(key, None) != value:
                         ifcopenshell.api.pset.edit_qto(ifc_file, qto=pset, properties={key: value})
                 except:
                     pass
             return
         elif isinstance(element, (list, tuple, set)):  # If we use regex
-            if key.isnumeric():
-                try:
-                    element = element[int(key)]
-                except IndexError:
+            members: list[Any] = list(element)
+            if isinstance(key, str) and key.isnumeric():
+                if int(key) >= len(members):
                     return
+                element = members[int(key)]
             else:
-                for v in element:
+                for v in members:
                     set_element_value(ifc_file, v, keys[i:], value)
                 return
 
@@ -949,13 +965,13 @@ class FacetTransformer(lark.Transformer):
             results |= r
         return results
 
-    def facet_list(self, args):
+    def facet_list(self, args: list[Any]):
         if self.elements:
             self.results.append(self.elements)
             self.elements = set()
         self.has_additive_facet_in_current_list = False
 
-    def instance(self, args):
+    def instance(self, args: list[Any]):
         self.has_additive_facet_in_current_list = True
         if self.base_elements is None:
             if args[0].data == "globalid":
@@ -978,7 +994,7 @@ class FacetTransformer(lark.Transformer):
                     e for e in self.base_elements if getattr(e, "GlobalId", None) == args[1].children[0].value
                 }
 
-    def entity(self, args):
+    def entity(self, args: list[Any]):
         self.has_additive_facet_in_current_list = True
         if self.base_elements is None:
             if args[0].data == "ifc_class":
@@ -997,7 +1013,7 @@ class FacetTransformer(lark.Transformer):
             else:
                 self.elements -= {e for e in self.base_elements if e.is_a(args[1].children[0].value)}
 
-    def attribute(self, args):
+    def attribute(self, args: list[Any]):
         name, comparison, value = args
         name = name.children[0].value
 
@@ -1011,7 +1027,7 @@ class FacetTransformer(lark.Transformer):
         self.add_default_elements()
         self.elements = set(filter(filter_function, self.elements))
 
-    def type(self, args):
+    def type(self, args: list[Any]):
         comparison, value = args
 
         def filter_function(element: ifcopenshell.entity_instance) -> bool:
@@ -1023,7 +1039,7 @@ class FacetTransformer(lark.Transformer):
         self.add_default_elements()
         self.elements = set(filter(filter_function, self.elements))
 
-    def material(self, args):
+    def material(self, args: list[Any]):
         comparison, value = args
 
         def filter_function(element: ifcopenshell.entity_instance) -> bool:
@@ -1041,7 +1057,7 @@ class FacetTransformer(lark.Transformer):
         self.add_default_elements()
         self.elements = set(filter(filter_function, self.elements))
 
-    def property(self, args):
+    def property(self, args: list[Any]):
         pset, prop, comparison, value = args
 
         def filter_function(element: ifcopenshell.entity_instance) -> bool:
@@ -1071,7 +1087,7 @@ class FacetTransformer(lark.Transformer):
         self.add_default_elements()
         self.elements = set(filter(filter_function, self.elements))
 
-    def classification(self, args):
+    def classification(self, args: list[Any]):
         comparison, value = args
 
         def filter_function(element: ifcopenshell.entity_instance) -> bool:
@@ -1091,7 +1107,7 @@ class FacetTransformer(lark.Transformer):
         self.add_default_elements()
         self.elements = set(filter(filter_function, self.elements))
 
-    def location(self, args):
+    def location(self, args: list[Any]):
         comparison, value = args
 
         def filter_function(element: ifcopenshell.entity_instance) -> bool:
@@ -1110,7 +1126,7 @@ class FacetTransformer(lark.Transformer):
         self.add_default_elements()
         self.elements = set(filter(filter_function, self.elements))
 
-    def group(self, args):
+    def group(self, args: list[Any]):
         comparison, value = args
 
         def filter_function(element: ifcopenshell.entity_instance) -> bool:
@@ -1126,7 +1142,7 @@ class FacetTransformer(lark.Transformer):
         self.add_default_elements()
         self.elements = set(filter(filter_function, self.elements))
 
-    def parent(self, args):
+    def parent(self, args: list[Any]):
         comparison, value = args
 
         parents = set()
@@ -1179,7 +1195,7 @@ class FacetTransformer(lark.Transformer):
         else:
             self.elements -= result
 
-    def query(self, args):
+    def query(self, args: list[Any]):
         keys, comparison, value = args
 
         def filter_function(element: ifcopenshell.entity_instance) -> bool:
@@ -1202,12 +1218,12 @@ class FacetTransformer(lark.Transformer):
             tree.append(container)
             container = ifcopenshell.util.element.get_aggregate(container)
 
-        tree_copy = tree.copy()
-        while tree_copy:
-            self.container_trees[tree_copy.pop(0)] = tree_copy.copy()
+        # Each container of the tree starts its own tree.
+        for i, item in enumerate(tree):
+            self.container_trees[item] = tree[i:]
         return tree
 
-    def comparison(self, args):
+    def comparison(self, args: list[Any]):
         if args[0].data == "not":
             comparison = args[1].data
             is_not = "!"
@@ -1227,16 +1243,16 @@ class FacetTransformer(lark.Transformer):
             }[comparison]
         )
 
-    def keys(self, args):
+    def keys(self, args: list[Any]):
         return self.value(args)
 
-    def pset(self, args):
+    def pset(self, args: list[Any]):
         return self.value(args)
 
-    def prop(self, args):
+    def prop(self, args: list[Any]):
         return self.value(args)
 
-    def value(self, args):
+    def value(self, args: list[Any]):
         if args[0].data == "unquoted_string":
             return args[0].children[0].value
         elif args[0].data == "decimal_string":

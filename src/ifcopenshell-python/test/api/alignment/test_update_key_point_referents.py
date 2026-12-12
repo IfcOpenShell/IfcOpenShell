@@ -66,7 +66,7 @@ def _pset_station(referent):
     return ifcopenshell.util.element.get_pset(referent, name="Pset_Stationing", prop="Station")
 
 
-def _label(name):
+def _label(name: str) -> str:
     return name.rsplit("(", 1)[1].rstrip(")")
 
 

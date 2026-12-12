@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from math import cos, radians
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
@@ -77,7 +78,7 @@ def get_volume(geometry: W.triangulation) -> float:
     """
 
     # https://stackoverflow.com/questions/1406029/how-to-calculate-the-volume-of-a-3d-mesh-object-the-surface-of-which-is-made-up
-    def signed_triangle_volume(p1, p2, p3):
+    def signed_triangle_volume(p1: Sequence[float], p2: Sequence[float], p3: Sequence[float]) -> float:
         v321 = p3[0] * p2[1] * p1[2]
         v231 = p2[0] * p3[1] * p1[2]
         v312 = p3[0] * p1[1] * p2[2]
@@ -160,7 +161,8 @@ def get_shape_matrix(shape: ShapeElementType) -> MatrixType:
     :param shape: Shape output calculated by IfcOpenShell
     :return: A 4x4 numpy array representing the transformation matrix
     """
-    return np.frombuffer(shape.transformation_buffer, "d").reshape((4, 4), order="F")
+    # The buffer is column-major: reshape the rows, then transpose them into columns.
+    return np.frombuffer(shape.transformation_buffer, "d").reshape((4, 4)).T
 
 
 def get_bbox_centroid(geometry: W.triangulation) -> tuple[float, float, float]:
@@ -811,14 +813,20 @@ def bisect_mesh_plane_vf(
     d0 = v0[:, 2] - plane_z
     d1 = v1[:, 2] - plane_z
     d2 = v2[:, 2] - plane_z
-    straddle = ~((np.minimum(np.minimum(d0, d1), d2) > 0) | (np.maximum(np.maximum(d0, d1), d2) < 0))
+    outside: npt.NDArray[np.bool_] = (np.minimum(np.minimum(d0, d1), d2) > 0) | (np.maximum(np.maximum(d0, d1), d2) < 0)
+    straddle = ~outside
     if not np.any(straddle):
         return []
     idx = np.where(straddle)[0]
     d0s, d1s, d2s = d0[idx], d1[idx], d2[idx]
     v0s, v1s, v2s = v0[idx], v1[idx], v2[idx]
 
-    def _edge_intersections(va, vb, da, db):
+    def _edge_intersections(
+        va: npt.NDArray[np.float64],
+        vb: npt.NDArray[np.float64],
+        da: npt.NDArray[np.float64],
+        db: npt.NDArray[np.float64],
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
         mask = da * db < 0
         diff = da - db
         diff = np.where(diff == 0, 1.0, diff)

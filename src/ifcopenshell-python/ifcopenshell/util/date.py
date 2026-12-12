@@ -17,8 +17,8 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import datetime
-from re import findall
-from typing import Any, Literal, Union, overload
+import re
+from typing import Any, Literal, Optional, Union, overload
 
 import isodate
 from dateutil import parser
@@ -26,18 +26,12 @@ from dateutil import parser
 import ifcopenshell
 
 
-def timedelta2duration(timedelta):
-    components = {
-        "days": getattr(timedelta, "days", 0),
-        "hours": 0,
-        "minutes": 0,
-        "seconds": getattr(timedelta, "seconds", 0),
-    }
-    if components["seconds"]:
-        components["hours"], components["minutes"], components["seconds"] = [
-            int(i) for i in str(datetime.timedelta(seconds=components["seconds"])).split(":")
-        ]
-    return isodate.Duration(**components)
+def timedelta2duration(timedelta: datetime.timedelta):
+    # A timedelta keeps days, and the seconds of less than a day.
+    seconds = timedelta.seconds
+    return isodate.Duration(
+        days=timedelta.days, hours=seconds // 3600, minutes=seconds % 3600 // 60, seconds=seconds % 60
+    )
 
 
 def ifc2datetime(element: Union[str, int, ifcopenshell.entity_instance]):
@@ -115,7 +109,7 @@ def readable_ifc_duration(duration: str) -> str:
 def datetime2ifc(dt: None, ifc_type: Any) -> None: ...
 @overload
 def datetime2ifc(
-    dt: Union[datetime.date, str, None],
+    dt: Union[datetime.date, datetime.time, str, None],
     ifc_type: Literal[
         "IfcDuration",
         "IfcTimeStamp",
@@ -127,7 +121,7 @@ def datetime2ifc(
     ],
 ) -> Union[int, str, dict[str, Any], None]: ...
 def datetime2ifc(
-    dt: Union[datetime.date, str, None],
+    dt: Union[datetime.date, datetime.time, str, None],
     ifc_type: Literal[
         "IfcDuration",
         "IfcTimeStamp",
@@ -184,7 +178,7 @@ def datetime2ifc(
     raise TypeError(f"Unsupported ifc_type for conversion from datetime.datetime = {ifc_type}, value = {dt}")
 
 
-def string_to_date(string):
+def string_to_date(string: Optional[str]):
     if not string:
         return None
     try:
@@ -196,22 +190,22 @@ def string_to_date(string):
             return None
 
 
-def string_to_duration(duration_string):
+def string_to_duration(duration_string: str) -> str:
     # TODO support years, months, weeks aswell
     days = 0
     hours = 0
     minutes = 0
     seconds = 0
-    match = findall(r"(\d+\.?\d*)d", duration_string)
+    match = re.findall(r"(\d+\.?\d*)d", duration_string)
     if match:
         days = float(match[0])
-    match = findall(r"(\d+\.?\d*)h", duration_string)
+    match = re.findall(r"(\d+\.?\d*)h", duration_string)
     if match:
         hours = float(match[0])
-    match = findall(r"(\d+\.?\d*)m", duration_string)
+    match = re.findall(r"(\d+\.?\d*)m", duration_string)
     if match:
         minutes = float(match[0])
-    match = findall(r"(\d+\.?\d*)s", duration_string)
+    match = re.findall(r"(\d+\.?\d*)s", duration_string)
     if match:
         seconds = float(match[0])
     return isodate.duration_isoformat(datetime.timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds))

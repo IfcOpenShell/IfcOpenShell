@@ -17,8 +17,7 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 from collections import deque
-from collections.abc import Callable
-from functools import partial
+from collections.abc import Callable, Sequence
 from typing import Any, Literal, get_args
 
 import ifcopenshell
@@ -136,12 +135,9 @@ def append_asset(
     """
     usecase = Usecase()
     usecase.file: ifcopenshell.file = file
-    return usecase.execute(
-        library,
-        element,
-        {} if reuse_identities is None else reuse_identities,
-        assume_asset_uniqueness_by_name,
-    )
+    if reuse_identities is None:
+        reuse_identities = {}
+    return usecase.execute(library, element, reuse_identities, assume_asset_uniqueness_by_name)
 
 
 class SafeRemovalContext:
@@ -482,7 +478,7 @@ class Usecase:
                 attribute_class = None
                 if "." in attribute:
                     attribute, attribute_class = attribute.split(".")
-                value = getattr(element, attribute, [])
+                value: Sequence[ifcopenshell.entity_instance] = getattr(element, attribute, [])
                 if attribute_class:
                     for subvalue in value:
                         if subvalue.is_a(attribute_class):
@@ -784,10 +780,10 @@ class Usecase:
         attrs: dict[int, Any] = {}
 
         # Utils method for the loop.
-        def get_tuple_type(tuple_: tuple) -> type:
+        def get_first_item(tuple_: tuple) -> Any:
             while isinstance(tuple_, tuple):
                 tuple_ = tuple_[0]
-            return type(tuple_)
+            return tuple_
 
         def is_length_measure(attribute: W.attribute) -> bool:
             return "<type IfcLengthMeasure: <real>>" in str(attribute.type_of_attribute())
@@ -797,7 +793,7 @@ class Usecase:
                 return tuple(apply_to_array(sub, func) for sub in arr)
             return func(arr)
 
-        file_add_ = partial(self.file_add, conversion_factor=conversion_factor)
+        file_add_ = lambda x: self.file_add(x, conversion_factor=conversion_factor)
         apply_conversion = lambda x: x * conversion_factor
 
         # Migrate attributes to another file.
@@ -811,10 +807,10 @@ class Usecase:
 
             elif isinstance(attr_value, tuple):
                 # Assume type is consistent across the tuple.
-                tuple_type = get_tuple_type(attr_value)
-                if tuple_type == ifcopenshell.entity_instance:
+                first_item = get_first_item(attr_value)
+                if isinstance(first_item, ifcopenshell.entity_instance):
                     attr_value = apply_to_array(attr_value, file_add_)
-                elif tuple_type == float:
+                elif isinstance(first_item, (int, float)) and not isinstance(first_item, bool):
                     attributes = get_attributes()
                     if is_length_measure(attributes[attr_index]):
                         get_conversion_factor()  # Ensure conversion factor is not None.

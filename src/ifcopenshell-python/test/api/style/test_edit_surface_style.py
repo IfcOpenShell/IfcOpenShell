@@ -153,13 +153,13 @@ class TestEditSurfaceStyle(test.bootstrap.IFC4):
 
     def test_editing_lighting_style(self):
         style = self.file.createIfcSurfaceStyleLighting()
-        attributes = (
+        names = (
             "DiffuseTransmissionColour",
             "DiffuseReflectionColour",
             "TransmissionColour",
             "ReflectanceColour",
         )
-        attributes = {a: {"Red": 1, "Green": 1, "Blue": 1} for a in attributes}
+        attributes = {a: {"Red": 1, "Green": 1, "Blue": 1} for a in names}
         ifcopenshell.api.style.edit_surface_style(
             self.file,
             style=style,

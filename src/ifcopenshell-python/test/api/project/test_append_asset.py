@@ -201,7 +201,7 @@ class TestAppendAssetIFC2X3(test.bootstrap.IFC2X3):
         element_type.OwnerHistory = history
         item = library.createIfcBoundingBox()
         library.createIfcStyledItem(Item=item)
-        context = self.file.createIfcGeometricRepresentationContext()
+        context = library.createIfcGeometricRepresentationContext()
         mapped_rep = library.createIfcShapeRepresentation(Items=[item], ContextOfItems=context)
         element_type.RepresentationMaps = [library.createIfcRepresentationMap(MappedRepresentation=mapped_rep)]
 
