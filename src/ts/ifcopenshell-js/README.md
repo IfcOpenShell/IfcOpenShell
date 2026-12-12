@@ -20,9 +20,11 @@ wall.Name = 'Updated';
 
 ## Bundled apps with selected plugins
 
-Use `ifcopenshell/core` to include only the WASM plugins your app loads. This
-entry requires `wasmAssets`; `ifcopenshell` keeps zero-config initialization.
-Include any dependencies listed by the selected plugin entries in the manifest.
+A bundler copies every WASM file that the imported modules refer to. The
+`ifcopenshell` entry refers to all packaged plugins, so a bundled app ships all
+of them. Use `ifcopenshell/core` to ship only the plugins that your app imports.
+This entry requires `wasmAssets`; `ifcopenshell` keeps zero-config
+initialization.
 
 ```ts
 import { init } from 'ifcopenshell/core';
@@ -45,6 +47,11 @@ await runtime.loadPlugin('schema', 'ifc4');
 await runtime.loadPlugin('mapping', 'ifc4');
 await runtime.loadPlugin('kernel', 'manifold');
 ```
+
+Each plugin entry is `@ifcopenshell/wasm/plugins/<kind>/<id>`, with the kinds and
+ids of `ifcopenshell_plugins.json`. Also put the plugins that an entry
+`depends` on in the manifest: the `igs`, `stp`, `svg` and `ttl` geometry
+serializers and both `tree` plugins need `kernel: { opencascade }`.
 
 For externally served assets, import `resolveUrls` from
 `@ifcopenshell/wasm/core` and pass `await resolveUrls(baseUrl)` as `wasmAssets`.
@@ -70,6 +77,8 @@ if (iterator.initialize()) do {
 ## Examples
 
 [`examples/threejs.html`](./examples/threejs.html) and [`examples/babylon.html`](./examples/babylon.html) load `ifcopenshell` and `@ifcopenshell/wasm` from the jsDelivr CDN. Serve `src/ts` over HTTP and open either page.
+
+[`examples/vite`](./examples/vite/main.js) and [`examples/webpack`](./examples/webpack/main.js) bundle a page with `ifcopenshell/core` and the IFC4 schema plugin; each build contains two WASM files. Build this package first, then run `npm install` and `npm run build` in the example folder. Serve `vite/dist` or the `webpack` folder over HTTP.
 
 ## Documentation
 
