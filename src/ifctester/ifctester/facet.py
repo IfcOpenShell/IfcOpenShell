@@ -1078,12 +1078,14 @@ class Restriction:
                     if not isinstance(other, str):
                         return False
                     value = value if isinstance(value, list) else [value]
-                    for pattern in value:
-                        xsd_pattern = translate_pattern(
-                            pattern, back_references=False, lazy_quantifiers=False, anchors=False
-                        )
-                        if re.compile(xsd_pattern).fullmatch(other) is None:
-                            return False
+                    if not any(
+                        re.compile(
+                            translate_pattern(pattern, back_references=False, lazy_quantifiers=False, anchors=False)
+                        ).fullmatch(other)
+                        is not None
+                        for pattern in value
+                    ):
+                        return False
                 elif constraint == "length":
                     if len(str(other)) != int(value):
                         return False
