@@ -2444,15 +2444,18 @@ class Drawing(bonsai.core.tool.Drawing):
         """Return the openings of the elements that the drawing's Exclude filter matches,
         so the drawing can show their hosts uncut (#7472). An opening with no status of its
         own follows its fillings: it counts as excluded when every filling is, e.g. a new window.
-        An opening with a demolition infill stays cut, as the infill fills it."""
+        Only an opening in a different phase from its host is uncut, e.g. a NEW opening in an
+        EXISTING wall: an Exclude that hides openings for another reason, such as a group, leaves
+        their hosts cut. An opening with a demolition infill stays cut, as the infill fills it."""
         from bonsai.bim.module.void.demolition_infill import has_infill
 
-        openings = {
-            rel.RelatedOpeningElement
+        hosts = {
+            rel.RelatedOpeningElement: e
             for e in elements
             for rel in getattr(e, "HasOpenings", ())
             if not has_infill(rel.RelatedOpeningElement)
         }
+        openings = set(hosts)
         exclude = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude")
         if not openings or not exclude:
             return set()
@@ -2466,16 +2469,18 @@ class Drawing(bonsai.core.tool.Drawing):
             excluded = ifcopenshell.util.selector.filter_elements(ifc_file, data["query"])
         else:
             excluded = ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
-        return {
-            opening
-            for opening in openings
-            if opening in excluded
-            or (
-                not tool.Sequence.get_element_status(opening)
-                and (fillings := [rel.RelatedBuildingElement for rel in opening.HasFillings])
-                and all(filling in excluded for filling in fillings)
-            )
-        }
+        result = set()
+        for opening in openings:
+            if statuses := tool.Sequence.get_element_status(opening):
+                is_excluded = opening in excluded
+            elif fillings := [rel.RelatedBuildingElement for rel in opening.HasFillings]:
+                statuses = set().union(*(tool.Sequence.get_element_status(f) for f in fillings))
+                is_excluded = opening in excluded or all(filling in excluded for filling in fillings)
+            else:
+                continue
+            if is_excluded and not statuses <= tool.Sequence.get_element_status(hosts[opening]):
+                result.add(opening)
+        return result
 
     @classmethod
     def get_drawing_spaces(cls, drawing: ifcopenshell.entity_instance) -> set[ifcopenshell.entity_instance]:

@@ -548,8 +548,18 @@ class TestGetDrawingExcludedOpenings(NewFile):
         old = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcOpeningElement", name="Old")
         ifcopenshell.api.feature.add_feature(ifc, feature=new, element=wall)
         ifcopenshell.api.feature.add_feature(ifc, feature=old, element=wall)
+        self.set_status(ifc, wall, "EXISTING")
+        self.set_status(ifc, new, "NEW")
         drawing = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcAnnotation", name="Plan")
         return ifc, wall, new, drawing
+
+    def set_status(self, ifc, element, status):
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=element, name="EPset_Status")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Status": [status]})
+
+    def set_exclude(self, ifc, drawing, query):
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=drawing, name="EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Exclude": query})
 
     def test_openings_matched_by_the_exclude_filter(self):
         ifc, wall, new, drawing = self.create_wall_with_openings()
@@ -562,6 +572,7 @@ class TestGetDrawingExcludedOpenings(NewFile):
         old = next(rel.RelatedOpeningElement for rel in wall.HasOpenings if rel.RelatedOpeningElement != new)
         window = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcWindow", name="New")
         ifcopenshell.api.feature.add_filling(ifc, opening=old, element=window)
+        self.set_status(ifc, window, "NEW")
         pset = ifcopenshell.api.pset.add_pset(ifc, product=drawing, name="EPset_Drawing")
         ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Exclude": "IfcWindow, Name=New"})
         assert subject.get_drawing_excluded_openings(drawing, {wall}, ifc) == {old}
@@ -579,6 +590,18 @@ class TestGetDrawingExcludedOpenings(NewFile):
 
     def test_no_exclude_filter(self):
         ifc, wall, new, drawing = self.create_wall_with_openings()
+        assert subject.get_drawing_excluded_openings(drawing, {wall}, ifc) == set()
+
+    def test_an_opening_in_the_same_phase_as_its_host_stays_cut(self):
+        # e.g. an Exclude that hides openings by group, not by status
+        ifc, wall, new, drawing = self.create_wall_with_openings()
+        self.set_status(ifc, wall, "NEW")
+        self.set_exclude(ifc, drawing, "IfcOpeningElement, Name=New")
+        assert subject.get_drawing_excluded_openings(drawing, {wall}, ifc) == set()
+
+    def test_an_opening_without_any_status_stays_cut(self):
+        ifc, wall, new, drawing = self.create_wall_with_openings()
+        self.set_exclude(ifc, drawing, "IfcOpeningElement, Name=Old")
         assert subject.get_drawing_excluded_openings(drawing, {wall}, ifc) == set()
 
 
