@@ -1008,9 +1008,9 @@ rules:
       {% for item in body if item.__class__.__name__ != "AnnAssign" %}{{ item | emit_in("member") | indent(2, true) }}
       {% endfor %}}
   # tree.children[i].value of a token in a lark.Transformer: the token's text, which the Transformer of helpers/lark
-  # passes on in place of the token.
+  # passes on in place of the token. Code that reads a Lark.js tree itself (util/cost) gets tokens, and keeps .value.
   - input: {node: Attribute, value: {node: Subscript, value: {node: Attribute, attr: children}}, attr: value}
-    when: '"lark" in imported_modules and node.ctx.__class__.__name__ == "Load"'
+    when: '"lark" in imported_modules and node.ctx.__class__.__name__ == "Load" and current_class in classes and classes[current_class].bases | map("source") | select("in", ["lark.Transformer", "Transformer"]) | list | length > 0'
     output: '{{ node.value | emit }}'
   # A lark.Transformer subclass: its methods, named after rules and terminals, transform Lark.js trees
   # (src/helpers/lark.ts). A constructor of a subclass calls super() first, as TS requires.
