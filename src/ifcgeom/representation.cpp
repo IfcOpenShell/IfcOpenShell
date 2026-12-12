@@ -17,6 +17,7 @@
  *                                                                              *
  ********************************************************************************/
 
+#include <cmath>
 #include "representation.h"
 
 
@@ -212,7 +213,13 @@ int ifcopenshell::geom::triangulation::addVertex(int item_id, int material_index
 	const double Z = convert ? (pZ /unit_magnitude) : pZ;
 	int i = (int)verts_.size() / 3;
 	if (settings().get<ifcopenshell::geom::settings::WeldVertices>().get()) {
-		const vertex_key key = std::make_tuple(item_id, material_index, X, Y, Z);
+		// Faces of one shape can carry different locations, e.g. after a boolean
+		// operation the untouched faces keep the operand's placement while the new
+		// faces are built in place. Transforming a shared node along two paths leaves
+		// it a few ulps apart, so the key is quantised rather than compared exactly.
+		const double quantum = 1.e-9;
+		const vertex_key key = std::make_tuple(item_id, material_index,
+			std::round(X / quantum) * quantum, std::round(Y / quantum) * quantum, std::round(Z / quantum) * quantum);
 		typename vertex_key_map::const_iterator it = welds.find(key);
 		if (it != welds.end()) {
 			// Return index for previously encountered point
