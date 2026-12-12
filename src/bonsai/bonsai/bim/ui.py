@@ -499,6 +499,31 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         description=("If enabled, snapping will be enabled on new sessions.\nIt is recommended to keep this `Enabled`"),
     )
     should_play_chaching_sound: BoolProperty(name="Play A Cha-Ching Sound When Project Costs Updates", default=False)
+    auto_demolition_infills: BoolProperty(
+        name="Automatic Demolition Infills",
+        default=False,
+        description=(
+            "Give each new opening in an existing host a demolition infill, the piece of the host it removes, "
+            "and remove it again when the statuses no longer match. An opening with no status follows its "
+            "fillings, e.g. a new window. Infills added by hand are never removed automatically"
+        ),
+    )
+    demolition_infill_status_pset: bpy.props.EnumProperty(
+        name="Status Property Set",
+        items=[
+            (
+                "COMMON",
+                "Pset_*Common",
+                "Write the status to the infill's common set, e.g. Pset_WallCommon",
+            ),
+            ("EPSET", "EPset_Status", "Write the status to EPset_Status"),
+        ],
+        default="COMMON",
+        description=(
+            "Where demolition infills write their own EXISTING and DEMOLISH statuses. Statuses of openings, "
+            "fillings and hosts are read from both, as the status filter does"
+        ),
+    )
     tmp_dir: StringProperty(
         name="Temporary Directory",
         description="Path to create and store temporary files. If left blank, a system default will be used.",
@@ -814,6 +839,10 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
                 box.prop(self.gizmos, feature.name)
 
     def draw_model_settings(self, layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
+        row = layout.row(align=True)
+        row.prop(self, "auto_demolition_infills")
+        row.operator("bim.update_demolition_infills", text="", icon="FILE_REFRESH")
+        layout.prop(self, "demolition_infill_status_pset")
         layout.prop(self, "occurrence_name_style")
         if self.occurrence_name_style == "CUSTOM":
             layout.prop(self, "occurrence_name_function")

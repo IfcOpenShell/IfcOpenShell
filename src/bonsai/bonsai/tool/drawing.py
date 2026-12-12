@@ -2435,6 +2435,49 @@ class Drawing(bonsai.core.tool.Drawing):
         return elements
 
     @classmethod
+    def get_drawing_excluded_openings(
+        cls,
+        drawing: ifcopenshell.entity_instance,
+        elements: Iterable[ifcopenshell.entity_instance],
+        ifc_file: ifcopenshell.file,
+    ) -> set[ifcopenshell.entity_instance]:
+        """Return the openings of the elements that the drawing's Exclude filter matches,
+        so the drawing can show their hosts uncut (#7472). An opening with no status of its
+        own follows its fillings: it counts as excluded when every filling is, e.g. a new window.
+        An opening with a demolition infill stays cut, as the infill fills it."""
+        from bonsai.bim.module.void.demolition_infill import has_infill
+
+        openings = {
+            rel.RelatedOpeningElement
+            for e in elements
+            for rel in getattr(e, "HasOpenings", ())
+            if not has_infill(rel.RelatedOpeningElement)
+        }
+        exclude = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude")
+        if not openings or not exclude:
+            return set()
+        try:
+            data = json.loads(exclude)
+        except (json.JSONDecodeError, ValueError):
+            data = None
+        if isinstance(data, dict) and "filter_structure" in data:
+            excluded = tool.Search.execute_filter_groups_from_json(data, ifc_file)
+        elif isinstance(data, dict) and "query" in data:
+            excluded = ifcopenshell.util.selector.filter_elements(ifc_file, data["query"])
+        else:
+            excluded = ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
+        return {
+            opening
+            for opening in openings
+            if opening in excluded
+            or (
+                not tool.Sequence.get_element_status(opening)
+                and (fillings := [rel.RelatedBuildingElement for rel in opening.HasFillings])
+                and all(filling in excluded for filling in fillings)
+            )
+        }
+
+    @classmethod
     def get_drawing_spaces(cls, drawing: ifcopenshell.entity_instance) -> set[ifcopenshell.entity_instance]:
         ifc_file = tool.Ifc.get()
         pset = ifcopenshell.util.element.get_psets(drawing).get("EPset_Drawing", {})
@@ -2646,6 +2689,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 if obj.hide_get() is False:
                     visible_objects.append(obj)
         tool.Blender.isolate_objects(visible_objects)
+        # Show hosts uncut by the openings the drawing excludes, as the drawing prints them (#7472).
+        tool.Sequence.set_hidden_openings(cls.get_drawing_excluded_openings(drawing, filtered_elements, tool.Ifc.get()))
 
         cls.import_camera_props(drawing, camera.data)
 
