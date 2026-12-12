@@ -1402,6 +1402,12 @@ if "occ" in targets:
     elif OCCT_VERSION >= "7.7.2":
         occt_args.append("-DBUILD_MODULE_DETools=OFF")
 
+    # UnifySameDomain never marks the first face of a same-domain group as processed, so a
+    # later group can merge that face a second time; ReShape::Merge then drops the other
+    # faces of the first group and opens the shell (#455). Verified against 7.8.1.
+    if "7.8" <= OCCT_VERSION < "7.9":
+        patches.append("./patches/occt/unifysamedomain-starter-face-processed.patch")
+
     if WASM:
         patches.append("./patches/occt/no_em_js.patch")
     if NATIVE_WASM:
