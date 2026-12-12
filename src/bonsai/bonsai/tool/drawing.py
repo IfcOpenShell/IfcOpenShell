@@ -2356,6 +2356,22 @@ class Drawing(bonsai.core.tool.Drawing):
         return ifcopenshell.util.element.get_psets(drawing).get("EPset_Drawing", {}).get("HasAnnotation", False)
 
     @classmethod
+    def filter_elements_by_selector(
+        cls, selector: str, ifc_file: ifcopenshell.file
+    ) -> set[ifcopenshell.entity_instance]:
+        """Elements matched by an EPset_Drawing Include or Exclude value: JSON with a filter_structure or a query,
+        or a plain selector query"""
+        try:
+            data = json.loads(selector)
+            if isinstance(data, dict) and "filter_structure" in data:
+                return tool.Search.execute_filter_groups_from_json(data, ifc_file)
+            if isinstance(data, dict) and "query" in data:
+                return ifcopenshell.util.selector.filter_elements(ifc_file, data["query"])
+        except (json.JSONDecodeError, ValueError):
+            pass
+        return ifcopenshell.util.selector.filter_elements(ifc_file, selector)
+
+    @classmethod
     def get_drawing_elements(
         cls, drawing: ifcopenshell.entity_instance, ifc_file: Optional[ifcopenshell.file] = None
     ) -> set[ifcopenshell.entity_instance]:
@@ -2374,16 +2390,7 @@ class Drawing(bonsai.core.tool.Drawing):
             camera_view_elements = cls.get_elements_in_camera_view(tool.Ifc.get_object(drawing), bpy.data.objects)
 
         if include:
-            try:
-                data = json.loads(include)
-                if isinstance(data, dict) and "filter_structure" in data:
-                    elements = tool.Search.execute_filter_groups_from_json(data, ifc_file)
-                elif isinstance(data, dict) and "query" in data:
-                    elements = ifcopenshell.util.selector.filter_elements(ifc_file, data["query"])
-                else:
-                    elements = ifcopenshell.util.selector.filter_elements(ifc_file, include)
-            except (json.JSONDecodeError, ValueError):
-                elements = ifcopenshell.util.selector.filter_elements(ifc_file, include)
+            elements = cls.filter_elements_by_selector(include, ifc_file)
             # The Include filter chooses which elements may appear, but they must
             # still fall within the drawing's camera boundary.
             if camera_view_elements is not None:
@@ -2419,18 +2426,7 @@ class Drawing(bonsai.core.tool.Drawing):
 
         exclude = pset.get("Exclude", None)
         if exclude:
-            try:
-                data = json.loads(exclude)
-                if isinstance(data, dict) and "filter_structure" in data:
-                    exclude_elements = tool.Search.execute_filter_groups_from_json(data, ifc_file)
-                    elements -= exclude_elements
-                elif isinstance(data, dict) and "query" in data:
-                    elements -= ifcopenshell.util.selector.filter_elements(ifc_file, data["query"])
-                else:
-                    elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
-            except (json.JSONDecodeError, ValueError):
-                elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
-                elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
+            elements -= cls.filter_elements_by_selector(exclude, ifc_file)
         elements -= set(ifc_file.by_type("IfcOpeningElement"))
         return elements
 
@@ -2444,18 +2440,7 @@ class Drawing(bonsai.core.tool.Drawing):
         # NOTE: EPset_Drawing.Include is not used to avoid adding other elements besides spaces
         exclude = pset.get("Exclude", None)
         if exclude:
-            try:
-                data = json.loads(exclude)
-                if isinstance(data, dict) and "filter_structure" in data:
-                    exclude_elements = tool.Search.execute_filter_groups_from_json(data, ifc_file)
-                    elements -= exclude_elements
-                elif isinstance(data, dict) and "query" in data:
-                    elements -= ifcopenshell.util.selector.filter_elements(ifc_file, data["query"])
-                else:
-                    elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
-            except (json.JSONDecodeError, ValueError):
-                elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
-                elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
+            elements -= cls.filter_elements_by_selector(exclude, ifc_file)
         return elements
 
     @classmethod

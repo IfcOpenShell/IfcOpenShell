@@ -423,6 +423,17 @@ class TestExportTextLiteralAttributes(NewFile):
         ]
 
 
+class TestFilterElementsBySelector(NewFile):
+    def test_run(self):
+        ifc = ifcopenshell.file()
+        wall = ifc.createIfcWall(ifcopenshell.guid.new())
+        ifc.createIfcSlab(ifcopenshell.guid.new())
+        assert subject.filter_elements_by_selector("IfcWall", ifc) == {wall}
+        assert subject.filter_elements_by_selector('{"query": "IfcWall"}', ifc) == {wall}
+        structure = '{"filter_structure": [[{"type": "entity", "value": "IfcWall"}]]}'
+        assert subject.filter_elements_by_selector(structure, ifc) == {wall}
+
+
 class TestGetAnnotationContext(NewFile):
     def test_run(self):
         ifc = ifcopenshell.file()
