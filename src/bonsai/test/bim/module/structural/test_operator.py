@@ -20,7 +20,12 @@ from mathutils import Vector
 
 import bonsai.bim.module.structural.ui as ui
 import bonsai.tool as tool
-from bonsai.bim.module.structural.data import LoadGroupDecorationData, StructuralLoadCasesData, StructuralLoadsData
+from bonsai.bim.module.structural.data import (
+    LoadGroupDecorationData,
+    StructuralLoadCasesData,
+    StructuralLoadsData,
+    StructuralMemberData,
+)
 from bonsai.bim.module.structural.decorator import LoadsDecorator
 from bonsai.bim.module.structural.operator import PickStructuralLoads, StructuralForceInput, get_load_unit_symbol
 from bonsai.bim.module.structural.ui import BIM_PT_structural_loads
@@ -128,6 +133,96 @@ class TestAddCurveItem(NewFile):
         )
         bpy.ops.bim.add_element(skip_dialog=True)
         assert tool.Ifc.get().by_type("IfcStructuralCurveMember")
+
+
+class TestLinkingBuildingElements(NewFile):
+    def setup_member_and_wall(self) -> tuple[ifcopenshell.entity_instance, ifcopenshell.entity_instance]:
+        bpy.ops.bim.create_project()
+        props = tool.Root.get_root_props()
+        props.ifc_product, props.ifc_class, props.representation_template = (
+            "IfcStructuralItem",
+            "IfcStructuralSurfaceMember",
+            "FACE",
+        )
+        bpy.ops.bim.add_element(skip_dialog=True)
+        member = tool.Ifc.get().by_type("IfcStructuralSurfaceMember")[0]
+        mesh = bpy.data.meshes.new("Wall")
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 0, 1)], [], [(0, 1, 2)])
+        obj = bpy.data.objects.new("Wall", mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        bpy.ops.bim.assign_class(obj=obj.name, ifc_class="IfcWall")
+        wall = tool.Ifc.get().by_type("IfcWall")[0]
+        return member, wall
+
+    def select(self, active, *others):
+        bpy.ops.object.select_all(action="DESELECT")
+        for element in (active,) + others:
+            tool.Ifc.get_object(element).select_set(True)
+        bpy.context.view_layer.objects.active = tool.Ifc.get_object(active)
+
+    def test_linking_the_selected_building_element_to_the_active_member(self):
+        member, wall = self.setup_member_and_wall()
+        self.select(member, wall)
+        bpy.ops.bim.assign_structural_building_elements()
+        (rel,) = tool.Ifc.get().by_type("IfcRelAssignsToProduct")
+        assert rel.RelatingProduct == member
+        assert rel.RelatedObjects == (wall,)
+
+    def test_nothing_to_link_without_a_building_element_selected(self):
+        member, wall = self.setup_member_and_wall()
+        self.select(member)
+        assert not bpy.ops.bim.assign_structural_building_elements.poll()
+        self.select(wall, member)
+        assert not bpy.ops.bim.assign_structural_building_elements.poll()
+
+    def test_not_linking_openings_or_virtual_elements(self):
+        member, wall = self.setup_member_and_wall()
+        others = []
+        for ifc_class in ("IfcOpeningElement", "IfcVirtualElement"):
+            obj = bpy.data.objects.new(ifc_class, None)
+            bpy.context.scene.collection.objects.link(obj)
+            bpy.ops.bim.assign_class(obj=obj.name, ifc_class=ifc_class)
+            others.append(tool.Ifc.get_entity(obj))
+        self.select(member, *others)
+        assert not bpy.ops.bim.assign_structural_building_elements.poll()
+        self.select(member, wall, *others)
+        bpy.ops.bim.assign_structural_building_elements()
+        (rel,) = tool.Ifc.get().by_type("IfcRelAssignsToProduct")
+        assert rel.RelatedObjects == (wall,)
+
+    def test_nothing_to_unlink_without_an_active_member(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=member, related_object=wall)
+        self.select(wall)
+        assert not bpy.ops.bim.unassign_structural_building_element.poll()
+        bpy.context.view_layer.objects.active = None
+        assert not bpy.ops.bim.unassign_structural_building_element.poll()
+
+    def test_not_linking_again_what_is_linked_the_other_way_round(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=wall, related_object=member)
+        self.select(member, wall)
+        bpy.ops.bim.assign_structural_building_elements()
+        assert len(tool.Ifc.get().by_type("IfcRelAssignsToProduct")) == 1
+
+    def test_unlinking_whichever_way_round_it_was_linked(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=wall, related_object=member)
+        self.select(member)
+        bpy.ops.bim.unassign_structural_building_element(element=wall.id())
+        assert not tool.Ifc.get().by_type("IfcRelAssignsToProduct")
+
+    def test_panel_lists_the_linked_elements(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=member, related_object=wall)
+        self.select(member)
+        StructuralMemberData.is_loaded = False
+        panel = mock.MagicMock()
+        row = panel.layout.row.return_value
+        ui.BIM_PT_structural_member_building_elements.draw(panel, bpy.context)
+        assert mock.call(text="IfcWall/Wall", icon="OBJECT_DATA") in row.label.mock_calls
+        ids = {c.args[0] for c in row.operator.mock_calls if c.args}
+        assert {"bim.select_entity", "bim.unassign_structural_building_element"} <= ids
 
 
 class TestSelectStructuralAnalysisModelItems(NewFile):

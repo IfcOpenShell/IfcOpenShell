@@ -500,6 +500,20 @@ class Structural(bonsai.core.tool.Structural):
         return [e for e in elements if e.is_a("IfcStructuralItem")]
 
     @classmethod
+    def get_building_elements(cls, member: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
+        """The building elements a structural member stands for, linked either way round"""
+        return ifcopenshell.util.structural.get_building_elements(member)
+
+    @classmethod
+    def is_assigned_to_product(cls, a: ifcopenshell.entity_instance, b: ifcopenshell.entity_instance) -> bool:
+        """Whether an IfcRelAssignsToProduct links the two, either way round"""
+        return any(
+            rel.is_a("IfcRelAssignsToProduct") and rel.RelatingProduct == other
+            for one, other in ((a, b), (b, a))
+            for rel in one.HasAssignments or []
+        )
+
+    @classmethod
     def is_in_structural_analysis_model(
         cls, element: ifcopenshell.entity_instance, model: ifcopenshell.entity_instance
     ) -> bool:

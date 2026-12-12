@@ -580,6 +580,67 @@ class UnassignStructuralAnalysisModelFromBuilding(bpy.types.Operator, tool.Ifc.O
         )
 
 
+class AssignStructuralBuildingElements(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.assign_structural_building_elements"
+    bl_label = "Link Selected Building Elements"
+    bl_description = (
+        "Link the active structural member to the selected building elements it stands for "
+        "(IfcRelAssignsToProduct), so that results and checks can be traced to them"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if not cls.get_member(context):
+            cls.poll_message_set("Make a structural member the active object.")
+            return False
+        if not cls.get_elements(context):
+            cls.poll_message_set("Select the building elements to link, as well as the member.")
+            return False
+        return True
+
+    @staticmethod
+    def get_member(context) -> Union[ifcopenshell.entity_instance, None]:
+        if not tool.Ifc.get() or not (obj := context.active_object):
+            return None
+        element = tool.Ifc.get_entity(obj)
+        return element if element and element.is_a("IfcStructuralMember") else None
+
+    @staticmethod
+    def get_elements(context) -> list[ifcopenshell.entity_instance]:
+        # A structural member never stands for an opening, projection, surface feature or virtual element.
+        elements = (tool.Ifc.get_entity(obj) for obj in context.selected_objects)
+        return [
+            e
+            for e in elements
+            if e and e.is_a("IfcElement") and not e.is_a("IfcFeatureElement") and not e.is_a("IfcVirtualElement")
+        ]
+
+    def _execute(self, context):
+        member = self.get_member(context)
+        assert member
+        core.assign_building_elements(tool.Ifc, tool.Structural, member, self.get_elements(context))
+
+
+class UnassignStructuralBuildingElement(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.unassign_structural_building_element"
+    bl_label = "Unlink Building Element"
+    bl_description = "Remove the link between the active structural member and this building element"
+    bl_options = {"REGISTER", "UNDO"}
+    element: bpy.props.IntProperty()
+
+    @classmethod
+    def poll(cls, context):
+        if not AssignStructuralBuildingElements.get_member(context):
+            cls.poll_message_set("Make a structural member the active object.")
+            return False
+        return True
+
+    def _execute(self, context):
+        member = AssignStructuralBuildingElements.get_member(context)
+        core.unassign_building_element(tool.Ifc, member, tool.Ifc.get().by_id(self.element))
+
+
 class AssignStructuralAnalysisModel(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.assign_structural_analysis_model"
     bl_label = "Assign Structural Analysis Model"
