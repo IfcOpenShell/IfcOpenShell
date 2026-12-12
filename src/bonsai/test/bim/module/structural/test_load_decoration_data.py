@@ -31,8 +31,10 @@ import ifcopenshell.api.root
 import ifcopenshell.api.structural
 import ifcopenshell.guid
 import numpy as np
+import pytest
 from mathutils import Matrix, Vector
 
+import bonsai.bim.handler
 import bonsai.bim.module.structural.decorator as decorator_module
 import bonsai.tool as tool
 from bonsai.bim.module.structural.decorator import LoadsDecorator
@@ -637,3 +639,34 @@ class TestAreaLoadLabels(NewIfc):
         info = self.get_planar_loads()
         assert info.text_info == []
         assert info.info == []
+
+
+class TestLoadsRebuiltOnlyWhenTheIfcChanges(NewIfc):
+    @pytest.fixture(autouse=True)
+    def installed(self, setup):
+        # Installed as LoadsDecorator.install does, without its draw handlers (headless, there is no GPU), once the
+        # project is made.
+        LoadsDecorator.decoration_data = MagicMock()
+        LoadsDecorator.is_installed = True
+        LoadsDecorator.update()
+        LoadsDecorator.decoration_data.update.reset_mock()
+        yield LoadsDecorator.decoration_data.update
+        LoadsDecorator.is_installed = False
+        LoadsDecorator.decoration_data = None
+        LoadsDecorator.ifc_state = ()
+
+    def test_selecting_an_object_leaves_the_loads(self, installed):
+        obj = bpy.data.objects.new("Object", None)
+        bpy.context.scene.collection.objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        bonsai.bim.handler.active_object_callback()
+        installed.assert_not_called()
+
+    def test_an_ifc_operator_rebuilds_them(self, installed):
+        bpy.ops.bim.add_structural_load_case()
+        installed.assert_called_once()
+
+    def test_another_file_rebuilds_them(self, installed):
+        tool.Ifc.set(ifcopenshell.file())
+        bonsai.bim.handler.refresh_ui_data()
+        installed.assert_called_once()

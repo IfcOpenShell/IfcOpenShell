@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
+import weakref
 from collections.abc import Iterable
 from typing import Union
 
@@ -91,6 +92,7 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
     pickables = []
     hovered: Union[dict, None] = None
     is_picking = False  # Whether bim.pick_structural_loads is running.
+    ifc_state: tuple = ()  # The IFC the drawing data was made from, see get_ifc_state.
 
     @classmethod
     def install(cls, context: bpy.types.Context) -> None:
@@ -115,6 +117,7 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
         super().uninstall()
         cls.pickables = []
         cls.hovered = None
+        cls.ifc_state = ()
         cls.redraw_properties()
 
     @classmethod
@@ -125,9 +128,27 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
                 if area.type == "PROPERTIES":
                     area.tag_redraw()
 
+    @staticmethod
+    def get_ifc_state() -> tuple:
+        """The file and its last transaction, which every IFC operator, undo and redo moves on
+
+        The file is held by a weak reference: another file loaded where a freed one was has the same id(), and its
+        last transaction is empty again, but a reference to a freed file equals no other.
+        """
+        from bonsai.bim.ifc import IfcStore
+
+        ifc_file = tool.Ifc.get()
+        return (weakref.ref(ifc_file) if ifc_file is not None else None, IfcStore.last_transaction)
+
+    @classmethod
+    def is_ifc_changed(cls) -> bool:
+        """Whether the IFC may have changed since the drawing data was made"""
+        return cls.ifc_state != cls.get_ifc_state()
+
     @classmethod
     def update(cls) -> None:
         cls.decoration_data.update()
+        cls.ifc_state = cls.get_ifc_state()
         cls.text_info = cls.decoration_data.text_info
         cls.shader_info = cls.decoration_data.info
         cls.pickables = cls.decoration_data.pickables
