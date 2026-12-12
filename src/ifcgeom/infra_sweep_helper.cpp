@@ -136,11 +136,14 @@ taxonomy::loft::ptr ifcopenshell::geom::make_loft(const ifcopenshell::geom::sett
 	// @todo this "if" statement is not really required because the function returns at the start if the Directrix is not a function_item function
 	if (fn) {
 		function_item_evaluator evaluator(settings, fn);
-		double start = std::max(0., cross_sections.front().dist_along);
-		double end = std::min(fn->length(), cross_sections.back().dist_along);
+		// The directrix is evaluated at distances along it, over its own domain [start(), end()]. That
+		// domain need not begin at 0: an IfcGradientCurve whose vertical starts past the start of its
+		// base curve starts there, so its length() is not where it ends.
+		double start = std::max(fn->start(), cross_sections.front().dist_along);
+		double end = std::min(fn->end(), cross_sections.back().dist_along);
 
 		if (end - start < 1.e-9) {
-			logger.warning("GEO", 40, "Empty sweep domain with start at " + std::to_string(cross_sections.front().dist_along) + " end at " + std::to_string(cross_sections.back().dist_along) + " and curve domain length " + std::to_string(fn->length()), inst);
+			logger.warning("GEO", 40, "Empty sweep domain with start at " + std::to_string(cross_sections.front().dist_along) + " end at " + std::to_string(cross_sections.back().dist_along) + " and curve domain " + std::to_string(fn->start()) + " to " + std::to_string(fn->end()), inst);
 			return nullptr;
 		}
 
