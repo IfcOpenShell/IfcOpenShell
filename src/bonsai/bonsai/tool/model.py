@@ -21,10 +21,11 @@
 from __future__ import annotations
 
 import collections.abc
+import hashlib
 import json
 from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
-from math import atan, cos, degrees, pi, radians
+from math import atan, atan2, cos, degrees, pi, radians, tau
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -54,6 +55,7 @@ import ifcopenshell.util.shape_builder
 import ifcopenshell.util.unit
 import mathutils
 import numpy as np
+import numpy.typing as npt
 import shapely
 from ifcopenshell.util.shape_builder import ShapeBuilder, np_to_3d
 from mathutils import Matrix, Vector
@@ -512,6 +514,425 @@ class Model(bonsai.core.tool.Model):
             group.add(circle, 1, "REPLACE")
 
         return obj
+
+    EXTRUSION_HANDLE_GROUP = "BBIM_EXTRUSION_HANDLE"
+    REVOLVE_START_GROUP = EXTRUSION_HANDLE_GROUP + "_START"
+    REVOLVE_AXIS_GROUP = EXTRUSION_HANDLE_GROUP + "_AXIS"
+
+    @classmethod
+    def add_extrusion_handle(cls, obj: bpy.types.Object, extrusion: ifcopenshell.entity_instance) -> None:
+        """Add a loose vertex to an imported profile at the far end of its extrusion.
+
+        It sits at the profile's centre plus the extrusion vector, in the item's own frame. The extrusion vector
+        and the handle's position are stored on the mesh, to tell how the handle moved when leaving edit mode
+        (see ``plan_profile_edit``). Call after storing the profile's own vertices as ``bbim_profile_co``.
+        """
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        co = np.empty(len(mesh.vertices) * 3)
+        mesh.vertices.foreach_get("co", co)
+        centre = co.reshape(-1, 3).mean(axis=0)
+        direction = np.array(extrusion.ExtrudedDirection.DirectionRatios, dtype=float)
+        vector = direction / np.linalg.norm(direction) * extrusion.Depth * unit_scale
+
+        mesh.vertices.add(1)
+        handle = mesh.vertices[-1]
+        handle.co = centre + vector
+        for group in list(obj.vertex_groups):
+            if cls.EXTRUSION_HANDLE_GROUP in group.name:
+                obj.vertex_groups.remove(group)
+        obj.vertex_groups.new(name=cls.EXTRUSION_HANDLE_GROUP).add([handle.index], 1.0, "REPLACE")
+        mesh["bbim_extrusion_vector"] = vector.tolist()
+        mesh["bbim_extrusion_handle"] = list(handle.co)  # As stored, in single precision
+
+    @classmethod
+    def get_revolve_axis(cls, revolve: ifcopenshell.entity_instance) -> tuple[np.ndarray, np.ndarray]:
+        """A revolved solid's axis point, in metres, and unit direction, in the item's own frame."""
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        point = np.array(revolve.Axis.Location.Coordinates, dtype=float) * unit_scale
+        point = np.pad(point, (0, 3 - len(point)))
+        direction = np.array(revolve.Axis.Axis.DirectionRatios if revolve.Axis.Axis else (0.0, 0.0, 1.0), dtype=float)
+        return point, direction / np.linalg.norm(direction)
+
+    @classmethod
+    def rotate_about_axis(
+        cls, co: np.ndarray, point: np.ndarray, direction: np.ndarray, angle: float
+    ) -> np.ndarray:
+        """Rotate points by ``angle`` radians about an axis, anticlockwise looking down its direction."""
+        v = np.asarray(co, dtype=float) - point
+        cos, sin = np.cos(angle), np.sin(angle)
+        rotated = v * cos + np.cross(direction, v) * sin + np.outer(v @ direction, direction) * (1 - cos)
+        return (rotated + point).reshape(np.shape(co))
+
+    @classmethod
+    def add_revolve_handle(
+        cls,
+        obj: bpy.types.Object,
+        revolve: ifcopenshell.entity_instance,
+        solid_co: Optional[npt.NDArray[np.float64]] = None,
+    ) -> None:
+        """Add a loose vertex to an imported profile where its revolution ends.
+
+        It starts level with the profile's centre, 1.2 times as far from the axis as the profile's farthest point so
+        it is easy to pick out, and is turned about the axis by the revolve's angle; a full turn puts it back at the
+        start. The axis, angle and the handle's position are stored on the mesh, to work out the new angle
+        when leaving edit mode (see ``get_revolve_angle``). It shares the extrusion handle's vertex group, so
+        everything that leaves the handle out of the profile leaves this one out too.
+
+        :param solid_co: The solid's vertices as drawn, in the item's frame, to turn the handle the same way.
+        """
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        co = np.empty(len(mesh.vertices) * 3)
+        mesh.vertices.foreach_get("co", co)
+        centre = co.reshape(-1, 3).mean(axis=0)
+        point, direction = cls.get_revolve_axis(revolve)
+        ifc_direction = direction.copy()
+        angle = revolve.Angle * ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get(), "PLANEANGLEUNIT")
+        profile_co = co.reshape(-1, 3)
+        # IFC sweeps anticlockwise looking down the axis, so a point leaves along direction x (point - axis). The
+        # geometry kernel doesn't always: it reverses with no plane angle unit, and with some profile windings. So
+        # turn the handle whichever way lands more of the profile's vertices on the solid's vertices as drawn. The
+        # profile's corners land in one direction only. Points on the axis land either way, and an arc's points may
+        # land neither way, as the solid samples arcs at its own points.
+        hits = []
+        if solid_co is not None and len(solid_co) and len(profile_co):
+            for sign in (1.0, -1.0):
+                ends = cls.rotate_about_axis(profile_co, point, direction * sign, angle)
+                hits.append(sum(np.min(np.linalg.norm(solid_co - end, axis=1)) < 1e-4 for end in ends))
+        if len(hits) == 2 and hits[0] != hits[1]:
+            direction = direction if hits[0] > hits[1] else -direction
+        elif not ifcopenshell.util.unit.get_project_unit(tool.Ifc.get(), "PLANEANGLEUNIT"):
+            direction = -direction
+
+        start = cls.get_revolve_handle_start(profile_co, point, direction, centre)
+        mesh.vertices.add(2)
+        handle, start_handle = mesh.vertices[-2], mesh.vertices[-1]
+        handle.co = cls.rotate_about_axis(start, point, direction, angle)
+        start_handle.co = start
+        for group in list(obj.vertex_groups):
+            if cls.EXTRUSION_HANDLE_GROUP in group.name:
+                obj.vertex_groups.remove(group)
+        obj.vertex_groups.new(name=cls.EXTRUSION_HANDLE_GROUP).add([handle.index], 1.0, "REPLACE")
+        # Named after the handle group too, so everything that leaves handles out of the profile leaves it out
+        obj.vertex_groups.new(name=cls.REVOLVE_START_GROUP).add([start_handle.index], 1.0, "REPLACE")
+        mesh["bbim_revolve_axis"] = point.tolist() + direction.tolist()  # The direction the sweep turns about
+        mesh["bbim_revolve_angle"] = angle
+        mesh["bbim_revolve_handle"] = list(handle.co)  # As stored, in single precision
+        mesh["bbim_revolve_start"] = list(start_handle.co)
+
+        # The axis as an edge, a little longer than the profile, to move or snap to
+        along = (profile_co - point) @ direction
+        margin = max(float(along.max() - along.min()) * 0.25, 0.1)
+        mesh.vertices.add(2)
+        axis_start, axis_end = mesh.vertices[-2], mesh.vertices[-1]
+        axis_start.co = point + direction * (along.min() - margin)
+        axis_end.co = point + direction * (along.max() + margin)
+        mesh.edges.add(1)
+        mesh.edges[-1].vertices = (axis_start.index, axis_end.index)
+        obj.vertex_groups.new(name=cls.REVOLVE_AXIS_GROUP).add([axis_start.index, axis_end.index], 1.0, "REPLACE")
+        mesh["bbim_revolve_axis_ends"] = list(axis_start.co) + list(axis_end.co)
+        mesh["bbim_revolve_axis_sign"] = 1.0 if direction @ ifc_direction > 0 else -1.0  # The sweep's way, in IFC
+
+    @classmethod
+    def get_revolve_axis_indices(cls, obj: bpy.types.Object) -> list[int]:
+        """The indices of a revolved profile's axis edge, start first, or an empty list. Use in object mode."""
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        groups = {g.index for g in obj.vertex_groups if g.name == cls.REVOLVE_AXIS_GROUP}
+        indices = sorted(v.index for v in mesh.vertices if any(g.group in groups and g.weight == 1.0 for g in v.groups))
+        return indices if len(indices) == 2 else []
+
+    @classmethod
+    def get_live_revolve_axis(
+        cls,
+        mesh: bpy.types.Mesh,
+        axis_start: Sequence[float],
+        axis_end: Sequence[float],
+        offset: Optional[npt.NDArray[np.float64]] = None,
+    ) -> Union[tuple[np.ndarray, np.ndarray], None]:
+        """The axis the axis edge now marks, as a point and the sweep's direction, kept in the profile's plane.
+
+        :param offset: How far the profile moved the item's Position, which moves the plane out of itself.
+        :return: ``None`` if the edge has no length in the plane.
+        """
+        offset = np.zeros(3) if offset is None else np.asarray(offset, dtype=float)
+        plane_z = float(mesh["bbim_revolve_axis"][2]) + offset[2]
+        start, end = np.array(axis_start, dtype=float), np.array(axis_end, dtype=float)
+        direction = end - start
+        direction[2] = 0.0
+        if np.linalg.norm(direction) < 1e-6:
+            return None
+        point = start.copy()
+        point[2] = plane_z
+        return point, direction / np.linalg.norm(direction)
+
+    @classmethod
+    def get_revolve_axis_motion(
+        cls, mesh: bpy.types.Mesh, axis_start: Sequence[float], axis_end: Sequence[float]
+    ) -> Union[npt.NDArray[np.float64], None]:
+        """How the whole revolve moves with its axis edge, as a matrix in the item's frame, or ``None``.
+
+        Turning or tilting the edge turns the item with it, so the profile keeps its place relative to the axis.
+        Moving the edge out of the profile's plane, without turning it, moves the item, as the profile can't leave
+        its plane. A move within the plane changes the axis relative to the profile instead (see
+        ``get_live_revolve_axis``), so it gives no motion here.
+        """
+        if "bbim_revolve_axis_ends" not in mesh:
+            return None
+        a0, b0 = np.array(mesh["bbim_revolve_axis_ends"], dtype=float).reshape(2, 3)
+        a1, b1 = np.array(axis_start, dtype=float), np.array(axis_end, dtype=float)
+        d0, d1 = b0 - a0, b1 - a1
+        if np.linalg.norm(d1) < 1e-6:
+            return None
+        d0, d1 = d0 / np.linalg.norm(d0), d1 / np.linalg.norm(d1)
+        cross = np.cross(d0, d1)
+        if np.linalg.norm(cross) > 1e-6 or d0 @ d1 < 0:
+            # The shortest turn from the old direction to the new, about the axis start, then on to where it is now
+            if np.linalg.norm(cross) > 1e-9:
+                rotation = mathutils.Matrix.Rotation(
+                    atan2(np.linalg.norm(cross), d0 @ d1), 4, mathutils.Vector(cross / np.linalg.norm(cross))
+                )
+            else:
+                rotation = mathutils.Matrix.Rotation(pi, 4, mathutils.Vector((0.0, 0.0, 1.0)))
+            return np.array(
+                mathutils.Matrix.Translation(a1) @ rotation @ mathutils.Matrix.Translation(-a0), dtype=float
+            )
+        lift = ((a1 - a0) + (b1 - b0))[2] / 2
+        if abs(lift) > 1e-6:
+            return np.array(mathutils.Matrix.Translation((0.0, 0.0, lift)), dtype=float)
+        return None
+
+    @classmethod
+    def is_carried_by(
+        cls, stored: Sequence[float], current: Sequence[float], motion: Union[npt.NDArray[np.float64], None]
+    ) -> bool:
+        """Whether a vertex only went along with a ``get_revolve_axis_motion``, rather than being dragged."""
+        if motion is None:
+            return False
+        carried = motion @ np.append(np.asarray(stored, dtype=float), 1.0)
+        return bool(np.allclose(carried[:3], np.asarray(current, dtype=float), atol=1e-5))
+
+    @classmethod
+    def is_turning_motion(cls, motion: Union[npt.NDArray[np.float64], None]) -> bool:
+        """Whether a ``get_revolve_axis_motion`` turns the item, rather than only lifting it."""
+        return motion is not None and not np.allclose(motion[:3, :3], np.eye(3), atol=1e-9)
+
+    @classmethod
+    def is_same_line(cls, a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray]) -> bool:
+        """Whether two (point, direction) lines are the same line, either way along."""
+        if np.linalg.norm(np.cross(a[1], b[1])) > 1e-6:
+            return False
+        v = b[0] - a[0]
+        return bool(np.linalg.norm(v - (v @ a[1]) * a[1]) < 1e-6)
+
+    @classmethod
+    def get_revolve_handle_indices(cls, obj: bpy.types.Object) -> tuple[Union[int, None], Union[int, None]]:
+        """The indices of a revolved profile's end and start handles. Use in object mode."""
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        end_groups = {g.index for g in obj.vertex_groups if g.name == cls.EXTRUSION_HANDLE_GROUP}
+        start_groups = {g.index for g in obj.vertex_groups if g.name == cls.REVOLVE_START_GROUP}
+        end = start = None
+        for v in mesh.vertices:
+            for g in v.groups:
+                if g.weight != 1.0:
+                    continue
+                if g.group in end_groups:
+                    end = v.index
+                elif g.group in start_groups:
+                    start = v.index
+        return end, start
+
+    @classmethod
+    def get_revolve_turn(
+        cls,
+        mesh: bpy.types.Mesh,
+        start_co: Sequence[float],
+        offset: Optional[npt.NDArray[np.float64]] = None,
+        profile_move: Optional[npt.NDArray[np.float64]] = None,
+        moved_axis: Optional[tuple[np.ndarray, np.ndarray]] = None,
+    ) -> Union[float, None]:
+        """How far the start handle was dragged around the axis, in radians in (-pi, pi], or ``None`` if not.
+
+        Turning the start forward, the way the sweep goes, makes the revolve start later and so shortens it.
+        See ``get_revolve_angle`` for ``offset``, ``profile_move`` and ``moved_axis``.
+        """
+        if "bbim_revolve_start" not in mesh:
+            return None
+        offset = np.zeros(3) if offset is None else np.asarray(offset, dtype=float)
+        original = np.array(mesh["bbim_revolve_start"], dtype=float)
+        moved = np.array(start_co, dtype=float) - original
+        if np.allclose(moved - offset, 0.0, atol=1e-6):
+            return None
+        if profile_move is not None and (
+            np.allclose(moved, 0.0, atol=1e-6) or np.allclose(moved, profile_move, atol=1e-6)
+        ):
+            return None
+        axis = np.array(mesh["bbim_revolve_axis"], dtype=float)
+        point, direction = moved_axis if moved_axis is not None else (axis[:3] + offset, axis[3:])
+
+        def flatten(co):
+            v = np.asarray(co, dtype=float) - point
+            return v - (v @ direction) * direction
+
+        before, after = flatten(original + offset), flatten(start_co)
+        if np.linalg.norm(before) < 1e-6 or np.linalg.norm(after) < 1e-6:
+            return None
+        turn = atan2(np.cross(before, after) @ direction, before @ after)
+        if abs(degrees(turn) - round(degrees(turn))) < 1e-3:
+            turn = radians(round(degrees(turn)))
+        return turn if abs(turn) > 1e-9 else None
+
+    @classmethod
+    def get_revolve_handle_start(
+        cls,
+        profile_co: npt.NDArray[np.float64],
+        point: np.ndarray,
+        direction: np.ndarray,
+        centre: Optional[np.ndarray] = None,
+        ratio: float = 1.2,
+    ) -> np.ndarray:
+        """Where a revolve handle sits with no turn: level with the profile's centre, on the profile's side of the
+        axis, ``ratio`` times as far out as the profile's farthest point."""
+        if centre is None:
+            centre = profile_co.mean(axis=0)
+        v = profile_co - point
+        radius = float(np.linalg.norm(v - np.outer(v @ direction, direction), axis=1).max())
+        c = centre - point
+        height = c @ direction
+        out = c - height * direction
+        if np.linalg.norm(out) < 1e-9:
+            return centre  # The profile's centre is on the axis, so it has no side
+        return point + height * direction + out / np.linalg.norm(out) * radius * ratio
+
+    @classmethod
+    def get_revolve_angle(
+        cls,
+        mesh: bpy.types.Mesh,
+        profile_co: npt.NDArray[np.float64],
+        handle_co: Sequence[float],
+        offset: Optional[npt.NDArray[np.float64]] = None,
+        profile_move: Optional[npt.NDArray[np.float64]] = None,
+        moved_axis: Optional[tuple[np.ndarray, np.ndarray]] = None,
+    ) -> Union[float, None]:
+        """The revolve angle the handle now marks, in radians, or ``None`` if it is unchanged.
+
+        Measured around the axis from the profile's centre to the handle, in (0, 2 pi]: a handle back at the
+        start is a full turn. Angles within a hair of a whole degree snap to it, to undo single precision.
+
+        :param profile_co: The profile's vertices now, without the handle, in the item's frame.
+        :param offset: How far the profile moved the item's Position, taking the axis with it.
+        :param profile_move: How far the whole profile moved, if it moved as a whole. A handle left behind, or
+            moved along with it, is not dragged.
+        :param moved_axis: The axis as moved, as a point and the sweep's direction, if it was.
+        """
+        if "bbim_revolve_axis" not in mesh or not len(profile_co):
+            return None
+        offset = np.zeros(3) if offset is None else np.asarray(offset, dtype=float)
+        moved = np.array(handle_co, dtype=float) - np.array(mesh["bbim_revolve_handle"], dtype=float)
+        if np.allclose(moved - offset, 0.0, atol=1e-6):
+            return None  # The handle only went along with the item
+        if profile_move is not None and (
+            np.allclose(moved, 0.0, atol=1e-6) or np.allclose(moved, profile_move, atol=1e-6)
+        ):
+            return None  # Left behind, or moved along with the profile
+        axis = np.array(mesh["bbim_revolve_axis"], dtype=float)
+        point, direction = moved_axis if moved_axis is not None else (axis[:3] + offset, axis[3:])
+
+        def flatten(co):
+            v = np.asarray(co, dtype=float) - point
+            return v - (v @ direction) * direction
+
+        start, end = flatten(profile_co.mean(axis=0)), flatten(handle_co)
+        if np.linalg.norm(start) < 1e-6 or np.linalg.norm(end) < 1e-6:
+            return None  # On the axis, so it marks no angle
+        angle = atan2(np.cross(start, end) @ direction, start @ end) % tau
+        if angle < radians(0.01):
+            angle = tau
+        if abs(degrees(angle) - round(degrees(angle))) < 1e-3:
+            angle = radians(round(degrees(angle)))
+        if abs(angle - mesh["bbim_revolve_angle"]) < 1e-9:
+            return None
+        return angle
+
+    @classmethod
+    def get_profile_topology(cls, obj: bpy.types.Object) -> str:
+        """Fingerprint of a profile mesh's edges and arc and circle markers, ignoring vertex positions and the
+        extrusion handle. Use in object mode."""
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        names = {g.index: g.name for g in obj.vertex_groups}
+        edges = [tuple(e.vertices) for e in mesh.edges]
+        groups = [
+            sorted(
+                (names[g.group], round(g.weight, 3))
+                for g in v.groups
+                if cls.EXTRUSION_HANDLE_GROUP not in names[g.group]
+            )
+            for v in mesh.vertices
+        ]
+        return hashlib.md5(repr((edges, groups)).encode()).hexdigest()
+
+    @classmethod
+    def plan_profile_edit(
+        cls,
+        mesh: bpy.types.Mesh,
+        profile_co: npt.NDArray[np.float64],
+        handle_co: Optional[Sequence[float]],
+        is_direction_locked: bool,
+        is_topology_changed: bool = False,
+    ) -> tuple[npt.NDArray[np.float64], Literal["UNCHANGED", "MOVED", "RESHAPED"], npt.NDArray[np.float64] | None]:
+        """Work out how an edited extrusion's profile and handle change its item, without changing anything.
+
+        The profile export keeps only the profile's 2D shape, so a move of the profile goes to the item's Position:
+        all of it if every vertex moved by the same amount, else only its average offset out of the profile's
+        plane. The handle marks the extrusion's far end: its movement, less the profile's, changes the extrusion
+        vector. With the direction locked, only the part along the extrusion counts.
+
+        :param mesh: The profile mesh, with ``bbim_profile_co`` and, for an extrusion with a handle,
+            ``bbim_extrusion_vector`` and ``bbim_extrusion_handle``.
+        :param profile_co: The profile's vertices now, without the handle, in the item's frame.
+        :param handle_co: The handle's position now, or ``None`` if there is no handle.
+        :param is_topology_changed: Edges or arc and circle markers changed (see ``get_profile_topology``),
+            so the profile was reshaped even if no vertex moved.
+        :return: The move of the item's Position in its own frame, whether the profile's shape changed,
+            and the new extrusion vector in the moved frame, or ``None`` if it is unchanged.
+        """
+        offset = np.array([0.0, 0.0, profile_co[:, 2].mean() if len(profile_co) else 0.0])
+        state = "RESHAPED"
+        original = mesh.get("bbim_profile_co")
+        if not is_topology_changed and original is not None and len(original) == profile_co.size:
+            deltas = profile_co - np.array(original, dtype=float).reshape(-1, 3)
+            mean = deltas.mean(axis=0)
+            if np.allclose(deltas, mean, atol=1e-5):
+                state = "UNCHANGED" if np.allclose(mean, 0.0, atol=1e-7) else "MOVED"
+                offset = mean
+        if np.allclose(offset, 0.0, atol=1e-7):
+            offset = np.zeros(3)
+
+        extrusion = None
+        original_handle = mesh.get("bbim_extrusion_handle")
+        if handle_co is not None and original_handle is not None:
+            vector = np.array(mesh["bbim_extrusion_vector"], dtype=float)
+            delta = np.array(handle_co, dtype=float) - np.array(original_handle, dtype=float) - offset
+            if is_direction_locked:
+                direction = vector / np.linalg.norm(vector)
+                delta = direction * (delta[2] / direction[2])
+            if not np.allclose(delta, 0.0, atol=1e-6):
+                extrusion = vector + delta
+        return offset, state, extrusion
+
+    @classmethod
+    def is_valid_extrusion(cls, mesh: bpy.types.Mesh, extrusion: npt.NDArray[np.float64]) -> bool:
+        """``False`` if the handle was dragged onto or past the profile's plane."""
+        vector = np.array(mesh["bbim_extrusion_vector"], dtype=float)
+        return bool(extrusion[2] * vector[2] > 0 and abs(extrusion[2]) > 1e-6)
+
+    @classmethod
+    def get_extrusion_handle_indices(cls, obj: bpy.types.Object) -> set[int]:
+        """Indices of ``obj``'s extrusion handle vertices. Use in object mode."""
+        groups = {g.index for g in obj.vertex_groups if cls.EXTRUSION_HANDLE_GROUP in g.name}
+        if not groups:
+            return set()
+        assert isinstance(mesh := obj.data, bpy.types.Mesh)
+        return {v.index for v in mesh.vertices if any(g.group in groups and g.weight == 1.0 for g in v.groups)}
 
     @classmethod
     def import_curve(
@@ -2104,6 +2525,10 @@ class Model(bonsai.core.tool.Model):
         """Regenerate only the mapped source used by ``filling``'s opening so
         it matches ``filling``'s current parametric dimensions.
 
+        A custom or manually adjusted void is left frozen - regenerating it would reset
+        it to the filling's bounding box, discarding the user's edit. Such an opening is
+        only ever changed by the user adjusting it again.
+
         Returns the voided host Blender object so the caller can recut it,
         or ``None`` if ``filling`` has no opening to refresh or the host is
         an aggregate (no mesh data to recut against)."""
@@ -2123,12 +2548,14 @@ class Model(bonsai.core.tool.Model):
             return voided_obj
         old_representation = tool.Geometry.resolve_mapped_representation(old_representation)
 
+        generator = FilledOpeningGenerator()
+        if generator.should_preserve_opening(opening):
+            return voided_obj
+
         ifcopenshell.api.geometry.unassign_representation(ifc_file, product=opening, representation=old_representation)
 
         filling_obj = tool.Ifc.get_object(filling)
-        new_representation = FilledOpeningGenerator().generate_opening_from_filling(
-            filling, filling_obj, voided_obj.dimensions[1]
-        )
+        new_representation = generator.generate_opening_from_filling(filling, filling_obj, voided_obj.dimensions[1])
 
         for inverse in ifc_file.get_inverse(old_representation):
             ifcopenshell.util.element.replace_attribute(inverse, old_representation, new_representation)
@@ -2163,6 +2590,13 @@ class Model(bonsai.core.tool.Model):
             voided_obj = tool.Ifc.get_object(opening.VoidsElements[0].RelatingBuildingElement)
             if voided_obj is not None:
                 voided_objs.add(voided_obj)
+
+            # Preserve user-authored opening geometry (e.g. an IfcPolygonalFaceSet
+            # or other tessellation) instead of replacing it with a default extrusion.
+            from bonsai.bim.module.model.opening import FilledOpeningGenerator
+
+            if FilledOpeningGenerator().is_opening_representation_custom(opening):
+                continue
 
             body = tool.Geometry.get_body_representation(opening)
             if body is None:
@@ -2285,6 +2719,15 @@ class Model(bonsai.core.tool.Model):
 
         bm = bmesh.new()
         bm.from_mesh(mesh)
+        # An extrusion's handle vertex is not part of its profile
+        handle_groups = {i for i, group in enumerate(obj.vertex_groups) if cls.EXTRUSION_HANDLE_GROUP in group.name}
+        if handle_groups and (deform_layer := bm.verts.layers.deform.active):
+            handles = [
+                v
+                for v in bm.verts
+                if handle_groups.intersection(tool.Blender.bmesh_get_vertex_groups(v, deform_layer))
+            ]
+            bmesh.ops.delete(bm, geom=handles, context="VERTS")
         # Looser than auto_detect_curves' VTX_PRECISION: profiles must close into
         # a single loop, so nearly-coincident endpoints should snap together.
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=WELD_TOLERANCE)
