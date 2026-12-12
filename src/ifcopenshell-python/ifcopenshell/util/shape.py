@@ -75,26 +75,16 @@ def get_volume(geometry: W.triangulation) -> float:
     :param geometry: Geometry output calculated by IfcOpenShell
     :return: The volume in m3
     """
-
-    # https://stackoverflow.com/questions/1406029/how-to-calculate-the-volume-of-a-3d-mesh-object-the-surface-of-which-is-made-up
-    def signed_triangle_volume(p1, p2, p3):
-        v321 = p3[0] * p2[1] * p1[2]
-        v231 = p2[0] * p3[1] * p1[2]
-        v312 = p3[0] * p1[1] * p2[2]
-        v132 = p1[0] * p3[1] * p2[2]
-        v213 = p2[0] * p1[1] * p3[2]
-        v123 = p1[0] * p2[1] * p3[2]
-        return (1.0 / 6.0) * (-v321 + v231 + v312 - v132 - v213 + v123)
-
-    # Can't optimize it using buffers - performance seems to get only worse.
-    verts = geometry.verts
-    faces = geometry.faces
-    grouped_verts = [[verts[i], verts[i + 1], verts[i + 2]] for i in range(0, len(verts), 3)]
-    volumes = [
-        signed_triangle_volume(grouped_verts[faces[i]], grouped_verts[faces[i + 1]], grouped_verts[faces[i + 2]])
-        for i in range(0, len(faces), 3)
-    ]
-    return abs(sum(volumes))
+    vertices = get_vertices(geometry)
+    faces = get_faces(geometry)
+    if not len(faces):
+        return 0.0
+    # Sum the scalar triple product of every triangle with the origin, which
+    # keeps the sign of each face and so the orientation of the mesh.
+    v1 = vertices[faces[:, 0]]
+    v2 = vertices[faces[:, 1]]
+    v3 = vertices[faces[:, 2]]
+    return abs(np.einsum("ij,ij->i", v3, np.cross(v1, v2)).sum() / 6.0).item()
 
 
 def get_x(geometry: W.triangulation) -> float:
@@ -253,11 +243,96 @@ def get_edges(geometry: W.triangulation) -> npt.NDArray[np.int32]:
     return np.frombuffer(geometry.edges_buffer, dtype="i").reshape(-1, 2)
 
 
+def _point_in_triangle(
+    point: npt.NDArray[np.float64],
+    a: npt.NDArray[np.float64],
+    b: npt.NDArray[np.float64],
+    c: npt.NDArray[np.float64],
+) -> bool:
+    """Reports whether a 2D point lies inside a counter clockwise triangle."""
+    ab = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
+    bc = (c[0] - b[0]) * (point[1] - b[1]) - (c[1] - b[1]) * (point[0] - b[0])
+    ca = (a[0] - c[0]) * (point[1] - c[1]) - (a[1] - c[1]) * (point[0] - c[0])
+    return ab >= 0 and bc >= 0 and ca >= 0
+
+
+def _ear_clip(points: npt.NDArray[np.float64], indices: list[int]) -> list[list[int]]:
+    """Triangulates a counter clockwise 2D polygon, keeping the original vertex indices."""
+    remaining = list(range(len(indices)))
+    triangles = []
+    attempts = 0
+    while len(remaining) > 3 and attempts < len(indices) * len(indices):
+        attempts += 1
+        for position in range(len(remaining)):
+            previous = remaining[position - 1]
+            current = remaining[position]
+            following = remaining[(position + 1) % len(remaining)]
+            a, b, c = points[previous], points[current], points[following]
+            if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) <= 0:
+                continue
+            if any(
+                _point_in_triangle(points[other], a, b, c)
+                for other in remaining
+                if other not in (previous, current, following)
+            ):
+                continue
+            triangles.append([indices[previous], indices[current], indices[following]])
+            del remaining[position]
+            break
+        else:
+            return []
+    if len(remaining) == 3:
+        triangles.append([indices[i] for i in remaining])
+    return triangles
+
+
+def _triangulate_polygon(verts: npt.NDArray[np.float64], face: tuple[int, ...]) -> list[list[int]]:
+    """Triangulates one planar polygon, returning triangles of original vertex indices."""
+    indices = list(face)
+    if len(indices) < 3:
+        return []
+    if len(indices) == 3:
+        return [indices]
+    points = verts[indices]
+
+    # Newell's method gives a normal that stays stable for slightly non planar
+    # faces, and selects the projection where the polygon reads counter clockwise.
+    normal = np.zeros(3)
+    for i in range(len(points)):
+        current = points[i]
+        following = points[(i + 1) % len(points)]
+        normal[0] += (current[1] - following[1]) * (current[2] + following[2])
+        normal[1] += (current[2] - following[2]) * (current[0] + following[0])
+        normal[2] += (current[0] - following[0]) * (current[1] + following[1])
+    axis = int(np.argmax(np.abs(normal)))
+    if normal[axis] < 0:
+        projected = points[:, [(axis + 2) % 3, (axis + 1) % 3]]
+    else:
+        projected = points[:, [(axis + 1) % 3, (axis + 2) % 3]]
+
+    # Filling from the first vertex is exact for convex polygons.
+    convex = True
+    for i in range(len(projected)):
+        a = projected[i]
+        b = projected[(i + 1) % len(projected)]
+        c = projected[(i + 2) % len(projected)]
+        if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -1e-12:
+            convex = False
+            break
+    fan = [[indices[0], indices[i], indices[i + 1]] for i in range(1, len(indices) - 1)]
+    if convex:
+        return fan
+    return _ear_clip(projected, indices) or fan
+
+
 def get_faces(geometry: W.triangulation) -> npt.NDArray[np.int32]:
     """Get all the faces as a numpy array
 
     Faces are always triangulated. If the shape is a BRep and you want to get
     the original untriangulated output, refer to :func:`get_edges`.
+
+    Polygonal faces, as produced by the polyhedron output settings, are
+    triangulated before they are returned.
 
     Results are a nested numpy array e.g. [[f1v1, f1v2, f1v3], [f2v1, f2v2, f2v3], ...]
 
@@ -265,7 +340,21 @@ def get_faces(geometry: W.triangulation) -> npt.NDArray[np.int32]:
     :return: A numpy array listing all the faces.
         Array shape: (n, 3), where n - number of faces.
     """
-    return np.frombuffer(geometry.faces_buffer, dtype="i").reshape(-1, 3)
+    if geometry.faces_buffer:
+        return np.frombuffer(geometry.faces_buffer, dtype="i").reshape(-1, 3)
+    faces = geometry.faces
+    if not len(faces):
+        return np.empty((0, 3), dtype=np.int32)
+    if not isinstance(faces[0], (tuple, list)):
+        return np.array(faces, dtype=np.int32).reshape(-1, 3)
+    verts = get_vertices(geometry)
+    triangles = []
+    for face in faces:
+        if len(face) == 3:
+            triangles.append(list(face))
+        elif len(face) > 3:
+            triangles.extend(_triangulate_polygon(verts, face))
+    return np.array(triangles, dtype=np.int32).reshape(-1, 3)
 
 
 def get_material_colors(geometry: W.triangulation) -> npt.NDArray[np.float64]:
