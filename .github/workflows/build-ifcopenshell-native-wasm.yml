@@ -85,9 +85,11 @@ jobs:
       - name: Verify artifacts
         run: uv run IfcOpenShell/.github/scripts/verify-wasm-artifacts.py
 
-      - name: Run the basic I/O tests
+      - name: Run the basic I/O and entry tests
         # `tests/io.test.ts` is the port of `test/tests.py`; it runs against the
         # artifacts built above, through the `ifcopenshell` package on Node.
+        # `core` and `bundle` check that `ifcopenshell/core` ships only the
+        # plugins an app imports.
         env:
           IFCOPENSHELL_WASM_DIR: ${{ github.workspace }}/ifcopenshell_build/Linux/wasm/build/ifcopenshell/build/ifcwrap/wasm
         run: |
@@ -97,7 +99,7 @@ jobs:
           cd ../ifcopenshell-js
           npm ci
           npm run build
-          npm test -- tests/io.test.ts
+          npm test -- tests/io.test.ts tests/core.test.ts tests/bundle.test.ts
 
       - name: Upload Build Logs
         if: always()
