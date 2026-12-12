@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 10/12/26
+
+- A surface connection with a condition no longer fails for want of rotations: a face condition has none, and they are free
+
 ## 09/12/26
 
 - Read conditions that leave some stiffness values unset; an unset value is free
