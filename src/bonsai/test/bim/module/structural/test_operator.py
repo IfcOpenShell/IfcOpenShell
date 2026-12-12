@@ -367,6 +367,37 @@ class TestPickLoads:
     def test_not_at_its_tail_where_its_point_is_selected(self):
         assert self.pick(5, 0) is None
 
+    def test_a_drawing_of_several_lines_anywhere_along_them(self):
+        # A line or area load's outline: picked along any of its lines, even at their ends.
+        segments = [((0.0, 0.0, 50.0), (100.0, 0.0, 50.0)), ((100.0, 0.0, 50.0), (100.0, 0.0, 0.0))]
+        LoadsDecorator.shader_info = [{}]
+        pickable = {"tail": segments[0][0], "tip": segments[0][1], "segments": segments, "anywhere": True}
+        LoadsDecorator.pickables = [pickable | {"activity": 9, "info": 0}]
+        project = lambda region, rv3d, point: Vector((point.x, point.z))
+        with mock.patch("bonsai.bim.module.structural.decorator.location_3d_to_region_2d", project):
+            try:
+                assert LoadsDecorator.pick(None, None, 2, 52)["activity"] == 9
+                assert LoadsDecorator.pick(None, None, 103, 20)["activity"] == 9
+                assert LoadsDecorator.pick(None, None, 50, 20) is None
+            finally:
+                LoadsDecorator.pickables, LoadsDecorator.shader_info = [], []
+
+    def test_a_drawing_close_to_its_item_leaves_the_items_edge_to_the_item(self):
+        # A small load is drawn a few pixels off its surface's edge: a click on the edge selects the surface.
+        outline, edge = ((0.0, 0.0, 4.0), (100.0, 0.0, 4.0)), ((0.0, 0.0, 0.0), (100.0, 0.0, 0.0))
+        LoadsDecorator.shader_info = [{}]
+        pickable = {"tail": outline[0], "tip": outline[1], "segments": [outline], "anywhere": True}
+        LoadsDecorator.pickables = [pickable | {"edges": [edge], "activity": 9, "info": 0}]
+        project = lambda region, rv3d, point: Vector((point.x, point.z))
+        with mock.patch("bonsai.bim.module.structural.decorator.location_3d_to_region_2d", project):
+            try:
+                assert LoadsDecorator.pick(None, None, 50, 0) is None
+                assert LoadsDecorator.pick(None, None, 50, 2) is None  # Halfway: the item's.
+                assert LoadsDecorator.pick(None, None, 50, 3)["activity"] == 9
+                assert LoadsDecorator.pick(None, None, 50, 6)["activity"] == 9
+            finally:
+                LoadsDecorator.pickables, LoadsDecorator.shader_info = [], []
+
 
 class TestLoadCaseSelfWeight(NewFile):
     def test_edit_and_clear_self_weight(self):
