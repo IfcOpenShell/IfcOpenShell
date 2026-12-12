@@ -31,11 +31,13 @@ if IN_BLENDER:
 # and then as a bonsai-package.
 IN_PACKAGE = __package__ == "bonsai"
 
+import importlib.util
 import platform
 import re
 import traceback
 import webbrowser
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Union
 
@@ -118,7 +120,33 @@ def initialize_bbim_semver():
 def get_debug_info(*, bonsai_failed_to_load: bool = False) -> dict[str, Any]:
     import bpy
 
-    bbim_version = bbim_semver["version"]
+    # Debug info is also shown when Bonsai fails to load, so none of this may raise.
+    try:
+        bbim_version = get_bonsai_version_info()
+    except Exception:
+        bbim_version = bbim_semver["version"]
+
+    try:
+        ifcopenshell_info = get_ifcopenshell_info()
+    except Exception as e:
+        ifcopenshell_info = {
+            "ifcopenshell_version": f"unavailable ({e})",
+            "ifcopenshell_path": None,
+            "ifcopenshell_wrapper": None,
+        }
+
+    bonsai_module = sys.modules.get("bonsai")
+    bonsai_path = None
+    if bonsai_module and bonsai_module.__file__:
+        bonsai_path = str(Path(bonsai_module.__file__).resolve().parent)
+    else:
+        # Bonsai failed before importing its package: say where it would load from.
+        try:
+            spec = importlib.util.find_spec("bonsai")
+            if spec and spec.origin:
+                bonsai_path = f"{Path(spec.origin).resolve().parent} (not imported)"
+        except Exception:
+            pass
 
     # All data here should be gettable even in case of `bpy.context` and `bpy.data` being inaccessible
     # and Bonsai completely failed to load.
@@ -131,6 +159,8 @@ def get_debug_info(*, bonsai_failed_to_load: bool = False) -> dict[str, Any]:
         "processor": platform.processor(),
         "blender_version": bpy.app.version_string,
         "bonsai_version": bbim_version,
+        "bonsai_path": bonsai_path,
+        **ifcopenshell_info,
         "bonsai_commit_hash": get_last_commit_hash(),
         "bonsai_commit_date": get_last_commit_date(),
         "bonsai_git_branch": get_git_branch(),
@@ -163,7 +193,74 @@ def get_debug_info(*, bonsai_failed_to_load: bool = False) -> dict[str, Any]:
         debug_info["ifc_file_path"] = "No IFC loaded"
         debug_info["ifc_is_dirty"] = "N/A"
 
+    try:
+        debug_info.update(get_model_info())
+    except Exception as e:
+        debug_info["model_info"] = f"unavailable ({e})"
+
     return debug_info
+
+
+def get_bonsai_version_info() -> str:
+    """Manifest version, plus the repo's VERSION file for unpackaged checkouts (manifest says 0.0.0)."""
+    version = bbim_semver["version"]
+    if version != "0.0.0":
+        return version
+    repo = next((p.parent for p in Path(__file__).resolve().parents if p.name == "src"), None)
+    if repo and (version_file := repo / "VERSION").is_file():
+        return f"{version} (unpackaged checkout, repo VERSION {version_file.read_text(encoding='utf-8').strip()})"
+    return f"{version} (unpackaged checkout)"
+
+
+def get_ifcopenshell_info() -> dict[str, Any]:
+    """Which ifcopenshell Python package and compiled wrapper are actually imported."""
+    info: dict[str, Any] = {"ifcopenshell_version": None, "ifcopenshell_path": None, "ifcopenshell_wrapper": None}
+    try:
+        import ifcopenshell
+    except Exception as e:
+        info["ifcopenshell_version"] = f"failed to import ({e})"
+        return info
+
+    info["ifcopenshell_version"] = f"{ifcopenshell.version} (core {ifcopenshell.version_core})"
+    # Resolved, so a dev symlink shows the repo it points at rather than the extensions folder.
+    info["ifcopenshell_path"] = str(Path(ifcopenshell.__file__).resolve().parent)
+    wrapper_module = sys.modules.get("ifcopenshell._ifcopenshell_wrapper")
+    if wrapper_module and getattr(wrapper_module, "__file__", None):
+        wrapper = Path(wrapper_module.__file__)
+        modified = datetime.fromtimestamp(wrapper.stat().st_mtime).isoformat(timespec="seconds")
+        info["ifcopenshell_wrapper"] = f"{wrapper.name} (modified {modified})"
+    return info
+
+
+def get_model_info() -> dict[str, Any]:
+    """Units and size of the loaded model, and Blender's scene units - many bugs depend on them."""
+    import bpy
+    import ifcopenshell.util.unit
+    import bonsai.tool as tool
+
+    info: dict[str, Any] = {}
+    unit_settings = bpy.context.scene.unit_settings
+    info["scene_units"] = (
+        f"{unit_settings.system} {unit_settings.length_unit}, unit scale {unit_settings.scale_length:g}"
+    )
+
+    if not (ifc_file := tool.Ifc.get()):
+        return info
+
+    info["ifc_schema"] = ifc_file.schema_identifier
+    length_unit = ifcopenshell.util.unit.get_project_unit(ifc_file, "LENGTHUNIT")
+    info["ifc_length_unit"] = ifcopenshell.util.unit.get_full_unit_name(length_unit) if length_unit else None
+    path = Path(tool.Ifc.get_path())
+    info["ifc_file_size_mb"] = round(path.stat().st_size / 1e6, 1) if path.is_file() else "Unsaved"
+    info["ifc_product_count"] = len(ifc_file.by_type("IfcProduct"))
+
+    map_conversion = "no map conversion"
+    if ifc_file.schema != "IFC2X3" and ifc_file.by_type("IfcMapConversion"):
+        map_conversion = "has map conversion"
+    has_offset = tool.Georeference.get_georeference_props().has_blender_offset
+    blender_offset = "Blender offset" if has_offset else "no Blender offset"
+    info["georeferencing"] = f"{map_conversion}, {blender_offset}"
+    return info
 
 
 def format_debug_info(info: dict[str, Any]) -> str:
@@ -372,7 +469,7 @@ if IN_BLENDER:
 
                 layout.label(text="Try Reinstalling:", icon="IMPORT")
                 op = layout.operator("bim.open_uri", text="Re-download Add-on")
-                bbim_version = info["bonsai_version"]
+                bbim_version = bbim_semver["version"]
                 py_tag = py.replace(".", "")
                 if "Linux" in info["os"]:
                     os = "linux-x64"
