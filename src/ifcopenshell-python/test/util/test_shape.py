@@ -231,3 +231,26 @@ class TestDissolveFaces:
         faces = np.array([], dtype=np.int32).reshape(0, 3)
         edges = np.array([], dtype=np.int32).reshape(0, 2)
         assert subject.dissolve_faces(verts, faces, edges) == []
+
+
+class TestGetVolumeIFC4(test.bootstrap.IFC4):
+    def test_far_from_the_origin(self):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        unit = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT")
+        ifcopenshell.api.unit.assign_unit(self.file, units=[unit])
+        model = ifcopenshell.api.context.add_context(self.file, context_type="Model")
+        body = ifcopenshell.api.context.add_context(
+            self.file, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW", parent=model
+        )
+        wall = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
+        matrix = np.eye(4)
+        matrix[:3, 3] = (616153.4, 6742904.7, 161.6)  # projected coordinates, as in the files of #359
+        ifcopenshell.api.geometry.edit_object_placement(self.file, product=wall, matrix=matrix, is_si=True)
+        representation = ifcopenshell.api.geometry.add_wall_representation(
+            self.file, context=body, length=3.0, height=3.0, thickness=0.3
+        )
+        ifcopenshell.api.geometry.assign_representation(self.file, product=wall, representation=representation)
+        settings = ifcopenshell.geom.settings()
+        settings.set("use-world-coords", True)
+        geometry = ifcopenshell.geom.create_shape(settings, wall).geometry
+        assert subject.get_volume(geometry) == pytest.approx(2.7, rel=1e-9)
