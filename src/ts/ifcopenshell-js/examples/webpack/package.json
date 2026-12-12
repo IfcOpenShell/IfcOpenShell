@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "webpack"
+  },
+  "dependencies": {
+    "@ifcopenshell/wasm": "file:../../../ifcopenshell-wasm",
+    "ifcopenshell": "file:../.."
+  },
+  "devDependencies": {
+    "webpack": "^5.113.0",
+    "webpack-cli": "^7.3.3"
+  }
+}
