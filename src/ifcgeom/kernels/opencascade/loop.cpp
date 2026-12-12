@@ -207,7 +207,8 @@ namespace {
 					auto v1 = std::get<double>(e_start);
 					auto v2 = std::get<double>(e_end);
 
-					if (is_conic && ALMOST_THE_SAME(fmod(v2 - v1, M_PI * 2.), 0.)) {
+					// A trim spanning a full turn within 1e-5 rad (a float32 2*pi is 4.5e-6 rad long) is the closed curve.
+					if (is_conic && std::abs(std::remainder(v2 - v1, M_PI * 2.)) < 1e-5) {
 						E = BRepBuilderAPI_MakeEdge(curve).Edge();
 					} else {
 						E = BRepBuilderAPI_MakeEdge(curve, v1, v2).Edge();
