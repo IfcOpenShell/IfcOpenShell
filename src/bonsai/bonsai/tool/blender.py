@@ -2398,7 +2398,17 @@ class Blender(bonsai.core.tool.Blender):
         # bpy.ops.object.hide_render_clear_all() / isolate_type_render() are also out, they
         # are extremely slow. Assigning through RNA tags each object correctly, and the
         # equality check keeps it cheap by only writing objects that actually change.
+        #
+        # Only objects in the view layer are considered. visible_get() is False for anything
+        # outside it, so iterating all of bpy.data.objects hid the source meshes of every
+        # collection instance - entourage libraries keep them in collections that are
+        # deliberately not linked to the view layer. Those meshes do not render on their own,
+        # they render through their instances, so hiding them emptied every instance in the
+        # underlay while the instancing empty itself stayed visible.
+        view_layer_objects = set(bpy.context.view_layer.objects)
         for obj in bpy.data.objects:
+            if obj not in view_layer_objects:
+                continue
             should_hide = not obj.visible_get()
             if obj.hide_render != should_hide:
                 obj.hide_render = should_hide
