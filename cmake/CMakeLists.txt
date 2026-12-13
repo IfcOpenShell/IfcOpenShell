@@ -380,10 +380,6 @@ if(USD_SUPPORT)
     find_package(USD REQUIRED)
 endif(USD_SUPPORT)
 
-# 1.5.5 is the version shipped with Ubuntu 24.04.
-# Not referencing the zstd/RocksDB versions from 22.04 as they lack CMake configs.
-set(ZSTD_MIN_VERSION 1.5.5)
-
 if(BUILD_BONSAIVIEWER AND NOT WITH_ZSTD)
     message(STATUS "BUILD_BONSAIVIEWER requires zstd, enabling WITH_ZSTD.")
     set(WITH_ZSTD ON)
@@ -433,11 +429,8 @@ if (WITH_ROCKSDB)
     # In ifcparse we just check zstd support on rocksdb and don't use zstd itself directly.
     # So zstd is only needed when rocksdb is static, otherwise it's already compiled into rocksdb.
     if (WITH_ZSTD AND ROCKSDB_LIBRARY_TYPE STREQUAL "STATIC")
-        # Same exact-major-version caveat as RocksDB above.
-        find_package(zstd CONFIG REQUIRED)
-        message(STATUS "zstd: found at '${zstd_DIR}'.")
-        list(APPEND IFCOPENSHELL_ROCKSDB_TARGETS zstd::libzstd_static)
-        check_min_version(zstd "${zstd_VERSION}" "${ZSTD_MIN_VERSION}")
+        find_package(IFCOPENSHELL_ZSTD REQUIRED)
+        list(APPEND IFCOPENSHELL_ROCKSDB_TARGETS IFCOPENSHELL_ZSTD)
     endif()
 
     install(TARGETS IFCOPENSHELL_RocksDB EXPORT ${IFCOPENSHELL_EXPORT_TARGETS})

@@ -150,7 +150,7 @@ endif()
 # zstd-compressed). The plugin compiles the ifcviewer .ifcview sources directly
 # (no Qt, no wgpu) so it writes exactly the layout the viewer/loader expect.
 if(WITH_ZSTD AND NOT WASM_BUILD)
-    find_package(zstd ${ZSTD_MIN_VERSION} CONFIG REQUIRED)
+    find_package(IFCOPENSHELL_ZSTD REQUIRED)
     # The imported Eigen target is directory-scoped (created by ifcgeom), so
     # this directory needs its own lookup before it can link against it.
     find_package(Eigen3 ${EIGEN_MIN_VERSION} REQUIRED)
@@ -166,7 +166,7 @@ if(WITH_ZSTD AND NOT WASM_BUILD)
             ${ifcviewer_src_dir}/IfcViewLayout.cpp
             ${ifcviewer_src_dir}/ChunkPlanner.cpp
             ${ifcviewer_src_dir}/LodBuilder.cpp
-        LIBRARIES Eigen3::Eigen zstd::libzstd_static
+        LIBRARIES Eigen3::Eigen IFCOPENSHELL_ZSTD
     )
     target_include_directories(geometry_serializer_ifcview PRIVATE ${ifcviewer_src_dir})
     if(WITH_MESH_OPTIMIZER)
