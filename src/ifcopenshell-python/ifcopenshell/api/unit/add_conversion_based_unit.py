@@ -36,6 +36,10 @@ def add_conversion_based_unit(
     US, gallon UK, gallon US, degree, ounce, pound, ton UK, ton US, tonne, lbf,
     kip, psi, ksi, psf, ksf, minute, hour, day, btu, and fahrenheit.
 
+    The conversion factor refers to an SI unit (e.g. metre for a foot). If
+    the file already has a matching IfcSIUnit, it is reused, otherwise a
+    new one is created.
+
     :param name: A converted name chosen from the list above.
     :param conversion_offset: If you want to offset the conversion further
         by a set number, you may specify it here. For example, fahrenheit is
@@ -63,10 +67,13 @@ def add_conversion_based_unit(
     exponents = file.createIfcDimensionalExponents(*dimensions)
     si_name = ifcopenshell.util.unit.si_type_names[unit_type]
 
-    if unit_type == "MASSUNIT":
-        si_unit = file.createIfcSIUnit(UnitType=unit_type, Name=si_name, Prefix="KILO")
-    else:
-        si_unit = file.createIfcSIUnit(UnitType=unit_type, Name=si_name)
+    prefix = "KILO" if unit_type == "MASSUNIT" else None
+    si_unit = next(
+        (u for u in file.by_type("IfcSIUnit") if u.UnitType == unit_type and u.Name == si_name and u.Prefix == prefix),
+        None,
+    )
+    if si_unit is None:
+        si_unit = file.createIfcSIUnit(UnitType=unit_type, Name=si_name, Prefix=prefix)
 
     conversion_real = ifcopenshell.util.unit.si_conversions.get(name, 1)
     value_component = file.create_entity("IfcReal", **{"wrappedValue": conversion_real})
