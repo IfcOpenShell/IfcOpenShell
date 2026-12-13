@@ -1,5 +1,11 @@
 # A change log of the ifc2ca files
 
+## 13/12/26
+
+- Run the containers with podman: `--engine docker|podman` (`Ifc2CA.container_engine`) chooses, and podman is taken where docker is not installed; docker stays the default. Under podman the run folder is relabelled for SELinux (`:Z`) and the container runs as the user (`--userns=keep-id`), who then owns the files it writes
+- Mesh in a container: `mesh --salome-image [IMAGE]` (`Ifc2CA.set_salome_image`) runs the Salome script in `docker.io/simvia/salome:9.16.0` or the image named, with the run folder mounted as for Code_Aster. A failed run, or one that writes no mesh, is raised
+- The default Code_Aster image is named in full, `docker.io/simvia/code_aster:17.4.22`, as podman refuses a short name it cannot resolve without asking
+
 ## 10/12/26
 
 - A surface connection with a condition no longer fails for want of rotations: a face condition has none, and they are free
