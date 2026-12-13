@@ -41,6 +41,7 @@ class TestCopyCostItemValues(test.bootstrap.IFC4):
     def test_copying_values_replaces_the_previous_ones(self):
         source, destination = self.setup_items()
         old = ifcopenshell.api.cost.add_cost_value(self.file, parent=destination)
+        ifcopenshell.api.cost.add_cost_value(self.file, parent=old)
         ifcopenshell.api.cost.copy_cost_item_values(self.file, source=source, destination=destination)
         (copy,) = destination.CostValues
         assert copy.AppliedValue.wrappedValue == 5.0
