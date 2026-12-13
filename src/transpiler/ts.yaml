@@ -492,9 +492,10 @@ rules:
   - input: {node: Subscript, value: $value, slice: {node: Slice, lower: null, upper: null, step: $step}}
     when: node.ctx.__class__.__name__ == "Load" and step is not none and (value.__class__.__name__ in ["Tuple", "List"] or value | kind in ["array", "string"])
     output: '((items: any, step: number): any => { const list = Array.from<any>(items); const ordered = step > 0 ? list : list.reverse(); const kept = ordered.filter((_: any, i: number) => i % Math.abs(step) === 0); return typeof items === "string" ? kept.join("") : kept; })({{ value | emit }}, {{ step | emit }})'
-  # numpy indexing: tuples of indices, slices with steps, np.newaxis, lists of indices or booleans (linalg.get).
+  # numpy indexing: tuples of indices, slices with steps, np.newaxis, lists of indices or booleans,
+  # and a slice object (np_XY = slice(2)) on any sequence (linalg.get).
   - input: {node: Subscript, value: $value, slice: $index}
-    when: node.ctx.__class__.__name__ == "Load" and value | kind not in ["dict", "map", "string"] and (index.__class__.__name__ in ["Tuple", "List"] or index.__class__.__name__ == "Slice" and (index.step is not none or value | kind == "ndarray") or index.__class__.__name__ not in ["Constant", "Slice", "UnaryOp", "BinOp"] and (index | kind in ["array", "ndarray", "sequence"] or value | kind == "ndarray" and index | kind not in ["number", "boolean"]))
+    when: node.ctx.__class__.__name__ == "Load" and value | kind not in ["dict", "map", "string"] and (index.__class__.__name__ != "Slice" and index | kind == "slice" or index.__class__.__name__ in ["Tuple", "List"] or index.__class__.__name__ == "Slice" and (index.step is not none or value | kind == "ndarray") or index.__class__.__name__ not in ["Constant", "Slice", "UnaryOp", "BinOp"] and (index | kind in ["array", "ndarray", "sequence"] or value | kind == "ndarray" and index | kind not in ["number", "boolean"]))
     output: '{{ "helpers.linalg" | use("linalg") }}.get({{ ([value | emit] + (index | np_index)) | join(", ") }})'
   # The components of the matrix that map_shape gives for a placement (the rows of a 4x4 matrix).
   - input: {node: Attribute, value: $value, attr: components}
@@ -1010,7 +1011,7 @@ rules:
   # tree.children[i].value of a token in a lark.Transformer: the token's text, which the Transformer of helpers/lark
   # passes on in place of the token. Code that reads a Lark.js tree itself (util/cost) gets tokens, and keeps .value.
   - input: {node: Attribute, value: {node: Subscript, value: {node: Attribute, attr: children}}, attr: value}
-    when: '"lark" in imported_modules and node.ctx.__class__.__name__ == "Load" and current_class in classes and classes[current_class].bases | map("source") | select("in", ["lark.Transformer", "Transformer"]) | list | length > 0'
+    when: '"lark" in imported_modules and node.ctx.__class__.__name__ == "Load" and current_class is not none and current_class in classes and classes[current_class].bases | map("source") | select("in", ["lark.Transformer", "Transformer"]) | list | length > 0'
     output: '{{ node.value | emit }}'
   # A lark.Transformer subclass: its methods, named after rules and terminals, transform Lark.js trees
   # (src/helpers/lark.ts). A constructor of a subclass calls super() first, as TS requires.

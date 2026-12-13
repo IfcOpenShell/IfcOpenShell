@@ -179,6 +179,8 @@ def classify(proper, types):
         return "number", False
     if name == "builtins.str":
         return "string", False
+    if name == "builtins.slice":
+        return "slice", False  # slice(2): the plain object that linalg.get and linalg.set read.
     if name in SEQUENCES:
         return "array", False
     if name in ("typing.Iterator", "collections.abc.Iterator", "builtins.list_iterator", "builtins.tuple_iterator"):
