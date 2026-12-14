@@ -18,9 +18,7 @@
 #
 # This file was generated with the assistance of an AI coding tool.
 
-import math
-from collections.abc import Sequence
-from typing import Optional
+import numpy as np
 
 import ifcopenshell
 import ifcopenshell.api.owner
@@ -28,67 +26,126 @@ import ifcopenshell.util.element
 import ifcopenshell.util.placement
 
 
-def _get_topology_vertices(element: ifcopenshell.entity_instance) -> list[tuple[float, float, float]]:
-    """Return all IfcVertexPoint coordinates found in an element's topology representation (in its local coordinates)."""
-    vertices: list[tuple[float, float, float]] = []
-    rep = getattr(element, "Representation", None)
+def _coords3(point: ifcopenshell.entity_instance) -> tuple[float, float, float]:
+    coords = tuple(float(c) for c in point.Coordinates)
+    return (coords + (0.0, 0.0, 0.0))[:3]
+
+
+def _get_curve_member_edge(
+    member: ifcopenshell.entity_instance,
+) -> tuple[tuple[float, float, float], tuple[float, float, float]] | None:
+    """Return ``(start, end)`` coordinates of the first ``IfcEdge`` in ``member``'s topology representation."""
+    rep = getattr(member, "Representation", None)
     if not rep:
-        return vertices
+        return None
     for representation in rep.Representations or ():
-        if not representation.is_a("IfcTopologyRepresentation"):
-            continue
-        for item in representation.Items or ():
-            if item.is_a("IfcVertexPoint") and item.VertexGeometry.is_a("IfcCartesianPoint"):
-                coords = tuple(float(c) for c in item.VertexGeometry.Coordinates)
-                vertices.append((coords + (0.0, 0.0, 0.0))[:3])
-            elif item.is_a("IfcEdge"):
-                for v in (item.EdgeStart, item.EdgeEnd):
-                    if v and v.is_a("IfcVertexPoint") and v.VertexGeometry.is_a("IfcCartesianPoint"):
-                        coords = tuple(float(c) for c in v.VertexGeometry.Coordinates)
-                        vertices.append((coords + (0.0, 0.0, 0.0))[:3])
-    return vertices
+        for item in getattr(representation, "Items", None) or ():
+            if (
+                item.is_a("IfcEdge")
+                and getattr(item, "EdgeStart", None)
+                and item.EdgeStart.is_a("IfcVertexPoint")
+                and item.EdgeStart.VertexGeometry
+                and item.EdgeStart.VertexGeometry.is_a("IfcCartesianPoint")
+                and getattr(item, "EdgeEnd", None)
+                and item.EdgeEnd.is_a("IfcVertexPoint")
+                and item.EdgeEnd.VertexGeometry
+                and item.EdgeEnd.VertexGeometry.is_a("IfcCartesianPoint")
+            ):
+                return (
+                    _coords3(item.EdgeStart.VertexGeometry),
+                    _coords3(item.EdgeEnd.VertexGeometry),
+                )
+    return None
 
 
-def _infer_point_on_relating_element(
+def _get_connection_vertex(connection: ifcopenshell.entity_instance) -> tuple[float, float, float]:
+    """Return the ``IfcVertexPoint`` coordinates of a point connection (in its local coordinates)."""
+    rep = getattr(connection, "Representation", None)
+    if rep:
+        for representation in rep.Representations or ():
+            for item in getattr(representation, "Items", None) or ():
+                if (
+                    item.is_a("IfcVertexPoint")
+                    and item.VertexGeometry
+                    and item.VertexGeometry.is_a("IfcCartesianPoint")
+                ):
+                    return _coords3(item.VertexGeometry)
+    return (0.0, 0.0, 0.0)
+
+
+def _get_placement_matrix(element: ifcopenshell.entity_instance) -> np.ndarray:
+    placement = getattr(element, "ObjectPlacement", None)
+    if placement:
+        return np.asarray(ifcopenshell.util.placement.get_local_placement(placement), dtype=float)
+    return np.eye(4, dtype=float)
+
+
+def _get_curve_member_local_rotation(
+    member: ifcopenshell.entity_instance, p0: np.ndarray, p1: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """Return ``(R_local, length)`` where ``R_local`` columns are the member's ``(x, y, z)`` unit axes."""
+    edge_vec = p1 - p0
+    length = float(np.linalg.norm(edge_vec))
+    if length <= 1e-9:
+        return np.eye(3, dtype=float), 0.0
+    x_unit = edge_vec / length
+    axis_dir = getattr(member, "Axis", None)
+    z_ref = np.asarray(axis_dir.DirectionRatios, dtype=float) if axis_dir else None
+    if z_ref is not None:
+        z_norm = float(np.linalg.norm(z_ref))
+        if z_norm <= 1e-9 or float(np.linalg.norm(np.cross(z_ref / z_norm, x_unit))) < 1e-6:
+            z_ref = None
+    if z_ref is None:
+        for candidate in ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)):
+            cand = np.asarray(candidate, dtype=float)
+            if float(np.linalg.norm(np.cross(cand, x_unit))) >= 1e-6:
+                z_ref = cand
+                break
+    y_unit = np.cross(z_ref, x_unit)
+    y_unit /= float(np.linalg.norm(y_unit))
+    z_unit = np.cross(x_unit, y_unit)
+    return np.column_stack((x_unit, y_unit, z_unit)), length
+
+
+def _compute_geometry_eccentricity(
     member: ifcopenshell.entity_instance,
     connection: ifcopenshell.entity_instance,
-) -> tuple[float, float, float]:
-    """Infer PointOnRelatingElement in the member's local coordinates from the member vertex nearest the connection."""
-    member_verts = _get_topology_vertices(member)
-    if not member_verts:
-        return (0.0, 0.0, 0.0)
-    conn_verts = _get_topology_vertices(connection)
-    conn_local = conn_verts[0] if conn_verts else (0.0, 0.0, 0.0)
+) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
+    """Derive ``(point_on_relating, point_on_related, (dx, dy, dz))`` from member and connection geometry.
 
-    # Transform connection point into world coordinates, then compare against member vertices in world coordinates.
-    if getattr(connection, "ObjectPlacement", None):
-        cm = ifcopenshell.util.placement.get_local_placement(connection.ObjectPlacement)
-        cx = cm[0][0] * conn_local[0] + cm[0][1] * conn_local[1] + cm[0][2] * conn_local[2] + cm[0][3]
-        cy = cm[1][0] * conn_local[0] + cm[1][1] * conn_local[1] + cm[1][2] * conn_local[2] + cm[1][3]
-        cz = cm[2][0] * conn_local[0] + cm[2][1] * conn_local[1] + cm[2][2] * conn_local[2] + cm[2][3]
-    else:
-        cx, cy, cz = conn_local
+    ``point_on_relating`` is the member's own end in its local axes: ``(0, 0, 0)``
+    for ``EdgeStart`` or ``(L, 0, 0)`` for ``EdgeEnd`` (whichever is nearest the
+    connection vertex). ``point_on_related`` is the connection's vertex in the
+    connection's local coordinates. ``(dx, dy, dz)`` is the offset vector from
+    the member end to the connection vertex expressed in the member's local axes.
+    """
+    conn_local = _get_connection_vertex(connection)
+    conn_mat = _get_placement_matrix(connection)
+    conn_world = conn_mat[:3, :3] @ np.asarray(conn_local, dtype=float) + conn_mat[:3, 3]
 
-    mm = (
-        ifcopenshell.util.placement.get_local_placement(member.ObjectPlacement)
-        if getattr(member, "ObjectPlacement", None)
-        else None
-    )
-
-    best_local = member_verts[0]
-    best_dist = math.inf
-    for vx, vy, vz in member_verts:
-        if mm is not None:
-            wx = mm[0][0] * vx + mm[0][1] * vy + mm[0][2] * vz + mm[0][3]
-            wy = mm[1][0] * vx + mm[1][1] * vy + mm[1][2] * vz + mm[1][3]
-            wz = mm[2][0] * vx + mm[2][1] * vy + mm[2][2] * vz + mm[2][3]
+    member_mat = _get_placement_matrix(member)
+    edge = _get_curve_member_edge(member)
+    if edge is not None:
+        p0 = np.asarray(edge[0], dtype=float)
+        p1 = np.asarray(edge[1], dtype=float)
+        r_local, length = _get_curve_member_local_rotation(member, p0, p1)
+        r_world = member_mat[:3, :3] @ r_local
+        w0 = member_mat[:3, :3] @ p0 + member_mat[:3, 3]
+        w1 = member_mat[:3, :3] @ p1 + member_mat[:3, 3]
+        if float(np.sum((w0 - conn_world) ** 2)) <= float(np.sum((w1 - conn_world) ** 2)):
+            point_on_relating = (0.0, 0.0, 0.0)
+            end_world = w0
         else:
-            wx, wy, wz = vx, vy, vz
-        dist = (wx - cx) ** 2 + (wy - cy) ** 2 + (wz - cz) ** 2
-        if dist < best_dist:
-            best_dist = dist
-            best_local = (vx, vy, vz)
-    return best_local
+            point_on_relating = (length, 0.0, 0.0)
+            end_world = w1
+    else:
+        r_world = member_mat[:3, :3]
+        point_on_relating = (0.0, 0.0, 0.0)
+        end_world = member_mat[:3, 3]
+
+    delta_local = r_world.T @ (conn_world - end_world)
+    ecc = tuple(0.0 if abs(float(v)) < 1e-12 else float(v) for v in delta_local)
+    return point_on_relating, conn_local, ecc
 
 
 def _create_connection_point(
@@ -104,47 +161,46 @@ def _create_connection_point(
 def edit_structural_connection_eccentricity(
     file: ifcopenshell.file,
     relation: ifcopenshell.entity_instance,
-    eccentricity: Optional[Sequence[float]] = None,
-    point_on_relating_element: Optional[Sequence[float]] = None,
-    point_on_related_element: Optional[Sequence[float]] = None,
+    remove: bool = False,
 ) -> ifcopenshell.entity_instance:
-    """Sets, updates, or removes the point eccentricity on a structural member connection
+    """Sets, updates, or removes point eccentricity on a structural member connection from its geometry
 
-    When ``eccentricity`` is a 3-element ``(dx, dy, dz)`` sequence (in the
-    member's local axes), a plain ``IfcRelConnectsStructuralMember`` is
-    replaced by an ``IfcRelConnectsWithEccentricity`` carrying an
+    When ``remove`` is ``False`` (default), both connection points and the
+    eccentricity vector are derived directly from the geometry of
+    ``RelatingStructuralMember`` and ``RelatedStructuralConnection``:
+
+    - ``PointOnRelatingElement`` is the member's nearest end in its local axes,
+      ``(0, 0, 0)`` or ``(L, 0, 0)``.
+    - ``PointOnRelatedElement`` is the connection's vertex.
+    - ``EccentricityInX``, ``EccentricityInY``, ``EccentricityInZ`` are the
+      offset components from the member end to the connection vertex in the
+      member's local axes.
+
+    A plain ``IfcRelConnectsStructuralMember`` is upgraded to an
+    ``IfcRelConnectsWithEccentricity`` carrying an
     ``IfcConnectionPointEccentricity`` while preserving its ``GlobalId``,
-    ``AppliedCondition``, and all other attributes. In IFC4+, both
-    ``PointOnRelatingElement`` and ``PointOnRelatedElement`` are written as
-    ``IfcVertexPoint`` instances per the IFC4 use definition.
+    ``AppliedCondition``, and all other attributes. In IFC4+, both points are
+    written as ``IfcVertexPoint`` instances per the IFC4 use definition.
 
-    When ``eccentricity`` is ``None``, an ``IfcRelConnectsWithEccentricity`` is
+    When ``remove`` is ``True``, an ``IfcRelConnectsWithEccentricity`` is
     downgraded back to a plain ``IfcRelConnectsStructuralMember`` (preserving
     ``GlobalId``, ``AppliedCondition``, and all other attributes) and its
     unreferenced ``ConnectionConstraint`` is removed.
 
     :param relation: The ``IfcRelConnectsStructuralMember`` (or
         ``IfcRelConnectsWithEccentricity``) relationship to edit.
-    :param eccentricity: Optional ``(dx, dy, dz)`` eccentricity vector in
-        project length units, or ``None`` to remove eccentricity.
-    :param point_on_relating_element: Optional ``(x, y, z)`` point on the
-        member (in its local coordinates). If omitted, inferred from the
-        member vertex nearest the connection (or ``(0, 0, 0)`` if the member
-        has no topology vertices).
-    :param point_on_related_element: Optional ``(x, y, z)`` point on the
-        connection (in its local coordinates). If omitted, inferred from the
-        connection's topology vertex (or ``(0, 0, 0)``).
+    :param remove: If ``True``, remove eccentricity and downgrade back to
+        ``IfcRelConnectsStructuralMember``.
     :raises ValueError: If ``relation`` is not an
-        ``IfcRelConnectsStructuralMember``, if ``eccentricity`` does not have
-        3 components, or if ``RelatedStructuralConnection`` is not an
-        ``IfcStructuralPointConnection``.
+        ``IfcRelConnectsStructuralMember``, or if ``RelatedStructuralConnection``
+        is not an ``IfcStructuralPointConnection``.
     :return: The resulting ``IfcRelConnectsStructuralMember`` or
         ``IfcRelConnectsWithEccentricity`` entity.
     """
     if not relation.is_a("IfcRelConnectsStructuralMember"):
         raise ValueError(f"Expected IfcRelConnectsStructuralMember, got {relation.is_a()}")
 
-    if eccentricity is None:
+    if remove:
         if not relation.is_a("IfcRelConnectsWithEccentricity"):
             return relation
         constraint = relation.ConnectionConstraint
@@ -167,9 +223,6 @@ def edit_structural_connection_eccentricity(
         ifcopenshell.api.owner.update_owner_history(file, element=new_rel)
         return new_rel
 
-    if len(eccentricity) != 3:
-        raise ValueError(f"Expected 3 eccentricity values (dx, dy, dz), got {len(eccentricity)}")
-
     connection = relation.RelatedStructuralConnection
     if not connection or not connection.is_a("IfcStructuralPointConnection"):
         raise ValueError(
@@ -177,21 +230,10 @@ def edit_structural_connection_eccentricity(
             f"got {connection.is_a() if connection else None}"
         )
 
-    dx, dy, dz = (float(v) for v in eccentricity)
     member = relation.RelatingStructuralMember
+    rel_pt, conn_pt, (dx, dy, dz) = _compute_geometry_eccentricity(member, connection)
 
     def _make_constraint() -> ifcopenshell.entity_instance:
-        rel_pt = (
-            tuple(float(v) for v in point_on_relating_element)
-            if point_on_relating_element is not None
-            else _infer_point_on_relating_element(member, connection)
-        )
-        conn_verts = _get_topology_vertices(connection)
-        conn_pt = (
-            tuple(float(v) for v in point_on_related_element)
-            if point_on_related_element is not None
-            else (conn_verts[0] if conn_verts else (0.0, 0.0, 0.0))
-        )
         return file.create_entity(
             "IfcConnectionPointEccentricity",
             PointOnRelatingElement=_create_connection_point(file, rel_pt),
@@ -204,21 +246,14 @@ def edit_structural_connection_eccentricity(
     if relation.is_a("IfcRelConnectsWithEccentricity"):
         constraint = relation.ConnectionConstraint
         if constraint and constraint.is_a("IfcConnectionPointEccentricity"):
+            old_rel_pt = constraint.PointOnRelatingElement
+            old_conn_pt = constraint.PointOnRelatedElement
+            constraint.PointOnRelatingElement = _create_connection_point(file, rel_pt)
+            constraint.PointOnRelatedElement = _create_connection_point(file, conn_pt)
             constraint.EccentricityInX = dx
             constraint.EccentricityInY = dy
             constraint.EccentricityInZ = dz
-            if point_on_relating_element is not None:
-                old_p = constraint.PointOnRelatingElement
-                constraint.PointOnRelatingElement = _create_connection_point(
-                    file, tuple(float(v) for v in point_on_relating_element)
-                )
-                if old_p and file.get_total_inverses(old_p) == 0:
-                    ifcopenshell.util.element.remove_deep2(file, old_p)
-            if point_on_related_element is not None:
-                old_p = constraint.PointOnRelatedElement
-                constraint.PointOnRelatedElement = _create_connection_point(
-                    file, tuple(float(v) for v in point_on_related_element)
-                )
+            for old_p in (old_rel_pt, old_conn_pt):
                 if old_p and file.get_total_inverses(old_p) == 0:
                     ifcopenshell.util.element.remove_deep2(file, old_p)
         else:

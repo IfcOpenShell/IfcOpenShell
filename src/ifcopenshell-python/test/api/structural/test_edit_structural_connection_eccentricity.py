@@ -25,194 +25,231 @@ import ifcopenshell.api.structural
 import test.bootstrap
 
 
-class TestEditStructuralConnectionEccentricity(test.bootstrap.IFC4):
-    def _create_member_and_point_connection(self):
-        member = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcStructuralCurveMember")
-        connection = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcStructuralPointConnection")
-        return member, connection
+def _make_curve_member(file, start=(0.0, 0.0, 0.0), end=(4.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0)):
+    member = ifcopenshell.api.root.create_entity(file, ifc_class="IfcStructuralCurveMember")
+    if hasattr(member, "Axis"):
+        member.Axis = file.createIfcDirection(axis)
+    v0 = file.createIfcVertexPoint(file.createIfcCartesianPoint(start))
+    v1 = file.createIfcVertexPoint(file.createIfcCartesianPoint(end))
+    edge = file.createIfcEdge(v0, v1)
+    rep = file.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+    member.Representation = file.createIfcProductDefinitionShape(None, None, [rep])
+    return member
 
-    def test_adding_eccentricity_upgrades_relation_and_preserves_attributes(self):
-        member, connection = self._create_member_and_point_connection()
+
+def _make_point_connection(file, coords=(0.0, 0.0, 0.0)):
+    connection = ifcopenshell.api.root.create_entity(file, ifc_class="IfcStructuralPointConnection")
+    v = file.createIfcVertexPoint(file.createIfcCartesianPoint(coords))
+    rep = file.createIfcTopologyRepresentation(None, "Reference", "Vertex", [v])
+    connection.Representation = file.createIfcProductDefinitionShape(None, None, [rep])
+    return connection
+
+
+class TestEditStructuralConnectionEccentricity(test.bootstrap.IFC4):
+    def test_derives_start_end_point_and_eccentricity_from_geometry(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(5.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(0.0, 0.2, -0.3))
         rel = ifcopenshell.api.structural.add_structural_member_connection(
-            self.file, relating_structural_member=member, related_structural_connection=connection
+            self.file,
+            relating_structural_member=member,
+            related_structural_connection=connection,
         )
-        condition = ifcopenshell.api.structural.add_structural_boundary_condition(
-            self.file, name="Release", connection=rel
-        )
-        rel.Name = "ColumnTop"
-        rel.Description = "Rigid offset"
-        rel.SupportedLength = 0.6
-        original_guid = rel.GlobalId
+        condition = ifcopenshell.api.structural.add_structural_boundary_condition(self.file, name="Pin")
+        rel.AppliedCondition = condition
+        rel.Name = "StartConn"
+        original_gid = rel.GlobalId
 
         updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
-            self.file, relation=rel, eccentricity=(0.0, 0.0, -0.6)
+            self.file, relation=rel
         )
 
         assert updated.is_a("IfcRelConnectsWithEccentricity")
-        assert updated.GlobalId == original_guid
-        assert updated.Name == "ColumnTop"
-        assert updated.Description == "Rigid offset"
-        assert updated.SupportedLength == 0.6
+        assert updated.GlobalId == original_gid
+        assert updated.Name == "StartConn"
+        assert updated.AppliedCondition == condition
         assert updated.RelatingStructuralMember == member
         assert updated.RelatedStructuralConnection == connection
-        assert updated.AppliedCondition == condition
         assert len(self.file.by_type("IfcRelConnectsStructuralMember")) == 1
 
         constraint = updated.ConnectionConstraint
         assert constraint.is_a("IfcConnectionPointEccentricity")
-        if self.file.schema != "IFC2X3":
-            assert constraint.PointOnRelatingElement.is_a("IfcVertexPoint")
-            assert constraint.PointOnRelatedElement.is_a("IfcVertexPoint")
-            assert constraint.PointOnRelatingElement.VertexGeometry.Coordinates == (0.0, 0.0, 0.0)
-            assert constraint.PointOnRelatedElement.VertexGeometry.Coordinates == (0.0, 0.0, 0.0)
-        else:
-            assert constraint.PointOnRelatingElement.Coordinates == (0.0, 0.0, 0.0)
-        assert (constraint.EccentricityInX, constraint.EccentricityInY, constraint.EccentricityInZ) == (0.0, 0.0, -0.6)
+        assert constraint.PointOnRelatingElement.is_a("IfcVertexPoint")
+        assert constraint.PointOnRelatedElement.is_a("IfcVertexPoint")
+        assert constraint.PointOnRelatingElement.VertexGeometry.Coordinates == pytest.approx((0.0, 0.0, 0.0))
+        assert constraint.PointOnRelatedElement.VertexGeometry.Coordinates == pytest.approx((0.0, 0.2, -0.3))
+        assert constraint.EccentricityInX == pytest.approx(0.0)
+        assert constraint.EccentricityInY == pytest.approx(0.2)
+        assert constraint.EccentricityInZ == pytest.approx(-0.3)
 
-    def test_inferred_and_explicit_point_on_relating_element(self):
-        member, connection = self._create_member_and_point_connection()
-        # Give the member a 2-vertex edge from (0, 0, 0) to (4, 0, 0) and place the connection at (4, 0, -0.5).
-        v0 = self.file.create_entity("IfcVertexPoint", VertexGeometry=self.file.createIfcCartesianPoint((0.0, 0.0, 0.0)))
-        v1 = self.file.create_entity("IfcVertexPoint", VertexGeometry=self.file.createIfcCartesianPoint((4.0, 0.0, 0.0)))
-        edge = self.file.create_entity("IfcEdge", EdgeStart=v0, EdgeEnd=v1)
-        rep_m = self.file.create_entity("IfcTopologyRepresentation", Items=[edge])
-        member.Representation = self.file.create_entity("IfcProductDefinitionShape", Representations=[rep_m])
-        vc = self.file.create_entity("IfcVertexPoint", VertexGeometry=self.file.createIfcCartesianPoint((4.0, 0.0, -0.5)))
-        rep_c = self.file.create_entity("IfcTopologyRepresentation", Items=[vc])
-        connection.Representation = self.file.create_entity("IfcProductDefinitionShape", Representations=[rep_c])
-
+    def test_derives_far_end_point_as_L_zero_zero(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(6.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(6.25, 0.0, -0.5))
         rel = ifcopenshell.api.structural.add_structural_member_connection(
             self.file,
             relating_structural_member=member,
             related_structural_connection=connection,
-            eccentricity=(0.0, 0.0, 0.5),
         )
-        pt = rel.ConnectionConstraint.PointOnRelatingElement
-        coords = pt.VertexGeometry.Coordinates if pt.is_a("IfcVertexPoint") else pt.Coordinates
-        assert coords == (4.0, 0.0, 0.0)
-
-        # Explicit override updates PointOnRelatingElement in-place
-        ifcopenshell.api.structural.edit_structural_connection_eccentricity(
-            self.file, relation=rel, eccentricity=(0.0, 0.0, 0.6), point_on_relating_element=(3.8, 0.0, 0.0)
-        )
-        pt2 = rel.ConnectionConstraint.PointOnRelatingElement
-        coords2 = pt2.VertexGeometry.Coordinates if pt2.is_a("IfcVertexPoint") else pt2.Coordinates
-        assert coords2 == (3.8, 0.0, 0.0)
-
-    def test_updating_existing_eccentricity_in_place(self):
-        member, connection = self._create_member_and_point_connection()
-        rel = ifcopenshell.api.structural.add_structural_member_connection(
-            self.file,
-            relating_structural_member=member,
-            related_structural_connection=connection,
-            eccentricity=(0.15, 0.0, 0.0),
-        )
-        custom_point = self.file.createIfcCartesianPoint((1.0, 2.0, 3.0))
-        rel.ConnectionConstraint.PointOnRelatingElement = custom_point
-        original_id = rel.id()
-        original_guid = rel.GlobalId
 
         updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
-            self.file, relation=rel, eccentricity=(0.4, -0.1, 0.0)
+            self.file, relation=rel
         )
 
-        assert updated.id() == original_id
-        assert updated.GlobalId == original_guid
-        assert updated.ConnectionConstraint.PointOnRelatingElement == custom_point
-        assert (
-            updated.ConnectionConstraint.EccentricityInX,
-            updated.ConnectionConstraint.EccentricityInY,
-            updated.ConnectionConstraint.EccentricityInZ,
-        ) == (0.4, -0.1, 0.0)
+        constraint = updated.ConnectionConstraint
+        assert constraint.PointOnRelatingElement.VertexGeometry.Coordinates == pytest.approx((6.0, 0.0, 0.0))
+        assert constraint.PointOnRelatedElement.VertexGeometry.Coordinates == pytest.approx((6.25, 0.0, -0.5))
+        assert constraint.EccentricityInX == pytest.approx(0.25)
+        assert constraint.EccentricityInY == pytest.approx(0.0)
+        assert constraint.EccentricityInZ == pytest.approx(-0.5)
 
-    def test_removing_eccentricity_downgrades_relation_and_cleans_constraint(self):
-        member, connection = self._create_member_and_point_connection()
+    def test_vertical_column_end_in_member_local_axes(self):
+        # Vertical column from z=0 to z=3 with Axis=(1, 0, 0): local X=(0,0,1), local Z=(1,0,0), local Y=(0,1,0)
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(0.0, 0.0, 3.0), axis=(1.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(0.4, 0.0, 3.5))
         rel = ifcopenshell.api.structural.add_structural_member_connection(
             self.file,
             relating_structural_member=member,
             related_structural_connection=connection,
-            eccentricity=(0.2, 0.0, -0.3),
         )
-        condition = ifcopenshell.api.structural.add_structural_boundary_condition(
-            self.file, name="Hinge", connection=rel
+
+        updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
+            self.file, relation=rel
         )
-        original_guid = rel.GlobalId
+
+        constraint = updated.ConnectionConstraint
+        assert constraint.PointOnRelatingElement.VertexGeometry.Coordinates == pytest.approx((3.0, 0.0, 0.0))
+        assert constraint.PointOnRelatedElement.VertexGeometry.Coordinates == pytest.approx((0.4, 0.0, 3.5))
+        assert constraint.EccentricityInX == pytest.approx(0.5)
+        assert constraint.EccentricityInY == pytest.approx(0.0)
+        assert constraint.EccentricityInZ == pytest.approx(0.4)
+
+    def test_updating_existing_eccentricity_syncs_in_place(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(4.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(0.0, 0.0, -0.2))
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            self.file, relating_structural_member=member, related_structural_connection=connection
+        )
+        ecc_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+        original_id = ecc_rel.id()
+
+        # Move connection vertex to the far end
+        v = connection.Representation.Representations[0].Items[0]
+        v.VertexGeometry.Coordinates = (4.0, 0.1, -0.5)
+
+        same_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=ecc_rel)
+        assert same_rel.id() == original_id
+        c = same_rel.ConnectionConstraint
+        assert c.PointOnRelatingElement.VertexGeometry.Coordinates == pytest.approx((4.0, 0.0, 0.0))
+        assert c.PointOnRelatedElement.VertexGeometry.Coordinates == pytest.approx((4.0, 0.1, -0.5))
+        assert (c.EccentricityInX, c.EccentricityInY, c.EccentricityInZ) == pytest.approx((0.0, 0.1, -0.5))
+        assert len(self.file.by_type("IfcConnectionPointEccentricity")) == 1
+
+    def test_removing_eccentricity_downgrades_and_cleans_constraint(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(4.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(0.0, 0.0, -0.3))
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            self.file, relating_structural_member=member, related_structural_connection=connection
+        )
+        condition = ifcopenshell.api.structural.add_structural_boundary_condition(self.file, name="Fixed")
+        rel.AppliedCondition = condition
+        ecc_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+        gid = ecc_rel.GlobalId
 
         downgraded = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
-            self.file, relation=rel, eccentricity=None
+            self.file, relation=ecc_rel, remove=True
         )
-
         assert downgraded.is_a() == "IfcRelConnectsStructuralMember"
-        assert downgraded.GlobalId == original_guid
+        assert downgraded.GlobalId == gid
         assert downgraded.AppliedCondition == condition
-        assert downgraded.RelatingStructuralMember == member
-        assert downgraded.RelatedStructuralConnection == connection
         assert not self.file.by_type("IfcRelConnectsWithEccentricity")
         assert not self.file.by_type("IfcConnectionPointEccentricity")
-        assert not self.file.by_type("IfcCartesianPoint")
 
-    def test_removing_eccentricity_from_plain_relation_is_noop(self):
-        member, connection = self._create_member_and_point_connection()
+    def test_removing_eccentricity_on_plain_relation_is_noop(self):
+        member = _make_curve_member(self.file)
+        connection = _make_point_connection(self.file)
         rel = ifcopenshell.api.structural.add_structural_member_connection(
             self.file, relating_structural_member=member, related_structural_connection=connection
         )
         result = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
-            self.file, relation=rel, eccentricity=None
+            self.file, relation=rel, remove=True
         )
         assert result == rel
 
-    def test_non_point_connection_is_rejected(self):
-        member = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcStructuralSurfaceMember")
+    def test_remove_connection_condition_cleans_up_eccentricity_constraint(self):
+        member = _make_curve_member(self.file)
+        connection = _make_point_connection(self.file, coords=(0.0, 0.0, -0.2))
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            self.file, relating_structural_member=member, related_structural_connection=connection
+        )
+        ecc_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+        assert len(self.file.by_type("IfcConnectionPointEccentricity")) == 1
+        ifcopenshell.api.structural.remove_structural_connection_condition(self.file, relation=ecc_rel)
+        assert not self.file.by_type("IfcRelConnectsWithEccentricity")
+        assert not self.file.by_type("IfcConnectionPointEccentricity")
+
+    def test_rejects_non_point_connection(self):
+        member = _make_curve_member(self.file)
         curve_conn = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcStructuralCurveConnection")
-
-        with pytest.raises(ValueError, match="IfcStructuralPointConnection"):
-            ifcopenshell.api.structural.add_structural_member_connection(
-                self.file,
-                relating_structural_member=member,
-                related_structural_connection=curve_conn,
-                eccentricity=(0.1, 0.0, 0.0),
-            )
-        assert not self.file.by_type("IfcRelConnectsStructuralMember")
-
         rel = ifcopenshell.api.structural.add_structural_member_connection(
             self.file, relating_structural_member=member, related_structural_connection=curve_conn
         )
         with pytest.raises(ValueError, match="IfcStructuralPointConnection"):
-            ifcopenshell.api.structural.edit_structural_connection_eccentricity(
-                self.file, relation=rel, eccentricity=(0.1, 0.0, 0.0)
-            )
-        assert rel.is_a() == "IfcRelConnectsStructuralMember"
+            ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
 
-    def test_boundary_condition_edits_preserve_eccentricity(self):
-        member, connection = self._create_member_and_point_connection()
-        rel = ifcopenshell.api.structural.add_structural_member_connection(
-            self.file,
-            relating_structural_member=member,
-            related_structural_connection=connection,
-            eccentricity=(0.0, 0.0, -0.5),
-        )
-        ifcopenshell.api.structural.add_structural_boundary_condition(self.file, name="Release", connection=rel)
-        assert rel.is_a("IfcRelConnectsWithEccentricity")
-        assert rel.ConnectionConstraint.EccentricityInZ == -0.5
-
-        ifcopenshell.api.structural.remove_structural_boundary_condition(self.file, connection=rel)
-        assert rel.is_a("IfcRelConnectsWithEccentricity")
-        assert rel.AppliedCondition is None
-        assert rel.ConnectionConstraint.EccentricityInZ == -0.5
-
-    def test_removing_connection_condition_cleans_up_eccentricity_constraint(self):
-        member, connection = self._create_member_and_point_connection()
-        rel = ifcopenshell.api.structural.add_structural_member_connection(
-            self.file,
-            relating_structural_member=member,
-            related_structural_connection=connection,
-            eccentricity=(0.25, 0.0, 0.0),
-        )
-        ifcopenshell.api.structural.remove_structural_connection_condition(self.file, relation=rel)
-        assert not self.file.by_type("IfcRelConnectsStructuralMember")
-        assert not self.file.by_type("IfcConnectionPointEccentricity")
-        assert not self.file.by_type("IfcCartesianPoint")
+    def test_rejects_non_connection_relation(self):
+        member = _make_curve_member(self.file)
+        with pytest.raises(ValueError, match="IfcRelConnectsStructuralMember"):
+            ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=member)
 
 
 class TestEditStructuralConnectionEccentricityIFC2X3(test.bootstrap.IFC2X3, TestEditStructuralConnectionEccentricity):
-    pass
+    def test_derives_start_end_point_and_eccentricity_from_geometry(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(5.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(0.0, 0.2, -0.3))
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            self.file, relating_structural_member=member, related_structural_connection=connection
+        )
+        updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+        constraint = updated.ConnectionConstraint
+        assert constraint.PointOnRelatingElement.is_a("IfcCartesianPoint")
+        assert constraint.PointOnRelatedElement.is_a("IfcCartesianPoint")
+        assert constraint.PointOnRelatingElement.Coordinates == pytest.approx((0.0, 0.0, 0.0))
+        assert constraint.PointOnRelatedElement.Coordinates == pytest.approx((0.0, 0.2, -0.3))
+        assert (constraint.EccentricityInX, constraint.EccentricityInY, constraint.EccentricityInZ) == pytest.approx(
+            (0.0, 0.2, -0.3)
+        )
+
+    def test_derives_far_end_point_as_L_zero_zero(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(6.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(6.25, 0.0, -0.5))
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            self.file, relating_structural_member=member, related_structural_connection=connection
+        )
+        updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+        constraint = updated.ConnectionConstraint
+        assert constraint.PointOnRelatingElement.Coordinates == pytest.approx((6.0, 0.0, 0.0))
+        assert constraint.PointOnRelatedElement.Coordinates == pytest.approx((6.25, 0.0, -0.5))
+
+    def test_vertical_column_end_in_member_local_axes(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(0.0, 0.0, 3.0), axis=(1.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(0.4, 0.0, 3.5))
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            self.file, relating_structural_member=member, related_structural_connection=connection
+        )
+        updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+        constraint = updated.ConnectionConstraint
+        assert constraint.PointOnRelatingElement.Coordinates == pytest.approx((3.0, 0.0, 0.0))
+        assert constraint.PointOnRelatedElement.Coordinates == pytest.approx((0.4, 0.0, 3.5))
+
+    def test_updating_existing_eccentricity_syncs_in_place(self):
+        member = _make_curve_member(self.file, start=(0.0, 0.0, 0.0), end=(4.0, 0.0, 0.0))
+        connection = _make_point_connection(self.file, coords=(0.0, 0.0, -0.2))
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            self.file, relating_structural_member=member, related_structural_connection=connection
+        )
+        ecc_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+        v = connection.Representation.Representations[0].Items[0]
+        v.VertexGeometry.Coordinates = (4.0, 0.1, -0.5)
+        same_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=ecc_rel)
+        c = same_rel.ConnectionConstraint
+        assert c.PointOnRelatingElement.Coordinates == pytest.approx((4.0, 0.0, 0.0))
+        assert c.PointOnRelatedElement.Coordinates == pytest.approx((4.0, 0.1, -0.5))

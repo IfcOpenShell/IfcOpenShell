@@ -456,12 +456,6 @@ class BIMObjectStructuralProperties(PropertyGroup):
     boundary_condition_attributes: CollectionProperty(name="Boundary Condition Attributes", type=Attribute)
     active_boundary_condition: IntProperty(name="Active Boundary Condition")
     active_connects_structural_member: IntProperty(name="Active Connects Structural Member")
-    connection_eccentricity: FloatVectorProperty(
-        name="Eccentricity",
-        size=3,
-        default=(0.0, 0.0, 0.0),
-        description="Point connection eccentricity (dX, dY, dZ) in the member's local axes, in project length units",
-    )
     relating_structural_member: PointerProperty(name="Relating Structural Member", type=bpy.types.Object)
     is_editing_axis: BoolProperty(name="Is Editing Axis", default=False)
     axis_angle: FloatProperty(name="Axis Angle", update=updateAxisAngle)
@@ -478,7 +472,6 @@ class BIMObjectStructuralProperties(PropertyGroup):
         boundary_condition_attributes: bpy.types.bpy_prop_collection_idprop[Attribute]
         active_boundary_condition: int
         active_connects_structural_member: int
-        connection_eccentricity: tuple[float, float, float]
         relating_structural_member: Union[bpy.types.Object, None]
         is_editing_axis: bool
         axis_angle: float
