@@ -30,6 +30,7 @@ from .connectivity import (
     _dofs,
     find_free_directions,
     free_connections_report,
+    gaps_report,
     has_springs,
     is_flat,
     line_stretches,
@@ -244,8 +245,9 @@ class CommandFileConstructor:
         relations are left out (see connectivity.plan_ties).
 
         A connection whose nodes have directions that no relation, restraint or spring reaches makes the model
-        singular. Such connections raise FreeConnectionsError, naming them; with check_connections False they
-        are logged as a warning and the model is written as it is."""
+        singular, and so does a relationship joining a member to a connection its topology does not reach
+        (connectivity.relation_gaps). Both raise FreeConnectionsError, naming them; with check_connections False
+        they are logged as a warning and the model is written as it is."""
         data = self.data
         members = data["members"]
         connections = data["connections"]
@@ -307,11 +309,15 @@ class CommandFileConstructor:
                 or (includeZeroLength1DSprings and rel["geometry_type"] == "Vertex")
             ),
         )
+        lines = []
+        gaps = gaps_report(data)
+        if gaps:
+            lines += [f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps]
         report = free_connections_report(data)
         if report:
-            message = "\n".join(
-                [f"{len(report)} connection(s) leave directions that Code_Aster cannot solve:", *report]
-            )
+            lines += [f"{len(report)} connection(s) leave directions that Code_Aster cannot solve:", *report]
+        if lines:
+            message = "\n".join(lines)
             if check_connections:
                 raise FreeConnectionsError(message)
             logger.warning(message)

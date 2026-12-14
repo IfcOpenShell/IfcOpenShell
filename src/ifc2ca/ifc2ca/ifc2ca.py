@@ -207,7 +207,8 @@ class Ifc2CA:
             ungrouped = [action for action in actions if self.get_load_group(action) is None]
             if ungrouped:
                 logger.warning(
-                    "Actions %s are in no load group and are skipped", [self.get_ref_id(a) for a in ungrouped]
+                    "Actions %s are in no load group or load case and are skipped",
+                    [self.get_ref_id(a) for a in ungrouped],
                 )
             actions = [
                 action
@@ -219,15 +220,17 @@ class Ifc2CA:
         return [item for item in self.file.by_type("IfcStructuralAction")]
 
     def get_load_group(self, action: ios.entity_instance):
+        """The load group of an action, or the load case it is grouped into directly, as IFC allows a LOAD_CASE to
+        group actions as well as load groups. None if it is in neither."""
         if action.HasAssignments is None:
             return None
-        load_groups = [
-            item.RelatingGroup
-            for item in action.HasAssignments
-            if (item.RelatingGroup.is_a("IfcStructuralLoadGroup") and item.RelatingGroup.PredefinedType == "LOAD_GROUP")
-        ]
+        groups = [item.RelatingGroup for item in action.HasAssignments]
+        load_groups = [g for g in groups if g.is_a("IfcStructuralLoadGroup") and g.PredefinedType == "LOAD_GROUP"]
         if len(load_groups):
             return load_groups[0]
+        load_cases = [g for g in groups if g.is_a("IfcStructuralLoadCase") and g.PredefinedType == "LOAD_CASE"]
+        if len(load_cases):
+            return load_cases[0]
         return None
 
     def get_result_group(self, action: ios.entity_instance):
@@ -701,6 +704,17 @@ class Ifc2CA:
         else:
             assert False, item["geometry_type"]
 
+        unread = [action for action in actions if action.AppliedLoad.is_a("IfcStructuralLoadConfiguration")]
+        if unread:
+            logger.warning(
+                "Actions %s on %s apply an IfcStructuralLoadConfiguration, which ifc2ca does not read yet, "
+                "and are skipped",
+                [self.get_ref_id(action) for action in unread],
+                item["ref_id"],
+            )
+            actions = [action for action in actions if action not in unread]
+            if not actions:
+                return None
         for action in actions:
             self._refuse_unsupported_action(item, action)
         for action in actions:
@@ -752,8 +766,13 @@ class Ifc2CA:
         load_cases: list[ios.entity_instance],
     ):
         load_group = self.get_load_group(action)
-        load_group_coeff = 1.0 if load_group.Coefficient is None else load_group.Coefficient
-        active_load_case_ids = [lc.id() for lc in self.get_load_cases(load_group=load_group)]
+        if load_group.is_a("IfcStructuralLoadCase") and load_group.PredefinedType == "LOAD_CASE":
+            # An action grouped directly into its load case, whose coefficient is applied below.
+            load_group_coeff = 1.0
+            active_load_case_ids = [load_group.id()]
+        else:
+            load_group_coeff = 1.0 if load_group.Coefficient is None else load_group.Coefficient
+            active_load_case_ids = [lc.id() for lc in self.get_load_cases(load_group=load_group)]
         load = action.AppliedLoad
 
         data["actions"].append(action.get_info() | {"AppliedLoad": action.AppliedLoad.get_info()})
@@ -1018,7 +1037,7 @@ class Ifc2CA:
         """The resultant of each load case as the IFC model states it: forces FX FY FZ and moments MX MY MZ about
         the global origin, in global axes, read from the IFC apart from the conversion (parse_item_loads), so that
         a load lost or changed between the two shows when they are compared. items are the parsed members and
-        connections of the model; actions on other items are not counted, nor actions in no load group.
+        connections of the model; actions on other items are not counted, nor actions in no load group or load case.
 
         A point load counts at its point, a line load as its intensity times the length of its member, or the
         member's length projected along the load where the action says PROJECTED_LENGTH, at the member's middle, and
@@ -1029,9 +1048,22 @@ class Ifc2CA:
         for load_case in load_cases:
             case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
             total = np.zeros(6)
-            for load_group in self.get_load_groups(load_case=load_case):
-                group_coeff = 1.0 if load_group.Coefficient is None else load_group.Coefficient
-                for action in self.get_actions(load_group=load_group):
+            # The actions of the case's load groups, then those grouped directly into the case.
+            direct = [
+                item
+                for rel in load_case.IsGroupedBy or []
+                for item in rel.RelatedObjects
+                if item.is_a("IfcStructuralAction")
+            ]
+            groups = [
+                (
+                    self.get_actions(load_group=load_group),
+                    1.0 if load_group.Coefficient is None else load_group.Coefficient,
+                )
+                for load_group in self.get_load_groups(load_case=load_case)
+            ] + [(direct, 1.0)]
+            for actions, group_coeff in groups:
+                for action in actions:
                     rels = action.AssignedToStructuralItem
                     item = by_id.get(rels[0].RelatingElement.id()) if rels else None
                     if item is None:
@@ -1132,6 +1164,36 @@ class Ifc2CA:
             return None
         return np.concatenate([force, moment + np.cross(where, force)])
 
+    def _check_shared_placement(self, model: ios.entity_instance, shared: np.ndarray):
+        """IFC4 asks every structural item of an analysis model to use the model's SharedPlacement, so that the
+        items' topology shares one frame, and ifc2ca reads the topology in that frame. Items placed otherwise
+        raise Ifc2CAError, naming them and where they are placed. Without a SharedPlacement the frame is the
+        identity, which every item's placement is then compared with."""
+        items = list(self.get_members(model=model)) + list(self.get_connections(model=model))
+        placements = [get_placement(item.ObjectPlacement) for item in items]
+        scale = max([1.0, *[float(np.abs(p[:3, 3]).max()) for p in [shared, *placements]]])
+        lines = []
+        for item, placement in zip(items, placements):
+            if np.allclose(placement[:3, :3], shared[:3, :3], rtol=0.0, atol=1e-9) and np.allclose(
+                placement[:3, 3], shared[:3, 3], rtol=0.0, atol=1e-9 * scale
+            ):
+                continue
+            at = ", ".join(f"{float(v):.6g}" for v in placement[:3, 3])
+            lines.append(f"{self.get_ref_id(item).replace('|', ' #')} '{item.Name or ''}', placed at ({at})")
+        if lines:
+            where = "its SharedPlacement" if model.SharedPlacement else "the identity, as it has no SharedPlacement"
+            raise Ifc2CAError(
+                "\n".join(
+                    [
+                        f"{len(lines)} structural item(s) are not placed where the analysis model places its items, "
+                        f"{where}. IFC asks every item of a model to use the model's SharedPlacement, so that their "
+                        "topology shares one frame. Give these the model's placement, with their topology written "
+                        "in it:",
+                        *lines,
+                    ]
+                )
+            )
+
     def parse_model(self, model: ios.entity_instance):
         data = {"model": model.get_info()}
 
@@ -1145,6 +1207,7 @@ class Ifc2CA:
         origin, orientation = self.parse_transformation_matrix(placement)
         data["model"]["origin"] = origin
         data["model"]["orientation"] = orientation
+        self._check_shared_placement(model, placement)
 
         # members and connections
         members = [self.parse_member(member) for member in self.get_members(model=model)]
@@ -1160,7 +1223,8 @@ class Ifc2CA:
         for item in members + connections:
             item["loads"] = self.parse_item_loads(
                 item=item,
-                load_group_ids=load_group_ids,
+                # An action counts in its load group, or in its load case when it is grouped there directly.
+                load_group_ids=load_group_ids + load_case_ids,
                 load_cases=load_cases,
             )
         self._add_self_weight(members, load_cases)
