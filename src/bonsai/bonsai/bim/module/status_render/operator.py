@@ -85,13 +85,125 @@ def get_filtered_elements(filter_groups):
     return ifcopenshell.util.selector.filter_elements(ifc, query)
 
 
-def get_rule_objects(rule):
-    """Return the Blender mesh objects for the IFC elements a rule's filter matches."""
+def get_collection_objects(rule):
+    """Objects in the rule's collection that an override can act on.
+
+    Collection-instance empties are kept: they carry no materials themselves, but
+    resolve_material_targets turns them into the meshes that do.
+    """
+    collection = rule.collection
+    if collection is None:
+        return []
+    try:
+        source = collection.all_objects if rule.include_child_collections else collection.objects
+        return [o for o in source if o.type == "MESH" or o.instance_collection is not None]
+    except ReferenceError:
+        return []  # collection deleted since the rule referenced it
+
+
+def get_filter_objects(rule):
+    """Just the IFC elements a rule's filter matches.
+
+    Kept separate from the collection half because the two are handled by different
+    mechanisms: filter targets are local IFC meshes, so they can take a material swap
+    and preview live; a collection is composited as its own render layer.
+    """
     return [
         obj
         for element in get_filtered_elements(rule.filter_groups)
         if isinstance(obj := tool.Ifc.get_object(element), bpy.types.Object) and obj.type == "MESH"
     ]
+
+
+def get_rule_objects(rule):
+    """Objects a rule targets: the IFC elements its filter matches, plus its collection.
+
+    The collection half exists for objects no IFC filter can reach. Entourage - trees,
+    people, vehicles - is normally vanilla Blender data with no IFC element behind it.
+    """
+    objects = get_filter_objects(rule)
+    seen = {o.name for o in objects}
+    for obj in get_collection_objects(rule):
+        if obj.name not in seen:
+            seen.add(obj.name)
+            objects.append(obj)
+    return objects
+
+
+def resolve_material_targets(objects):
+    """Expand targets to the objects that actually carry the materials.
+
+    A collection-instance empty has no material slots; the materials live on the source
+    meshes inside the collection it instances. Those meshes are shared by every instance
+    of that asset, so a transparency override on one instance necessarily covers them
+    all. That matches the intent - ghosting "the poplars", not one poplar - but Blender
+    offers no per-instance material override, so it is a consequence, not a choice.
+    """
+    resolved, seen = [], set()
+
+    def add(obj):
+        if obj.name not in seen:
+            seen.add(obj.name)
+            resolved.append(obj)
+
+    for obj in objects:
+        collection = getattr(obj, "instance_collection", None)
+        if collection is not None:
+            try:
+                for child in collection.all_objects:
+                    if child.type == "MESH":
+                        add(child)
+            except ReferenceError:
+                pass
+            continue
+        if obj.type == "MESH":
+            add(obj)
+    return resolved
+
+
+def object_materials_are_editable(obj):
+    """Can we assign into this object's material slots?
+
+    Linked library data is read-only in Blender, and entourage is very often linked
+    rather than appended. A DATA-linked slot writes to the mesh, so the mesh has to be
+    editable; an OBJECT-linked slot writes to the object. Transparency works by swapping
+    the material in the slot, so it simply cannot apply to linked assets - unlike
+    exposure and gamma, which are compositor effects and touch no data at all.
+    """
+    try:
+        if not getattr(obj, "is_editable", True):
+            if any(slot.link == "DATA" for slot in obj.material_slots):
+                return False
+        data = obj.data
+        if data is not None and not getattr(data, "is_editable", True):
+            if any(slot.link == "DATA" for slot in obj.material_slots):
+                return False
+    except ReferenceError:
+        return False
+    return True
+
+
+def cryptomatte_names(objects):
+    """Names to feed Cryptomatte's matte_id for these targets.
+
+    For a collection instance both the instancer and the instanced meshes are listed:
+    which of the two the CryptoObject manifest carries is not verified here, and an id
+    that is absent from the manifest simply does not match, so listing both is harmless.
+    """
+    names, seen = [], set()
+    for obj in objects:
+        candidates = [obj]
+        collection = getattr(obj, "instance_collection", None)
+        if collection is not None:
+            try:
+                candidates.extend(collection.all_objects)
+            except ReferenceError:
+                pass
+        for candidate in candidates:
+            if candidate.name not in seen:
+                seen.add(candidate.name)
+                names.append(candidate.name)
+    return names
 
 
 def clear_marked_nodes(tree):
@@ -198,6 +310,9 @@ def add_mix_node(tree):
 _transparency_restore = []  # (object, slot_index, original_material, temp_material, amount)
 _temp_material_cache = {}  # (source material name, amount) -> shared temp material
 _tracked_objects = set()  # names the rules WANT transparent, for depsgraph filtering
+# What the last sync could and could not do, for the panel to report. Recomputing this in
+# draw() would re-run the IFC filter on every redraw.
+_last_sync_report = {}
 
 # Recorded on each temp material so an orphan (one left on a mesh rebuilt behind our
 # back) can still be traced to what it replaced.
@@ -353,7 +468,7 @@ def build_color_rule(tree, scene, view_layer, rule, objects, input_socket, x, y)
         crypto.layer_name = f"{view_layer.name}.CryptoObject"
     except TypeError:
         pass  # Keep the node's default layer; the enum item isn't available yet.
-    crypto.matte_id = ", ".join(obj.name for obj in objects)
+    crypto.matte_id = ", ".join(cryptomatte_names(objects))
     links.new(input_socket, crypto.inputs["Image"])
     matte = crypto.outputs["Matte"]
 
@@ -378,42 +493,236 @@ def build_color_rule(tree, scene, view_layer, rule, objects, input_socket, x, y)
     return mix_out, matte
 
 
-def build_compositor(scene, props):
-    """Build the compositor (exposure/gamma) chain for a render.
+# --- Collection rules: compositing a collection as its own render layer ------
+# Transparency by material swap cannot work on linked library data, which is how
+# entourage is normally loaded, and it cannot work on a collection instance either -
+# the empty has no material slots. Rendering the collection as a separate view layer
+# and compositing it back sidesteps both: it needs no access to the data at all.
+#
+# Base layer   - everything, with the rule's collection excluded.
+# Sprite layer - the rule's collection, everything else set to HOLDOUT so the rest of
+#                the model still occludes it (a tree behind the building must not
+#                composite in front of it).
+# Composite    - AlphaOver(background=base, foreground=sprite, Fac=1-transparency).
+#
+# Consequences, all deliberate: the ghosted collection loses its cast shadows, since it
+# is absent from the base layer; the effect is render-only, with no live viewport
+# preview; and each such rule adds one view layer to the render.
 
-    Transparency is NOT handled here -- it is a live material effect managed by
-    sync_live_effects so it also shows in the viewport. This only adds the colour
-    nodes layered per rule.
+LAYER_PREFIX = "Bonsai Override"
+_view_layer_use_restore = {}  # view layer name -> its `use` flag before we touched it
+
+
+def collection_effect_rules(props):
+    """Rules whose collection half needs a render layer of its own.
+
+    Only transparency needs one. Exposure and gamma are masked perfectly well by a
+    Cryptomatte matte, which does match linked and instanced entourage - that is why
+    those two worked on collections before any of this existed. Giving a colour-only
+    rule its own layer would cost an extra render AND silently drop the collection's
+    cast shadows, since a separated collection is absent from the base layer.
+    """
+    return [rule for rule in props.rules if rule.collection is not None and rule.transparency > 0]
+
+
+def find_layer_collection(layer_collection, name):
+    if layer_collection.collection.name == name:
+        return layer_collection
+    for child in layer_collection.children:
+        if found := find_layer_collection(child, name):
+            return found
+    return None
+
+
+def isolate_collection(layer_collection, name):
+    """Hold out everything that is neither the named collection nor on the path to it.
+
+    Holdout, not exclude: a held-out collection still occludes, so geometry in front of
+    the entourage keeps hiding it. Excluding would let a tree behind the building
+    composite over the building.
+    """
+    if layer_collection.collection.name == name:
+        return True
+    on_path = False
+    for child in layer_collection.children:
+        if isolate_collection(child, name):
+            on_path = True
+        else:
+            child.holdout = True
+    return on_path
+
+
+def make_override_view_layer(scene, suffix):
+    name = f"{LAYER_PREFIX}: {suffix}"[:62]
+    if existing := scene.view_layers.get(name):
+        scene.view_layers.remove(existing)
+    return scene.view_layers.new(name)
+
+
+def remove_override_view_layers(scene):
+    for view_layer in list(scene.view_layers):
+        if view_layer.name.startswith(LAYER_PREFIX) and len(scene.view_layers) > 1:
+            scene.view_layers.remove(view_layer)
+
+
+def only_render_view_layers(scene, keep):
+    """Render just the layers we built. The user's own layer would otherwise cost a
+    full extra render whose result is never used."""
+    for view_layer in scene.view_layers:
+        wanted = view_layer.name in keep
+        if view_layer.use != wanted:
+            _view_layer_use_restore.setdefault(view_layer.name, view_layer.use)
+            view_layer.use = wanted
+
+
+def restore_view_layer_use(scene):
+    """Put every `use` flag back. Called on render end, and defensively before a build in
+    case a previous render was interrupted before it could restore them."""
+    for name, use in list(_view_layer_use_restore.items()):
+        if view_layer := scene.view_layers.get(name):
+            view_layer.use = use
+    _view_layer_use_restore.clear()
+    if not any(view_layer.use for view_layer in scene.view_layers):
+        scene.view_layers[0].use = True  # never leave a scene with nothing to render
+
+
+def loose_master_collection_objects(scene):
+    """Objects sitting directly in the scene collection.
+
+    Collection exclusion cannot reach them, so they appear in sprite layers as well as
+    the base. Harmless while opaque - both layers draw the same pixels - but worth
+    reporting, since the fix is simply to put them in a collection.
+    """
+    return [obj.name for obj in scene.collection.objects]
+
+
+def build_layer_color(tree, rule, input_socket, x, y):
+    """Exposure/gamma over a whole layer. No Cryptomatte: the layer IS the selection."""
+    links = tree.links
+
+    def node(bl_idname, loc):
+        n = tree.nodes.new(bl_idname)
+        n[MARKER] = True
+        n.location = loc
+        return n
+
+    current = input_socket
+    if rule.exposure != 0.0:
+        exposure = node("CompositorNodeExposure", (x, y))
+        exposure.label = f"Exposure: {rule.name}"
+        exposure.inputs["Exposure"].default_value = rule.exposure
+        links.new(current, exposure.inputs["Image"])
+        current = exposure.outputs["Image"]
+    if rule.gamma != 1.0:
+        gamma, gamma_in, gamma_out = add_gamma_node(tree, rule.gamma)
+        gamma[MARKER] = True
+        gamma.location = (x + 180, y)
+        gamma.label = f"Gamma: {rule.name}"
+        links.new(current, gamma_in)
+        current = gamma_out
+    return current
+
+
+def build_collection_layer(tree, scene, rule, base_socket, x, y):
+    """Render one rule's collection as its own layer and composite it back."""
+    sprite = make_override_view_layer(scene, rule.name)
+    isolate_collection(sprite.layer_collection, rule.collection.name)
+
+    render_layer = tree.nodes.new("CompositorNodeRLayers")
+    render_layer[MARKER] = True
+    render_layer.location = (x, y - 320)
+    render_layer.scene = scene
+    render_layer.layer = sprite.name
+    render_layer.label = f"Layer: {rule.name}"
+
+    image = build_layer_color(tree, rule, render_layer.outputs["Image"], x + 220, y - 320)
+
+    over = tree.nodes.new("CompositorNodeAlphaOver")
+    over[MARKER] = True
+    over.location = (x + 560, y)
+    over.label = f"Over: {rule.name}"
+    tree.links.new(base_socket, over.inputs["Background"])
+    tree.links.new(image, over.inputs["Foreground"])
+    # Fac scales the foreground's own alpha, which is what makes the amount continuous.
+    over.inputs["Fac"].default_value = max(0.0, min(1.0, 1.0 - rule.transparency))
+    return over.outputs["Image"], sprite.name
+
+
+def build_compositor(scene, props):
+    """Build the render-time compositor chain.
+
+    Two mechanisms, because the targets differ:
+
+    * the **filter half** of a rule is local IFC meshes, masked by a Cryptomatte matte on
+      the base layer. Its transparency is a live material effect handled by
+      sync_live_effects, so only exposure/gamma are built here.
+    * the **collection half** is rendered as its own view layer and composited back, which
+      is the only approach that works on linked and instanced entourage. Its exposure,
+      gamma and transparency are all built here.
     """
     tree = get_compositor_tree(scene, create=True)
     # The node tree is only applied to renders when compositing is enabled.
     scene.render.use_compositing = True
     clear_marked_nodes(tree)
+    # Defensive: a render that was interrupted before its teardown would have left these.
+    restore_view_layer_use(scene)
+    remove_override_view_layers(scene)
 
-    render_layers = get_or_create(tree, "CompositorNodeRLayers")
-    if render_layers.scene is None:
-        # A 5.x compositing group is a standalone ID, so a fresh Render Layers node in
-        # one isn't implicitly bound to the scene we are rendering.
-        render_layers.scene = scene
     output_socket = get_output_socket(tree, create=True)
-    view_layer = scene.view_layers.get(render_layers.layer) or scene.view_layers[0]
+    layer_rules = collection_effect_rules(props)
+
+    if layer_rules:
+        # The base must NOT contain the collections that get their own layer, or each
+        # would be drawn twice: opaque underneath, ghosted on top.
+        base = make_override_view_layer(scene, "Base")
+        for rule in layer_rules:
+            if layer_collection := find_layer_collection(base.layer_collection, rule.collection.name):
+                layer_collection.exclude = True
+        # Our own node, marked, rather than retargeting one of the user's.
+        render_layers = tree.nodes.new("CompositorNodeRLayers")
+        render_layers[MARKER] = True
+        render_layers.scene = scene
+        render_layers.layer = base.name
+        render_layers.label = "Base (entourage removed)"
+        view_layer = base
+    else:
+        render_layers = get_or_create(tree, "CompositorNodeRLayers")
+        if render_layers.scene is None:
+            # A 5.x compositing group is a standalone ID, so a fresh Render Layers node in
+            # one isn't implicitly bound to the scene we are rendering.
+            render_layers.scene = scene
+        view_layer = scene.view_layers.get(render_layers.layer) or scene.view_layers[0]
 
     current = render_layers.outputs["Image"]
     x = render_layers.location.x + 320
     y = render_layers.location.y
+
+    # Colour effects on the filter half, masked by Cryptomatte against the base layer.
+    layered = {rule.as_pointer() for rule in layer_rules}
     for rule in props.rules:
-        objects = get_rule_objects(rule)
+        if rule.exposure == 0.0 and rule.gamma == 1.0:
+            continue
+        # A rule that also ghosts its collection has that half composited as its own
+        # layer, where the colour is applied directly - so only its filter half needs a
+        # matte here. Every other rule mattes its collection half too.
+        objects = get_filter_objects(rule) if rule.as_pointer() in layered else get_rule_objects(rule)
         if not objects:
             continue
+        # Cryptomatte reads object IDs from the render's CryptoObject passes, so the pass
+        # must be enabled on the view layer the node samples.
+        view_layer.use_pass_cryptomatte_object = True
+        current, _ = build_color_rule(tree, scene, view_layer, rule, objects, current, x, y)
+        x += 700
 
-        # Exposure/gamma stay in the compositor, masked by Cryptomatte. Only build the
-        # sub-graph when there is a colour change to make.
-        if rule.exposure != 0.0 or rule.gamma != 1.0:
-            # Cryptomatte reads object IDs from the render's CryptoObject passes, so the
-            # pass must be enabled on the view layer the node samples.
-            view_layer.use_pass_cryptomatte_object = True
-            current, _ = build_color_rule(tree, scene, view_layer, rule, objects, current, x, y)
-            x += 700
+    # One layer per collection rule, composited back over the base in rule order.
+    rendered = {view_layer.name}
+    for rule in layer_rules:
+        current, sprite_name = build_collection_layer(tree, scene, rule, current, x, y)
+        rendered.add(sprite_name)
+        x += 800
+
+    if layer_rules:
+        only_render_view_layers(scene, rendered)
 
     output_socket.node.location = (x, y)
     tree.links.new(current, output_socket)
@@ -444,6 +753,10 @@ def serialize_rules(props):
             "exposure": round(rule.exposure, 6),
             "gamma": round(rule.gamma, 6),
             "transparency": round(rule.transparency, 6),
+            # By name: a collection is Blender data, so it may not exist in whatever file
+            # opens this IFC next. deserialize_rules just leaves it unset there.
+            "collection": rule.collection.name if rule.collection else None,
+            "include_child_collections": rule.include_child_collections,
         }
         for rule in props.rules
     ]
@@ -459,6 +772,15 @@ def deserialize_rules(props, data):
         rule["exposure"] = float(entry.get("exposure", 0.0))
         rule["gamma"] = float(entry.get("gamma", 1.0))
         rule["transparency"] = float(entry.get("transparency", 0.0))
+        rule["include_child_collections"] = bool(entry.get("include_child_collections", True))
+        if collection_name := (entry.get("collection") or ""):
+            # Missing is normal: the rule travels with the IFC, the collection does not.
+            if collection := bpy.data.collections.get(collection_name):
+                # Through RNA, not rule["collection"]: the id-property shortcut used above
+                # works for the simple types but is not the storage behind a PointerProperty.
+                # This fires update_live_preview once, which is cheap - the sync is
+                # incremental and does nothing while the override is off.
+                rule.collection = collection
         if query := (entry.get("query") or ""):
             try:
                 tool.Search.import_filter_query(query, rule.filter_groups)
@@ -537,7 +859,9 @@ def desired_transparency(scene):
     desired = {}
     for rule in props.rules:
         if rule.transparency > 0:
-            for obj in get_rule_objects(rule):
+            # Collection half deliberately excluded: build_compositor renders it as its
+            # own layer. Material swaps cannot touch linked library data at all.
+            for obj in resolve_material_targets(get_filter_objects(rule)):
                 desired[obj] = rule.transparency  # a later rule wins, as before
     return desired
 
@@ -573,9 +897,14 @@ def sync_live_effects(scene):
     _transparency_restore[:] = kept
 
     # Pass 2 -- apply to anything wanted that is not already covered.
-    applied, no_slots, empty_slots = 0, [], []
+    applied, no_slots, empty_slots, read_only = 0, [], [], []
     for obj, amount in desired.items():
         try:
+            if not object_materials_are_editable(obj):
+                # Linked library data. Assigning to slot.material raises, and raising here
+                # would escape through render_init and break drawing generation.
+                read_only.append(obj.name)
+                continue
             slots = obj.material_slots
             if not len(slots):
                 no_slots.append(obj.name)
@@ -598,7 +927,12 @@ def sync_live_effects(scene):
                     original = material
                 temp = get_temp_material(original, amount)
                 if slot.material is not temp:
-                    slot.material = temp
+                    try:
+                        slot.material = temp
+                    except AttributeError:
+                        # Read-only slot the editability check did not catch.
+                        read_only.append(obj.name)
+                        continue
                 _transparency_restore.append((obj, index, original, temp, amount))
                 applied += 1
         except ReferenceError:
@@ -609,6 +943,14 @@ def sync_live_effects(scene):
     _tracked_objects.clear()
     _tracked_objects.update(obj.name for obj in desired)
     release_unused_temp_materials()
+    _last_sync_report.clear()
+    _last_sync_report.update(
+        wanted=len(desired),
+        applied=applied,
+        kept=len(kept),
+        read_only=sorted(set(read_only)),
+        no_slots=sorted(set(no_slots)),
+    )
     if DEBUG:
         _dbg(
             f"sync: wanted={len(desired)} applied={applied} kept={len(kept)} "
@@ -618,6 +960,8 @@ def sync_live_effects(scene):
             _dbg(f"  no material slots (nothing to make transparent): {_brief(no_slots)}")
         if empty_slots:
             _dbg(f"  empty material slot: {_brief(empty_slots)}")
+        if read_only:
+            _dbg(f"  linked library data, cannot be made transparent: {_brief(read_only)}")
 
 
 def clear_compositor(scene):
@@ -625,10 +969,14 @@ def clear_compositor(scene):
 
     Leaves live materials untouched (those are managed by sync_live_effects).
     """
+    # Always undo the view layer work, even if there is no tree left to clean.
+    restore_view_layer_use(scene)
     tree = get_compositor_tree(scene)
     if tree is None:
+        remove_override_view_layers(scene)
         return
     clear_marked_nodes(tree)
+    remove_override_view_layers(scene)
     if tree.get(MARKER):
         # A 5.x group we created just for the override -- remove it wholesale rather than
         # leaving the scene compositing through a passthrough graph it never had.

@@ -17,10 +17,17 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import bpy
-from bpy.props import BoolProperty, CollectionProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    FloatProperty,
+    IntProperty,
+    PointerProperty,
+    StringProperty,
+)
 from bpy.types import PropertyGroup
 from bonsai.bim.module.search.prop import BIMFilterGroup
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Union
 
 
 def update_live_preview(self, context):
@@ -38,6 +45,22 @@ class BIMRenderOverrideRule(PropertyGroup):
     name: StringProperty(name="Name", default="Rule")
     # Each rule has its own filter, resolved by tool.Search.get_filter_groups(f"status_render_{i}").
     filter_groups: CollectionProperty(type=BIMFilterGroup, name="Filter Groups")
+    # Entourage - trees, people, vehicles - is usually vanilla Blender data with no IFC
+    # element behind it, so no filter can reach it. A collection can.
+    collection: PointerProperty(
+        type=bpy.types.Collection,
+        name="Collection",
+        description="Also apply this rule to the objects in this Blender collection, for things "
+        "no IFC filter can match such as entourage. Combined with the filter above: an object "
+        "matched by either one is included",
+        update=update_live_preview,
+    )
+    include_child_collections: BoolProperty(
+        name="Include Child Collections",
+        description="Include objects in nested collections, not only those directly in the chosen one",
+        default=True,
+        update=update_live_preview,
+    )
     exposure: FloatProperty(
         name="Exposure",
         description="Extra exposure stops applied to matching elements, on top of the scene's "
@@ -68,6 +91,8 @@ class BIMRenderOverrideRule(PropertyGroup):
     if TYPE_CHECKING:
         name: str
         filter_groups: bpy.types.bpy_prop_collection_idprop[BIMFilterGroup]
+        collection: Union[bpy.types.Collection, None]
+        include_child_collections: bool
         exposure: float
         gamma: float
         transparency: float

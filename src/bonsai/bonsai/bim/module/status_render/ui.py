@@ -21,6 +21,7 @@ import ifcopenshell.util.element
 import bonsai.tool as tool
 import bonsai.bim.helper
 from bonsai.bim.module.search.data import SearchData
+from bonsai.bim.module.status_render import operator
 
 
 def get_render_drawing_style(camera):
@@ -125,6 +126,36 @@ class BIM_PT_status_render(bpy.types.Panel):
             bonsai.bim.helper.draw_filter(
                 box, rule.filter_groups, SearchData, f"status_render_{props.active_rule_index}"
             )
+
+            # Entourage is vanilla Blender data that no IFC filter can reach, so a rule can
+            # also name a collection. The two are a union.
+            col = box.column(align=True)
+            col.prop(rule, "collection", text="Also Collection")
+            if rule.collection:
+                col.prop(rule, "include_child_collections")
+                # A collection is composited as its own render layer, so its effects exist
+                # only in the render. Say so, or it reads as broken in the viewport.
+                note = col.column(align=True)
+                note.label(text="Collection effects are render-only", icon="RENDER_STILL")
+                note.label(text="(rendered as its own layer), and the")
+                note.label(text="ghosted objects lose their shadows.")
+
+                loose = operator.loose_master_collection_objects(context.scene)
+                if loose:
+                    warn = col.column(align=True)
+                    warn.label(text=f"{len(loose)} object(s) sit outside any", icon="ERROR")
+                    warn.label(text="collection and will draw twice:")
+                    warn.label(text=f"{loose[0]}" + (f" (+{len(loose) - 1})" if len(loose) > 1 else ""))
+
+            # Only the filter half goes through a material swap, so this reports targets
+            # that swap cannot touch. Linked entourage no longer lands here - a collection
+            # rule composites it instead of editing it.
+            read_only = operator._last_sync_report.get("read_only") or []
+            if read_only and rule.transparency > 0:
+                warn = box.column(align=True)
+                warn.label(text=f"{len(read_only)} filtered object(s) are linked", icon="LIBRARY_DATA_DIRECT")
+                warn.label(text="and cannot take transparency. Put")
+                warn.label(text="them in a collection rule instead.")
 
             col = box.column(align=True)
             col.label(text="Effects:")

@@ -131,6 +131,93 @@ via `SOURCE_KEY` and re-registered, rather than silently baked into the saved fi
 Smoke-tested headless on 4.5.7: three objects sharing one source material produce exactly
 one temp material, and a stray reference is remapped rather than emptied.
 
+### Targeting vanilla Blender collections
+
+A rule matches the union of two things: the IFC elements its filter selects, and the objects
+in an optional `collection` (with `include_child_collections`). The collection half exists
+because entourage — trees, people, vehicles — is normally plain Blender data with no IFC
+element behind it, so no filter can reach it. Either half may be empty.
+
+`get_rule_objects` returns the *targets*. `resolve_material_targets` then turns those into
+the objects that actually carry materials, which matters for **collection instances**: the
+instancing empty has no material slots, so it is expanded to the source meshes inside the
+collection it instances.
+
+**Consequence worth knowing:** those source meshes are shared by every instance of that
+asset, so transparency on one instance necessarily covers them all. Blender has no
+per-instance material override, so this is a consequence of the mechanism, not a choice.
+It matches the intent — ghosting "the poplars", not one poplar — and the panel says so
+when a rule's collection contains instances. Only one level of instancing is followed; an
+instance nested inside an instanced collection is not expanded.
+
+For exposure/gamma, `cryptomatte_names` lists **both** the instancer and the instanced
+meshes in `matte_id`. Which of the two a `CryptoObject` manifest actually carries has not
+been verified; an id absent from the manifest simply does not match, so listing both is
+harmless but the behaviour on instances is untested.
+
+The collection is persisted to `EPset_Drawing.RenderOverrides` **by name**, since it is
+Blender data that may not exist in whatever file opens that IFC next — in which case the
+rule loads with no collection set. It is assigned through RNA on load, not the
+`rule["..."]` id-property shortcut used for the float fields, which is not the storage
+behind a `PointerProperty`.
+
+### Two mechanisms, chosen per half of a rule
+
+A rule has two halves and each gets the mechanism that can actually carry it:
+
+| Half | Mechanism | Transparency | Exposure / gamma | Live preview |
+|---|---|---|---|---|
+| **Filter** (IFC elements) | material swap + Cryptomatte on the base layer | temp material | Cryptomatte matte | yes |
+| **Collection**, transparency > 0 | rendered as its own view layer, composited back | `AlphaOver` Fac | applied to the whole layer, no matte needed | **no** |
+| **Collection**, colour only | Cryptomatte matte on the base layer | n/a | Cryptomatte matte | **no** |
+
+**Only transparency needs a layer of its own.** A Cryptomatte matte does match linked and
+instanced entourage perfectly well, so exposure and gamma on a collection stay on the
+single-layer path. Routing them through a layer would cost an extra render and silently
+drop the collection's cast shadows for no benefit.
+
+The collection half exists because a material swap cannot work on **linked library data**
+(read-only — `slot.material` raises) and cannot work on a **collection instance** (the
+empty has no material slots). Entourage is normally both. Rendering the collection as a
+separate layer needs no access to the data at all.
+
+**How the layers are built** (`build_compositor`):
+
+- **Base** — a temporary view layer with every collection-rule collection `exclude`d, so
+  nothing is drawn twice.
+- **Sprite**, one per collection rule — that collection visible, everything else set to
+  `holdout`. Holdout rather than exclude is the important part: the rest of the model
+  still **occludes** the entourage, so a tree behind the building does not composite in
+  front of it.
+- **Composite** — `AlphaOver(background, foreground=sprite, Fac = 1 - transparency)`. Fac
+  scales the sprite's own alpha, which is what makes the amount continuous.
+
+Only our layers are rendered (`only_render_view_layers`); the user's own layer would
+otherwise cost a full extra render whose result is never used. Their `use` flags are
+restored in `clear_compositor`, which also runs on render *cancel*, and `build_compositor`
+restores defensively first in case a previous render never reached its teardown.
+
+**Accepted consequences**, all deliberate:
+
+- **Ghosted collections lose their cast shadows**, since they are absent from the base
+  layer. Arguably right for a ghost; not a free win. This applies *only* when transparency
+  is in use — a colour-only rule never leaves the base layer, so its shadows are untouched.
+- **Render-only.** No live viewport preview for collection rules, as with exposure/gamma.
+  The panel says so.
+- **One extra view layer per collection rule that uses transparency**, in the same render
+  call. On a real model that roughly doubles underlay time per such rule; colour-only
+  rules cost nothing extra.
+- **Objects directly in the scene collection** cannot be excluded by collection, so they
+  draw in both base and sprite. The panel names them; the fix is to put them in a
+  collection.
+
+**Why not a single-pass Cryptomatte blend.** Tried first, and it works at full strength,
+but every attempt to scale it failed identically: with `film_transparent` the render
+layers are premultiplied, and RGBA Mix, AlphaOver, SetAlpha and explicit per-channel
+lerps all returned unchanged RGB with the output alpha tracking the factor. With an
+opaque film the same graph scaled correctly, which identified the cause. Compositing a
+sprite that carries its own alpha avoids the problem entirely.
+
 ### Known limitation: elements with no material
 
 Transparency is produced by **copying the element's existing material** and mixing a
