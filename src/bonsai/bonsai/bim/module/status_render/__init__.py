@@ -18,7 +18,7 @@
 
 import bpy
 
-from . import data, operator, prop, ui  # noqa: F401  (data is accessed via refresh_ui_data)
+from . import data, operator, prop, ui  # ruff: ignore[unused-import]  (data is accessed via refresh_ui_data)
 
 classes = (
     operator.AddRenderOverrideRule,

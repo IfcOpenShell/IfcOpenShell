@@ -30,12 +30,14 @@ the Object Index pass as 0 (Blender bug #121690); Cryptomatte works in both EEVE
 and Cycles.
 """
 
-import bpy
-from bpy.app.handlers import persistent
 import json
+
+import bpy
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
 import ifcopenshell.util.selector
+from bpy.app.handlers import persistent
+
 import bonsai.tool as tool
 
 # Marker stored on every node we create so re-running can clean up its own work
@@ -55,7 +57,7 @@ def _dbg(message):
 def _brief(names, limit=3):
     """Format a name list for logging without dumping thousands of entries."""
     names = list(names)
-    head = ', '.join(str(n) for n in names[:limit])
+    head = ", ".join(str(n) for n in names[:limit])
     extra = len(names) - limit
     return f"[{head}{f', +{extra} more' if extra > 0 else ''}] ({len(names)})"
 
@@ -1072,9 +1074,7 @@ def depsgraph_handler(scene, depsgraph):
     if not _tracked_objects:
         return
     matched = {
-        name
-        for name in (getattr(update.id, "name", None) for update in depsgraph.updates)
-        if name in _tracked_objects
+        name for name in (getattr(update.id, "name", None) for update in depsgraph.updates) if name in _tracked_objects
     }
     if not matched:
         return

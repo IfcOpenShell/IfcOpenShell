@@ -16,6 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+from typing import TYPE_CHECKING, Union
+
 import bpy
 from bpy.props import (
     BoolProperty,
@@ -26,8 +28,8 @@ from bpy.props import (
     StringProperty,
 )
 from bpy.types import PropertyGroup
+
 from bonsai.bim.module.search.prop import BIMFilterGroup
-from typing import TYPE_CHECKING, Union
 
 
 def update_live_preview(self, context):

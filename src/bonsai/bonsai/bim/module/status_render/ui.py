@@ -18,8 +18,9 @@
 
 import bpy
 import ifcopenshell.util.element
-import bonsai.tool as tool
+
 import bonsai.bim.helper
+import bonsai.tool as tool
 from bonsai.bim.module.search.data import SearchData
 from bonsai.bim.module.status_render import operator
 
@@ -109,9 +110,7 @@ class BIM_PT_status_render(bpy.types.Panel):
             return
 
         row = layout.row()
-        row.template_list(
-            "BIM_UL_render_override_rules", "", props, "rules", props, "active_rule_index", rows=3
-        )
+        row.template_list("BIM_UL_render_override_rules", "", props, "rules", props, "active_rule_index", rows=3)
         col = row.column(align=True)
         col.operator("bim.add_render_override_rule", icon="ADD", text="")
         col.operator("bim.remove_render_override_rule", icon="REMOVE", text="")
