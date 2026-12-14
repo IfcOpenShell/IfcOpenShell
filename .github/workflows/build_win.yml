@@ -2,6 +2,9 @@ name: Build IfcOpenShell Windows
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - v0.8.0
 
 jobs:
   build_ifcopenshell:
