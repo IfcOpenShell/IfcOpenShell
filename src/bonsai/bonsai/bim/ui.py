@@ -380,7 +380,8 @@ class DocPreferences(bpy.types.PropertyGroup):
         default=False,
         description=(
             "When a drawing camera is moved, its annotations at the drawing's annotation depth "
-            "(EPset_Drawing.AnnotationDepth) move with it. Annotations at other depths stay put"
+            "(EPset_Drawing.AnnotationDepth) slide along its view direction to stay at that depth. They keep their "
+            "place on the sheet, and annotations at other depths stay put"
         ),
         update=update_annotations_follow_camera,
     )

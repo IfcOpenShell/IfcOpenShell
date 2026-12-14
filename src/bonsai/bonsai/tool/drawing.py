@@ -2238,7 +2238,7 @@ class Drawing(bonsai.core.tool.Drawing):
         matrix_world.translation = camera.matrix_world @ local
         obj.matrix_world = matrix_world
 
-    # Where the camera was when its annotations last followed it, so the next move can be applied as a delta.
+    # Where the camera was when its annotations last followed it, to tell which of them were at the depth.
     # Stored on the camera, not in memory, so that Blender's undo restores it together with the camera.
     FOLLOW_MATRIX_PROP = "BBIM_AnnotationFollowMatrix"
 
@@ -2276,11 +2276,12 @@ class Drawing(bonsai.core.tool.Drawing):
 
     @classmethod
     def follow_camera_with_annotations(cls, camera: bpy.types.Object) -> list[bpy.types.Object]:
-        """Carry the drawing's annotations along with a camera that has moved.
+        """Keep the drawing's annotations at its annotation depth after its camera has moved.
 
-        Only annotations sitting at the drawing's annotation depth (as seen from where the camera was) follow.
-        Parametric dimensions measure the model, so they only slide back to the depth. Annotations shared with
-        other drawings stay put, as do plan levels and elevation markers. Returns the moved objects.
+        Only annotations that were at the depth (as seen from where the camera was) follow, and only along the
+        camera's view direction: moving the camera across the drawing leaves them where they are on the sheet.
+        Annotations shared with other drawings stay put, as do plan levels and elevation markers. Returns the
+        moved objects.
         """
         old_matrix = cls.get_camera_follow_matrix(camera)
         new_matrix = camera.matrix_world.copy()
@@ -2292,8 +2293,7 @@ class Drawing(bonsai.core.tool.Drawing):
         if not group:
             return []
         depth = cls.get_annotation_depth(camera)
-        old_inverse = old_matrix.inverted()
-        delta = new_matrix @ old_inverse
+        old_inverse, new_inverse = old_matrix.inverted(), new_matrix.inverted()
         moved = []
         for element in cls.get_group_elements(group):
             if not element.is_a("IfcAnnotation") or element.ObjectType == "DRAWING":
@@ -2302,13 +2302,10 @@ class Drawing(bonsai.core.tool.Drawing):
                 continue
             if not (obj := tool.Ifc.get_object(element)) or cls.is_annotation_shared(element):
                 continue
-            if abs((old_inverse @ obj.matrix_world.translation).z + depth) > 1e-3:
+            location = obj.matrix_world.translation
+            if abs((old_inverse @ location).z + depth) > 1e-3 or abs((new_inverse @ location).z + depth) < 1e-6:
                 continue
-            pset = ifcopenshell.util.element.get_pset(element, "BBIM_Dimension")
-            if pset and pset.get("Anchors"):
-                cls.move_annotation_to_depth(obj, camera)
-            else:
-                obj.matrix_world = delta @ obj.matrix_world
+            cls.move_annotation_to_depth(obj, camera)
             moved.append(obj)
         return moved
 

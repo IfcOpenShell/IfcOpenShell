@@ -274,7 +274,7 @@ _follow_handler_running = False
 
 @persistent
 def annotations_follow_camera_handler(scene, depsgraph):
-    """Carry annotations at a drawing's annotation depth along with its moved camera (opt-in preference)."""
+    """Keep annotations at a drawing's annotation depth when its camera moves (opt-in preference)."""
     global _follow_handler_running
     if _follow_handler_running or not tool.Ifc.get() or not tool.Drawing.should_annotations_follow_camera():
         return
