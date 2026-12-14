@@ -130,6 +130,24 @@ class TestGetAnnotationDepth(AnnotationDepthCase):
         assert self.get_depth(camera, mathutils.Matrix.Translation(ifc_location)) == pytest.approx(2.5, abs=1e-4)
         assert self.get_depth(camera, level.matrix_world) == pytest.approx(level_depth)
 
+    def test_operator_moves_elevation_tags_too(self):
+        import bonsai.core.drawing
+
+        drawing, camera = self.setup_drawing()
+        tag = bonsai.core.drawing.add_annotation(
+            tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing, object_type="ELEVATION", relating_type=None
+        )
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"AnnotationDepth": 2.5 / unit_scale})
+        assert self.get_depth(camera, tag.matrix_world) != pytest.approx(2.5)
+        for obj in bpy.context.selected_objects:
+            obj.select_set(False)
+        tag.select_set(True)
+        bpy.context.view_layer.objects.active = tag
+        bpy.ops.bim.move_annotations_to_depth()
+        assert self.get_depth(camera, tag.matrix_world) == pytest.approx(2.5)
+
 
 class TestFollowCameraWithAnnotations(AnnotationDepthCase):
     @pytest.fixture(autouse=True)

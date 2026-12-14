@@ -320,7 +320,7 @@ class MoveAnnotationsToDepth(bpy.types.Operator, tool.Ifc.Operator):
     bl_description = (
         "Move the selected annotations along their drawing's view direction to the drawing's "
         "annotation depth (EPset_Drawing.AnnotationDepth, or just past the clip start if unset).\n\n"
-        "Plan levels and elevation markers are skipped, as their depth is meaningful"
+        "Plan levels are skipped, as in a plan their depth is the elevation they report"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -353,7 +353,7 @@ class MoveAnnotationsToDepth(bpy.types.Operator, tool.Ifc.Operator):
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
         message = f"Moved {len(moved)} annotations to their drawing's annotation depth."
         if kept:
-            message += f" Skipped {kept} plan levels or elevation markers."
+            message += f" Skipped {kept} plan levels."
         if no_drawing:
             message += f" Skipped {no_drawing} whose drawing is not loaded."
         self.report({"INFO"}, message)

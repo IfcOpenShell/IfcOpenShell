@@ -2226,8 +2226,8 @@ class Drawing(bonsai.core.tool.Drawing):
             return depth * ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
         return camera.data.clip_start + 0.05
 
-    # Their depth is meaningful: a plan level reports its elevation, and elevation markers sit at the cursor.
-    ANNOTATION_TYPES_KEEP_DEPTH = ("PLAN_LEVEL", "ELEVATION")
+    # Their depth is meaningful: in a plan, a level's depth is the elevation it reports.
+    ANNOTATION_TYPES_KEEP_DEPTH = ("PLAN_LEVEL",)
 
     @classmethod
     def move_annotation_to_depth(cls, obj: bpy.types.Object, camera: bpy.types.Object) -> None:
@@ -2280,8 +2280,7 @@ class Drawing(bonsai.core.tool.Drawing):
 
         Only annotations that were at the depth (as seen from where the camera was) follow, and only along the
         camera's view direction: moving the camera across the drawing leaves them where they are on the sheet.
-        Annotations shared with other drawings stay put, as do plan levels and elevation markers. Returns the
-        moved objects.
+        Annotations shared with other drawings stay put, as do plan levels. Returns the moved objects.
         """
         old_matrix = cls.get_camera_follow_matrix(camera)
         new_matrix = camera.matrix_world.copy()
