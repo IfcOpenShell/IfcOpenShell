@@ -70,6 +70,7 @@ class BIMRenderOverrideRule(PropertyGroup):
         default=0.0,
         soft_min=-10.0,
         soft_max=10.0,
+        update=update_live_preview,
     )
     gamma: FloatProperty(
         name="Gamma",
@@ -77,11 +78,13 @@ class BIMRenderOverrideRule(PropertyGroup):
         default=1.0,
         min=0.001,
         soft_max=5.0,
+        update=update_live_preview,
     )
     transparency: FloatProperty(
         name="Transparency",
         description="Render the matching elements with transparent materials so the geometry "
-        "behind them shows through. Shown live in the Rendered viewport while enabled. "
+        "behind them shows through. Shown live in the viewport for elements matched by the "
+        "filter; for a collection it is applied at render time only. "
         "0 = opaque, 1 = fully transparent",
         default=0.0,
         min=0.0,
@@ -106,9 +109,28 @@ class BIMRenderOverrideProperties(PropertyGroup):
 
     enabled: BoolProperty(
         name="Enable Render Overrides",
-        description="While enabled, transparency is shown live in the Rendered viewport, and all "
-        "overrides are applied to renders that run the compositor (F12 and Default-render drawing "
-        "underlays). Exposure/gamma are render-only (the viewport compositor can't mask them)",
+        description="While enabled, the overrides are shown live in the viewport, and all of them "
+        "are applied to renders that run the compositor (F12 and Default-render drawing "
+        "underlays)",
+        default=False,
+        update=update_live_preview,
+    )
+    live_preview: BoolProperty(
+        name="Live Viewport Preview",
+        description="Show exposure and gamma in the viewport as well as in renders. Needs "
+        "Material Preview or Rendered shading; in Solid shading nothing is shown. In camera "
+        "view the preview stops at the camera border, since only that area is composited. "
+        "Turn off if the viewport becomes slow -- renders are unaffected either way",
+        default=True,
+        update=update_live_preview,
+    )
+    approximate_preview: BoolProperty(
+        name="Approximate, Everywhere",
+        description="Preview exposure and gamma by adjusting materials instead of compositing, "
+        "so they show across the whole viewport including outside the camera border. The "
+        "result is an APPROXIMATION: it adjusts surface colour rather than rendered pixels, "
+        "so it will not match the render exactly, and it cannot show linked or instanced "
+        "entourage at all. Renders are unaffected and always exact",
         default=False,
         update=update_live_preview,
     )
@@ -117,5 +139,7 @@ class BIMRenderOverrideProperties(PropertyGroup):
 
     if TYPE_CHECKING:
         enabled: bool
+        live_preview: bool
+        approximate_preview: bool
         rules: bpy.types.bpy_prop_collection_idprop[BIMRenderOverrideRule]
         active_rule_index: int

@@ -42,6 +42,21 @@ def get_render_drawing_style(camera):
     return tool.Drawing.get_camera_props(camera).get_active_drawing_style()
 
 
+def shading_can_preview(context):
+    """Whether any 3D view is in a shading mode the viewport compositor runs in.
+
+    Solid shading is Workbench: no compositor, no render passes, so no preview. The
+    overrides still apply to renders.
+    """
+    return any(
+        space.shading.type in {"MATERIAL", "RENDERED"}
+        for area in context.screen.areas
+        if area.type == "VIEW_3D"
+        for space in area.spaces
+        if space.type == "VIEW_3D"
+    )
+
+
 def get_current_shading_style_name(camera):
     """EPset_Drawing.CurrentShadingStyle -- what the Drawing Styles panel displays."""
     drawing = tool.Ifc.get_entity(camera)
@@ -103,6 +118,37 @@ class BIM_PT_status_render(bpy.types.Panel):
         header = layout.column()
         header.enabled = not blocked
         header.prop(props, "enabled", toggle=True, icon="RENDER_RESULT")
+        header.prop(props, "live_preview")
+        if props.live_preview:
+            row = header.row()
+            row.prop(props, "approximate_preview")
+            # The trade is not guessable from the label, and getting it wrong means
+            # trusting a preview that does not match the render. Spell it out.
+            note = header.column(align=True)
+            if props.approximate_preview:
+                note.label(text="Approximate: adjusts materials, not", icon="ERROR")
+                note.label(text="pixels, so it will not match the render")
+                note.label(text="and skips linked/instanced entourage.")
+                # A material with no colour input takes no adjustment at all, so the
+                # rule would look broken on those objects with nothing said about it.
+                no_color = operator._last_sync_report.get("no_color") or []
+                if no_color:
+                    warn = note.column(align=True)
+                    warn.label(text=f"{len(no_color)} material(s) have no colour", icon="ERROR")
+                    warn.label(text="input and are left unchanged:")
+                    warn.label(text=no_color[0] + (f" (+{len(no_color) - 1})" if len(no_color) > 1 else ""))
+            else:
+                note.label(text="Exact, but stops at the camera border", icon="INFO")
+                note.label(text="in camera view. Orbit out of camera")
+                note.label(text="view to preview the whole model.")
+
+        # The preview rides on the viewport, which Solid shading does not composite or
+        # shade. Without this the panel looks like it is lying to anyone in Solid.
+        if props.enabled and props.live_preview and not shading_can_preview(context):
+            hint = header.column(align=True)
+            hint.label(text="Solid shading cannot show the preview.", icon="INFO")
+            hint.label(text="Switch to Material Preview or Rendered.")
+            hint.label(text="Renders are unaffected either way.")
 
         # When the compositor is bypassed, the rules can't do anything -- hide them so
         # only the greyed toggle and the explanation remain.
@@ -132,19 +178,23 @@ class BIM_PT_status_render(bpy.types.Panel):
             col.prop(rule, "collection", text="Also Collection")
             if rule.collection:
                 col.prop(rule, "include_child_collections")
-                # A collection is composited as its own render layer, so its effects exist
-                # only in the render. Say so, or it reads as broken in the viewport.
-                note = col.column(align=True)
-                note.label(text="Collection effects are render-only", icon="RENDER_STILL")
-                note.label(text="(rendered as its own layer), and the")
-                note.label(text="ghosted objects lose their shadows.")
+                # Exposure and gamma on a collection preview like any other rule - a
+                # Cryptomatte matte does resolve linked and instanced entourage. Only
+                # transparency needs its own render layer, and only that half is
+                # render-only, so the warning is scoped to it rather than to collections.
+                if rule.transparency > 0:
+                    note = col.column(align=True)
+                    note.label(text="Collection transparency is render-only", icon="RENDER_STILL")
+                    note.label(text="(composited as its own layer), and the")
+                    note.label(text="ghosted objects lose their shadows.")
 
-                loose = operator.loose_master_collection_objects(context.scene)
-                if loose:
-                    warn = col.column(align=True)
-                    warn.label(text=f"{len(loose)} object(s) sit outside any", icon="ERROR")
-                    warn.label(text="collection and will draw twice:")
-                    warn.label(text=f"{loose[0]}" + (f" (+{len(loose) - 1})" if len(loose) > 1 else ""))
+                    # Only the layer path draws these twice, so this is scoped to it too.
+                    loose = operator.loose_master_collection_objects(context.scene)
+                    if loose:
+                        warn = col.column(align=True)
+                        warn.label(text=f"{len(loose)} object(s) sit outside any", icon="ERROR")
+                        warn.label(text="collection and will draw twice:")
+                        warn.label(text=f"{loose[0]}" + (f" (+{len(loose) - 1})" if len(loose) > 1 else ""))
 
             # Only the filter half goes through a material swap, so this reports targets
             # that swap cannot touch. Linked entourage no longer lands here - a collection

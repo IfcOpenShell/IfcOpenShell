@@ -309,8 +309,8 @@ def add_mix_node(tree):
 # Transparency is a real material effect (so geometry behind shows through), applied
 # before the render and restored after. These hold the swap state between the render
 # handlers. Only one render runs at a time, so module-level state is safe.
-_transparency_restore = []  # (object, slot_index, original_material, temp_material, amount)
-_temp_material_cache = {}  # (source material name, amount) -> shared temp material
+_transparency_restore = []  # (object, slot_index, original_material, temp_material, effects)
+_temp_material_cache = {}  # (source material name, transparency, exposure, gamma) -> temp material
 _tracked_objects = set()  # names the rules WANT transparent, for depsgraph filtering
 # What the last sync could and could not do, for the panel to report. Recomputing this in
 # draw() would re-run the IFC filter on every redraw.
@@ -319,42 +319,148 @@ _last_sync_report = {}
 # Recorded on each temp material so an orphan (one left on a mesh rebuilt behind our
 # back) can still be traced to what it replaced.
 SOURCE_KEY = "bim_status_render_source"
+# Set on a temp material when colour was asked for but the graph had nowhere to put it.
+NO_COLOR_KEY = "bim_status_render_no_color"
 
 
-def make_transparent_material(material, amount):
-    """Copy a material and mix a Transparent BSDF into its surface by ``amount``."""
+def material_output_node(tree):
+    return next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None) or next(
+        (n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None
+    )
+
+
+def add_shader_mix_node(tree):
+    """A multiplying Mix node for a *shader* tree, sockets resolved by identifier.
+
+    ShaderNodeMix carries several same-named sockets, one per data type, so they are
+    picked by identifier rather than display name -- as for the compositor's Mix.
+    """
+    node = tree.nodes.new("ShaderNodeMix")
+    node.data_type = "RGBA"
+    node.blend_type = "MULTIPLY"
+    find_socket(node.inputs, "Factor_Float").default_value = 1.0
+    return (
+        node,
+        find_socket(node.inputs, "A_Color"),
+        find_socket(node.inputs, "B_Color"),
+        find_socket(node.outputs, "Result_Color"),
+    )
+
+
+def surface_color_sockets(tree):
+    """Every colour input on the shader chain feeding the material output.
+
+    Walks upstream through shader links rather than reading only the node attached to the
+    output. A Mix Shader or Add Shader has no colour input of its own, and real materials
+    sit behind one often enough -- vegetation and glass especially -- that looking only at
+    the first node silently adjusts nothing at all.
+    """
+    output = material_output_node(tree)
+    if output is None or not output.inputs["Surface"].links:
+        return []
+    sockets, seen, stack = [], set(), [output.inputs["Surface"].links[0].from_node]
+    while stack:
+        node = stack.pop()
+        if node in seen or len(seen) > 64:  # bounded, so a pathological graph cannot stall a redraw
+            continue
+        seen.add(node)
+        for name in ("Base Color", "Color"):
+            if name in node.inputs:
+                sockets.append(node.inputs[name])
+                break
+        # Follow shader links only, to stay on the surface chain instead of wandering off
+        # into texture graphs where a socket named "Color" means something else.
+        for node_input in node.inputs:
+            if node_input.type == "SHADER":
+                stack.extend(link.from_node for link in node_input.links)
+    return sockets
+
+
+def apply_material_color(tree, exposure, gamma):
+    """Put exposure then gamma on the surface shaders' colour inputs, matching the order
+    the compositor applies them in (build_color_rule).
+
+    **Approximate by construction**: this scales albedo, where the compositor scales
+    rendered pixels. Exposure is the closer of the two, being a linear multiply applied
+    before the view transform; gamma is not, since gamma(albedo) * light is not
+    gamma(albedo * light). Both still diverge through specular, emission and indirect
+    light. Used for the viewport preview only -- renders always go through the compositor.
+
+    Returns False if there was no colour input to work on, which the caller reports rather
+    than leaving the rule to look broken.
+    """
+    sockets = surface_color_sockets(tree)
+    if not sockets:
+        return False
+
+    factor = 2.0**exposure  # exposure is in stops, as the compositor's Exposure node is
+    for socket in sockets:
+        if not socket.links:
+            # Nothing feeding it, so fold the adjustment straight into the value and add
+            # no nodes at all -- the common case for a plain IFC surface style.
+            color = list(socket.default_value)
+            for i in range(3):
+                value = max(0.0, color[i] * factor)
+                color[i] = value**gamma if gamma != 1.0 else value
+            socket.default_value = color
+            continue
+
+        current = socket.links[0].from_socket
+        if factor != 1.0:
+            mix, a_in, b_in, mix_out = add_shader_mix_node(tree)
+            mix.label = "Exposure (preview)"
+            tree.links.new(current, a_in)
+            b_in.default_value = (factor, factor, factor, 1.0)
+            current = mix_out
+        if gamma != 1.0:
+            node = tree.nodes.new("ShaderNodeGamma")
+            node.label = "Gamma (preview)"
+            node.inputs["Gamma"].default_value = gamma
+            tree.links.new(current, node.inputs["Color"])
+            current = node.outputs["Color"]
+        tree.links.new(current, socket)
+    return True
+
+
+def make_preview_material(material, transparency, exposure, gamma):
+    """Copy a material and apply the effects a viewport can carry on a material."""
     dup = material.copy()
     dup[MARKER] = True
     dup[SOURCE_KEY] = material.name
     tool.Style.set_use_nodes(dup, True)  # deprecated no-op on Blender 5+, where it is always on
     tree = dup.node_tree
-    output = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
-    output = output or next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None)
-    if output and output.inputs["Surface"].links:
-        surface = output.inputs["Surface"].links[0].from_socket
-        transparent = tree.nodes.new("ShaderNodeBsdfTransparent")
-        mix = tree.nodes.new("ShaderNodeMixShader")
-        mix.inputs["Fac"].default_value = amount  # 0 = opaque, 1 = fully transparent
-        tree.links.new(surface, mix.inputs[1])
-        tree.links.new(transparent.outputs[0], mix.inputs[2])
-        tree.links.new(mix.outputs[0], output.inputs["Surface"])
-    # Enable real alpha blending (EEVEE Next; fall back to the legacy property name).
-    if hasattr(dup, "surface_render_method"):
-        dup.surface_render_method = "BLENDED"
-    elif hasattr(dup, "blend_method"):
-        dup.blend_method = "BLEND"
+    if (exposure != 0.0 or gamma != 1.0) and not apply_material_color(tree, exposure, gamma):
+        # Recorded rather than ignored: a material with no colour input produces a temp
+        # copy identical to the original, and the rule would look broken for no stated
+        # reason. sync_live_effects reports these and the panel names the count.
+        dup[NO_COLOR_KEY] = True
+    if transparency > 0:
+        output = material_output_node(tree)
+        if output and output.inputs["Surface"].links:
+            surface = output.inputs["Surface"].links[0].from_socket
+            transparent = tree.nodes.new("ShaderNodeBsdfTransparent")
+            mix = tree.nodes.new("ShaderNodeMixShader")
+            mix.inputs["Fac"].default_value = transparency  # 0 = opaque, 1 = fully transparent
+            tree.links.new(surface, mix.inputs[1])
+            tree.links.new(transparent.outputs[0], mix.inputs[2])
+            tree.links.new(mix.outputs[0], output.inputs["Surface"])
+        # Enable real alpha blending (EEVEE Next; fall back to the legacy property name).
+        if hasattr(dup, "surface_render_method"):
+            dup.surface_render_method = "BLENDED"
+        elif hasattr(dup, "blend_method"):
+            dup.blend_method = "BLEND"
     return dup
 
 
-def get_temp_material(material, amount):
-    """A transparent copy of ``material``, shared by every slot that needs it.
+def get_temp_material(material, effects):
+    """A copy of ``material`` carrying ``effects``, shared by every slot that needs it.
 
     Copying per slot meant one material datablock -- and one node tree -- per
-    occurrence, so thousands on a real model. Keyed by source material and amount
+    occurrence, so thousands on a real model. Keyed by source material and effects
     instead, which is a handful. Sharing stays safe for user_remap because every user
     of a given temp material had the same original.
     """
-    key = (material.name, round(amount, 4))
+    key = (material.name,) + tuple(effects)
     temp = _temp_material_cache.get(key)
     if temp is not None:
         try:
@@ -362,7 +468,7 @@ def get_temp_material(material, amount):
             return temp
         except ReferenceError:
             pass
-    temp = make_transparent_material(material, amount)
+    temp = make_preview_material(material, *effects)
     _temp_material_cache[key] = temp
     return temp
 
@@ -386,7 +492,7 @@ def restore_transparency():
     Full teardown, for saving and for switching the override off. sync_live_effects
     does the incremental version.
     """
-    for obj, index, material, temp, _amount in _transparency_restore:
+    for obj, index, material, temp, _effects in _transparency_restore:
         try:
             slot = obj.material_slots[index]
             if slot.material is temp:
@@ -420,7 +526,7 @@ def live_state_is_stale(names=None):
     walking every swapped slot on every update is wasted work when thousands match.
     """
     applied = set()
-    for obj, index, _original, temp, _amount in _transparency_restore:
+    for obj, index, _original, temp, _effects in _transparency_restore:
         try:
             name = obj.name
             applied.add(name)
@@ -650,8 +756,8 @@ def build_collection_layer(tree, scene, rule, base_socket, x, y):
     return over.outputs["Image"], sprite.name
 
 
-def build_compositor(scene, props):
-    """Build the render-time compositor chain.
+def build_compositor(scene, props, preview=False):
+    """Build the compositor chain, for a render or for the viewport preview.
 
     Two mechanisms, because the targets differ:
 
@@ -661,6 +767,10 @@ def build_compositor(scene, props):
     * the **collection half** is rendered as its own view layer and composited back, which
       is the only approach that works on linked and instanced entourage. Its exposure,
       gamma and transparency are all built here.
+
+    With ``preview=True`` only the colour half is built, bound to the view layer the
+    viewport draws -- see the live preview section below for why the other half cannot
+    follow it there.
     """
     tree = get_compositor_tree(scene, create=True)
     # The node tree is only applied to renders when compositing is enabled.
@@ -671,9 +781,19 @@ def build_compositor(scene, props):
     remove_override_view_layers(scene)
 
     output_socket = get_output_socket(tree, create=True)
-    layer_rules = collection_effect_rules(props)
+    layer_rules = [] if preview else collection_effect_rules(props)
 
-    if layer_rules:
+    if preview:
+        # Our own node bound to the layer the viewport renders. Retargeting the user's
+        # Render Layers node instead would silently edit their graph, and sampling a layer
+        # the viewport never draws gives an empty matte.
+        render_layers = tree.nodes.new("CompositorNodeRLayers")
+        render_layers[MARKER] = True
+        render_layers.scene = scene
+        view_layer = getattr(bpy.context, "view_layer", None) or scene.view_layers[0]
+        render_layers.layer = view_layer.name
+        render_layers.label = "Viewport preview"
+    elif layer_rules:
         # The base must NOT contain the collections that get their own layer, or each
         # would be drawn twice: opaque underneath, ghosted on top.
         base = make_override_view_layer(scene, "Base")
@@ -728,6 +848,116 @@ def build_compositor(scene, props):
 
     output_socket.node.location = (x, y)
     tree.links.new(current, output_socket)
+
+
+# --- Live viewport preview -------------------------------------------------
+# Exposure and gamma preview live, because the viewport compositor does resolve a
+# Cryptomatte matte: verified on Blender 5.2 in both Material Preview and Rendered
+# shading. Passes only reach the viewport compositor under EEVEE -- under Cycles they come
+# back empty, so the matte would select nothing.
+#
+# Collection transparency cannot preview. It is composited from extra view layers, and a
+# viewport renders exactly one (the window's active layer), so those layers resolve to
+# nothing and the AlphaOver yields a blank image. Transparency on the *filter* half is
+# unaffected: that is a real material swap, previewed by sync_live_effects.
+#
+# Nothing here is persisted. The preview is torn down before a save (save_pre) so the
+# nodes never reach the .blend, and rebuilt after it.
+
+_preview_restore = {}  # scene state the preview changed, to put back verbatim
+_preview_spaces = []  # (space, previous use_compositor) for each viewport we switched on
+_rendering = False  # true between render_init and render_end; the render graph wins
+
+
+def preview_color_rules(props):
+    """Rules with a colour effect -- the only ones the viewport can show."""
+    return [rule for rule in props.rules if rule.exposure != 0.0 or rule.gamma != 1.0]
+
+
+def set_viewport_compositor(on):
+    """Switch the viewport compositor on in every 3D view, remembering what it was.
+
+    ``ALWAYS`` rather than ``CAMERA``. ``CAMERA`` restricts the preview to camera view,
+    where the composited image is the camera frame: an object crossing the frame edge is
+    then previewed only on the part inside it, which reads as a bug. ``ALWAYS`` composites
+    the whole viewport in ordinary views, matching how live transparency behaves.
+
+    This does not extend the preview past the camera border *while in camera view* -- the
+    area outside it is viewport padding that was never part of the rendered image, so
+    there is nothing there to composite. Orbit out of camera view to see the whole model
+    previewed.
+
+    A view the user already turned on is left alone, and left on.
+    """
+    if not on:
+        for space, previous in _preview_spaces:
+            try:
+                space.shading.use_compositor = previous
+            except ReferenceError:
+                pass  # the area was closed, or the file was reloaded under us
+        _preview_spaces.clear()
+        return
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            for space in area.spaces:
+                # Skipping anything not DISABLED also keeps a rebuild from recording the
+                # same space twice, since by then it is already ours and set to CAMERA.
+                if space.type != "VIEW_3D" or space.shading.use_compositor != "DISABLED":
+                    continue
+                _preview_spaces.append((space, space.shading.use_compositor))
+                space.shading.use_compositor = "ALWAYS"
+
+
+def build_live_compositor(scene, props):
+    """Build the preview graph and switch the viewport compositor on."""
+    view_layer = getattr(bpy.context, "view_layer", None) or scene.view_layers[0]
+    # setdefault, not assignment: a rebuild on every slider tick must not record the
+    # values the previous build left behind as if they were the user's.
+    _preview_restore.setdefault("use_compositing", scene.render.use_compositing)
+    _preview_restore.setdefault("crypto", (view_layer.name, view_layer.use_pass_cryptomatte_object))
+    build_compositor(scene, props, preview=True)
+    set_viewport_compositor(True)
+
+
+def clear_live_compositor(scene):
+    """Remove the preview graph and put back everything it changed."""
+    set_viewport_compositor(False)
+    if scene is not None:
+        clear_compositor(scene)
+        if (crypto := _preview_restore.get("crypto")) is not None:
+            name, previous = crypto
+            if (view_layer := scene.view_layers.get(name)) is not None:
+                view_layer.use_pass_cryptomatte_object = previous
+        if "use_compositing" in _preview_restore:
+            scene.render.use_compositing = _preview_restore["use_compositing"]
+    _preview_restore.clear()
+
+
+def sync_live_compositor(scene):
+    """Bring the viewport preview in line with the active drawing. Idempotent.
+
+    Called from sync_live_effects, so every path that already re-syncs the live materials
+    -- the toggles, a slider, add/remove rule, switching drawing, file load -- keeps the
+    preview in step too. Node values are baked in at build time, so a changed slider means
+    a rebuild rather than an edit; that costs about 5ms on a rule matching 1,200 objects.
+    """
+    if scene is None or _rendering:
+        return
+    props = get_camera_override_props(getattr(scene, "camera", None))
+    # Not in approximate mode: there the materials carry the colour, and running both
+    # would apply every effect twice inside the camera frame.
+    wanted = bool(
+        props and props.enabled and props.live_preview and not props.approximate_preview and preview_color_rules(props)
+    )
+    if not wanted:
+        # Only tear down if we built something, so a scene with no overrides never has its
+        # own compositor graph touched.
+        if _preview_restore or _preview_spaces:
+            clear_live_compositor(scene)
+        return
+    build_live_compositor(scene, props)
 
 
 def get_camera_override_props(camera):
@@ -853,19 +1083,42 @@ def drawing_cameras():
 # The same enable toggle drives both.
 
 
-def desired_transparency(scene):
-    """{object: amount} that the active drawing's rules currently ask to be transparent."""
+def desired_effects(scene):
+    """{object: (transparency, exposure, gamma)} the rules currently ask for on materials.
+
+    Colour is only ever in here in **approximate** mode. Normally exposure and gamma are
+    the compositor's job, which is exact; the material path exists because the compositor
+    cannot reach past the camera border in camera view.
+    """
     props = get_camera_override_props(getattr(scene, "camera", None))
     if not props or not props.enabled:
         return {}
+    approximate = bool(props.live_preview and props.approximate_preview)
     desired = {}
+
+    def want(obj, transparency=None, exposure=None, gamma=None):
+        # Merge per field, so a transparency rule and a colour rule touching the same
+        # object compose instead of overwriting each other. A later rule still wins.
+        current = desired.get(obj, (0.0, 0.0, 1.0))
+        desired[obj] = (
+            current[0] if transparency is None else transparency,
+            current[1] if exposure is None else exposure,
+            current[2] if gamma is None else gamma,
+        )
+
     for rule in props.rules:
         if rule.transparency > 0:
             # Collection half deliberately excluded: build_compositor renders it as its
             # own layer. Material swaps cannot touch linked library data at all.
             for obj in resolve_material_targets(get_filter_objects(rule)):
-                desired[obj] = rule.transparency  # a later rule wins, as before
-    return desired
+                want(obj, transparency=rule.transparency)
+        if approximate and (rule.exposure != 0.0 or rule.gamma != 1.0):
+            # Colour may reach the collection half too, for whatever part of it is local
+            # enough to edit. sync_live_effects skips the rest and reports it.
+            for obj in resolve_material_targets(get_rule_objects(rule)):
+                want(obj, exposure=rule.exposure, gamma=rule.gamma)
+    # Rounded here so the temp material cache key is stable across float jitter.
+    return {obj: (round(t, 4), round(e, 4), round(g, 4)) for obj, (t, e, g) in desired.items()}
 
 
 def sync_live_effects(scene):
@@ -878,29 +1131,29 @@ def sync_live_effects(scene):
     """
     if scene is None:
         return
-    desired = desired_transparency(scene)
+    desired = desired_effects(scene)
 
     # Pass 1 -- keep what is already right, undo what is no longer wanted.
     kept, covered, restored = [], set(), 0
     for entry in _transparency_restore:
-        obj, index, original, temp, amount = entry
+        obj, index, original, temp, effects = entry
         try:
             slot = obj.material_slots[index]
         except (IndexError, ReferenceError):
             continue  # object or slot is gone; nothing of ours left to undo
         if slot.material is not temp:
             continue  # replaced behind our back (e.g. a representation reload)
-        if desired.get(obj) == amount:
+        if desired.get(obj) == effects:
             kept.append(entry)
             covered.add((obj.name, index))
             continue
-        slot.material = original  # no longer wanted, or the amount changed
+        slot.material = original  # no longer wanted, or the effects changed
         restored += 1
     _transparency_restore[:] = kept
 
     # Pass 2 -- apply to anything wanted that is not already covered.
-    applied, no_slots, empty_slots, read_only = 0, [], [], []
-    for obj, amount in desired.items():
+    applied, no_slots, empty_slots, read_only, no_color = 0, [], [], [], []
+    for obj, effects in desired.items():
         try:
             if not object_materials_are_editable(obj):
                 # Linked library data. Assigning to slot.material raises, and raising here
@@ -927,7 +1180,9 @@ def sync_live_effects(scene):
                         continue
                 else:
                     original = material
-                temp = get_temp_material(original, amount)
+                temp = get_temp_material(original, effects)
+                if temp.get(NO_COLOR_KEY):
+                    no_color.append(original.name)
                 if slot.material is not temp:
                     try:
                         slot.material = temp
@@ -935,7 +1190,7 @@ def sync_live_effects(scene):
                         # Read-only slot the editability check did not catch.
                         read_only.append(obj.name)
                         continue
-                _transparency_restore.append((obj, index, original, temp, amount))
+                _transparency_restore.append((obj, index, original, temp, effects))
                 applied += 1
         except ReferenceError:
             continue
@@ -952,6 +1207,7 @@ def sync_live_effects(scene):
         kept=len(kept),
         read_only=sorted(set(read_only)),
         no_slots=sorted(set(no_slots)),
+        no_color=sorted(set(no_color)),
     )
     if DEBUG:
         _dbg(
@@ -964,6 +1220,10 @@ def sync_live_effects(scene):
             _dbg(f"  empty material slot: {_brief(empty_slots)}")
         if read_only:
             _dbg(f"  linked library data, cannot be made transparent: {_brief(read_only)}")
+        if no_color:
+            _dbg(f"  no colour input, approximate preview does nothing: {_brief(no_color)}")
+    # The other half of the live state: exposure/gamma in the viewport compositor.
+    sync_live_compositor(scene)
 
 
 def clear_compositor(scene):
@@ -996,6 +1256,10 @@ def clear_compositor(scene):
 
 @persistent
 def render_init_handler(scene, *args):
+    global _rendering
+    # The render graph supersedes the preview graph (same tree), so keep sync_live_effects
+    # from rebuilding the preview underneath it.
+    _rendering = True
     # Ensure live materials match the current rules, then add the render-only compositor.
     ensure_rules_loaded(scene.camera)
     sync_live_effects(scene)
@@ -1006,8 +1270,11 @@ def render_init_handler(scene, *args):
 
 @persistent
 def render_end_handler(scene, *args):
+    global _rendering
     # Remove the compositor; live materials persist for continued viewport preview.
     clear_compositor(scene)
+    _rendering = False
+    sync_live_compositor(scene)  # and put the viewport preview back
 
 
 # Switching the active drawing reassigns scene.camera, but no handler fires for that.
@@ -1090,6 +1357,10 @@ def depsgraph_handler(scene, depsgraph):
 
 @persistent
 def load_post_handler(*args):
+    # Preview state recorded against the previous file means nothing in this one, and the
+    # space references are dead. Drop it before anything tries to restore through it.
+    _preview_spaces.clear()
+    _preview_restore.clear()
     # IFC is the source of truth: fill any empty drawing camera from its pset. (For a
     # .blend reopen the props already came from the file; for IFC import the cameras
     # don't exist yet here -- that case is covered by data.refresh / refresh_ui_data.)
@@ -1104,6 +1375,8 @@ def load_post_handler(*args):
 def save_pre_handler(*args):
     # Never write the temporary transparent materials into the .blend.
     restore_transparency()
+    # Nor the preview compositor; save_post rebuilds it, as it does the materials.
+    clear_live_compositor(bpy.context.scene)
     # Flush each drawing's current rules into the IFC model before it is saved.
     for camera in drawing_cameras():
         save_rules_to_ifc(camera)
@@ -1180,3 +1453,9 @@ def unregister_handlers():
         if func in collection:
             collection.remove(func)
     bpy.msgbus.clear_by_owner(_msgbus_owner)
+    # Disabling the add-on must not strand the preview: without this the viewport is left
+    # compositing through nodes nothing will clean up again.
+    try:
+        clear_live_compositor(getattr(bpy.context, "scene", None))
+    except (AttributeError, ReferenceError):
+        pass  # no usable context during unregister; nothing was built either

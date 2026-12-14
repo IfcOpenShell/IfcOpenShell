@@ -11,16 +11,21 @@ Effects live where they can actually be shown, both driven by the one
 
 | Layer | Effect | Mechanism | Applied | Visible |
 |-------|--------|-----------|---------|---------|
-| Live material | Transparency | Temp material copy with a Transparent BSDF mixed into the surface (`surface_render_method = "BLENDED"`) | Persistently while enabled | Rendered viewport **and** render |
-| Render compositor | Exposure / gamma | Cryptomatte object matte → Exposure/Gamma → Mix, per rule, chained | Built per render, removed after | Render only |
+| Live material | Transparency | Temp material copy with a Transparent BSDF mixed into the surface (`surface_render_method = "BLENDED"`) | Persistently while enabled | Viewport **and** render |
+| Compositor | Exposure / gamma | Cryptomatte object matte → Exposure/Gamma → Mix, per rule, chained | Rebuilt on change, and per render | Viewport **and** render |
 
 Transparency is a *real* material change so the geometry behind shows through
 (compositing can't reveal occluded geometry after an opaque render). Because it's
 a material, EEVEE Next renders it live in the viewport — that's the WYSIWYG path.
 
 Exposure/gamma stay in the compositor because that's the faithful colour-management
-tonemap. They are render-only: the viewport compositor can't read render passes
-(Cryptomatte), so per-object masking isn't available there.
+tonemap. They preview live too, through the viewport compositor — see below.
+
+> An earlier version of this file claimed exposure/gamma could not preview, because
+> "the viewport compositor can't read render passes (Cryptomatte)". That is wrong, and
+> it blocked the feature for a while. Passes do reach the viewport compositor; the real
+> constraint is that they only do so under **EEVEE** (under Cycles they come back empty).
+> Verified on Blender 5.2 in both Material Preview and Rendered shading.
 
 ## Blender version compatibility (4.x vs 5.x)
 
@@ -167,9 +172,9 @@ A rule has two halves and each gets the mechanism that can actually carry it:
 
 | Half | Mechanism | Transparency | Exposure / gamma | Live preview |
 |---|---|---|---|---|
-| **Filter** (IFC elements) | material swap + Cryptomatte on the base layer | temp material | Cryptomatte matte | yes |
-| **Collection**, transparency > 0 | rendered as its own view layer, composited back | `AlphaOver` Fac | applied to the whole layer, no matte needed | **no** |
-| **Collection**, colour only | Cryptomatte matte on the base layer | n/a | Cryptomatte matte | **no** |
+| **Filter** (IFC elements) | material swap + Cryptomatte on the base layer | temp material | Cryptomatte matte | yes, both |
+| **Collection**, transparency > 0 | rendered as its own view layer, composited back | `AlphaOver` Fac | applied to the whole layer, no matte needed | colour only |
+| **Collection**, colour only | Cryptomatte matte on the base layer | n/a | Cryptomatte matte | yes |
 
 **Only transparency needs a layer of its own.** A Cryptomatte matte does match linked and
 instanced entourage perfectly well, so exposure and gamma on a collection stay on the
@@ -202,14 +207,80 @@ restores defensively first in case a previous render never reached its teardown.
 - **Ghosted collections lose their cast shadows**, since they are absent from the base
   layer. Arguably right for a ghost; not a free win. This applies *only* when transparency
   is in use — a colour-only rule never leaves the base layer, so its shadows are untouched.
-- **Render-only.** No live viewport preview for collection rules, as with exposure/gamma.
-  The panel says so.
+- **Collection transparency is render-only.** It is the one effect that cannot preview;
+  see the live preview section. Colour on a collection previews like anything else. The
+  panel scopes its warning to a rule that actually sets transparency.
 - **One extra view layer per collection rule that uses transparency**, in the same render
   call. On a real model that roughly doubles underlay time per such rule; colour-only
   rules cost nothing extra.
 - **Objects directly in the scene collection** cannot be excluded by collection, so they
   draw in both base and sprite. The panel names them; the fix is to put them in a
   collection.
+
+### Live viewport preview (exposure / gamma)
+
+`build_compositor(scene, props, preview=True)` builds a viewport variant of the same
+graph: colour effects only, bound to the view layer the viewport draws. `sync_live_effects`
+calls `sync_live_compositor`, so every path that already re-syncs the live materials — the
+toggles, a slider, add/remove rule, switching drawing, file load — keeps the preview in
+step as well.
+
+- **Why colour only.** A viewport renders exactly one view layer, the window's active one.
+  The sprite layers a collection transparency rule needs are therefore never drawn, and the
+  `AlphaOver` composites a blank image — the whole viewport goes empty, not subtly wrong.
+  Transparency on the *filter* half is unaffected: that is a material swap, not a layer.
+- **`ALWAYS`, not `CAMERA`.** `CAMERA` confines the preview to camera view, and *within*
+  camera view the composited image is the camera frame — so an object crossing the frame
+  edge previews only on the part inside it, which reads as a bug rather than a boundary.
+  `ALWAYS` composites the whole viewport in ordinary views, matching live transparency.
+  A view the user already switched on is left alone, and left on.
+- **The camera border is still a hard edge, in camera view.** Outside it is viewport
+  padding that was never part of the rendered image, so there is nothing there to
+  composite and no setting changes that. Orbit out of camera view to preview the whole
+  model — or use approximate mode, below.
+
+#### Approximate mode (`approximate_preview`)
+
+Opt-in, off by default. Previews colour by adjusting **materials** instead of compositing,
+through the same temp-material pipeline as transparency, so it is not bound to the
+camera frame at all. `sync_live_compositor` stands down while it is on, or every effect
+would be applied twice inside the frame.
+
+It is a genuinely different trade, which is why it is a toggle with the cost spelled out
+in the panel rather than a silent fallback:
+
+| | Compositor (default) | Approximate |
+|---|---|---|
+| Matches the render | exact | **no** — adjusts albedo, not rendered pixels |
+| Outside the camera border | not shown | shown |
+| Linked / instanced entourage | shown | **not shown** — materials are read-only |
+| Materials with no colour input | n/a | unchanged, and counted in the panel |
+
+Exposure is the nearer of the two, being a linear multiply applied before the view
+transform; gamma is not, since `gamma(albedo) * light ≠ gamma(albedo * light)`. Both
+diverge through specular, emission and indirect light.
+
+`surface_color_sockets` walks **upstream through shader links** rather than reading the
+node attached to the output. Found the hard way: the first implementation looked only at
+that node, and the lawn material's surface is a Mix Shader with no colour input of its
+own, so it produced a temp material identical to the original and changed nothing,
+silently. The walk collects the colour input of every shader on the chain, bounded at 64
+nodes. Where there is still nothing to adjust, the temp material is tagged
+`NO_COLOR_KEY`, counted into `_last_sync_report["no_color"]`, and named in the panel.
+- **Solid shading shows nothing.** Workbench runs no compositor and produces no passes. The
+  panel says so rather than looking broken.
+- **Node values are baked at build time**, so a changed slider means a rebuild, not an edit.
+  About 5 ms on a rule matching 1,200 objects, which is why `exposure`/`gamma` can carry an
+  `update=` callback at all.
+- **Nothing is persisted.** `save_pre` tears the preview down so its nodes never reach the
+  `.blend` and `save_post` rebuilds it, mirroring what already happens for temp materials.
+  `_preview_restore` holds the scene state to put back (`use_compositing`, the view layer's
+  `use_pass_cryptomatte_object`) and `_preview_spaces` each viewport's previous
+  `use_compositor`; `load_post` drops both, since those space references die with the file.
+- **The render graph wins.** `_rendering` is set across `render_init`/`render_end` so a
+  re-sync cannot rebuild the preview into the tree mid-render. `render_end` restores it.
+- **Disabling the add-on tears it down** (`unregister_handlers`), or the viewport would be
+  left compositing through nodes nothing will clean up again.
 
 **Why not a single-pass Cryptomatte blend.** Tried first, and it works at full strength,
 but every attempt to scale it failed identically: with `film_transparent` the render
