@@ -210,6 +210,11 @@ class BIM_PT_status_render(bpy.types.Panel):
             col.label(text="Effects:")
             col.prop(rule, "exposure")
             col.prop(rule, "gamma")
+            # Swatch and strength on one row: they are one effect, and a strength with no
+            # colour beside it reads as unrelated to the row above.
+            row = col.row(align=True)
+            row.prop(rule, "color", text="Colorize")
+            row.prop(rule, "color_factor", text="")
             col.prop(rule, "transparency")
 
         if not blocked:

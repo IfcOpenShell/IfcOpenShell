@@ -23,6 +23,7 @@ from bpy.props import (
     BoolProperty,
     CollectionProperty,
     FloatProperty,
+    FloatVectorProperty,
     IntProperty,
     PointerProperty,
     StringProperty,
@@ -80,6 +81,26 @@ class BIMRenderOverrideRule(PropertyGroup):
         soft_max=5.0,
         update=update_live_preview,
     )
+    color: FloatVectorProperty(
+        name="Colorize",
+        description="Colour to blend matching elements towards, by Colorize Strength",
+        subtype="COLOR",
+        size=3,
+        default=(1.0, 1.0, 1.0),
+        min=0.0,
+        max=1.0,
+        update=update_live_preview,
+    )
+    color_factor: FloatProperty(
+        name="Colorize Strength",
+        description="How far to blend matching elements towards the Colorize colour, as a "
+        "Mix Color node does. 0 = unchanged, 1 = flat colour",
+        default=0.0,
+        min=0.0,
+        max=1.0,
+        subtype="FACTOR",
+        update=update_live_preview,
+    )
     transparency: FloatProperty(
         name="Transparency",
         description="Render the matching elements with transparent materials so the geometry "
@@ -100,6 +121,8 @@ class BIMRenderOverrideRule(PropertyGroup):
         include_child_collections: bool
         exposure: float
         gamma: float
+        color: tuple[float, float, float]
+        color_factor: float
         transparency: float
 
 

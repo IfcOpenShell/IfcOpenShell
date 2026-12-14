@@ -30,6 +30,7 @@ the Object Index pass as 0 (Blender bug #121690); Cryptomatte works in both EEVE
 and Cycles.
 """
 
+import collections
 import json
 
 import bpy
@@ -310,7 +311,7 @@ def add_mix_node(tree):
 # before the render and restored after. These hold the swap state between the render
 # handlers. Only one render runs at a time, so module-level state is safe.
 _transparency_restore = []  # (object, slot_index, original_material, temp_material, effects)
-_temp_material_cache = {}  # (source material name, transparency, exposure, gamma) -> temp material
+_temp_material_cache = {}  # (source material name, Effects) -> shared temp material
 _tracked_objects = set()  # names the rules WANT transparent, for depsgraph filtering
 # What the last sync could and could not do, for the panel to report. Recomputing this in
 # draw() would re-run the IFC filter on every redraw.
@@ -322,6 +323,27 @@ SOURCE_KEY = "bim_status_render_source"
 # Set on a temp material when colour was asked for but the graph had nowhere to put it.
 NO_COLOR_KEY = "bim_status_render_no_color"
 
+# One rule's effects, resolved to plain values. A namedtuple rather than loose arguments
+# because it is also the temp material cache key, so it has to be hashable and compare by
+# value -- and rounded, so float jitter on a slider cannot multiply the cache.
+Effects = collections.namedtuple("Effects", ("transparency", "exposure", "gamma", "color", "color_factor"))
+NO_EFFECTS = Effects(0.0, 0.0, 1.0, (1.0, 1.0, 1.0), 0.0)
+
+
+def rule_effects(rule):
+    return Effects(
+        round(rule.transparency, 4),
+        round(rule.exposure, 4),
+        round(rule.gamma, 4),
+        tuple(round(c, 4) for c in rule.color),
+        round(rule.color_factor, 4),
+    )
+
+
+def rule_has_color(rule):
+    """Whether a rule changes colour at all -- exposure, gamma or colorize."""
+    return rule.exposure != 0.0 or rule.gamma != 1.0 or rule.color_factor > 0.0
+
 
 def material_output_node(tree):
     return next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None) or next(
@@ -329,16 +351,16 @@ def material_output_node(tree):
     )
 
 
-def add_shader_mix_node(tree):
-    """A multiplying Mix node for a *shader* tree, sockets resolved by identifier.
+def add_shader_mix_node(tree, blend_type="MULTIPLY", factor=1.0):
+    """A Mix node for a *shader* tree, sockets resolved by identifier.
 
     ShaderNodeMix carries several same-named sockets, one per data type, so they are
     picked by identifier rather than display name -- as for the compositor's Mix.
     """
     node = tree.nodes.new("ShaderNodeMix")
     node.data_type = "RGBA"
-    node.blend_type = "MULTIPLY"
-    find_socket(node.inputs, "Factor_Float").default_value = 1.0
+    node.blend_type = blend_type
+    find_socket(node.inputs, "Factor_Float").default_value = factor
     return (
         node,
         find_socket(node.inputs, "A_Color"),
@@ -376,9 +398,9 @@ def surface_color_sockets(tree):
     return sockets
 
 
-def apply_material_color(tree, exposure, gamma):
-    """Put exposure then gamma on the surface shaders' colour inputs, matching the order
-    the compositor applies them in (build_color_rule).
+def apply_material_color(tree, effects):
+    """Put exposure, gamma then colorize on the surface shaders' colour inputs, in the
+    same order the compositor applies them (build_color_rule).
 
     **Approximate by construction**: this scales albedo, where the compositor scales
     rendered pixels. Exposure is the closer of the two, being a linear multiply applied
@@ -393,24 +415,28 @@ def apply_material_color(tree, exposure, gamma):
     if not sockets:
         return False
 
-    factor = 2.0**exposure  # exposure is in stops, as the compositor's Exposure node is
+    exposure, gamma = effects.exposure, effects.gamma
+    tint, tint_factor = effects.color, effects.color_factor
+    scale = 2.0**exposure  # exposure is in stops, as the compositor's Exposure node is
     for socket in sockets:
         if not socket.links:
             # Nothing feeding it, so fold the adjustment straight into the value and add
             # no nodes at all -- the common case for a plain IFC surface style.
             color = list(socket.default_value)
             for i in range(3):
-                value = max(0.0, color[i] * factor)
-                color[i] = value**gamma if gamma != 1.0 else value
+                value = max(0.0, color[i] * scale)
+                value = value**gamma if gamma != 1.0 else value
+                # Lerp toward the tint, as a Mix Color node on its default blend does.
+                color[i] = value + (tint[i] - value) * tint_factor if tint_factor > 0.0 else value
             socket.default_value = color
             continue
 
         current = socket.links[0].from_socket
-        if factor != 1.0:
+        if scale != 1.0:
             mix, a_in, b_in, mix_out = add_shader_mix_node(tree)
             mix.label = "Exposure (preview)"
             tree.links.new(current, a_in)
-            b_in.default_value = (factor, factor, factor, 1.0)
+            b_in.default_value = (scale, scale, scale, 1.0)
             current = mix_out
         if gamma != 1.0:
             node = tree.nodes.new("ShaderNodeGamma")
@@ -418,22 +444,30 @@ def apply_material_color(tree, exposure, gamma):
             node.inputs["Gamma"].default_value = gamma
             tree.links.new(current, node.inputs["Color"])
             current = node.outputs["Color"]
+        if tint_factor > 0.0:
+            mix, a_in, b_in, mix_out = add_shader_mix_node(tree, blend_type="MIX", factor=tint_factor)
+            mix.label = "Colorize (preview)"
+            tree.links.new(current, a_in)
+            b_in.default_value = (*tint, 1.0)
+            current = mix_out
         tree.links.new(current, socket)
     return True
 
 
-def make_preview_material(material, transparency, exposure, gamma):
+def make_preview_material(material, effects):
     """Copy a material and apply the effects a viewport can carry on a material."""
     dup = material.copy()
     dup[MARKER] = True
     dup[SOURCE_KEY] = material.name
     tool.Style.set_use_nodes(dup, True)  # deprecated no-op on Blender 5+, where it is always on
     tree = dup.node_tree
-    if (exposure != 0.0 or gamma != 1.0) and not apply_material_color(tree, exposure, gamma):
+    wants_color = effects.exposure != 0.0 or effects.gamma != 1.0 or effects.color_factor > 0.0
+    if wants_color and not apply_material_color(tree, effects):
         # Recorded rather than ignored: a material with no colour input produces a temp
         # copy identical to the original, and the rule would look broken for no stated
         # reason. sync_live_effects reports these and the panel names the count.
         dup[NO_COLOR_KEY] = True
+    transparency = effects.transparency
     if transparency > 0:
         output = material_output_node(tree)
         if output and output.inputs["Surface"].links:
@@ -460,7 +494,7 @@ def get_temp_material(material, effects):
     instead, which is a handful. Sharing stays safe for user_remap because every user
     of a given temp material had the same original.
     """
-    key = (material.name,) + tuple(effects)
+    key = (material.name, effects)
     temp = _temp_material_cache.get(key)
     if temp is not None:
         try:
@@ -468,7 +502,7 @@ def get_temp_material(material, effects):
             return temp
         except ReferenceError:
             pass
-    temp = make_preview_material(material, *effects)
+    temp = make_preview_material(material, effects)
     _temp_material_cache[key] = temp
     return temp
 
@@ -590,14 +624,25 @@ def build_color_rule(tree, scene, view_layer, rule, objects, input_socket, x, y)
     gamma.location = (x + 180, y)
     gamma.label = f"Gamma: {rule.name}"
     links.new(exposure.outputs["Image"], gamma_in)
+    effect = gamma_out
+
+    if rule.color_factor > 0.0:
+        tint, tint_fac, tint_a, tint_b, tint_out = add_mix_node(tree)
+        tint[MARKER] = True
+        tint.location = (x + 360, y)
+        tint.label = f"Colorize: {rule.name}"
+        tint_fac.default_value = rule.color_factor
+        links.new(effect, tint_a)
+        tint_b.default_value = (*rule.color, 1.0)
+        effect = tint_out
 
     mix, fac_in, base_in, effect_in, mix_out = add_mix_node(tree)
     mix[MARKER] = True
-    mix.location = (x + 360, y)
+    mix.location = (x + 540, y)
     mix.label = f"Apply: {rule.name}"
     links.new(matte, fac_in)
     links.new(input_socket, base_in)
-    links.new(gamma_out, effect_in)
+    links.new(effect, effect_in)
     return mix_out, matte
 
 
@@ -705,7 +750,7 @@ def loose_master_collection_objects(scene):
 
 
 def build_layer_color(tree, rule, input_socket, x, y):
-    """Exposure/gamma over a whole layer. No Cryptomatte: the layer IS the selection."""
+    """Colour effects over a whole layer. No Cryptomatte: the layer IS the selection."""
     links = tree.links
 
     def node(bl_idname, loc):
@@ -728,6 +773,15 @@ def build_layer_color(tree, rule, input_socket, x, y):
         gamma.label = f"Gamma: {rule.name}"
         links.new(current, gamma_in)
         current = gamma_out
+    if rule.color_factor > 0.0:
+        tint, tint_fac, tint_a, tint_b, tint_out = add_mix_node(tree)
+        tint[MARKER] = True
+        tint.location = (x + 360, y)
+        tint.label = f"Colorize: {rule.name}"
+        tint_fac.default_value = rule.color_factor
+        links.new(current, tint_a)
+        tint_b.default_value = (*rule.color, 1.0)
+        current = tint_out
     return current
 
 
@@ -822,7 +876,7 @@ def build_compositor(scene, props, preview=False):
     # Colour effects on the filter half, masked by Cryptomatte against the base layer.
     layered = {rule.as_pointer() for rule in layer_rules}
     for rule in props.rules:
-        if rule.exposure == 0.0 and rule.gamma == 1.0:
+        if not rule_has_color(rule):
             continue
         # A rule that also ghosts its collection has that half composited as its own
         # layer, where the colour is applied directly - so only its filter half needs a
@@ -871,7 +925,7 @@ _rendering = False  # true between render_init and render_end; the render graph 
 
 def preview_color_rules(props):
     """Rules with a colour effect -- the only ones the viewport can show."""
-    return [rule for rule in props.rules if rule.exposure != 0.0 or rule.gamma != 1.0]
+    return [rule for rule in props.rules if rule_has_color(rule)]
 
 
 def set_viewport_compositor(on):
@@ -984,6 +1038,8 @@ def serialize_rules(props):
             "query": tool.Search.export_filter_query(rule.filter_groups),
             "exposure": round(rule.exposure, 6),
             "gamma": round(rule.gamma, 6),
+            "color": [round(c, 6) for c in rule.color],
+            "color_factor": round(rule.color_factor, 6),
             "transparency": round(rule.transparency, 6),
             # By name: a collection is Blender data, so it may not exist in whatever file
             # opens this IFC next. deserialize_rules just leaves it unset there.
@@ -1003,6 +1059,9 @@ def deserialize_rules(props, data):
         # live re-sync for every rule mid-load (the caller syncs once at the end).
         rule["exposure"] = float(entry.get("exposure", 0.0))
         rule["gamma"] = float(entry.get("gamma", 1.0))
+        color = entry.get("color") or (1.0, 1.0, 1.0)
+        rule["color"] = [float(c) for c in color][:3]
+        rule["color_factor"] = float(entry.get("color_factor", 0.0))
         rule["transparency"] = float(entry.get("transparency", 0.0))
         rule["include_child_collections"] = bool(entry.get("include_child_collections", True))
         if collection_name := (entry.get("collection") or ""):
@@ -1096,29 +1155,30 @@ def desired_effects(scene):
     approximate = bool(props.live_preview and props.approximate_preview)
     desired = {}
 
-    def want(obj, transparency=None, exposure=None, gamma=None):
+    def want(obj, **fields):
         # Merge per field, so a transparency rule and a colour rule touching the same
         # object compose instead of overwriting each other. A later rule still wins.
-        current = desired.get(obj, (0.0, 0.0, 1.0))
-        desired[obj] = (
-            current[0] if transparency is None else transparency,
-            current[1] if exposure is None else exposure,
-            current[2] if gamma is None else gamma,
-        )
+        desired[obj] = desired.get(obj, NO_EFFECTS)._replace(**fields)
 
     for rule in props.rules:
-        if rule.transparency > 0:
+        effects = rule_effects(rule)
+        if effects.transparency > 0:
             # Collection half deliberately excluded: build_compositor renders it as its
             # own layer. Material swaps cannot touch linked library data at all.
             for obj in resolve_material_targets(get_filter_objects(rule)):
-                want(obj, transparency=rule.transparency)
-        if approximate and (rule.exposure != 0.0 or rule.gamma != 1.0):
+                want(obj, transparency=effects.transparency)
+        if approximate and rule_has_color(rule):
             # Colour may reach the collection half too, for whatever part of it is local
             # enough to edit. sync_live_effects skips the rest and reports it.
             for obj in resolve_material_targets(get_rule_objects(rule)):
-                want(obj, exposure=rule.exposure, gamma=rule.gamma)
-    # Rounded here so the temp material cache key is stable across float jitter.
-    return {obj: (round(t, 4), round(e, 4), round(g, 4)) for obj, (t, e, g) in desired.items()}
+                want(
+                    obj,
+                    exposure=effects.exposure,
+                    gamma=effects.gamma,
+                    color=effects.color,
+                    color_factor=effects.color_factor,
+                )
+    return desired
 
 
 def sync_live_effects(scene):
