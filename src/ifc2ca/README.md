@@ -11,10 +11,10 @@ and reads displacements, internal forces and support reactions as CSV tables or 
 can also be written into the IFC model, as result groups per load case and load combination.
 
 ```
-python -m ifc2ca model.ifc info
-python -m ifc2ca model.ifc mesh --mesh-size 0.5 --salome /path/to/salome
-python -m ifc2ca model.ifc run --mesh Model_14_v0.5
-python -m ifc2ca model.ifc results --mesh Model_14_v0.5 --fields Displacements Reactions
+ifc2ca model.ifc info
+ifc2ca model.ifc mesh --mesh-size 0.5 --salome /path/to/salome
+ifc2ca model.ifc run --mesh Model_14_v0.5
+ifc2ca model.ifc results --mesh Model_14_v0.5 --fields Displacements Reactions
 ```
 
 The last command writes one table per field beside the run's files, named as they are, for example

@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 14/12/26
+
+- Install an `ifc2ca` command, the same as `python -m ifc2ca`
+
 ## 10/12/26
 
 - A surface connection with a condition no longer fails for want of rotations: a face condition has none, and they are free
