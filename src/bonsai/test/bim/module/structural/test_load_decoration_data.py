@@ -717,11 +717,61 @@ class TestConnectionEccentricities(NewIfc):
         assert c.PointOnRelatingElement.VertexGeometry.Coordinates == (4.0, 0.0, 0.0)
         assert c.PointOnRelatedElement.VertexGeometry.Coordinates == (4.25, 0.0, -0.4)
         assert (round(c.EccentricityInX, 4), round(c.EccentricityInY, 4), round(c.EccentricityInZ, 4)) == (
-            0.25,
+            -0.25,
             0.0,
-            -0.4,
+            0.4,
         )
 
         bpy.ops.bim.edit_structural_connection_eccentricity(connects_structural_member=updated[0].id(), remove=True)
         assert not ifc.by_type("IfcRelConnectsWithEccentricity")
         assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
+
+    def test_rigid_arm_respects_rotated_member_placement(self):
+        import math
+
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+        member.ObjectPlacement = ifc.createIfcLocalPlacement(
+            None,
+            ifc.createIfcAxis2Placement3D(
+                ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)),
+                ifc.createIfcDirection((0.0, 0.0, 1.0)),
+                ifc.createIfcDirection((0.0, 1.0, 0.0)),
+            ),
+        )
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 4.5, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        mesh = bpy.data.meshes.new("RotatedBeam")
+        mesh.from_pydata([(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)], [(0, 1)], [])
+        mobj = bpy.data.objects.new("RotatedBeam", mesh)
+        mobj.rotation_euler = (0.0, 0.0, math.pi / 2.0)
+        cobj = bpy.data.objects.new("Joint", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        bpy.context.view_layer.update()
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+        assert rel.ConnectionConstraint.PointOnRelatingElement.VertexGeometry.Coordinates == (4.0, 0.0, 0.0)
+        assert round(rel.ConnectionConstraint.EccentricityInX, 4) == -0.5
+
+        info = ShaderInfo()
+        info.shader.new = lambda pattern: None
+        info.get_connection_eccentricities()
+        assert len(info.info) == 1
+        start, end = info.info[0]["segment"]
+        assert tuple(round(float(v), 4) for v in start) == (0.0, 4.0, 0.0)
+        assert tuple(round(float(v), 4) for v in end) == (0.0, 4.5, 0.0)

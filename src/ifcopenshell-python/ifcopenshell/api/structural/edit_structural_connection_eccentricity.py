@@ -58,8 +58,8 @@ def _get_curve_member_edge(
     return None
 
 
-def _get_connection_vertex(connection: ifcopenshell.entity_instance) -> tuple[float, float, float]:
-    """Return the ``IfcVertexPoint`` coordinates of a point connection (in its local coordinates)."""
+def _get_connection_vertex(connection: ifcopenshell.entity_instance) -> tuple[float, float, float] | None:
+    """Return the ``IfcVertexPoint`` coordinates of a point connection (in its local coordinates), or ``None``."""
     rep = getattr(connection, "Representation", None)
     if rep:
         for representation in rep.Representations or ():
@@ -70,13 +70,13 @@ def _get_connection_vertex(connection: ifcopenshell.entity_instance) -> tuple[fl
                     and item.VertexGeometry.is_a("IfcCartesianPoint")
                 ):
                     return _coords3(item.VertexGeometry)
-    return (0.0, 0.0, 0.0)
+    return None
 
 
 def _get_placement_matrix(element: ifcopenshell.entity_instance) -> np.ndarray:
     placement = getattr(element, "ObjectPlacement", None)
     if placement:
-        return np.asarray(ifcopenshell.util.placement.get_local_placement(placement), dtype=float)
+        return np.asarray(ifcopenshell.util.placement.get_placement(placement), dtype=float)
     return np.eye(4, dtype=float)
 
 
@@ -117,33 +117,45 @@ def _compute_geometry_eccentricity(
     for ``EdgeStart`` or ``(L, 0, 0)`` for ``EdgeEnd`` (whichever is nearest the
     connection vertex). ``point_on_related`` is the connection's vertex in the
     connection's local coordinates. ``(dx, dy, dz)`` is the offset vector from
-    the member end to the connection vertex expressed in the member's local axes.
+    the connection vertex to the member end (per IFC4 ``IfcConnectionPointEccentricity``)
+    expressed in the member's local axes.
     """
+    if not member or not member.is_a("IfcStructuralCurveMember"):
+        raise ValueError(
+            "Point connection eccentricity is only supported for IfcStructuralCurveMember, "
+            f"got {member.is_a() if member else None}"
+        )
+
+    edge = _get_curve_member_edge(member)
+    if edge is None:
+        raise ValueError("Relating structural curve member has no IfcEdge topology representation")
+
     conn_local = _get_connection_vertex(connection)
+    if conn_local is None:
+        raise ValueError("Related structural point connection has no IfcVertexPoint topology representation")
+
     conn_mat = _get_placement_matrix(connection)
     conn_world = conn_mat[:3, :3] @ np.asarray(conn_local, dtype=float) + conn_mat[:3, 3]
 
     member_mat = _get_placement_matrix(member)
-    edge = _get_curve_member_edge(member)
-    if edge is not None:
-        p0 = np.asarray(edge[0], dtype=float)
-        p1 = np.asarray(edge[1], dtype=float)
-        r_local, length = _get_curve_member_local_rotation(member, p0, p1)
-        r_world = member_mat[:3, :3] @ r_local
-        w0 = member_mat[:3, :3] @ p0 + member_mat[:3, 3]
-        w1 = member_mat[:3, :3] @ p1 + member_mat[:3, 3]
-        if float(np.sum((w0 - conn_world) ** 2)) <= float(np.sum((w1 - conn_world) ** 2)):
-            point_on_relating = (0.0, 0.0, 0.0)
-            end_world = w0
-        else:
-            point_on_relating = (length, 0.0, 0.0)
-            end_world = w1
-    else:
-        r_world = member_mat[:3, :3]
+    p0 = np.asarray(edge[0], dtype=float)
+    p1 = np.asarray(edge[1], dtype=float)
+    r_local, length = _get_curve_member_local_rotation(member, p0, p1)
+    r_world = member_mat[:3, :3] @ r_local
+    w0 = member_mat[:3, :3] @ p0 + member_mat[:3, 3]
+    w1 = member_mat[:3, :3] @ p1 + member_mat[:3, 3]
+    if float(np.sum((w0 - conn_world) ** 2)) <= float(np.sum((w1 - conn_world) ** 2)):
         point_on_relating = (0.0, 0.0, 0.0)
-        end_world = member_mat[:3, 3]
+        end_world = w0
+    else:
+        point_on_relating = (length, 0.0, 0.0)
+        end_world = w1
 
-    delta_local = r_world.T @ (conn_world - end_world)
+    offset_world = end_world - conn_world
+    if float(np.linalg.norm(offset_world)) <= 1e-6:
+        raise ValueError("The member end already coincides with the connection vertex (no eccentricity offset)")
+
+    delta_local = r_world.T @ offset_world
     ecc = tuple(0.0 if abs(float(v)) < 1e-12 else float(v) for v in delta_local)
     return point_on_relating, conn_local, ecc
 
@@ -173,7 +185,7 @@ def edit_structural_connection_eccentricity(
       ``(0, 0, 0)`` or ``(L, 0, 0)``.
     - ``PointOnRelatedElement`` is the connection's vertex.
     - ``EccentricityInX``, ``EccentricityInY``, ``EccentricityInZ`` are the
-      offset components from the member end to the connection vertex in the
+      offset components from the connection vertex to the member end in the
       member's local axes.
 
     A plain ``IfcRelConnectsStructuralMember`` is upgraded to an

@@ -204,9 +204,13 @@ class EditStructuralConnectionEccentricity(bpy.types.Operator, tool.Ifc.Operator
         props = tool.Structural.get_object_structural_props(obj)
         file = tool.Ifc.get()
         relation = file.by_id(self.connects_structural_member)
-        updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
-            file, relation=relation, remove=self.remove
-        )
+        try:
+            updated = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
+                file, relation=relation, remove=self.remove
+            )
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
         if props.active_connects_structural_member == self.connects_structural_member:
             props.active_connects_structural_member = updated.id()
         return {"FINISHED"}
