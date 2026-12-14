@@ -43,6 +43,7 @@
 #ifndef IFOPSH_SIMPLE_KERNEL
 #include <CGAL/Nef_nary_union_3.h>
 #include <CGAL/Polygon_mesh_processing/corefinement.h>
+#include <CGAL/Polygon_mesh_processing/bbox.h>
 #include <CGAL/Polygon_mesh_processing/manifoldness.h>
 #include <CGAL/Polygon_mesh_processing/orient_polygon_soup.h>
 #include <CGAL/boost/graph/convert_nef_polyhedron_to_polygon_mesh.h>
@@ -175,6 +176,29 @@ namespace {
 	        return CGAL::Polygon_mesh_processing::corefine_and_compute_intersection(a, b, result, params);
 	    }
 	    return false;
+	}
+
+	// Subtraction operands whose bounding boxes do not overlap cannot touch
+	// each other, so they can be cut from the first operand in one
+	// corefinement. Cutting them one after another feeds each result back in
+	// as the next input: intersection points become intersections of
+	// intersections, the exact coordinates grow by hundreds of digits per
+	// generation and the triangle count compounds with them.
+	std::vector<bool> can_touch_another(const std::vector<cgal_polyhedron>& meshes) {
+	    std::vector<CGAL::Bbox_3> boxes;
+	    boxes.reserve(meshes.size());
+	    for (const auto& m : meshes) {
+	        boxes.push_back(CGAL::Polygon_mesh_processing::bbox(m));
+	    }
+	    std::vector<bool> result(meshes.size(), false);
+	    for (size_t i = 0; i < meshes.size(); ++i) {
+	        for (size_t j = i + 1; j < meshes.size(); ++j) {
+	            if (CGAL::do_overlap(boxes[i], boxes[j])) {
+	                result[i] = result[j] = true;
+	            }
+	        }
+	    }
+	    return result;
 	}
 
 	bool dilate_subtraction_operand(cgal_polyhedron& mesh, double dilation, logger& log, const express::base& instance) {
@@ -1243,6 +1267,7 @@ bool cgal_kernel::boolean_operation(const std::list<std::pair<express::base, std
     try {
         IFOPSH_CGAL_PROFILE_SCOPE(attempt, logger(), "corefine.attempt", operands.front().first);
         cgal_polyhedron accumulated;
+        std::vector<cgal_polyhedron> groups;
         bool first = true;
         bool success = true;
         for (const auto& operand : operands) {
@@ -1265,11 +1290,41 @@ bool cgal_kernel::boolean_operation(const std::list<std::pair<express::base, std
             if (first) {
                 accumulated = std::move(group);
                 first = false;
+            } else if (operation == boolean::SUBTRACTION) {
+                groups.push_back(std::move(group));
             } else {
                 cgal_polyhedron output;
                 IFOPSH_CGAL_PROFILE_SCOPE(timer, logger(), "corefine.compute_with_copies", operand.first);
                 if (!corefine_boolean(accumulated, group, operation, output, logger(), operand.first)) {
                     logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL corefinement returned false; restarting with Nef", operand.first);
+                    success = false;
+                    break;
+                }
+                accumulated = std::move(output);
+            }
+        }
+        if (success && !groups.empty()) {
+            // Subtraction: one cut for every operand that cannot touch another,
+            // then the remaining operands one after another as before.
+            IFOPSH_CGAL_PROFILE_SCOPE(timer, logger(), "corefine.subtract", operands.front().first);
+            const auto touching = can_touch_another(groups);
+            cgal_polyhedron merged;
+            std::list<cgal_polyhedron> remaining;
+            for (size_t i = 0; i < groups.size(); ++i) {
+                if (touching[i]) {
+                    remaining.push_back(std::move(groups[i]));
+                } else {
+                    CGAL::copy_face_graph(groups[i], merged);
+                }
+            }
+            logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL cutting " + std::to_string(groups.size() - remaining.size()) + " of " + std::to_string(groups.size()) + " subtraction operands at once", operands.front().first);
+            if (!merged.empty()) {
+                remaining.push_front(std::move(merged));
+            }
+            for (const auto& group : remaining) {
+                cgal_polyhedron output;
+                if (!corefine_boolean(accumulated, group, operation, output, logger(), operands.front().first)) {
+                    logger().message(logger::LOG_DEBUG, "CGP", 2, "CGAL corefinement returned false; restarting with Nef", operands.front().first);
                     success = false;
                     break;
                 }
