@@ -161,7 +161,7 @@ class IfcCsv:
                 group_varies_values[index] = group["varies_value"]
 
         for row in self.results:
-            key = "-".join([str(row[gi]) for gi in group_indices.get("GROUP", [])])
+            key = tuple(str(row[gi]) for gi in group_indices.get("GROUP", []))
             for group_type, gis in group_indices.items():
                 if group_type in ("CONCAT", "VARIES"):
                     for gi in gis:
