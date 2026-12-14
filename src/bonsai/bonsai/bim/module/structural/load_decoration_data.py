@@ -484,6 +484,10 @@ class ShaderInfo:
             activity = item[0]
             factor = item[1]
             load = activity.AppliedLoad
+            # A configuration of one value at no location, as RFEM 6 writes, is that value over the whole surface.
+            if load is not None and load.is_a("IfcStructuralLoadConfiguration"):
+                if not load.Locations and len(load.Values) == 1:
+                    load = load.Values[0]
             temp = np.zeros(3)
             if load is not None and load.is_a("IfcStructuralLoadPlanarForce"):
                 temp[0] = load.PlanarForceX if load.PlanarForceX is not None else 0

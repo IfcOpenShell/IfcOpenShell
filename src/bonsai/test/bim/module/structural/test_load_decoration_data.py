@@ -432,6 +432,33 @@ class TestAreaLoadsPerProjectedArea(NewFile):
         assert np.allclose(info.get_planar_loads_values([(activity, 1.0)], rotation), (0.0, 0.0, -2.0))
 
 
+class TestAreaLoadInAConfiguration(NewFile):
+    """An area load given as a configuration of load values, as RFEM 6 writes even a constant one"""
+
+    def make_load(self, locations=None):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralSurfaceMember")
+        force = ifc.createIfcStructuralLoadPlanarForce(PlanarForceX=800.0)
+        values = [force] if locations is None else [force] * len(locations)
+        configuration = ifc.createIfcStructuralLoadConfiguration(Values=values, Locations=locations)
+        activity = ifcopenshell.api.structural.add_structural_activity(
+            ifc, ifc_class="IfcStructuralSurfaceAction", applied_load=configuration, structural_member=member
+        )
+        activity.PredefinedType = "CONST" if locations is None else "DISCRETE"
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        return ShaderInfo(), activity
+
+    def test_one_value_at_no_location_is_the_load(self):
+        info, activity = self.make_load()
+        assert np.allclose(info.get_planar_loads_values([(activity, 1.5)], np.eye(3)), (1200.0, 0.0, 0.0))
+
+    def test_values_at_locations_are_not_drawn_as_uniform(self):
+        info, activity = self.make_load(locations=((0.0, 0.0), (1.0, 0.0)))
+        assert np.allclose(info.get_planar_loads_values([(activity, 1.0)], np.eye(3)), (0.0, 0.0, 0.0))
+
+
 class TestLineForcesAlongTheirResultant(NewIfc):
     """A line load's force components are drawn as one load along their resultant, as an area load is"""
 
