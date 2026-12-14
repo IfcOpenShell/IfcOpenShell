@@ -143,7 +143,7 @@ def test_code_aster_runs_in_podman_as_the_user_with_the_folder_relabelled(projec
     project.run_code_aster(mesh, "Any", docker_image="example/code_aster:1")
     ((command, _),) = calls
     assert command[:2] == ["podman", "run"]
-    assert "--userns=keep-id" in command
+    assert command[command.index("--user") + 1] == "0:0"
     assert command[command.index("-v") + 1] == f"{project.folder_path.resolve()}:/home/aster/shared:Z"
     assert command[command.index("-w") + 1] == "/home/aster/shared"
 
@@ -152,7 +152,7 @@ def test_docker_keeps_the_folder_and_the_images_user(project, mesh, calls):
     project.run_code_aster(mesh, "Any", docker_image="example/code_aster:1")
     ((command, _),) = calls
     assert command[command.index("-v") + 1] == f"{project.folder_path.resolve()}:/home/aster/shared"
-    assert not any(option.startswith("--userns") for option in command)
+    assert "--user" not in command
 
 
 def test_the_container_engine_can_be_chosen(project, mesh, calls, monkeypatch):

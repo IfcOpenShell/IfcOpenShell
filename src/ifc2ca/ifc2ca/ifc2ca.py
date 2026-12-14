@@ -85,7 +85,9 @@ def find_container_engine() -> str:
 def container_command(engine: str | None, folder: os.PathLike | str, image: str, command: list[str]) -> list[str]:
     """The command that runs a command in a container of the image, with the folder mounted and as its working
     directory at /home/aster/shared. Under podman the folder is relabelled for SELinux and the container runs as
-    the user, who then owns the files it writes. The engine is found with find_container_engine where not given."""
+    its root, which rootless podman maps to the user, who then owns the files it writes. The images' own user would
+    be mapped to none who can write the folder, and --userns=keep-id first copies the image for its mapping, which
+    takes long for these. The engine is found with find_container_engine where not given."""
     engine = engine or find_container_engine()
     if engine not in CONTAINER_ENGINES:
         raise ValueError(f"Unknown container engine {engine!r}. Expected one of {', '.join(CONTAINER_ENGINES)}.")
@@ -93,7 +95,7 @@ def container_command(engine: str | None, folder: os.PathLike | str, image: str,
     options = ["--rm"]
     if engine == "podman":
         volume += ":Z"
-        options.append("--userns=keep-id")
+        options += ["--user", "0:0"]
     options += ["-v", volume, "-w", _CONTAINER_FOLDER]
     return [engine, "run", *options, image, "bash", "-c", _ACTIVATE, "ifc2ca", *command]
 
