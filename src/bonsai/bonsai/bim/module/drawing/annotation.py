@@ -141,7 +141,7 @@ class Annotator:
         if not camera:
             camera = bpy.context.scene.camera
 
-        z_offset = camera.matrix_world.to_quaternion() @ Vector((0, 0, -1))
+        z_offset = camera.matrix_world.to_quaternion() @ Vector((0, 0, -tool.Drawing.get_annotation_depth(camera)))
 
         if (
             ifcopenshell.util.element.get_pset(tool.Ifc.get_entity(camera), "EPset_Drawing", "TargetView")
