@@ -476,6 +476,21 @@ public:
 
     template<typename Visitor>
     auto apply_visitor(Visitor&& visitor) const {
+        // Borrow stored values for the duration of the callback. RocksDB values
+        // are fetched below and remain alive until their callback returns.
+        if (storage_model_ == 0) {
+            return array_.storage_ptr->apply_visitor([&](const auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, instance_reference> ||
+                              std::is_same_v<T, std::vector<reference_or_simple_type>> ||
+                              std::is_same_v<T, std::vector<std::vector<reference_or_simple_type>>>) {
+                    // Preserve the public visitor's treatment of unresolved parse-time values.
+                    return visitor(blank{});
+                } else {
+                    return visitor(value);
+                }
+            }, index_);
+        }
         switch (type()) {
             case ifcopenshell::Argument_DERIVED:
                 return visitor(derived{});

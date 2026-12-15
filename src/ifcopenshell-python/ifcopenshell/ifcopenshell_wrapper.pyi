@@ -32,6 +32,11 @@ ATSTART: Any
 ATEND: Any
 NOTDEFINED: Any
 
+hash_mode_id_sensitive: int
+hash_mode_id_agnostic: int
+hash_algorithm_xxhash_h3_64: int
+hash_algorithm_xxhash_h3_128: int
+
 MATRIX4: Any
 POINT3: Any
 DIRECTION3: Any
@@ -872,6 +877,7 @@ class face:
     def print_impl(self, o, indent): ...
 
 class file(file_mixin):
+    def _hash(self, algo: int = 0, hash_algo: int = 1, include_header: bool = False, /) -> str: ...
     def file_pointer(self) -> int: ...
     def fresh_id(self) -> int: ...
     def __init__(

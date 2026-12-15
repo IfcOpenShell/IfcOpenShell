@@ -30,6 +30,7 @@ from .connectivity import (
     _dofs,
     find_free_directions,
     free_connections_report,
+    gaps_report,
     has_springs,
     is_flat,
     line_stretches,
@@ -68,7 +69,7 @@ class CommandFileConstructor:
         rows = {"names": [], "axes": [], "sans": [], "keep": []}
         stiffnesses = [0.0] * len(DOF_NAMES)
         for i, name in enumerate(DOF_NAMES):
-            value = condition[name]
+            value = condition.get(name)
             if isinstance(value, bool) and value:
                 rows["names"].append(name)
                 rows["axes"].append(tuple(orientation[i % 3]))
@@ -107,6 +108,118 @@ class CommandFileConstructor:
                 out |= {int(n) for n in mesh.point_sets.get(name, ())}
         return out
 
+    @staticmethod
+    def _tie_rows(connections):
+        """Every tie row that is written, as one equation over node pairs, c1 . D(node 1) + c2 . D(node 2) = 0:
+        (connection's group, own, group 1, group 2, terms 1, terms 2, groups left out), each side a tuple of
+        (degree of freedom, coefficient). A connection's own rows (its support) tie its nodes alone, so side 2
+        is empty. A relation's rows tie the member's nodes to the connection's; `own` is False for an eccentric
+        relation, whose member nodes are not at the connection."""
+        rows = []
+        for conn in connections:
+            point = conn["geometry_type"] == "Vertex"
+            if conn["geometry_type"] not in ("Vertex", "Edge"):
+                continue
+            liaisons = conn["liaisons"]
+            for i in range(len(liaisons["coeffs"])):
+                if (point and not liaisons["keep"][i]) or (not point and liaisons["empty"][i]):
+                    continue
+                terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
+                group = liaisons["groupNames"][0]
+                sans = () if point else tuple(liaisons["sans"][i])
+                rows.append((conn["groupName"], True, group, group, terms, (), sans))
+            for rel in conn["related_members"]:
+                liaisons = rel["liaisons"]
+                for i in range(len(liaisons["coeffs"])):
+                    if (point and not liaisons["keep"][i]) or (not point and liaisons["empty"][i]):
+                        continue
+                    terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
+                    sans = () if point else tuple(liaisons["sans"][i])
+                    group1, group2 = liaisons["groupNames"][0], liaisons["groupNames"][3]
+                    rows.append(
+                        (conn["groupName"], not rel["eccentricity"], group1, group2, terms[:3], terms[3:], sans)
+                    )
+        return rows
+
+    @staticmethod
+    def _short(terms1, terms2):
+        """The equation without its terms of coefficient exactly zero, negated if need be, exactly, so that its
+        first coefficient is positive: equal equations then read the same. Each side keeps one term, as
+        LIAISON_GROUP asks for both."""
+        side1 = tuple((dof, c) for dof, c in terms1 if c != 0.0)
+        side2 = tuple((dof, c) for dof, c in terms2 if c != 0.0)
+        if side1[0][1] < 0:
+            side1 = tuple((dof, -c) for dof, c in side1)
+            side2 = tuple((dof, -c) for dof, c in side2)
+        return side1, side2 or ((side1[0][0], 0.0),)
+
+    @staticmethod
+    def _near_connections(connections, tolerance):
+        """For each connection's group, the groups of the connections whose boxes, grown by the tolerance, meet
+        its own (itself included)."""
+        names, lows, highs = [], [], []
+        for conn in connections:
+            if conn["geometry_type"] in ("Vertex", "Edge"):
+                points = np.array(conn["geometry"], dtype=float).reshape(-1, 3)
+                names.append(conn["groupName"])
+                lows.append(points.min(axis=0) - tolerance)
+                highs.append(points.max(axis=0) + tolerance)
+        near = {name: {name} for name in names}
+        if not names:
+            return near
+        lows, highs = np.array(lows), np.array(highs)
+        # Along x, sorted by the boxes' low ends: the boxes that may meet box i start between its low and high end.
+        order = np.argsort(lows[:, 0], kind="stable")
+        lows, highs = lows[order], highs[order]
+        names = [names[i] for i in order]
+        ends = np.searchsorted(lows[:, 0], highs[:, 0], side="right")
+        for i in range(len(names)):
+            others = np.arange(i + 1, ends[i])
+            meet = np.all(lows[others] <= highs[i], axis=1) & np.all(lows[i] <= highs[others], axis=1)
+            for j in others[meet]:
+                near[names[i]].add(names[j])
+                near[names[j]].add(names[i])
+        return near
+
+    def _ties(self, connections, tolerance):
+        """The LIAISON_GROUP occurrences of the tie rows, in short form (see _short). Rows of the same equation
+        share an occurrence, which Code_Aster pairs node to node by position, when their connections lie
+        further apart than the tolerance: each node's nearest partner is then its own. A row of an eccentric
+        relation has an occurrence of its own. One occurrence holds many rows, so the Code_Aster command
+        AFFE_CHAR_MECA reads a few hundred occurrences in place of tens of thousands."""
+        near = self._near_connections(connections, tolerance)
+        ties, open_ties = [], {}
+        for conn, own, group1, group2, terms1, terms2, sans in self._tie_rows(connections):
+            side1, side2 = self._short(terms1, terms2 or tuple((dof, 0.0) for dof, _ in terms1))
+            if not own:
+                ties.append(
+                    {"groups1": [group1], "groups2": [group2], "sans": set(sans), "side1": side1, "side2": side2}
+                )
+                continue
+            key = (group1 == group2, side1, side2)
+            for tie in open_ties.setdefault(key, []):
+                if not near[conn] & tie["connections"]:
+                    break
+            else:
+                tie = {
+                    "connections": set(),
+                    "groups1": [],
+                    "groups2": [],
+                    "sans": set(),
+                    "side1": side1,
+                    "side2": side2,
+                }
+                open_ties[key].append(tie)
+                ties.append(tie)
+            tie["connections"].add(conn)
+            tie["groups1"].append(group1)
+            tie["groups2"].append(group2)
+            tie["sans"].update(sans)
+        for tie in ties:
+            tie["sans"] = tuple(sorted(tie["sans"]))
+            tie.pop("connections", None)
+        return ties
+
     def calculateConstraints(self, rel):
         gr1 = rel["groupName1"]
         gr2 = rel["groupName2"]
@@ -132,8 +245,9 @@ class CommandFileConstructor:
         relations are left out (see connectivity.plan_ties).
 
         A connection whose nodes have directions that no relation, restraint or spring reaches makes the model
-        singular. Such connections raise FreeConnectionsError, naming them; with check_connections False they
-        are logged as a warning and the model is written as it is."""
+        singular, and so does a relationship joining a member to a connection its topology does not reach
+        (connectivity.relation_gaps). Both raise FreeConnectionsError, naming them; with check_connections False
+        they are logged as a warning and the model is written as it is."""
         data = self.data
         members = data["members"]
         connections = data["connections"]
@@ -143,9 +257,12 @@ class CommandFileConstructor:
             conn["related_members"] = []
             conn["groupName"] = self.getGroupName(conn["ref_id"])
             self.calculateRestraints(conn)
+        by_ref_id = {}
+        for conn in connections:
+            by_ref_id.setdefault(conn["ref_id"], conn)
         for el in members:
             for rel in el["connections"]:
-                conn = next(c for c in connections if c["ref_id"] == rel["related_connection"])
+                conn = by_ref_id[rel["related_connection"]]
                 rel["conn_string"] = None
                 if conn["geometry_type"] == "Vertex":
                     rel["conn_string"] = "_0DC_"
@@ -192,11 +309,15 @@ class CommandFileConstructor:
                 or (includeZeroLength1DSprings and rel["geometry_type"] == "Vertex")
             ),
         )
+        lines = []
+        gaps = gaps_report(data)
+        if gaps:
+            lines += [f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps]
         report = free_connections_report(data)
         if report:
-            message = "\n".join(
-                [f"{len(report)} connection(s) leave directions that Code_Aster cannot solve:", *report]
-            )
+            lines += [f"{len(report)} connection(s) leave directions that Code_Aster cannot solve:", *report]
+        if lines:
+            message = "\n".join(lines)
             if check_connections:
                 raise FreeConnectionsError(message)
             logger.warning(message)
@@ -346,8 +467,7 @@ class CommandFileConstructor:
                     range=range,
                     tuple=tuple,
                     rigidLinkGroupNames=rigidLinkGroupNames,
-                    vertexConnections=[conn for conn in connections if conn["geometry_type"] == "Vertex"],
-                    edgeConnections=[conn for conn in connections if conn["geometry_type"] == "Edge"],
+                    ties=self._ties(connections, tolerance),
                     unifiedConnections=[conn for conn in connections if len(conn["unifiedGroupNames"]) > 1],
                 )
             )

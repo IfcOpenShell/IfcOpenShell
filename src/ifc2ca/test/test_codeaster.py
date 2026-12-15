@@ -20,10 +20,11 @@
 
 """Models meshed with Salome and analysed with Code_Aster through ifc2ca, against reference values.
 
-These tests need Salome and a Docker image with Code_Aster, and are skipped without them:
-    IFC2CA_SALOME     the Salome launcher, for example C:/SALOME-9.13.0/salome
-    IFC2CA_IMAGE      a Docker image with Code_Aster, for example simvia/code_aster:17.4.22
-    IFC2CA_LAUNCHER   the launcher in the image, run_aster (the default) or as_run
+These tests need Salome and a container image with Code_Aster, and are skipped without them:
+    IFC2CA_SALOME        the Salome launcher, for example C:/SALOME-9.13.0/salome, or
+    IFC2CA_SALOME_IMAGE  a container image with Salome, for example docker.io/simvia/salome:9.16.0
+    IFC2CA_IMAGE         a container image with Code_Aster, for example docker.io/simvia/code_aster:17.4.22
+    IFC2CA_LAUNCHER      the launcher in the image, run_aster (the default) or as_run
 Select them with -m codeaster, or leave them out with -m "not codeaster". Each takes from a few seconds to a
 minute.
 
@@ -45,12 +46,16 @@ from ifc2ca import Ifc2CA, ca2ifc, results
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 SALOME = os.environ.get("IFC2CA_SALOME")
+SALOME_IMAGE = os.environ.get("IFC2CA_SALOME_IMAGE")
 IMAGE = os.environ.get("IFC2CA_IMAGE")
 LAUNCHER = os.environ.get("IFC2CA_LAUNCHER", "run_aster")
 
 pytestmark = [
     pytest.mark.codeaster,
-    pytest.mark.skipif(not (SALOME and IMAGE), reason="needs Salome (IFC2CA_SALOME) and Code_Aster (IFC2CA_IMAGE)"),
+    pytest.mark.skipif(
+        not ((SALOME or SALOME_IMAGE) and IMAGE),
+        reason="needs Salome (IFC2CA_SALOME or IFC2CA_SALOME_IMAGE) and Code_Aster (IFC2CA_IMAGE)",
+    ),
 ]
 
 
@@ -87,7 +92,10 @@ def analyse(tmp_path):
         path = tmp_path / f"{name}.ifc"
         ifc_file.write(str(path))
         project = Ifc2CA(path)
-        project.set_salome_path(SALOME)
+        if SALOME_IMAGE:
+            project.set_salome_image(SALOME_IMAGE)
+        else:
+            project.set_salome_path(SALOME)
         model = project.get_models()[0]
         project.create_mesh(model, {"mesh_size": mesh_size})
         meshes = project.get_meshes(model)

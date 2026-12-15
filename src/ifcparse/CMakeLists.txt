@@ -123,6 +123,10 @@ foreach(schema ${SCHEMA_VERSIONS})
 endforeach()
 
 # CMake installation targets
+install(FILES third_party/xxhash.LICENSE
+    DESTINATION ${INCLUDEDIR}/ifcparse/third_party
+)
+
 install(FILES ${IFCPARSE_H_FILES}
     DESTINATION ${INCLUDEDIR}/ifcparse
 )
