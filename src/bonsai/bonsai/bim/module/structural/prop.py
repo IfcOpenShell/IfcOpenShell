@@ -108,6 +108,9 @@ def update_activity_type(self: "BIMStructuralProperties", context: bpy.types.Con
 def update_show_loads(self: "BIMStructuralProperties", context: bpy.types.Context) -> None:
     from bonsai.bim.module.structural.decorator import show_loads
 
+    if self.show_loads:
+        # Loads are drawn only on structural items that are shown, and those are hidden when a file is loaded.
+        tool.Structural.set_structural_items_visibility(True)
     show_loads(self.show_loads)
 
 

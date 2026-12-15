@@ -130,6 +130,57 @@ class TestAddCurveItem(NewFile):
         assert tool.Ifc.get().by_type("IfcStructuralCurveMember")
 
 
+class TestToggleStructuralItems(NewFile):
+    def add_member(self) -> bpy.types.Object:
+        bpy.ops.bim.create_project()
+        props = tool.Root.get_root_props()
+        props.ifc_product, props.ifc_class, props.representation_template = (
+            "IfcStructuralItem",
+            "IfcStructuralCurveMember",
+            "EDGE",
+        )
+        bpy.ops.bim.add_element(skip_dialog=True)
+        return tool.Ifc.get_object(tool.Ifc.get().by_type("IfcStructuralCurveMember")[0])
+
+    def test_nothing_to_toggle_without_structural_items(self):
+        bpy.ops.bim.create_project()
+        assert not bpy.ops.bim.toggle_structural_items.poll()
+        assert not tool.Structural.are_structural_items_visible()
+
+    def test_showing_and_hiding_the_items_hidden_by_default(self):
+        obj = self.add_member()
+        assert not tool.Structural.are_structural_items_visible()
+        assert not obj.visible_get()
+        bpy.ops.bim.toggle_structural_items(is_visible=True)
+        assert tool.Structural.are_structural_items_visible()
+        assert obj.visible_get()
+        bpy.ops.bim.toggle_structural_items(is_visible=False)
+        assert not tool.Structural.are_structural_items_visible()
+        assert not obj.visible_get()
+
+    def test_showing_loads_shows_the_items_they_are_drawn_on(self):
+        obj = self.add_member()
+        props = tool.Structural.get_structural_props()
+        props.show_loads = True
+        assert obj.visible_get()
+        props.show_loads = False
+        assert obj.visible_get()  # Hiding the loads leaves the items as they are.
+
+    def test_adding_a_structural_item_shows_them(self):
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.add_structural_item()
+        assert tool.Structural.are_structural_items_visible()
+
+    def test_panel_button_shows_the_state_and_toggles_it(self):
+        self.add_member()
+        panel = mock.MagicMock()
+        row = panel.layout.row.return_value
+        ui.BIM_PT_structural_analysis_models.draw(panel, bpy.context)
+        call = next(c for c in row.operator.mock_calls if c.args[:1] == ("bim.toggle_structural_items",))
+        assert call.kwargs["icon"] == "HIDE_ON"
+        assert row.operator.return_value.is_visible is True
+
+
 class TestSelectStructuralAnalysisModelItems(NewFile):
     def add_member(self):
         props = tool.Root.get_root_props()

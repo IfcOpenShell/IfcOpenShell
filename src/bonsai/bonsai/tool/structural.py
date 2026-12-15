@@ -500,6 +500,24 @@ class Structural(bonsai.core.tool.Structural):
         return [e for e in elements if e.is_a("IfcStructuralItem")]
 
     @classmethod
+    def get_structural_items_layer_collection(cls) -> Union[bpy.types.LayerCollection, None]:
+        """The layer collection of the structural items, None before any is in the scene"""
+        if tool.Ifc.get() and (collection := bpy.data.collections.get("IfcStructuralItem")):
+            return tool.Blender.get_layer_collection(collection)
+
+    @classmethod
+    def are_structural_items_visible(cls) -> bool:
+        """Whether the structural items are shown: they are hidden by default"""
+        layer_collection = cls.get_structural_items_layer_collection()
+        return bool(layer_collection and not layer_collection.hide_viewport)
+
+    @classmethod
+    def set_structural_items_visibility(cls, is_visible: bool) -> None:
+        """Show or hide all the structural items, as the eye of their collection in the outliner does"""
+        if layer_collection := cls.get_structural_items_layer_collection():
+            layer_collection.hide_viewport = not is_visible
+
+    @classmethod
     def is_in_structural_analysis_model(
         cls, element: ifcopenshell.entity_instance, model: ifcopenshell.entity_instance
     ) -> bool:
