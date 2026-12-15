@@ -136,7 +136,7 @@ class AddAnnotationType(bpy.types.Operator, tool.Ifc.Operator):
         element.ApplicableOccurrence = f"IfcAnnotation/{object_type}"
 
         if props.create_representation_for_type and object_type == "IMAGE":
-            bpy.ops.bim.add_reference_image("INVOKE_DEFAULT")
+            bpy.ops.bim.add_reference_image("INVOKE_DEFAULT", existing_object_by_name=obj.name)
 
 
 class EnableAddAnnotationType(bpy.types.Operator):
@@ -1889,7 +1889,7 @@ class AddAnnotation(bpy.types.Operator, tool.Ifc.Operator):
             enable_editing=True,
         )
         if props.object_type == "IMAGE":
-            bpy.ops.bim.add_reference_image("INVOKE_DEFAULT")
+            bpy.ops.bim.add_reference_image("INVOKE_DEFAULT", existing_object_by_name=obj.name)
 
 
 class AddSheet(bpy.types.Operator, tool.Ifc.Operator):
@@ -4029,6 +4029,11 @@ class AddReferenceImage(bpy.types.Operator, tool.Ifc.Operator, ImportHelper):
         description="Show Texture in Solid mode (slow)",
         default=False,
     )
+    existing_object_by_name: bpy.props.StringProperty(
+        name="Existing Object By Name",
+        description="Annotation object to put the reference image on. If empty, a new object is created",
+        options={"HIDDEN", "SKIP_SAVE"},
+    )
 
     @classmethod
     def poll(cls, context):
@@ -4094,11 +4099,18 @@ class AddReferenceImage(bpy.types.Operator, tool.Ifc.Operator, ImportHelper):
 
         image = load_image(abs_path.name, str(abs_path.parent), check_existing=False)
 
-        mesh = bpy.data.meshes.new(image_filepath.stem)
-        obj = bpy.data.objects.new(image_filepath.stem, mesh)
-        element = tool.Drawing.run_root_assign_class(
-            obj=obj, ifc_class="IfcAnnotation", predefined_type="IMAGE", should_add_representation=False
-        )
+        obj = bpy.data.objects.get(self.existing_object_by_name) if self.existing_object_by_name else None
+        element = tool.Ifc.get_entity(obj) if obj else None
+        if element:
+            # Replace the placeholder geometry so the image keeps the annotation's placement and drawing group.
+            old_representations = list(ifcopenshell.util.representation.get_representations_iter(element))
+        else:
+            old_representations = []
+            mesh = bpy.data.meshes.new(image_filepath.stem)
+            obj = bpy.data.objects.new(image_filepath.stem, mesh)
+            element = tool.Drawing.run_root_assign_class(
+                obj=obj, ifc_class="IfcAnnotation", predefined_type="IMAGE", should_add_representation=False
+            )
 
         builder = ifcopenshell.util.shape_builder.ShapeBuilder(ifc_file)
         unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
@@ -4151,6 +4163,10 @@ class AddReferenceImage(bpy.types.Operator, tool.Ifc.Operator, ImportHelper):
         ifc_importer.create_style(style)
 
         bonsai.core.geometry.switch_representation(tool.Ifc, tool.Geometry, obj=obj, representation=representation)
+        for old_representation in old_representations:
+            bonsai.core.geometry.remove_representation(
+                tool.Ifc, tool.Geometry, obj=obj, representation=old_representation
+            )
 
 
 class ConvertSVGToDXF(bpy.types.Operator):

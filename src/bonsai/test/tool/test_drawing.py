@@ -34,6 +34,7 @@ import pytest
 from ifcopenshell.util.shape_builder import ShapeBuilder
 from mathutils import Vector
 
+import bonsai.core.drawing
 import bonsai.core.tool
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import DecoratorData
@@ -1102,6 +1103,37 @@ class TestAddReferenceImage(NewFile):
 
         uv_node = material_nodes["Texture Coordinate"]
         assert len(uv_node.outputs["Generated"].links[:]) == 1
+
+    def test_image_goes_on_existing_drawing_annotation(self):
+        bpy.ops.bim.create_project()
+        tool.Project.save_test_project()
+        bpy.ops.bim.load_drawings()
+        bpy.ops.bim.add_drawing()
+        ifc_file = tool.Ifc.get()
+        drawing = ifc_file.by_type("IfcAnnotation")[0]
+        bpy.ops.bim.activate_drawing(drawing=drawing.id())
+
+        obj = bonsai.core.drawing.add_annotation(
+            tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing, object_type="IMAGE", relating_type=None
+        )
+        element = tool.Ifc.get_entity(obj)
+        placement = obj.matrix_world.copy()
+        n_annotations = len(ifc_file.by_type("IfcAnnotation"))
+
+        filepath = Path("test/files/image.jpg").absolute()
+        bpy.ops.bim.add_reference_image(
+            filepath=str(filepath), x_length=3.53982, y_length=2.0, existing_object_by_name=obj.name
+        )
+
+        assert len(ifc_file.by_type("IfcAnnotation")) == n_annotations
+        assert tool.Ifc.get_entity(obj) == element
+        assert tool.Drawing.get_drawing_group(drawing) in [
+            r.RelatingGroup for r in element.HasAssignments if r.is_a("IfcRelAssignsToGroup")
+        ]
+        assert [r.RepresentationType for r in element.Representation.Representations] == ["Tessellation"]
+        assert tool.Cad.are_vectors_equal(obj.matrix_world.translation, placement.translation)
+        assert tool.Cad.are_vectors_equal(obj.dimensions, Vector((3.53982, 2.0, 0.0)))
+        assert obj.active_material and obj.active_material.name == "image"
 
 
 class TestIsDrawingActive(NewFile):
