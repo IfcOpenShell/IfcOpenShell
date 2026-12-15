@@ -41,10 +41,12 @@ def refresh():
     LoadGroupDecorationData.is_loaded = False
     StructuralItemLoadsData.is_loaded = False
 
-    # Keep the loads shown in the viewport in step with every change, undo included.
+    # Keep the loads shown in the viewport in step with every change, undo included. The UI data is also refreshed
+    # when only the active object changes, which leaves the loads as they were: rebuilding them all then made each
+    # click take seconds on a model with many loads.
     from bonsai.bim.module.structural.decorator import LoadsDecorator
 
-    if LoadsDecorator.is_installed:
+    if LoadsDecorator.is_installed and LoadsDecorator.is_ifc_changed():
         LoadsDecorator.update()
         tool.Blender.update_all_viewports()
 
