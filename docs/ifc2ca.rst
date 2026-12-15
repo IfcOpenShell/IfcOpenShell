@@ -51,7 +51,14 @@ The Code_Aster images run only on processors with AVX2 (x86-64-v3); on an older 
 
 Each structural item needs a topology representation (``Vertex``, ``Edge`` or ``Face``), preferably
 in the ``Reference`` subcontext with the ``GRAPH_VIEW`` target view. Models that keep it in the top
-level ``Model`` context are read as well.
+level ``Model`` context are read as well. Every item of the analysis model uses the model's
+``SharedPlacement``, as IFC asks, so that their topology shares one frame; a model with an item placed
+elsewhere is refused, naming the items.
+
+Each member meets the connections it is related to. A relationship that joins a member to a connection
+its topology does not reach, such as a beam drawn short of its column or below its slab, is reported with
+the free connections below, naming the member, the connection and their distance. An intended offset is
+stated with ``IfcRelConnectsWithEccentricity``.
 
 Each connection needs every direction of its nodes reached by a member, a restraint or a spring. For
 example, at a hinge between a column and a beam, make the column's relationship to the connection rigid
@@ -151,8 +158,8 @@ files of several models keep apart in the one folder. The commands' options:
     - ``--engine``: as for ``mesh``.
     - ``--launcher NAME``: the Code_Aster launcher, ``run_aster`` (the default) or ``as_run``.
     - ``--no-docker``: call the launcher from the ``PATH`` in place of a container.
-    - ``--skip-connection-check``: run a model whose connections leave directions free, reporting them as a
-      warning. Code_Aster then reports the model as singular.
+    - ``--skip-connection-check``: run a model whose connections leave directions free, or whose members do
+      not reach their connections, reporting them as a warning. Code_Aster then reports the model as singular.
 
 ``results``
     - ``--mesh NAME``: the mesh the results were computed on. Required.
@@ -215,7 +222,7 @@ are kept either way. As a library, ``run_code_aster`` logs the same lines throug
   self-weight as each member's weight at its middle or centroid, load groups and cases by their coefficients and
   combinations by their factors. It catches a load lost, added or
   scaled between the IFC and Code_Aster. It cannot see a load the IFC model itself states wrongly, nor an action
-  on an item outside the model or in no load group, which neither side counts. ``--fields LoadConversion``
+  on an item outside the model or in no load group or load case, which neither side counts. ``--fields LoadConversion``
   gives the same per case as a row.
 - **Solution equilibrium**: the support reactions against the loads Code_Aster received, for example
   ``Solution equilibrium LC1: applied (0, 0, -240000), reactions (0, 0, 240000), residual 1.4e-13 of the load
