@@ -25,7 +25,17 @@ from pathlib import Path
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.ifc2ca import Ifc2CAError
+from ifc2ca.ifc2ca import Ifc2CAError, container_command, find_container_engine
+
+
+def installed(monkeypatch, *engines):
+    """Stand in for the container engines found on the PATH."""
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}" if name in engines else None)
+
+
+@pytest.fixture(autouse=True)
+def docker_installed(monkeypatch):
+    installed(monkeypatch, "docker")
 
 
 @pytest.fixture
@@ -68,7 +78,7 @@ def test_code_aster_runs_in_the_given_docker_image(project, mesh, calls):
 def test_the_default_image_is_simvias_code_aster(project, mesh, calls):
     project.run_code_aster(mesh, "Any")
     ((command, _),) = calls
-    assert "simvia/code_aster:17.4.22" in command
+    assert "docker.io/simvia/code_aster:17.4.22" in command
 
 
 def test_the_container_sources_code_asters_environment_where_the_image_has_it(project, mesh, calls):
@@ -117,6 +127,119 @@ def test_an_unknown_target_is_refused(project, mesh, calls):
     with pytest.raises(ValueError):
         project.run_code_aster(mesh, "Everything")
     assert calls == []
+
+
+def test_docker_is_preferred_and_podman_found_where_only_it_is_installed(monkeypatch):
+    installed(monkeypatch, "docker", "podman")
+    assert find_container_engine() == "docker"
+    installed(monkeypatch, "podman")
+    assert find_container_engine() == "podman"
+    installed(monkeypatch)
+    assert find_container_engine() == "docker"
+
+
+def test_code_aster_runs_in_podman_as_the_user_with_the_folder_relabelled(project, mesh, calls, monkeypatch):
+    installed(monkeypatch, "podman")
+    project.run_code_aster(mesh, "Any", docker_image="example/code_aster:1")
+    ((command, _),) = calls
+    assert command[:2] == ["podman", "run"]
+    assert command[command.index("--user") + 1] == "0:0"
+    assert command[command.index("-v") + 1] == f"{project.folder_path.resolve()}:/home/aster/shared:Z"
+    assert command[command.index("-w") + 1] == "/home/aster/shared"
+
+
+def test_docker_keeps_the_folder_and_the_images_user(project, mesh, calls):
+    project.run_code_aster(mesh, "Any", docker_image="example/code_aster:1")
+    ((command, _),) = calls
+    assert command[command.index("-v") + 1] == f"{project.folder_path.resolve()}:/home/aster/shared"
+    assert "--user" not in command
+
+
+def test_the_container_engine_can_be_chosen(project, mesh, calls, monkeypatch):
+    installed(monkeypatch, "docker", "podman")
+    project.container_engine = "podman"
+    project.run_code_aster(mesh, "Any")
+    ((command, _),) = calls
+    assert command[0] == "podman"
+
+
+def test_an_unknown_container_engine_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="singularity"):
+        container_command("singularity", tmp_path, "example/image:1", ["true"])
+
+
+def test_salome_runs_in_the_given_image(project, monkeypatch):
+    recorded = []
+
+    def run(command, **kwargs):
+        recorded.append(command)
+        # Stand in for the mesh Salome writes.
+        (project.folder_path / f"{mesh_name}.med").touch()
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    installed(monkeypatch, "podman")
+    mesh_name = "Model_14_v0.5"
+    project.set_salome_image("example/salome:1")
+    mesh = project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
+    (command,) = recorded
+    script = project.folder_path / f"ScriptSalome_{mesh_name}.py"
+    assert command[0] == "podman" and "example/salome:1" in command
+    assert command[-3:] == ["salome", "-t", script.name]
+    assert mesh["med_path"] == project.folder_path / f"{mesh_name}.med"
+    # The script reads and writes its files where the folder is mounted in the container.
+    text = script.read_text()
+    assert f'med_path = r"/home/aster/shared/{mesh_name}.med"' in text
+    assert 'json_path = r"/home/aster/shared/Model_14.json"' in text
+
+
+def test_the_default_salome_image_is_simvias(project, monkeypatch):
+    project.set_salome_image()
+    assert project.salome_image == "docker.io/simvia/salome:9.16.0"
+
+
+def use_image(project):
+    project.set_salome_image("example/salome:1")
+
+
+def use_installed(project):
+    project.set_salome_path("/opt/salome/salome")
+
+
+@pytest.mark.parametrize("use_salome", [use_image, use_installed])
+def test_a_failed_salome_run_is_raised(project, monkeypatch, use_salome):
+    monkeypatch.setattr(subprocess, "run", recording_run([], returncode=1))
+    use_salome(project)
+    with pytest.raises(Ifc2CAError, match="exit status 1"):
+        project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
+
+
+@pytest.mark.parametrize("use_salome", [use_image, use_installed])
+def test_a_salome_run_without_a_mesh_is_raised(project, monkeypatch, use_salome):
+    monkeypatch.setattr(subprocess, "run", recording_run([]))
+    use_salome(project)
+    project.folder_path.mkdir()
+    (project.folder_path / "Model_14_v0.5.med").touch()  # left by an earlier run
+    with pytest.raises(Ifc2CAError, match="no mesh"):
+        project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
+
+
+def test_a_local_salome_reads_and_writes_the_folder_itself(project, monkeypatch):
+    recorded = []
+
+    def run(command, **kwargs):
+        recorded.append(command)
+        # Stand in for the mesh Salome writes.
+        (project.folder_path / "Model_14_v0.5.med").touch()
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    use_installed(project)
+    mesh = project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
+    (command,) = recorded
+    assert command[:3] == ["python", Path("/opt/salome/salome"), "-t"]
+    script = command[3].read_text()
+    assert f'med_path = r"{mesh["med_path"].resolve()}"' in script
 
 
 def test_the_salome_script_runs_standalone(project, mesh):

@@ -26,6 +26,9 @@ dependencies = [
     "h5py",
 ]
 
+[project.scripts]
+ifc2ca = "ifc2ca.__main__:main"
+
 [project.urls]
 Homepage = "http://ifcopenshell.org"
 Documentation = "https://docs.ifcopenshell.org"

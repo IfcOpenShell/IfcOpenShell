@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 from copy import deepcopy
 from decimal import Context, Decimal
@@ -59,11 +60,45 @@ logger = logging.getLogger(__name__)
 # Combined loads are summed exactly (two 17-digit factors give at most 34 digits).
 _EXACT = Context(prec=60)
 
-# The Docker image run_code_aster uses by default. Images built with Code_Aster's spack recipe, as this one, put
+# The container image run_code_aster uses by default. Images built with Code_Aster's spack recipe, as this one, put
 # the launcher on the PATH only once /opt/activate.sh is sourced and have no entrypoint that sources it, so the
-# command in the container sources it where it exists.
-DEFAULT_IMAGE = "simvia/code_aster:17.4.22"
+# command in the container sources it where it exists. The names are given in full, with their registry, as podman
+# refuses a short name it cannot resolve without asking.
+DEFAULT_IMAGE = "docker.io/simvia/code_aster:17.4.22"
+# The container image create_mesh runs the Salome script in, when it is asked to run Salome in a container.
+DEFAULT_SALOME_IMAGE = "docker.io/simvia/salome:9.16.0"
+CONTAINER_ENGINES = ("docker", "podman")
 _ACTIVATE = 'if [ -f /opt/activate.sh ]; then . /opt/activate.sh; fi; exec "$@"'
+# Where the folder of a model's files is mounted in a container.
+_CONTAINER_FOLDER = "/home/aster/shared"
+
+
+def find_container_engine() -> str:
+    """The container engine on the PATH: docker where it is installed, podman where only it is, as on Fedora, and
+    docker where neither is found, for its error to name it."""
+    for engine in CONTAINER_ENGINES:
+        if shutil.which(engine):
+            return engine
+    return "docker"
+
+
+def container_command(engine: str | None, folder: os.PathLike | str, image: str, command: list[str]) -> list[str]:
+    """The command that runs a command in a container of the image, with the folder mounted and as its working
+    directory at /home/aster/shared. Under podman the folder is relabelled for SELinux and the container runs as
+    its root, which rootless podman maps to the user, who then owns the files it writes. The images' own user would
+    be mapped to none who can write the folder, and --userns=keep-id first copies the image for its mapping, which
+    takes long for these. The engine is found with find_container_engine where not given."""
+    engine = engine or find_container_engine()
+    if engine not in CONTAINER_ENGINES:
+        raise ValueError(f"Unknown container engine {engine!r}. Expected one of {', '.join(CONTAINER_ENGINES)}.")
+    volume = f"{Path(folder).resolve()}:{_CONTAINER_FOLDER}"
+    options = ["--rm"]
+    if engine == "podman":
+        volume += ":Z"
+        options += ["--user", "0:0"]
+    options += ["-v", volume, "-w", _CONTAINER_FOLDER]
+    return [engine, "run", *options, image, "bash", "-c", _ACTIVATE, "ifc2ca", *command]
+
 
 __all__ = ["IFC2JSONEncoder", "Ifc2CA", "Ifc2CAError"]
 
@@ -107,6 +142,10 @@ class Ifc2CA:
 
     folder_path = None
     salome_path = None
+    # A container image to run the Salome script in, in place of a Salome installation.
+    salome_image = None
+    # docker or podman, for the containers of create_mesh and run_code_aster; found on the PATH where None.
+    container_engine = None
     fixed_conditions = {
         "Vertex": dict(zip(["dx", "dy", "dz", "drx", "dry", "drz"], [True, True, True, True, True, True])),
         "Edge": dict(zip(["dx", "dy", "dz", "drx", "dry", "drz"], [True, True, True, True, True, True])),
@@ -131,6 +170,10 @@ class Ifc2CA:
 
     def set_salome_path(self, path: os.PathLike | str):
         self.salome_path = path
+
+    def set_salome_image(self, image: str = DEFAULT_SALOME_IMAGE):
+        """Run the Salome script of create_mesh in a container of this image, in place of a Salome installation."""
+        self.salome_image = image
 
     # expose GET api functions
     ## functions related to models
@@ -1298,10 +1341,15 @@ class Ifc2CA:
         with json_path.open("w") as f:
             json.dump(data, f, indent=4)
 
+        if self.salome_image is not None:
+            # In a container the script reads and writes the files where the folder is mounted.
+            script_json_path, script_med_path = (f"{_CONTAINER_FOLDER}/{p.name}" for p in (json_path, med_path))
+        else:
+            script_json_path, script_med_path = str(json_path.resolve()), str(med_path.resolve())
         rendered_script = template.render(
             mesh_size=parameters["mesh_size"],
-            json_path=str(json_path.resolve()),
-            med_path=str(med_path.resolve()),
+            json_path=script_json_path,
+            med_path=script_med_path,
             mesh_name=mesh_name,
             split_points=json.dumps(split_points),
             stretches=json.dumps(line_stretches(data)),
@@ -1312,15 +1360,12 @@ class Ifc2CA:
         with open(script_path, "w") as f:
             f.write(rendered_script)
 
-        if self.salome_path is not None:
-            executable = Path(self.salome_path)
-            subprocess.run(["python", executable, "-t", script_path])
-
-            return {
-                "name": mesh_name,
-                "structural_model_id": model.id(),
-                "med_path": med_path,
-            }
+        if self.salome_image is not None:
+            command = container_command(
+                self.container_engine, self.folder_path, self.salome_image, ["salome", "-t", script_path.name]
+            )
+        elif self.salome_path is not None:
+            command = ["python", Path(self.salome_path), "-t", script_path]
         else:
             logger.warning("Salome path not provided. Mesh operation aborted. Script written to: %s", script_path)
             return {
@@ -1328,6 +1373,18 @@ class Ifc2CA:
                 "structural_model_id": model.id(),
                 "script_path": script_path,
             }
+        # A mesh left by an earlier run would hide a run that writes none.
+        med_path.unlink(missing_ok=True)
+        completed = subprocess.run(command)
+        if completed.returncode != 0:
+            raise Ifc2CAError(f"The Salome run failed with exit status {completed.returncode}.")
+        if not med_path.exists():
+            raise Ifc2CAError(f"Salome wrote no mesh: {med_path.resolve()} is missing.")
+        return {
+            "name": mesh_name,
+            "structural_model_id": model.id(),
+            "med_path": med_path,
+        }
 
     def _get_run_case_labels(self, data, target):
         if target not in ["Any", "LoadCase", "LoadCombination"]:
@@ -1402,22 +1459,7 @@ class Ifc2CA:
             completed = subprocess.run([launcher, export_path.name], cwd=export_path.parent)
         else:
             completed = subprocess.run(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "-v",
-                    f"{self.folder_path.resolve()}:/home/aster/shared",
-                    "-w",
-                    "/home/aster/shared",
-                    docker_image,
-                    "bash",
-                    "-c",
-                    _ACTIVATE,
-                    "ifc2ca",
-                    launcher,
-                    export_path.name,
-                ]
+                container_command(self.container_engine, self.folder_path, docker_image, [launcher, export_path.name])
             )
         if completed.returncode != 0:
             mess_path = self.folder_path / f"{mesh['name']}_{run_label}.mess"
