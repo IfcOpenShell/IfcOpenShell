@@ -30,7 +30,8 @@ Requirements
 
 The images are run with docker, or with podman where it is asked for with ``--engine podman`` or where only podman
 is installed; either pulls an image on its first run. With podman the run folder is relabelled for SELinux and the
-container runs as you, so the files it writes are yours. On Fedora, for example, ``podman`` is all that is needed:
+container runs as you, so the files it writes are yours; under ``sudo podman`` they belong to root. On Fedora, for
+example, ``podman`` is all that is needed:
 
 .. code-block:: console
 

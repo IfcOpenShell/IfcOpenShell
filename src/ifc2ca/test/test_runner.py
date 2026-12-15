@@ -198,26 +198,45 @@ def test_the_default_salome_image_is_simvias(project, monkeypatch):
     assert project.salome_image == "docker.io/simvia/salome:9.16.0"
 
 
-def test_a_failed_salome_run_is_raised(project, monkeypatch):
-    monkeypatch.setattr(subprocess, "run", recording_run([], returncode=1))
+def use_image(project):
     project.set_salome_image("example/salome:1")
+
+
+def use_installed(project):
+    project.set_salome_path("/opt/salome/salome")
+
+
+@pytest.mark.parametrize("use_salome", [use_image, use_installed])
+def test_a_failed_salome_run_is_raised(project, monkeypatch, use_salome):
+    monkeypatch.setattr(subprocess, "run", recording_run([], returncode=1))
+    use_salome(project)
     with pytest.raises(Ifc2CAError, match="exit status 1"):
         project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
 
 
-def test_a_salome_run_without_a_mesh_is_raised(project, monkeypatch):
+@pytest.mark.parametrize("use_salome", [use_image, use_installed])
+def test_a_salome_run_without_a_mesh_is_raised(project, monkeypatch, use_salome):
     monkeypatch.setattr(subprocess, "run", recording_run([]))
-    project.set_salome_image("example/salome:1")
+    use_salome(project)
     project.folder_path.mkdir()
     (project.folder_path / "Model_14_v0.5.med").touch()  # left by an earlier run
     with pytest.raises(Ifc2CAError, match="no mesh"):
         project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
 
 
-def test_a_local_salome_reads_and_writes_the_folder_itself(project, calls):
-    project.set_salome_path("/opt/salome/salome")
+def test_a_local_salome_reads_and_writes_the_folder_itself(project, monkeypatch):
+    recorded = []
+
+    def run(command, **kwargs):
+        recorded.append(command)
+        # Stand in for the mesh Salome writes.
+        (project.folder_path / "Model_14_v0.5.med").touch()
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    use_installed(project)
     mesh = project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
-    ((command, _),) = calls
+    (command,) = recorded
     assert command[:3] == ["python", Path("/opt/salome/salome"), "-t"]
     script = command[3].read_text()
     assert f'med_path = r"{mesh["med_path"].resolve()}"' in script

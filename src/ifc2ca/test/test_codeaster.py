@@ -24,7 +24,7 @@ These tests need Salome and a container image with Code_Aster, and are skipped w
     IFC2CA_SALOME        the Salome launcher, for example C:/SALOME-9.13.0/salome, or
     IFC2CA_SALOME_IMAGE  a container image with Salome, for example docker.io/simvia/salome:9.16.0
     IFC2CA_IMAGE         a container image with Code_Aster, for example docker.io/simvia/code_aster:17.4.22
-    IFC2CA_LAUNCHER   the launcher in the image, run_aster (the default) or as_run
+    IFC2CA_LAUNCHER      the launcher in the image, run_aster (the default) or as_run
 Select them with -m codeaster, or leave them out with -m "not codeaster". Each takes from a few seconds to a
 minute.
 

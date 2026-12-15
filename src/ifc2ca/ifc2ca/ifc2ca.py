@@ -1306,18 +1306,11 @@ class Ifc2CA:
             f.write(rendered_script)
 
         if self.salome_image is not None:
-            # A mesh left by an earlier run would hide a run that writes none.
-            med_path.unlink(missing_ok=True)
             command = container_command(
                 self.container_engine, self.folder_path, self.salome_image, ["salome", "-t", script_path.name]
             )
-            completed = subprocess.run(command)
-            if completed.returncode != 0:
-                raise Ifc2CAError(f"The Salome run failed with exit status {completed.returncode}.")
-            if not med_path.exists():
-                raise Ifc2CAError(f"Salome wrote no mesh: {med_path.resolve()} is missing.")
         elif self.salome_path is not None:
-            subprocess.run(["python", Path(self.salome_path), "-t", script_path])
+            command = ["python", Path(self.salome_path), "-t", script_path]
         else:
             logger.warning("Salome path not provided. Mesh operation aborted. Script written to: %s", script_path)
             return {
@@ -1325,6 +1318,13 @@ class Ifc2CA:
                 "structural_model_id": model.id(),
                 "script_path": script_path,
             }
+        # A mesh left by an earlier run would hide a run that writes none.
+        med_path.unlink(missing_ok=True)
+        completed = subprocess.run(command)
+        if completed.returncode != 0:
+            raise Ifc2CAError(f"The Salome run failed with exit status {completed.returncode}.")
+        if not med_path.exists():
+            raise Ifc2CAError(f"Salome wrote no mesh: {med_path.resolve()} is missing.")
         return {
             "name": mesh_name,
             "structural_model_id": model.id(),
