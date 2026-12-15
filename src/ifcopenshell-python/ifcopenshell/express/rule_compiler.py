@@ -394,6 +394,16 @@ def process_expression(context):
         )
 
     if context.rel_op_extended:
+        op = str(context.rel_op_extended)
+        if op in ("=", "<>", ":=:", ":<>:"):
+            if context.term:
+                operands = context.branches(allow_multiple=True, exclude=[context.rel_op_extended])
+            else:
+                operands = context.simple_expression.branches()
+            a, b = map(str, operands)
+            fn = "identity_eq" if op.startswith(":") else "value_eq"
+            comparison = f"{fn}({a}, {b})"
+            return f"express_not({comparison})" if "<>" in op else comparison
         if context.term:
             # IfcSameValue
             return concat(
@@ -525,14 +535,6 @@ def simple_concat(context):
         v = "".join(branches)
 
     return v
-
-
-def process_rel_op(context):
-    # @todo the distinction between value comparison and instance comparison
-    if str(context) == "<>" or str(context) == ":<>:":
-        return "!="
-    elif str(context) == "=" or str(context) == ":=:":
-        return "=="
 
 
 def process_if_stmt(context):
@@ -675,7 +677,6 @@ codegen_rule("index", process_index)
 codegen_rule("index_qualifier", process_index)
 codegen_rule("group_qualifier", lambda context: empty())
 codegen_rule("attribute_qualifier", lambda context: ".%s" % context)
-codegen_rule("rel_op", process_rel_op)
 codegen_rule("built_in_constant", lambda context: "None" if str(context) == "?" else str(context))
 codegen_rule("assignment_stmt", process_assignment)
 codegen_rule("local_variable", process_local_variable)
@@ -712,7 +713,18 @@ class AttributeGetattrTransformer(ast.NodeTransformer):
         while n := getattr(n, "parent", 0):
             parents.append(n)
 
-        custom_funcs = "is_entity", "usedin", "express_len", "express_getitem", "typeof", "express_getattr"
+        custom_funcs = (
+            "is_entity",
+            "usedin",
+            "express_len",
+            "express_getitem",
+            "typeof",
+            "express_getattr",
+            "value_eq",
+            "identity_eq",
+            "aggregate_eq",
+            "express_not",
+        )
         function_defs = [p.name for p in parents if isinstance(p, ast.FunctionDef)]
         if any(fn in function_defs for fn in custom_funcs):
             return node
@@ -754,7 +766,18 @@ class AttributeGetattrTransformer(ast.NodeTransformer):
         while n := getattr(n, "parent", 0):
             parents.append(n)
 
-        custom_funcs = "is_entity", "usedin", "express_len", "express_getitem", "typeof", "express_getattr"
+        custom_funcs = (
+            "is_entity",
+            "usedin",
+            "express_len",
+            "express_getitem",
+            "typeof",
+            "express_getattr",
+            "value_eq",
+            "identity_eq",
+            "aggregate_eq",
+            "express_not",
+        )
         function_defs = [p.name for p in parents if isinstance(p, ast.FunctionDef)]
         if any(fn in function_defs for fn in custom_funcs):
             return node
@@ -852,6 +875,70 @@ def is_entity(inst):
         decl = ifcopenshell.ifcopenshell_wrapper.schema_by_name(schema_name).declaration_by_name(inst.is_a())
         return isinstance(decl, ifcopenshell.ifcopenshell_wrapper.entity)
     return False
+
+def express_not(v):
+    return INDETERMINATE if is_indeterminate(v) else not v
+
+def aggregate_eq(a, b, eq):
+    if len(a) != len(b):
+        return False
+    if isinstance(a, set):
+        # Match without relying on Python entity equality or hashing.
+        comparisons = [[eq(x, y) for y in b] for x in a]
+        def matches(allow_unknown):
+            assigned = [None] * len(b)
+            def assign(i, visited):
+                for j, result in enumerate(comparisons[i]):
+                    if j in visited or not (result is True or (allow_unknown and is_indeterminate(result))):
+                        continue
+                    visited.add(j)
+                    if assigned[j] is None or assign(assigned[j], visited):
+                        assigned[j] = i
+                        return True
+                return False
+            return all(assign(i, set()) for i in range(len(a)))
+        if matches(False):
+            return True
+        return INDETERMINATE if matches(True) else False
+    results = [eq(x, y) for x, y in zip(a, b)]
+    if any(result is False for result in results):
+        return False
+    return INDETERMINATE if any(map(is_indeterminate, results)) else True
+
+def value_eq(a, b):
+    if is_indeterminate(a) or is_indeterminate(b):
+        return INDETERMINATE
+    if isinstance(a, ifcopenshell.entity_instance):
+        if is_entity(a):
+            if not is_entity(b):
+                return False
+            if a.is_a(True) != b.is_a(True):
+                return False
+            if a.identity() == b.identity():
+                return True
+            return a.get_info(recursive=True, include_identifier=False) == b.get_info(
+                recursive=True, include_identifier=False)
+        a = a[0]
+    if isinstance(b, ifcopenshell.entity_instance):
+        if is_entity(b):
+            return False
+        b = b[0]
+    if isinstance(a, (list, tuple, set)) and isinstance(b, (list, tuple, set)):
+        return aggregate_eq(a, b, value_eq)
+    return a == b
+
+def identity_eq(a, b):
+    if is_indeterminate(a) or is_indeterminate(b):
+        return INDETERMINATE
+    if is_entity(a) or is_entity(b):
+        return is_entity(a) and is_entity(b) and a.identity() == b.identity()
+    if isinstance(a, ifcopenshell.entity_instance):
+        a = a[0]
+    if isinstance(b, ifcopenshell.entity_instance):
+        b = b[0]
+    if isinstance(a, (list, tuple, set)) and isinstance(b, (list, tuple, set)):
+        return aggregate_eq(a, b, identity_eq)
+    return a == b
 
 def express_len(v):
     if isinstance(v, ifcopenshell.entity_instance) and not is_entity(v):
