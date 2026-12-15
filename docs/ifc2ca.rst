@@ -23,9 +23,31 @@ Requirements
 ------------
 
 - IfcOpenShell-Python, numpy, jinja2, meshlane and h5py (meshlane reads Code_Aster's MED result files).
-- `Salome <https://www.salome-platform.org>`_, to run the meshing script.
-- `Code_Aster <https://code-aster.org>`_, run directly or in a Docker image, with its ``run_aster`` or ``as_run``
-  launcher. The default image is ``simvia/code_aster:17.4.22``, which ``docker`` pulls on its first run.
+- `Salome <https://www.salome-platform.org>`_, to run the meshing script, installed or in a container image.
+  The default image is ``docker.io/simvia/salome:9.16.0``.
+- `Code_Aster <https://code-aster.org>`_, run directly or in a container image, with its ``run_aster`` or
+  ``as_run`` launcher. The default image is ``docker.io/simvia/code_aster:17.4.22``.
+
+The images are run with docker, or with podman where it is asked for with ``--engine podman`` or where only podman
+is installed; either pulls an image on its first run. With podman the run folder is relabelled for SELinux and the
+container runs as you, so the files it writes are yours; under ``sudo podman`` they belong to root. On Fedora, for
+example, ``podman`` is all that is needed:
+
+.. code-block:: console
+
+    $ sudo dnf install podman
+    $ podman pull docker.io/simvia/salome:9.16.0 docker.io/simvia/code_aster:17.4.22
+
+Where ``podman-docker`` is installed, ``docker`` is podman's stand-in and ifc2ca takes it for docker: pass
+``--engine podman``.
+
+Rootless podman maps 65536 user ids by default, fewer than the Salome image holds files of, and its pull fails with
+``potentially insufficient UIDs or GIDs available in user namespace``. Pull it once with ``podman --storage-opt
+overlay.ignore_chown_errors=true pull docker.io/simvia/salome:9.16.0``, which gives those files to you, or widen
+the range in ``/etc/subuid`` and ``/etc/subgid`` and run ``podman system migrate``.
+
+The Code_Aster images run only on processors with AVX2 (x86-64-v3); on an older one Python stops at once with
+``Illegal instruction``.
 
 Each structural item needs a topology representation (``Vertex``, ``Edge`` or ``Face``), preferably
 in the ``Reference`` subcontext with the ``GRAPH_VIEW`` target view. Models that keep it in the top
@@ -96,7 +118,7 @@ runs the commands in order:
 .. code-block:: console
 
     $ ifc2ca model.ifc info
-    $ ifc2ca model.ifc mesh --mesh-size 0.5 --salome /path/to/salome
+    $ ifc2ca model.ifc mesh --mesh-size 0.5 --salome-image
     $ ifc2ca model.ifc run --mesh Model_14_v0.5
     $ ifc2ca model.ifc results --mesh Model_14_v0.5 --fields Displacements Reactions
 
@@ -113,15 +135,22 @@ files of several models keep apart in the one folder. The commands' options:
 
 ``mesh``
     - ``--mesh-size SIZE``: the target element size, in model length units. Required.
-    - ``--salome PATH``: the Salome launcher. Without it, the meshing script is written but not run.
+    - ``--salome PATH``: the Salome launcher. Without it or ``--salome-image``, the meshing script is written
+      but not run.
+    - ``--salome-image [IMAGE]``: run Salome in a container of the image, ``docker.io/simvia/salome:9.16.0``
+      where none is named.
+    - ``--engine``: ``docker`` or ``podman``, to run the image with. Without it, docker, or podman where only it
+      is installed.
 
 ``run``
     - ``--mesh NAME``: a mesh created by ``mesh``. Required.
     - ``--target``: ``Any`` (the default), ``LoadCase`` or ``LoadCombination``.
-    - ``--image IMAGE``: the Docker image with Code_Aster, ``simvia/code_aster:17.4.22`` by default. Where the
-      image has ``/opt/activate.sh``, as Code_Aster's spack-built images do, it is sourced before the launcher.
+    - ``--image IMAGE``: the container image with Code_Aster, ``docker.io/simvia/code_aster:17.4.22`` by
+      default. Where the image has ``/opt/activate.sh``, as Code_Aster's spack-built images do, it is sourced
+      before the launcher.
+    - ``--engine``: as for ``mesh``.
     - ``--launcher NAME``: the Code_Aster launcher, ``run_aster`` (the default) or ``as_run``.
-    - ``--no-docker``: call the launcher from the ``PATH`` in place of Docker.
+    - ``--no-docker``: call the launcher from the ``PATH`` in place of a container.
     - ``--skip-connection-check``: run a model whose connections leave directions free, reporting them as a
       warning. Code_Aster then reports the model as singular.
 
@@ -205,7 +234,8 @@ Library
     model = ifc2ca.get_models()[0]
     data = ifc2ca.parse_model(model)
 
-    ifc2ca.set_salome_path("/path/to/salome")
+    ifc2ca.set_salome_image()  # or set_salome_path("/path/to/salome") for an installed Salome
+    ifc2ca.container_engine = "podman"  # optional: found on the PATH where None
     mesh = ifc2ca.create_mesh(model, {"mesh_size": 0.5})
     ifc2ca.run_code_aster(mesh, "Any")
     rows = ifc2ca.read_results(mesh, "Any", ["Displacements", "Reactions", "LoadConversion", "SolutionEquilibrium"])

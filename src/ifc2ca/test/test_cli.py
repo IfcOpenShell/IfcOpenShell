@@ -86,6 +86,26 @@ def test_mesh_then_run_without_docker(ifc, capsys, monkeypatch):
         main(as_run)
 
 
+def test_mesh_and_run_in_containers_of_the_chosen_engine(ifc, capsys, monkeypatch):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        if "salome" in command:
+            # Stand in for the mesh Salome writes.
+            (Path(ifc).parent / "portal_frame_ifc2ca" / "Model_14_v0.5.med").touch()
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main([ifc, "mesh", "--mesh-size", "0.5", "--salome-image", "--engine", "podman"]) == 0
+    mesh = json.loads(capsys.readouterr().out)
+    assert calls[0][0] == "podman" and "docker.io/simvia/salome:9.16.0" in calls[0]
+    assert main([ifc, "run", "--mesh", mesh["name"], "--engine", "docker", "--image", "example/code_aster:1"]) == 0
+    assert calls[1][0] == "docker" and "example/code_aster:1" in calls[1]
+    with pytest.raises(SystemExit):
+        main([ifc, "mesh", "--mesh-size", "0.5", "--salome", "/opt/salome", "--salome-image"])
+
+
 def test_unknown_model_and_mesh_are_refused(ifc):
     with pytest.raises(SystemExit, match="No structural analysis model"):
         main([ifc, "-m", "0000000000000000000000", "parse"])
