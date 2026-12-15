@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 14/12/26
+
+- Install an `ifc2ca` command, the same as `python -m ifc2ca`
+
 ## 13/12/26
 
 - Run the containers with podman: `--engine docker|podman` (`Ifc2CA.container_engine`) chooses, and podman is taken where docker is not installed; docker stays the default. Under podman the run folder is relabelled for SELinux (`:Z`) and the container runs as its root (`--user 0:0`), which rootless podman maps to the user, who then owns the files it writes

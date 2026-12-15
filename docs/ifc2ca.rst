@@ -88,9 +88,12 @@ where it is missing, ``ifc2ca.placement.get_placement`` reads the placement itse
 Command line
 ------------
 
+Installing Ifc2CA puts an ``ifc2ca`` command on the ``PATH``; ``python -m ifc2ca`` runs the same from a
+source tree.
+
 .. code-block:: text
 
-    $ python -m ifc2ca -h
+    $ ifc2ca -h
     usage: ifc2ca [-h] [-m MODEL] ifc {info,parse,mesh,run,results} ...
 
     Convert IFC structural analysis models to Code_Aster and read the results
@@ -109,15 +112,15 @@ Command line
       -m MODEL, --model MODEL
                             GlobalId of the structural analysis model, if the file has several
 
-Each command has its own help, for example ``python -m ifc2ca model.ifc run -h``. A full analysis
+Each command has its own help, for example ``ifc2ca model.ifc run -h``. A full analysis
 runs the commands in order:
 
 .. code-block:: console
 
-    $ python -m ifc2ca model.ifc info
-    $ python -m ifc2ca model.ifc mesh --mesh-size 0.5 --salome-image
-    $ python -m ifc2ca model.ifc run --mesh Model_14_v0.5
-    $ python -m ifc2ca model.ifc results --mesh Model_14_v0.5 --fields Displacements Reactions
+    $ ifc2ca model.ifc info
+    $ ifc2ca model.ifc mesh --mesh-size 0.5 --salome-image
+    $ ifc2ca model.ifc run --mesh Model_14_v0.5
+    $ ifc2ca model.ifc results --mesh Model_14_v0.5 --fields Displacements Reactions
 
 The JSON, the scripts, the mesh and the result files are written to a folder next to the IFC file, named after
 it with an ``_ifc2ca`` suffix. The mesh command prints the mesh name that the later commands take. The last
