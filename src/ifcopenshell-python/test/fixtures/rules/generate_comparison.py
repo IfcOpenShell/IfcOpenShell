@@ -1,5 +1,4 @@
 # This file was generated with the assistance of an AI coding tool.
-from pathlib import Path
 
 import ifcopenshell
 
@@ -12,6 +11,7 @@ def placement(f, x=0.0):
         f.createIfcDirection((0.0, 0.0, 1.0)),
         f.createIfcDirection((1.0, 0.0, 0.0)),
     )
+
 
 for case in ("equal_values", "equal_precision", "shared", "near_equal_precision", "near", "different"):
     f = ifcopenshell.file(schema="IFC4")
