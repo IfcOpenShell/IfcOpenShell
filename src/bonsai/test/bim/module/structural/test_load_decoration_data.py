@@ -30,6 +30,7 @@ import ifcopenshell.api.context
 import ifcopenshell.api.root
 import ifcopenshell.api.structural
 import ifcopenshell.guid
+import ifcopenshell.util.structural
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -557,6 +558,112 @@ class TestPointMoments(NewFile):
         with np.errstate(divide="raise", invalid="raise"):
             info.get_point_moment_args((1.94069306614094e-308, 0.0, 5.0), (0.0, 0.0, 0.0), np.eye(3))
         assert [i["uniforms"][0][1] for i in info.info] == [(0, 0, 1, 1)]
+
+
+class TestPickingLineAndAreaLoads(NewIfc):
+    """A line or area load's drawing can be clicked to edit its load, as a point force's arrow can"""
+
+    def make_item(self, ifc_class, location=(0.0, 0.0, 0.0)):
+        props = tool.Structural.get_structural_props()
+        props.structural_item_class = ifc_class
+        bpy.context.scene.cursor.location = location
+        bpy.ops.bim.add_structural_item()
+        obj = bpy.context.active_object
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        return tool.Ifc.get_entity(obj)
+
+    def apply(self, **values):
+        cases = tool.Ifc.get().by_type("IfcStructuralLoadCase")
+        bpy.ops.bim.apply_structural_load(load_group=str(cases[0].id()) if cases else "0", **values)
+
+    def draw(self, linear=True):
+        info = ShaderInfo()
+        info.shader = MagicMock()
+        info.get_force_units()
+        info.get_structural_elements_and_activities()
+        info.get_linear_loads() if linear else info.get_planar_loads()
+        return info
+
+    def activities(self, item):
+        return [a.id() for a in ifcopenshell.util.structural.get_item_activities(item)]
+
+    def test_a_line_load_is_picked_along_its_edge(self):
+        member = self.make_item("IfcStructuralCurveMember")
+        self.apply(z=-5.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        info = self.draw()
+        (pickable,) = info.pickables
+        assert pickable["activity"] in self.activities(member)
+        assert pickable["anywhere"] and pickable["segments"]
+        assert info.info[pickable["info"]]["shader"] is not None
+        # Along the edge of the load, where its value is labelled, not along the member.
+        label = next(t["position"] for t in info.text_info if t["text"].startswith("5"))
+        points = [np.array(p) for segment in pickable["segments"] for p in segment]
+        assert min(np.linalg.norm(p - np.array(label)) for p in points) < 1e-6
+
+    def test_each_line_load_drawn_on_its_own_is_its_own(self):
+        member = self.make_item("IfcStructuralCurveMember")
+        self.apply(z=-5.0)
+        self.apply(x=3.0, z=-4.0)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "GLOBAL_COORDS"
+        props.force_display = "BOTH"
+        assert sorted(p["activity"] for p in self.draw().pickables) == sorted(self.activities(member))
+
+    def test_line_loads_drawn_as_their_sum_are_no_one_load(self):
+        self.make_item("IfcStructuralCurveMember")
+        self.apply(z=-5.0)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "GLOBAL_COORDS"
+        props.force_display = "COMPONENTS"
+        assert len(self.draw().pickables) == 1  # One load: its components are it.
+        self.apply(z=-4.0)
+        assert self.draw().pickables == []
+
+    def test_an_area_load_is_picked_along_its_outline(self):
+        surface = self.make_item("IfcStructuralSurfaceMember")
+        self.apply(z=-2.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        info = self.draw(linear=False)
+        (pickable,) = info.pickables
+        assert pickable["activity"] in self.activities(surface)
+        assert pickable["anywhere"] and len(pickable["segments"]) >= 4  # Round the surface, at the load's edge.
+        assert all(not np.allclose(a, b) for a, b in pickable["segments"])
+
+    def test_a_load_keeps_the_edges_of_what_it_stands_off(self):
+        # Where the drawing is no nearer than these, as when a load is small and drawn flat, clicks are the item's.
+        surface = self.make_item("IfcStructuralSurfaceMember")
+        self.apply(z=-2.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        (pickable,) = self.draw(linear=False).pickables
+        obj = tool.Ifc.get_object(surface)
+        corners = {tuple(np.round(obj.matrix_world @ v.co, 6)) for v in obj.data.vertices}
+        assert len(pickable["edges"]) == len(pickable["segments"])
+        assert {tuple(np.round(p, 6)) for edge in pickable["edges"] for p in edge} <= corners
+        member = self.make_item("IfcStructuralCurveMember", location=(0.0, 10.0, 0.0))
+        self.apply(z=-5.0)
+        obj = tool.Ifc.get_object(member)
+        ends = [obj.matrix_world @ v.co for v in obj.data.vertices]
+        (pickable,) = self.draw().pickables
+        ((start, end),) = pickable["edges"]
+        assert np.allclose(start, ends[0]) and np.allclose(end, ends[1])
+
+    def test_an_area_load_drawn_with_another_is_no_one_load(self):
+        self.make_item("IfcStructuralSurfaceMember")
+        self.apply(z=-2.0)
+        self.apply(z=-1.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        assert self.draw(linear=False).pickables == []
+
+    def test_each_surface_picks_its_own_area_load(self):
+        first = self.make_item("IfcStructuralSurfaceMember")
+        self.apply(z=-2.0)
+        second = self.make_item("IfcStructuralSurfaceMember", location=(5.0, 0.0, 0.0))
+        self.apply(z=-1.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        picked = sorted(p["activity"] for p in self.draw(linear=False).pickables)
+        assert picked == sorted(self.activities(first) + self.activities(second))
 
 
 class TestAreaLoadLabels(NewIfc):
