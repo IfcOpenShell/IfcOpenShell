@@ -23,6 +23,7 @@ that case, as it would through a load group; an action in neither is skipped wit
 
 import logging
 
+import ifcopenshell.util.element
 import numpy as np
 import pytest
 
@@ -58,6 +59,22 @@ def test_the_load_case_totals_count_it_once(generator, portal_frame_path, projec
     assert totals["Wind"][0] == pytest.approx(generator.KNEE_FORCE_X)
     for name in expected:
         assert totals[name] == pytest.approx(expected[name])
+
+
+def test_a_plain_load_group_typed_as_a_load_case_is_read_as_one(generator, project):
+    """IFC lets a plain IfcStructuralLoadGroup with PredefinedType LOAD_CASE be a load case, as RFEM writes it."""
+    f = project.file
+    case = project.get_load_group(f.by_type("IfcStructuralPointAction")[0])
+    attributes = case.get_info(recursive=False, include_identifier=False)
+    del attributes["type"], attributes["SelfWeightCoefficients"]
+    plain = f.create_entity("IfcStructuralLoadGroup", **attributes)
+    for inverse in f.get_inverse(case):
+        ifcopenshell.util.element.replace_attribute(inverse, case, plain)
+    f.remove(case)
+    data = project.parse_model(project.get_models()[0])
+    assert [c["Name"] for c in data["load_cases"]] == ["Dead", "Wind"]
+    knee = next(c for c in data["connections"] if c["Name"] == "N2")["loads"]
+    assert knee["loadsLC"] == {"FX": pytest.approx([0.0, generator.KNEE_FORCE_X])}
 
 
 def test_an_action_in_no_load_group_or_case_is_skipped_with_a_warning(project, caplog):

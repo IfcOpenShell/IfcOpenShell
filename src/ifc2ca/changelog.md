@@ -3,6 +3,7 @@
 ## 14/12/26
 
 - Read actions grouped directly in a load case, as IFC allows a `LOAD_CASE` to group actions as well as load groups: they load that case, and the load conversion check counts them, where they were skipped as in no load group. An action that applies an `IfcStructuralLoadConfiguration` is skipped with a warning, as ifc2ca does not read it yet
+- Read a plain `IfcStructuralLoadGroup` whose `PredefinedType` is `LOAD_CASE` as a load case, as IFC allows and RFEM writes, where only an `IfcStructuralLoadCase` was read
 - Refuse a model whose structural items are not all placed at the analysis model's `SharedPlacement`, or at the identity when it has none, naming them: IFC asks every item of a model to use it, and ifc2ca reads the items' topology in that one frame
 - Refuse a relationship that joins a member to a connection its topology does not reach, naming the member, the connection and their distance, with the free connections (`--skip-connection-check` makes both warnings). An `IfcRelConnectsWithEccentricity` states such an offset and is not checked. This replaces the distances the Salome script printed after meshing
 

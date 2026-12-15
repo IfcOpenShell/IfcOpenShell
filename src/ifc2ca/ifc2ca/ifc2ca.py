@@ -91,6 +91,12 @@ def _profile_area(profile: dict) -> float | None:
     return None
 
 
+def is_load_case(group: ios.entity_instance) -> bool:
+    """A load group with PredefinedType LOAD_CASE: an IfcStructuralLoadCase, or a plain IfcStructuralLoadGroup,
+    which IFC also allows to be a load case."""
+    return group.is_a("IfcStructuralLoadGroup") and group.PredefinedType == "LOAD_CASE"
+
+
 def _run_label(cases: list[str]) -> str:
     """The label of a run of these cases ("LC", "COMB" or both) in its file names: LC, COMB or LC_COMB."""
     return "_".join(cases)
@@ -228,7 +234,7 @@ class Ifc2CA:
         load_groups = [g for g in groups if g.is_a("IfcStructuralLoadGroup") and g.PredefinedType == "LOAD_GROUP"]
         if len(load_groups):
             return load_groups[0]
-        load_cases = [g for g in groups if g.is_a("IfcStructuralLoadCase") and g.PredefinedType == "LOAD_CASE"]
+        load_cases = [g for g in groups if is_load_case(g)]
         if len(load_cases):
             return load_cases[0]
         return None
@@ -304,11 +310,7 @@ class Ifc2CA:
             load_case_set = set(self.get_analysis_load_cases(model))
             for comb in self.get_load_combinations(model):
                 load_cases = set(
-                    [
-                        item
-                        for item in ifcopenshell.util.element.get_grouped_by(comb)
-                        if (item.is_a("IfcStructuralLoadCase") and item.PredefinedType == "LOAD_CASE")
-                    ]
+                    [item for item in ifcopenshell.util.element.get_grouped_by(comb) if is_load_case(item)]
                 )
                 load_case_set = load_case_set.union(load_cases)
             load_cases = list(load_case_set)
@@ -319,17 +321,10 @@ class Ifc2CA:
         if load_group is not None:
             if load_group.HasAssignments is None:
                 return []
-            load_cases = [
-                item.RelatingGroup
-                for item in load_group.HasAssignments
-                if (
-                    item.RelatingGroup.is_a("IfcStructuralLoadCase")
-                    and item.RelatingGroup.PredefinedType == "LOAD_CASE"
-                )
-            ]
+            load_cases = [item.RelatingGroup for item in load_group.HasAssignments if is_load_case(item.RelatingGroup)]
             return load_cases
 
-        return [item for item in self.file.by_type("IfcStructuralLoadCase") if item.PredefinedType == "LOAD_CASE"]
+        return [item for item in self.file.by_type("IfcStructuralLoadGroup") if is_load_case(item)]
 
     def get_load_combinations(self, model: ios.entity_instance | None = None):
         if model is not None:
@@ -355,11 +350,7 @@ class Ifc2CA:
     def get_analysis_load_cases(self, model: ios.entity_instance):
         if model.LoadedBy is None:
             return []
-        return [
-            item
-            for item in model.LoadedBy
-            if (item.is_a("IfcStructuralLoadCase") and item.PredefinedType == "LOAD_CASE")
-        ]
+        return [item for item in model.LoadedBy if is_load_case(item)]
 
     def get_analysis_cases(self, model: ios.entity_instance):
         if model.LoadedBy is None:
@@ -766,7 +757,7 @@ class Ifc2CA:
         load_cases: list[ios.entity_instance],
     ):
         load_group = self.get_load_group(action)
-        if load_group.is_a("IfcStructuralLoadCase") and load_group.PredefinedType == "LOAD_CASE":
+        if is_load_case(load_group):
             # An action grouped directly into its load case, whose coefficient is applied below.
             load_group_coeff = 1.0
             active_load_case_ids = [load_group.id()]
@@ -1247,7 +1238,7 @@ class Ifc2CA:
             combination["load_cases"] = [
                 item.Name
                 for item in ifcopenshell.util.element.get_grouped_by(self.file.by_id(combination["id"]))
-                if item.is_a("IfcStructuralLoadCase")
+                if is_load_case(item)
             ]
 
         data["members"] = members
