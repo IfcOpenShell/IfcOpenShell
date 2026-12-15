@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 from .ca2ifc import written
-from .ifc2ca import DEFAULT_IMAGE, Ifc2CA, Ifc2CAError, IFC2JSONEncoder
+from .ifc2ca import CONTAINER_ENGINES, DEFAULT_IMAGE, DEFAULT_SALOME_IMAGE, Ifc2CA, Ifc2CAError, IFC2JSONEncoder
 from .results import FIELDS, nested_rows
 
 TARGETS = ["Any", "LoadCase", "LoadCombination"]
@@ -149,16 +149,35 @@ def _main(argv: list[str] | None) -> int:
     parse = commands.add_parser("parse", help="Write the model as JSON")
     parse.add_argument("-o", "--output", help="The JSON file to write. Defaults to standard output")
 
-    mesh = commands.add_parser("mesh", help="Write the Salome meshing script, and run it if Salome is given")
-    mesh.add_argument("--mesh-size", type=float, required=True, help="Target element size, in model length units")
-    mesh.add_argument("--salome", help="Path to the Salome launcher")
+    engine = argparse.ArgumentParser(add_help=False)
+    engine.add_argument(
+        "--engine",
+        choices=CONTAINER_ENGINES,
+        help="Container engine to run the image with. Defaults to docker, or podman where only it is installed",
+    )
 
-    run = commands.add_parser("run", help="Write the Code_Aster command and export files and run Code_Aster")
+    mesh = commands.add_parser(
+        "mesh", parents=[engine], help="Write the Salome meshing script, and run it if Salome is given"
+    )
+    mesh.add_argument("--mesh-size", type=float, required=True, help="Target element size, in model length units")
+    salome = mesh.add_mutually_exclusive_group()
+    salome.add_argument("--salome", help="Path to the Salome launcher")
+    salome.add_argument(
+        "--salome-image",
+        nargs="?",
+        const=DEFAULT_SALOME_IMAGE,
+        metavar="IMAGE",
+        help=f"Run Salome in a container of this image. Without IMAGE, {DEFAULT_SALOME_IMAGE}",
+    )
+
+    run = commands.add_parser(
+        "run", parents=[engine], help="Write the Code_Aster command and export files and run Code_Aster"
+    )
     run.add_argument("--mesh", required=True, help="Name of a mesh created by the mesh command")
     run.add_argument("--target", choices=TARGETS, default="Any", help="Load cases, combinations, or both")
-    run.add_argument("--no-docker", action="store_true", help="Run the launcher directly instead of in Docker")
+    run.add_argument("--no-docker", action="store_true", help="Run the launcher directly instead of in a container")
     run.add_argument(
-        "--image", default=DEFAULT_IMAGE, help=f"Docker image with Code_Aster. Defaults to {DEFAULT_IMAGE}"
+        "--image", default=DEFAULT_IMAGE, help=f"Container image with Code_Aster. Defaults to {DEFAULT_IMAGE}"
     )
     run.add_argument(
         "--launcher", default="run_aster", help="Code_Aster launcher to call: run_aster (the default) or as_run"
@@ -206,6 +225,7 @@ def _main(argv: list[str] | None) -> int:
         return 0
 
     model = _model(project, args.model)
+    project.container_engine = getattr(args, "engine", None)
     if args.command == "parse":
         try:
             data = project.parse_model(model)
@@ -215,6 +235,8 @@ def _main(argv: list[str] | None) -> int:
     elif args.command == "mesh":
         if args.salome:
             project.set_salome_path(args.salome)
+        if args.salome_image:
+            project.set_salome_image(args.salome_image)
         try:
             mesh = project.create_mesh(model, {"mesh_size": args.mesh_size})
         except Ifc2CAError as error:

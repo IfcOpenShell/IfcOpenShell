@@ -568,16 +568,6 @@ class MODEL:
 
 model = MODEL()
 
-for el in model.members:
-    for j, conn in enumerate(el["connections"]):
-        d = model.geompy.MinDistance(el["elemObj"], el["connObjs"][j])
-        if d > 0:
-            print(f'NOTE: Element {el["ref_id"]} and connection {conn["ref_id"]} have a distance of {d}')
-        # elif d == 0:
-        #     print(
-        #         f'SUCCESS: Element {el["ref_id"]} and connection {conn["ref_id"]} have a distance of {d}'
-        #     )
-
 if salome.sg.hasDesktop():
     if model.NEW_SALOME:
         salome.sg.updateObjBrowser()

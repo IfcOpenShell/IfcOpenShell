@@ -4,6 +4,7 @@ import ifcopenshell
 import pytest
 
 from ifc2ca import Ifc2CA
+from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 
 @pytest.fixture
@@ -51,3 +52,14 @@ class TestParseAppliedCondition:
             TranslationalStiffnessByAreaZ=converter.file.create_entity("IfcModulusOfSubgradeReactionMeasure", 7.0),
         )
         assert converter.parse_applied_condition(condition, "Face") == {"dx": None, "dy": None, "dz": 7.0}
+
+
+def test_face_restraint_has_no_rotations():
+    conn = {
+        "ref_id": "IfcStructuralSurfaceConnection|1",
+        "orientation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        "appliedCondition": {"dx": True, "dy": None, "dz": 7.0},
+    }
+    CommandFileConstructor({}).calculateRestraints(conn)
+    assert conn["liaisons"]["names"] == ["dx"]
+    assert conn["stiffnesses"] == (0.0, 0.0, 7.0, 0.0, 0.0, 0.0)

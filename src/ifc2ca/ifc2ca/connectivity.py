@@ -181,6 +181,137 @@ def free_connections_report(data: dict) -> list[str]:
     return lines
 
 
+def _point_segment(p, a, b) -> float:
+    ab = b - a
+    denominator = float(ab @ ab)
+    t = 0.0 if denominator == 0.0 else min(1.0, max(0.0, float((p - a) @ ab) / denominator))
+    return float(np.linalg.norm(p - (a + t * ab)))
+
+
+def _segment_segment(a, b, c, d) -> float:
+    """The shortest distance between segments ab and cd."""
+    u, v, w = b - a, d - c, a - c
+    uu, uv, vv, uw, vw = float(u @ u), float(u @ v), float(v @ v), float(u @ w), float(v @ w)
+    denominator = uu * vv - uv * uv
+    if uu == 0.0 or vv == 0.0 or denominator <= 1e-12 * uu * vv:
+        # A point, or parallel segments: the nearest pair includes an end of one of them.
+        return min(_point_segment(a, c, d), _point_segment(b, c, d), _point_segment(c, a, b), _point_segment(d, a, b))
+    s = min(1.0, max(0.0, (uv * vw - vv * uw) / denominator))
+    t = min(1.0, max(0.0, (uu * vw - uv * uw) / denominator))
+    distance = float(np.linalg.norm(a + s * u - (c + t * v)))
+    return min(
+        distance, _point_segment(a, c, d), _point_segment(b, c, d), _point_segment(c, a, b), _point_segment(d, a, b)
+    )
+
+
+def _plane(polygon):
+    """A planar polygon's unit normal (Newell's method) and a point of it."""
+    normal = np.zeros(3)
+    for p, q in zip(polygon, np.roll(polygon, -1, axis=0)):
+        normal += np.cross(p, q)
+    return normal / np.linalg.norm(normal), polygon[0]
+
+
+def _inside(point, polygon, normal) -> bool:
+    """Whether a point of the polygon's plane lies inside it: crossings along a ray in the plane's projection."""
+    drop = int(np.argmax(np.abs(normal)))
+    keep = [i for i in range(3) if i != drop]
+    x, y = point[keep]
+    inside = False
+    for p, q in zip(polygon[:, keep], np.roll(polygon[:, keep], -1, axis=0)):
+        if (p[1] > y) != (q[1] > y) and x < p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1]):
+            inside = not inside
+    return inside
+
+
+def _edges(polygon):
+    return list(zip(polygon, np.roll(polygon, -1, axis=0)))
+
+
+def _point_polygon(p, polygon) -> float:
+    normal, origin = _plane(polygon)
+    height = float((p - origin) @ normal)
+    if _inside(p - height * normal, polygon, normal):
+        return abs(height)
+    return min(_point_segment(p, a, b) for a, b in _edges(polygon))
+
+
+def _segment_polygon(a, b, polygon) -> float:
+    normal, origin = _plane(polygon)
+    ha, hb = float((a - origin) @ normal), float((b - origin) @ normal)
+    if ha * hb <= 0.0 and ha != hb:
+        crossing = a + (b - a) * ha / (ha - hb)
+        if _inside(crossing, polygon, normal):
+            return 0.0
+    return min(
+        _point_polygon(a, polygon),
+        _point_polygon(b, polygon),
+        *(_segment_segment(a, b, c, d) for c, d in _edges(polygon)),
+    )
+
+
+def geometry_distance(geometry_a, type_a: str, geometry_b, type_b: str) -> float:
+    """The shortest distance between two items' topology: a Vertex (a point), an Edge (a segment) or a Face (a
+    planar polygon), as parsed."""
+    a, b = np.asarray(geometry_a, dtype=float), np.asarray(geometry_b, dtype=float)
+    if type_a == "Face" and type_b != "Face":
+        return geometry_distance(geometry_b, type_b, geometry_a, type_a)
+    if type_b == "Vertex" and type_a != "Vertex":
+        return geometry_distance(geometry_b, type_b, geometry_a, type_a)
+    if type_a == "Vertex":
+        if type_b == "Vertex":
+            return float(np.linalg.norm(a - b))
+        return _point_segment(a, *b) if type_b == "Edge" else _point_polygon(a, b)
+    if type_a == "Edge":
+        return _segment_segment(*a, *b) if type_b == "Edge" else _segment_polygon(*a, b)
+    return min(
+        *(_segment_polygon(p, q, b) for p, q in _edges(a)),
+        *(_segment_polygon(p, q, a) for p, q in _edges(b)),
+    )
+
+
+def relation_gaps(data: dict) -> list[dict]:
+    """The relationships that join a member to a connection its topology does not reach, farther apart than the
+    model's tolerance: a member drawn short of its connection, or beside it. An IfcRelConnectsWithEccentricity
+    states such an offset, and its relationships are left out. Each gap is a dict of the relationship, the
+    member and the connection (ref_id and Name) and their distance, in the model's length unit."""
+    tolerance = model_tolerance(data)
+    connections = {conn["ref_id"]: conn for conn in data["connections"]}
+    gaps = []
+    for member in data["members"]:
+        for rel in member["connections"]:
+            if rel["eccentricity"]:
+                continue
+            conn = connections[rel["related_connection"]]
+            distance = geometry_distance(
+                conn["geometry"], conn["geometry_type"], member["geometry"], member["geometry_type"]
+            )
+            if distance > tolerance:
+                gaps.append(
+                    {
+                        "relation": rel["ref_id"],
+                        "member": member["ref_id"],
+                        "member_name": member.get("Name"),
+                        "connection": conn["ref_id"],
+                        "connection_name": conn.get("Name"),
+                        "distance": distance,
+                    }
+                )
+    return gaps
+
+
+def gaps_report(data: dict) -> list[str]:
+    """One line per relation_gaps entry, naming the member, the connection and the relationship, and what to
+    change. Empty if there is none."""
+    return [
+        f"{gap['member'].replace('|', ' #')} '{gap['member_name'] or ''}' is {gap['distance']:.6g} from "
+        f"{gap['connection'].replace('|', ' #')} '{gap['connection_name'] or ''}', which "
+        f"{gap['relation'].replace('|', ' #')} relates it to. Join them where they meet, or relate them with an "
+        "IfcRelConnectsWithEccentricity."
+        for gap in relation_gaps(data)
+    ]
+
+
 def has_springs(condition) -> bool:
     return bool(condition) and any(isinstance(v, float) and v > 0 for v in condition.values())
 

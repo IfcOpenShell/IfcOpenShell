@@ -399,12 +399,29 @@ class AddStructuralItem(bpy.types.Operator):
         rprops.name = ""
         rprops.description = ""
         result = bpy.ops.bim.add_element(skip_dialog=True)
-        if "FINISHED" in result and (obj := context.active_object):
-            # Structural items are hidden by default: show the one just added, so it can be seen and selected.
-            for collection in obj.users_collection:
-                if layer_collection := tool.Blender.get_layer_collection(collection):
-                    layer_collection.hide_viewport = False
+        if "FINISHED" in result:
+            # Structural items are hidden by default: show them, so the one just added can be seen and selected.
+            tool.Structural.set_structural_items_visibility(True)
         return result
+
+
+class ToggleStructuralItems(bpy.types.Operator):
+    bl_idname = "bim.toggle_structural_items"
+    bl_label = "Toggle Structural Items"
+    bl_description = "Show or hide the structural members and connections, which are hidden when a file is loaded"
+    bl_options = {"REGISTER", "UNDO"}
+    is_visible: bpy.props.BoolProperty(name="Is Visible", default=False, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Structural.get_structural_items_layer_collection():
+            cls.poll_message_set("No structural items in the scene.")
+            return False
+        return True
+
+    def execute(self, context):
+        tool.Structural.set_structural_items_visibility(self.is_visible)
+        return {"FINISHED"}
 
 
 class ConnectStructuralItems(bpy.types.Operator, tool.Ifc.Operator):
