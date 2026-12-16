@@ -43,6 +43,44 @@ from .connectivity import (
 
 logger = logging.getLogger(__name__)
 
+# The cases a command file runs, by label: the data's list of them, and the unit their results are written to.
+CASES = {"LC": ("load_cases", 80), "COMB": ("load_combinations", 81)}
+
+
+def _of_kind(items, kind):
+    """The items whose topology is of the kind: Vertex, Edge or Face."""
+    return [item for item in items if item["geometry_type"] == kind]
+
+
+def _loaded(items, kind):
+    """The items whose topology is of the kind and that carry loads."""
+    return [item for item in items if item["geometry_type"] == kind and item["loads"] is not None]
+
+
+def _box(conn, grow=0.0):
+    """The lowest and the highest corner of the box of a connection's topology, grown by `grow` along each axis."""
+    points = np.array(conn["geometry"], dtype=float).reshape(-1, 3)
+    return points.min(axis=0) - grow, points.max(axis=0) + grow
+
+
+def _meets_any(conn, boxes):
+    """Whether the box of a connection's topology meets one of the boxes, each (lowest corner, highest corner)."""
+    low, high = _box(conn)
+    return any(np.all(low <= top) and np.all(bottom <= high) for bottom, top in boxes)
+
+
+def _holder_link(liaisons, to, point):
+    """The translation rows written of the liaisons, as runtime.plan_surface_ties takes a holder's links, from a node
+    to `to` (None: the ground): at a point, the rows kept there; along a line, each row with the groups it is left
+    out on. A line's row that its mesh leaves without a node holds none of the nodes the plan meets, as all of them
+    are left out of it."""
+    rows = [i for i, name in enumerate(liaisons["names"]) if _kind(name) == "T" and (liaisons["keep"][i] or not point)]
+    return {
+        "to": to,
+        "axes": [tuple(float(v) for v in liaisons["axes"][i]) for i in rows],
+        "sans": [[] if point else list(liaisons["sans"][i]) for i in rows],
+    }
+
 
 class CommandFileConstructor:
     def __init__(self, data: dict):
@@ -76,8 +114,8 @@ class CommandFileConstructor:
                 stiffnesses[i] = value
         return rows, tuple(stiffnesses)
 
-    @staticmethod
-    def _tie_rows(connections):
+    @classmethod
+    def _tie_rows(cls, connections):
         """Every tie row that is written, as one equation over node pairs, c1 . D(node 1) + c2 . D(node 2) = 0:
         (connection's group, own, group 1, group 2, terms 1, terms 2, groups left out), each side a tuple of
         (degree of freedom, coefficient). A connection's own rows (its support) tie its nodes alone, so side 2
@@ -87,29 +125,29 @@ class CommandFileConstructor:
         (runtime.line_tie_occurrences)."""
         rows = []
         for conn in connections:
-            point = conn["geometry_type"] == "Vertex"
             if conn["geometry_type"] not in ("Vertex", "Edge"):
                 continue
-            liaisons = conn["liaisons"]
-            for i in range(len(liaisons["coeffs"])):
-                if point and not liaisons["keep"][i]:
-                    continue
-                terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
-                group = liaisons["groupNames"][0]
-                sans = () if point else tuple(liaisons["sans"][i])
+            point = conn["geometry_type"] == "Vertex"
+            group = conn["liaisons"]["groupNames"][0]
+            for terms, sans in cls._written_rows(conn["liaisons"], point):
                 rows.append((conn["groupName"], True, group, group, terms, (), sans))
             for rel in conn["related_members"]:
-                liaisons = rel["liaisons"]
-                for i in range(len(liaisons["coeffs"])):
-                    if point and not liaisons["keep"][i]:
-                        continue
-                    terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
-                    sans = () if point else tuple(liaisons["sans"][i])
-                    group1, group2 = liaisons["groupNames"][0], liaisons["groupNames"][3]
-                    rows.append(
-                        (conn["groupName"], not rel["eccentricity"], group1, group2, terms[:3], terms[3:], sans)
-                    )
+                own = not rel["eccentricity"]
+                group1, group2 = rel["liaisons"]["groupNames"][0], rel["liaisons"]["groupNames"][3]
+                for terms, sans in cls._written_rows(rel["liaisons"], point):
+                    rows.append((conn["groupName"], own, group1, group2, terms[:3], terms[3:], sans))
         return rows
+
+    @staticmethod
+    def _written_rows(liaisons, point):
+        """(terms, groups left out) of each row of the liaisons that is written, each term a (degree of freedom,
+        coefficient): at a point, the rows kept there (connectivity.plan_ties); along a line, every row, with the
+        groups it is left out at."""
+        return [
+            (tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i])), () if point else tuple(liaisons["sans"][i]))
+            for i in range(len(liaisons["coeffs"]))
+            if not point or liaisons["keep"][i]
+        ]
 
     @staticmethod
     def _short(terms1, terms2):
@@ -124,16 +162,27 @@ class CommandFileConstructor:
         return side1, side2 or ((side1[0][0], 0.0),)
 
     @staticmethod
+    def _equation(side1, side2):
+        """The keywords of an equation in LIAISON_GROUP, from its sides in short form (_short): DDL_1 and
+        COEF_MULT_1, the degrees of freedom and coefficients of side 1, and DDL_2 and COEF_MULT_2, those of side 2."""
+        return {
+            "DDL_1": tuple(dof for dof, _ in side1),
+            "DDL_2": tuple(dof for dof, _ in side2),
+            "COEF_MULT_1": tuple(float(c) for _, c in side1),
+            "COEF_MULT_2": tuple(float(c) for _, c in side2),
+        }
+
+    @staticmethod
     def _near_connections(connections, tolerance):
         """For each connection's group, the groups of the connections whose boxes, grown by the tolerance, meet
         its own (itself included)."""
         names, lows, highs = [], [], []
         for conn in connections:
             if conn["geometry_type"] in ("Vertex", "Edge"):
-                points = np.array(conn["geometry"], dtype=float).reshape(-1, 3)
+                low, high = _box(conn, tolerance)
                 names.append(conn["groupName"])
-                lows.append(points.min(axis=0) - tolerance)
-                highs.append(points.max(axis=0) + tolerance)
+                lows.append(low)
+                highs.append(high)
         near = {name: {name} for name in names}
         if not names:
             return near
@@ -153,71 +202,54 @@ class CommandFileConstructor:
 
     def _surface_plan(self, connections, tolerance):
         """What the command file needs to plan the rows of surface supports on the mesh it reads
-        (runtime.plan_surface_ties): the supports' rows and the translation rows written near them that may hold
-        the same nodes. None without rows of surface supports."""
-        supports, boxes = [], []
-        for conn in connections:
-            if conn["geometry_type"] != "Face":
-                continue
-            for rel in conn["related_members"]:
-                liaisons = rel["liaisons"]
-                rows = []
-                for i in range(len(liaisons["names"])):
-                    terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
-                    side1, side2 = self._short(terms, tuple((dof, 0.0) for dof, _ in terms))
-                    rows.append(
-                        {
-                            "axis": tuple(float(v) for v in liaisons["axes"][i]),
-                            "DDL_1": tuple(dof for dof, _ in side1),
-                            "COEF_MULT_1": tuple(float(c) for _, c in side1),
-                            "DDL_2": tuple(dof for dof, _ in side2),
-                            "COEF_MULT_2": tuple(float(c) for _, c in side2),
-                        }
-                    )
-                if rows:
-                    supports.append(
-                        {"node": ("member", rel["relating_member"]), "group": rel["groupName1"], "rows": rows}
-                    )
-            points = np.array(conn["geometry"], dtype=float).reshape(-1, 3)
-            boxes.append((points.min(axis=0) - tolerance, points.max(axis=0) + tolerance))
+        (runtime.plan_surface_ties): {"holders": the translation rows written near the supports that may hold the
+        same nodes, "supports": the supports' rows}. None without rows of surface supports."""
+        supports = self._surface_supports(connections)
         if not supports:
             return None
+        boxes = [_box(conn, tolerance) for conn in _of_kind(connections, "Face")]
+        return {"holders": self._surface_holders(connections, boxes), "supports": supports}
 
-        def near(conn):
-            points = np.array(conn["geometry"], dtype=float).reshape(-1, 3)
-            low, high = points.min(axis=0), points.max(axis=0)
-            return any(np.all(low <= top) and np.all(bottom <= high) for bottom, top in boxes)
+    def _surface_supports(self, connections):
+        """The rows of each relationship to a surface connection, as runtime.plan_surface_ties takes the supports:
+        {"node": the member, "group": its nodes inside the connection, "rows": [{"axis", "DDL_1", "DDL_2",
+        "COEF_MULT_1", "COEF_MULT_2"}]}, each row holding the nodes to the ground along its axis. A relationship
+        without rows is left out."""
+        supports = []
+        for conn in _of_kind(connections, "Face"):
+            for rel in conn["related_members"]:
+                liaisons = rel["liaisons"]
+                rows = [self._support_row(liaisons, i) for i in range(len(liaisons["names"]))]
+                if rows:
+                    node = ("member", rel["relating_member"])
+                    supports.append({"node": node, "group": rel["groupName1"], "rows": rows})
+        return supports
 
-        def written(liaisons, to, point):
-            """The translation rows written of the liaisons, from a node to `to` (None: the ground). A line's row
-            that its mesh leaves without a node holds none of the nodes the plan meets, as all of them are left out
-            of it."""
-            rows = [
-                i
-                for i, name in enumerate(liaisons["names"])
-                if _kind(name) == "T" and (liaisons["keep"][i] or not point)
-            ]
-            return {
-                "to": to,
-                "axes": [tuple(float(v) for v in liaisons["axes"][i]) for i in rows],
-                "sans": [[] if point else list(liaisons["sans"][i]) for i in rows],
-            }
+    def _support_row(self, liaisons, i):
+        """Row i of a relationship to a surface connection, holding the member's nodes to the ground along its axis."""
+        terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
+        side1, side2 = self._short(terms, tuple((dof, 0.0) for dof, _ in terms))
+        return {"axis": tuple(float(v) for v in liaisons["axes"][i]), **self._equation(side1, side2)}
 
+    @staticmethod
+    def _surface_holders(connections, boxes):
+        """The translation rows written near the surface supports, whose boxes are given, as runtime.plan_surface_ties
+        takes the holders: each point or curve connection's own rows to the ground, and the rows of each relation to
+        it that ties the member's nodes there to the connection's."""
         holders = []
         for conn in connections:
-            if conn["geometry_type"] not in ("Vertex", "Edge") or not near(conn):
+            if conn["geometry_type"] not in ("Vertex", "Edge") or not _meets_any(conn, boxes):
                 continue
             point = conn["geometry_type"] == "Vertex"
             node = ("conn", conn["ref_id"])
-            holders.append(
-                {"node": node, "group": conn["groupName"], "links": [written(conn["liaisons"], None, point)]}
-            )
+            links = [_holder_link(conn["liaisons"], None, point)]
+            holders.append({"node": node, "group": conn["groupName"], "links": links})
             for rel in conn["related_members"]:
                 if not rel["eccentricity"]:
                     member = ("member", rel["relating_member"])
-                    links = [written(rel["liaisons"], node, point)]
+                    links = [_holder_link(rel["liaisons"], node, point)]
                     holders.append({"node": member, "group": rel["groupName1"], "links": links})
-        return {"holders": repr(holders), "supports": repr(supports)}
+        return holders
 
     @staticmethod
     def _runtime_source():
@@ -237,33 +269,13 @@ class CommandFileConstructor:
         ties, open_ties = [], {}
         for conn, own, group1, group2, terms1, terms2, sans in self._tie_rows(connections):
             side1, side2 = self._short(terms1, terms2 or tuple((dof, 0.0) for dof, _ in terms1))
-            if not own:
-                ties.append(
-                    {
-                        "groups1": [group1],
-                        "groups2": [group2],
-                        "sans": set(sans),
-                        "pairs": [(group1, group2, tuple(sans))],
-                        "side1": side1,
-                        "side2": side2,
-                    }
-                )
-                continue
-            key = (group1 == group2, side1, side2)
-            for tie in open_ties.setdefault(key, []):
-                if not near[conn] & tie["connections"]:
-                    break
-            else:
-                tie = {
-                    "connections": set(),
-                    "groups1": [],
-                    "groups2": [],
-                    "sans": set(),
-                    "pairs": [],
-                    "side1": side1,
-                    "side2": side2,
-                }
-                open_ties[key].append(tie)
+            # The occurrences open to a row of this equation; an eccentric relation's row opens one of its own.
+            shared = open_ties.setdefault((group1 == group2, side1, side2), []) if own else []
+            tie = next((tie for tie in shared if not near[conn] & tie["connections"]), None)
+            if tie is None:
+                tie = {"connections": set(), "groups1": [], "groups2": [], "sans": set(), "pairs": []}
+                tie.update(side1=side1, side2=side2)
+                shared.append(tie)
                 ties.append(tie)
             tie["connections"].add(conn)
             tie["groups1"].append(group1)
@@ -272,7 +284,7 @@ class CommandFileConstructor:
             tie["pairs"].append((group1, group2, tuple(sans)))
         for tie in ties:
             tie["sans"] = tuple(sorted(tie["sans"]))
-            tie.pop("connections", None)
+            tie.pop("connections")
         return ties
 
     def calculateConstraints(self, rel):
@@ -305,11 +317,19 @@ class CommandFileConstructor:
         reach (connectivity.relation_gaps) raises FreeConnectionsError, naming it; with check_connections False it
         is logged as a warning and the model is written as it is."""
         data = self.data
-        members = data["members"]
-        connections = data["connections"]
-        partial = partial_line_relations(data)
-        # --> Delete this reference data and repopulate it with the objects
-        # while going through members
+        self._name_groups(partial_line_relations(data))
+        self._warn_surface_springs()
+        self._restrain_free_directions()
+        tie_points = plan_ties(data)
+        check_gaps(data, check_connections)
+        return tie_points
+
+    def _name_groups(self, partial):
+        """Name each connection's group and each relationship's groups, and give each its rows (calculateRestraints,
+        calculateConstraints), a relationship to a surface connection the rows holding the member's nodes inside it to
+        the ground (_face_rows). Each connection gets "related_members", the relationships to it in the members'
+        order. partial: connectivity.partial_line_relations."""
+        connections = self.data["connections"]
         for conn in connections:
             conn["related_members"] = []
             conn["groupName"] = self.getGroupName(conn["ref_id"])
@@ -317,60 +337,44 @@ class CommandFileConstructor:
         by_ref_id = {}
         for conn in connections:
             by_ref_id.setdefault(conn["ref_id"], conn)
-        for el in members:
-            for rel in el["connections"]:
+        for member in self.data["members"]:
+            for rel in member["connections"]:
                 conn = by_ref_id[rel["related_connection"]]
-                rel["conn_string"] = None
-                if conn["geometry_type"] == "Vertex":
-                    rel["conn_string"] = "_0DC_"
-                    rel["springGroupName"] = (
-                        self.getGroupName(rel["relating_member"])
-                        + "_1DS_"
-                        + self.getGroupName(rel["related_connection"])
-                    )
-                if conn["geometry_type"] == "Edge":
-                    rel["conn_string"] = "_1DC_"
-                    # Zero-length segments between the member and the connection, written by the Salome script.
-                    rel["springGroupName"] = (
-                        self.getGroupName(rel["relating_member"]) + "_1DS_" + self.getGroupName(conn["ref_id"])
-                        if has_springs(rel["appliedCondition"])
-                        else None
-                    )
-                if conn["geometry_type"] == "Face":
-                    rel["conn_string"] = "_2DC_"
-                    rel["springGroupName"] = None
-
-                rel["groupName1"] = (
-                    self.getGroupName(rel["relating_member"])
-                    + rel["conn_string"]
-                    + self.getGroupName(rel["related_connection"])
-                )
-                if rel["eccentricity"]:
-                    rel["groupName2"] = (
-                        self.getGroupName(rel["related_connection"])
-                        + "_0DC_"
-                        + self.getGroupName(rel["relating_member"])
-                    )
-                    rel["index"] = len(conn["related_members"]) + 1
-                    rel["unifiedGroupName"] = self.getGroupName(rel["related_connection"]) + "_0DC_%g" % rel["index"]
-                else:
-                    rel["groupName2"] = self.getGroupName(rel["related_connection"])
-                    if rel["relating_member"] in partial.get(conn["ref_id"], ()):
-                        # The line's nodes where the member meets it, grouped by the Salome script.
-                        rel["groupName2"] += "_1DC_" + self.getGroupName(rel["relating_member"])
+                self._name_relation(rel, conn, partial)
                 self.calculateConstraints(rel)
                 if conn["geometry_type"] == "Face":
                     self._face_rows(conn, rel)
                 conn["related_members"].append(rel)
-        # End <--
+
+    def _name_relation(self, rel, conn, partial):
+        """Name a relationship's groups: groupName1, the member's nodes at the connection; groupName2, the nodes
+        they are tied to, the connection's, the line's where the member meets part of it, or those at the far end of
+        an eccentric relation's rigid arm; and springGroupName, the segments its springs are written on, or None."""
+        member, connection = self.getGroupName(rel["relating_member"]), self.getGroupName(rel["related_connection"])
+        kind = conn["geometry_type"]
+        rel["conn_string"] = {"Vertex": "_0DC_", "Edge": "_1DC_", "Face": "_2DC_"}.get(kind)
+        # Zero-length segments between the member and the connection, written by the Salome script.
+        sprung = kind == "Vertex" or (kind == "Edge" and has_springs(rel["appliedCondition"]))
+        rel["springGroupName"] = member + "_1DS_" + connection if sprung else None
+        rel["groupName1"] = member + rel["conn_string"] + connection
+        if rel["eccentricity"]:
+            rel["groupName2"] = connection + "_0DC_" + member
+            rel["index"] = len(conn["related_members"]) + 1
+            rel["unifiedGroupName"] = connection + "_0DC_%g" % rel["index"]
+        else:
+            rel["groupName2"] = connection
+            if rel["relating_member"] in partial.get(conn["ref_id"], ()):
+                # The line's nodes where the member meets it, grouped by the Salome script.
+                rel["groupName2"] += "_1DC_" + member
+
+    def _warn_surface_springs(self):
+        """Warn of the surface connections with springs, to the ground or in a relationship: their springs are not
+        written yet, and their members are held only along the directions both conditions hold rigidly."""
         sprung = [
             conn
-            for conn in connections
-            if conn["geometry_type"] == "Face"
-            and (
-                any(k > 0 for k in conn["stiffnesses"])
-                or any(has_springs(rel["appliedCondition"]) for rel in conn["related_members"])
-            )
+            for conn in _of_kind(self.data["connections"], "Face")
+            if any(k > 0 for k in conn["stiffnesses"])
+            or any(has_springs(rel["appliedCondition"]) for rel in conn["related_members"])
         ]
         if sprung:
             logger.warning(
@@ -383,6 +387,12 @@ class CommandFileConstructor:
                     ]
                 )
             )
+
+    def _restrain_free_directions(self):
+        """Restrain the directions of the connections' nodes that no relation, restraint or spring reaches
+        (connectivity.find_free_directions), naming them in a warning. A relationship's springs are written along a
+        curve connection alone."""
+        data = self.data
         find_free_directions(data, lambda rel: rel["geometry_type"] == "Edge" and bool(rel["springGroupName"]))
         held = free_connections_report(data)
         if held:
@@ -397,11 +407,8 @@ class CommandFileConstructor:
                     ]
                 )
             )
-        for conn in connections:
+        for conn in data["connections"]:
             self._restrain(conn, conn["free_directions"])
-        tie_points = plan_ties(data)
-        check_gaps(data, check_connections)
-        return tie_points
 
     @staticmethod
     def _face_rows(conn, rel):
@@ -433,244 +440,161 @@ class CommandFileConstructor:
             liaisons["coeffs"].append(tuple(direction))
             liaisons["dofs"].append(_dofs(name))
 
-    def create_comm(self, path, cases, mesh_path=None, check_connections: bool = True):
+    def create_comm(self, path, cases, check_connections: bool = True):
         """Write the command file. It reads no mesh, so that it runs on any mesh of the model: what depends on the
         mesh, the length each node of a line with springs stands for, the rows left out at nodes that other rows
         hold, and whether a point has two coordinates or three, the command file works out on the mesh Code_Aster
-        reads (runtime.py). mesh_path is not used. check_connections: see prepare."""
-        self.comm_path = Path(path)
-        self.cases = cases
+        reads (runtime.py). cases: the cases it runs in turn, LC for the load cases and COMB for the load
+        combinations. check_connections: see prepare."""
+        on_mesh, ties = self._mesh_plans(self.prepare(check_connections))
+        self._name_section_groups()
+        rigid_links = self._rigid_links()
+        cases = [case for case in cases if case in CASES]
+        with Path(path).open("w") as f:
+            f.write(self._render("start_process"))
+            f.write(self._render("read_mesh", **on_mesh))
+            f.write(self._define_model(rigid_links))
+            f.write(self._define_materials(rigid_links))
+            f.write(self._define_elements(rigid_links, bool(on_mesh["line_springs"])))
+            f.write(self._define_connections(rigid_links, ties, on_mesh))
+            for case in cases:
+                f.write(self._define_loads(case))
+            for case in cases:
+                names = {"analysis_time": f"analysis_time_{case}", "load": f"load_{case}", "res_Bld": f"res_Bld_{case}"}
+                f.write(self._render("run_analysis", **names))
+            for case in cases:
+                f.write(self._render("export_results", unit_number=CASES[case][1], res_Bld=f"res_Bld_{case}"))
+            f.write(self._render("finish_process"))
 
+    def _render(self, name, **arguments):
+        """A block of the command file: the template codeaster/<name>.jinja rendered with the arguments."""
+        return self.env.get_template(f"codeaster/{name}.jinja").render(**arguments)
+
+    def _mesh_plans(self, tie_points):
+        """The arguments of read_mesh.jinja, what the command file works out on the mesh it reads: the points where
+        relations are left out (tie_points, from prepare), the springs along lines, the rows of surface supports and
+        the tie rows left out at some nodes, with runtime.py's source where there is any of them. And the tie rows
+        written as they are (_ties)."""
         data = self.data
-        members = data["members"]
-        connections = data["connections"]
-        tie_points = self.prepare(check_connections)
-        edge_springs = [
-            rel["springGroupName"]
-            for conn in connections
-            if conn["geometry_type"] == "Edge"
-            for rel in conn["related_members"]
-            if rel["springGroupName"]
-        ]
         plan_line_ties(data, line_stretches(data))
         line_springs = plan_springs(data)
         tolerance = model_tolerance(data)
-        surface = self._surface_plan(connections, tolerance)
+        surface = self._surface_plan(data["connections"], tolerance)
         # Rows left out at some nodes are planned on the mesh; the others are written as they are.
-        ties = self._ties(connections, tolerance)
+        ties = self._ties(data["connections"], tolerance)
         line_ties = [
-            {
-                "pairs": tie["pairs"],
-                "DDL_1": tuple(dof for dof, _ in tie["side1"]),
-                "DDL_2": tuple(dof for dof, _ in tie["side2"]),
-                "COEF_MULT_1": tuple(float(c) for _, c in tie["side1"]),
-                "COEF_MULT_2": tuple(float(c) for _, c in tie["side2"]),
-            }
-            for tie in ties
-            if tie["sans"]
+            {"pairs": tie["pairs"], **self._equation(tie["side1"], tie["side2"])} for tie in ties if tie["sans"]
         ]
-        ties = [tie for tie in ties if not tie["sans"]]
         planned = tie_points or surface or line_ties or line_springs
+        on_mesh = {
+            "runtime": self._runtime_source() if planned else None,
+            "tie_points": tie_points,
+            "line_springs": line_springs,
+            "surface": surface,
+            "line_ties": line_ties,
+            "tolerance": tolerance,
+        }
+        return on_mesh, [tie for tie in ties if not tie["sans"]]
 
-        materials = data["db"]["materials"]
-        for _, material in materials.items():
-            material["groupNames"] = tuple([self.getGroupName(rel) for rel in material["related_members"]])
+    def _name_section_groups(self):
+        """Give each material and each profile "groupNames": the groups of the members it is assigned to."""
+        db = self.data["db"]
+        for item in [*db["materials"].values(), *db["profiles"].values()]:
+            item["groupNames"] = tuple(self.getGroupName(rel) for rel in item["related_members"])
 
-        profiles = data["db"]["profiles"]
-        for _, profile in profiles.items():
-            profile["groupNames"] = tuple([self.getGroupName(rel) for rel in profile["related_members"]])
+    def _rigid_links(self):
+        """The groups of the eccentric relations' rigid arms. Each connection gets "unifiedGroupNames": its own group
+        and the groups its eccentric relations unify with its node (LIAISON_UNIF), empty without eccentric
+        relations."""
+        links = []
+        for conn in self.data["connections"]:
+            eccentric = [rel for rel in conn["related_members"] if rel["eccentricity"]]
+            group = self.getGroupName(conn["ref_id"])
+            conn["unifiedGroupNames"] = [rel["unifiedGroupName"] for rel in eccentric]
+            if eccentric:
+                conn["unifiedGroupNames"] = (group, *conn["unifiedGroupNames"])
+            links += [self.getGroupName(rel["relating_member"]) + "_1DR_" + group for rel in eccentric]
+        return tuple(links)
 
-        edgeGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in members if el["geometry_type"] == "Edge"])
-        faceGroupNames = tuple([self.getGroupName(el["ref_id"]) for el in members if el["geometry_type"] == "Face"])
-        point0DGroupNames = tuple(
-            [self.getGroupName(el["ref_id"]) + "_0D" for el in connections if el["geometry_type"] == "Vertex"]
+    def _group_names(self, items, kind, suffix=""):
+        """The groups of the items whose topology is of the kind, each name with the suffix."""
+        return tuple(self.getGroupName(item["ref_id"]) + suffix for item in _of_kind(items, kind))
+
+    def _define_model(self, rigid_links):
+        """The block giving each group its elements: shells, beams, discrete elements on the point cells of the
+        point and curve connections and on the segments of the springs along lines, and beams for the rigid arms."""
+        members, connections = self.data["members"], self.data["connections"]
+        edge_springs = tuple(
+            rel["springGroupName"]
+            for conn in _of_kind(connections, "Edge")
+            for rel in conn["related_members"]
+            if rel["springGroupName"]
         )
-        point1DGroupNames = tuple(
-            [self.getGroupName(el["ref_id"]) + "_0D" for el in connections if el["geometry_type"] == "Edge"]
+        return self._render(
+            "define_model",
+            faceGroupNames=self._group_names(members, "Face"),
+            edgeGroupNames=self._group_names(members, "Edge"),
+            point0DGroupNames=self._group_names(connections, "Vertex", "_0D"),
+            point1DGroupNames=self._group_names(connections, "Edge", "_0D") + edge_springs,
+            rigidLinkGroupNames=rigid_links,
         )
 
-        rigidLinkGroupNames = []
-        for conn in connections:
-            conn["unifiedGroupNames"] = [
-                rel["unifiedGroupName"] for rel in conn["related_members"] if rel["eccentricity"]
-            ]
-            if len(conn["unifiedGroupNames"]):
-                conn["unifiedGroupNames"].insert(0, self.getGroupName(conn["ref_id"]))
-                conn["unifiedGroupNames"] = tuple(conn["unifiedGroupNames"])
-            rigidLinkGroupNames.extend(
-                [
-                    self.getGroupName(rel["relating_member"]) + "_1DR_" + self.getGroupName(conn["ref_id"])
-                    for rel in conn["related_members"]
-                    if rel["eccentricity"]
-                ]
-            )
-        rigidLinkGroupNames = tuple(rigidLinkGroupNames)
+    def _define_materials(self, rigid_links):
+        """The block of the materials, each assigned to the groups of its members, and the rigid arms' material."""
+        materials = self.data["db"]["materials"]
+        return self._render(
+            "define_materials", enumerate=enumerate, materials=materials, rigidLinkGroupNames=rigid_links
+        )
 
-        # Start of Writng Command File# Define file to write command file for code_aster
-        with self.comm_path.open("w") as f:
-            start_process = self.env.get_template("codeaster/start_process.jinja")
-            f.write(start_process.render())
+    def _define_elements(self, rigid_links, line_springs):
+        """The block of the elements' characteristics: the beams' sections and axes, the shells' thicknesses and the
+        discrete elements' stiffnesses and axes. line_springs: whether the command file works out springs along
+        lines on its mesh."""
+        members, connections = self.data["members"], self.data["connections"]
+        return self._render(
+            "define_elements",
+            tuple=tuple,
+            getGroupName=self.getGroupName,
+            profiles=self.data["db"]["profiles"],
+            rigidLinkGroupNames=rigid_links,
+            beamElements=_of_kind(members, "Edge"),
+            shellElements=_of_kind(members, "Face"),
+            vertexConnections=_of_kind(connections, "Vertex"),
+            edgeConnections=_of_kind(connections, "Edge"),
+            line_springs=line_springs,
+        )
 
-            read_mesh = self.env.get_template("codeaster/read_mesh.jinja")
-            f.write(
-                read_mesh.render(
-                    runtime=self._runtime_source() if planned else None,
-                    tie_points=tie_points,
-                    line_springs=line_springs,
-                    surface=surface,
-                    line_ties=line_ties,
-                    tolerance=tolerance,
-                )
-            )
+    def _define_connections(self, rigid_links, ties, on_mesh):
+        """The block of the relations: the tie rows written as they are, then those worked out on the mesh, the
+        nodes each eccentric relation unifies, and its rigid arm."""
+        return self._render(
+            "define_connections",
+            tuple=tuple,
+            rigidLinkGroupNames=rigid_links,
+            ties=ties,
+            line_ties=bool(on_mesh["line_ties"]),
+            surface=on_mesh["surface"],
+            unifiedConnections=[conn for conn in self.data["connections"] if len(conn["unifiedGroupNames"]) > 1],
+        )
 
-            define_model = self.env.get_template("codeaster/define_model.jinja")
-            f.write(
-                define_model.render(
-                    faceGroupNames=faceGroupNames,
-                    edgeGroupNames=edgeGroupNames,
-                    point0DGroupNames=point0DGroupNames,
-                    point1DGroupNames=point1DGroupNames + tuple(edge_springs),
-                    rigidLinkGroupNames=rigidLinkGroupNames,
-                )
-            )
-
-            define_materials = self.env.get_template("codeaster/define_materials.jinja")
-            f.write(
-                define_materials.render(
-                    enumerate=enumerate,
-                    materials=materials,
-                    rigidLinkGroupNames=rigidLinkGroupNames,
-                )
-            )
-
-            define_elements = self.env.get_template("codeaster/define_elements.jinja")
-            f.write(
-                define_elements.render(
-                    len=len,
-                    tuple=tuple,
-                    getGroupName=self.getGroupName,
-                    profiles=profiles,
-                    rigidLinkGroupNames=rigidLinkGroupNames,
-                    beamElements=[el for el in members if el["geometry_type"] == "Edge"],
-                    shellElements=[el for el in members if el["geometry_type"] == "Face"],
-                    vertexConnections=[conn for conn in connections if conn["geometry_type"] == "Vertex"],
-                    edgeConnections=[conn for conn in connections if conn["geometry_type"] == "Edge"],
-                    line_springs=bool(line_springs),
-                )
-            )
-
-            define_connections = self.env.get_template("codeaster/define_connections.jinja")
-            f.write(
-                define_connections.render(
-                    len=len,
-                    range=range,
-                    tuple=tuple,
-                    rigidLinkGroupNames=rigidLinkGroupNames,
-                    ties=ties,
-                    line_ties=bool(line_ties),
-                    surface=surface,
-                    unifiedConnections=[conn for conn in connections if len(conn["unifiedGroupNames"]) > 1],
-                )
-            )
-
-            for case_instant in self.cases:
-                if case_instant == "LC":
-                    define_loads = self.env.get_template("codeaster/define_loads.jinja")
-                    f.write(
-                        define_loads.render(
-                            tuple=tuple,
-                            analysis_time=f"analysis_time_{case_instant}",
-                            load=f"load_{case_instant}",
-                            load_key=f"loads{case_instant}",
-                            start=1.0,
-                            end=float(len(self.data["load_cases"])),
-                            steps=len(self.data["load_cases"]) - 1,
-                            getGroupName=self.getGroupName,
-                            time=tuple([float(t) for t in (range(1, len(self.data["load_cases"]) + 1))]),
-                            vertexLoadElements=[
-                                item
-                                for item in connections
-                                if item["geometry_type"] == "Vertex" and item["loads"] is not None
-                            ],
-                            edgeLoadElements=[
-                                item
-                                for item in members + connections
-                                if item["geometry_type"] == "Edge" and item["loads"] is not None
-                            ],
-                            faceLoadElements=[
-                                item
-                                for item in members + connections
-                                if item["geometry_type"] == "Face" and item["loads"] is not None
-                            ],
-                        )
-                    )
-
-                elif case_instant == "COMB":
-                    define_loads = self.env.get_template("codeaster/define_loads.jinja")
-                    f.write(
-                        define_loads.render(
-                            tuple=tuple,
-                            analysis_time=f"analysis_time_{case_instant}",
-                            load=f"load_{case_instant}",
-                            load_key=f"loads{case_instant}",
-                            start=1.0,
-                            end=float(len(self.data["load_combinations"])),
-                            steps=len(self.data["load_combinations"]) - 1,
-                            getGroupName=self.getGroupName,
-                            time=tuple([float(t) for t in (range(1, len(self.data["load_combinations"]) + 1))]),
-                            vertexLoadElements=[
-                                item
-                                for item in connections
-                                if item["geometry_type"] == "Vertex" and item["loads"] is not None
-                            ],
-                            edgeLoadElements=[
-                                item
-                                for item in members + connections
-                                if item["geometry_type"] == "Edge" and item["loads"] is not None
-                            ],
-                            faceLoadElements=[
-                                item
-                                for item in members + connections
-                                if item["geometry_type"] == "Face" and item["loads"] is not None
-                            ],
-                        )
-                    )
-
-            for case_instant in self.cases:
-                run_analysis = self.env.get_template("codeaster/run_analysis.jinja")
-                if case_instant == "LC":
-                    f.write(
-                        run_analysis.render(
-                            analysis_time="analysis_time_LC",
-                            load=f"load_{case_instant}",
-                            res_Bld=f"res_Bld_{case_instant}",
-                        )
-                    )
-                elif case_instant == "COMB":
-                    f.write(
-                        run_analysis.render(
-                            analysis_time="analysis_time_COMB",
-                            load=f"load_{case_instant}",
-                            res_Bld=f"res_Bld_{case_instant}",
-                        )
-                    )
-
-            for case_instant in self.cases:
-                export_results = self.env.get_template("codeaster/export_results.jinja")
-                if case_instant == "LC":
-                    f.write(
-                        export_results.render(
-                            unit_number=80,
-                            res_Bld=f"res_Bld_{case_instant}",
-                        )
-                    )
-                elif case_instant == "COMB":
-                    f.write(
-                        export_results.render(
-                            unit_number=81,
-                            res_Bld=f"res_Bld_{case_instant}",
-                        )
-                    )
-
-            finish_process = self.env.get_template("codeaster/finish_process.jinja")
-            f.write(finish_process.render())
+    def _define_loads(self, case):
+        """The block of a case's instants and loads, one instant for each of its load cases (LC) or load
+        combinations (COMB): the loads at point connections, along curve members and connections, and over surface
+        members and connections."""
+        members, connections = self.data["members"], self.data["connections"]
+        count = len(self.data[CASES[case][0]])
+        return self._render(
+            "define_loads",
+            tuple=tuple,
+            analysis_time=f"analysis_time_{case}",
+            load=f"load_{case}",
+            load_key=f"loads{case}",
+            start=1.0,
+            end=float(count),
+            steps=count - 1,
+            getGroupName=self.getGroupName,
+            time=tuple(float(t) for t in range(1, count + 1)),
+            vertexLoadElements=_loaded(connections, "Vertex"),
+            edgeLoadElements=_loaded(members + connections, "Edge"),
+            faceLoadElements=_loaded(members + connections, "Face"),
+        )
