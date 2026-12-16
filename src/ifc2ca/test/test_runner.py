@@ -25,7 +25,8 @@ from pathlib import Path
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.ifc2ca import Ifc2CAError, container_command, find_container_engine
+from ifc2ca.containers import container_command, find_container_engine
+from ifc2ca.ifc2ca import Ifc2CAError
 
 
 def installed(monkeypatch, *engines):

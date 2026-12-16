@@ -29,7 +29,8 @@ import sys
 from pathlib import Path
 
 from .ca2ifc import written
-from .ifc2ca import CONTAINER_ENGINES, DEFAULT_IMAGE, DEFAULT_SALOME_IMAGE, Ifc2CA, Ifc2CAError, IFC2JSONEncoder
+from .containers import CONTAINER_ENGINES, DEFAULT_IMAGE, DEFAULT_SALOME_IMAGE
+from .ifc2ca import Ifc2CA, Ifc2CAError, IFC2JSONEncoder
 from .results import FIELDS, nested_rows
 from .units import Units
 
