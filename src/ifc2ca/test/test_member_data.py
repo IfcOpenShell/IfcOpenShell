@@ -122,7 +122,7 @@ def test_a_layer_without_material_is_refused(shells):
     assert "'Slab': its IfcMaterialLayerSet states no material" in _refusal(b.finish())
 
 
-@pytest.mark.parametrize("thickness, words", [(None, "its Thickness is unset"), (0.0, "its Thickness is 0, where")])
+@pytest.mark.parametrize("thickness, words", [(None, "its Thickness is unset"), (0.0, "its Thickness is 0 m, where")])
 def test_a_surface_member_needs_a_thickness_above_zero(shells, thickness, words):
     b, _ = _slab(shells, thickness)
     assert f"'Slab': {words}" in _refusal(b.finish())

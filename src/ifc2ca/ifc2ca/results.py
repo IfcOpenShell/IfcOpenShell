@@ -21,8 +21,9 @@
 """Results of a Code_Aster run read from its MED file, as rows for CSV or JSON.
 
 Each row is a dict. Displacements and internal forces have one row per member, case and mesh node of the
-member; reactions have one row per case and support point. Values are as Code_Aster wrote them, with every digit;
-the command line writes them to CSV or JSON with nine significant digits (ca2ifc.written).
+member; reactions have one row per case and support point. Values are as Code_Aster wrote them, in SI units, with
+every digit; Ifc2CA.read_results gives them in the IFC file's units (units.Units.row), and the command line writes
+them to CSV or JSON with nine significant digits (ca2ifc.written).
 
 A support's reaction at a point is the sum of the constraint forces (REAC_NODA) over every mesh node at that
 point, where the ties between a connection's node and the members' nodes cancel and the restraints to the ground
@@ -255,11 +256,13 @@ def load_conversion_rows(result, data: dict, scope: str, equilibrium: list[dict]
     return rows
 
 
-def load_conversion_line(row: dict) -> str:
-    """The report line of a load conversion row."""
+def load_conversion_line(row: dict, unit: str = "") -> str:
+    """The report line of a load conversion row, its forces in the given unit."""
 
     def vector(prefix):
-        return "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")"
+        return (
+            "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")" + (f" {unit}" if unit else "")
+        )
 
     return (
         f"Load conversion {row['case']}: IFC {vector('ifc')}, received {vector('received')}, difference "
@@ -267,11 +270,13 @@ def load_conversion_line(row: dict) -> str:
     )
 
 
-def solution_equilibrium_line(row: dict) -> str:
-    """The report line of an equilibrium row."""
+def solution_equilibrium_line(row: dict, unit: str = "") -> str:
+    """The report line of an equilibrium row, its forces in the given unit."""
 
     def vector(prefix):
-        return "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")"
+        return (
+            "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")" + (f" {unit}" if unit else "")
+        )
 
     return (
         f"Solution equilibrium {row['case']}: applied {vector('applied')}, reactions {vector('reaction')}, residual "

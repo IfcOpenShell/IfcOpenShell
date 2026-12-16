@@ -298,9 +298,11 @@ def relation_gaps(data: dict) -> list[dict]:
 
 def gaps_report(data: dict) -> list[str]:
     """One line per relation_gaps entry, naming the member, the connection and the relationship, and what to
-    change. Empty if there is none."""
+    change, with the distance in the file's length unit. Empty if there is none."""
+    unit = data.get("length_unit") or {"symbol": "m", "metres": 1.0}
     return [
-        f"{gap['member'].replace('|', ' #')} '{gap['member_name'] or ''}' is {gap['distance']:.6g} from "
+        f"{gap['member'].replace('|', ' #')} '{gap['member_name'] or ''}' is "
+        f"{gap['distance'] / unit['metres']:.6g} {unit['symbol']} from "
         f"{gap['connection'].replace('|', ' #')} '{gap['connection_name'] or ''}', which "
         f"{gap['relation'].replace('|', ' #')} relates it to. Join them where they meet, or relate them with an "
         "IfcRelConnectsWithEccentricity."

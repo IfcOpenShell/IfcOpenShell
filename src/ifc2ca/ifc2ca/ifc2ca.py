@@ -33,7 +33,6 @@ import ifcopenshell as ios
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.representation
-import ifcopenshell.util.unit
 
 # import ifcopenshell.util.shape
 import meshlane
@@ -60,6 +59,7 @@ from .results import (
     solution_equilibrium_rows,
 )
 from .scriptCodeAster import CommandFileConstructor
+from .units import Units
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +113,8 @@ class Ifc2CAError(Exception):
     pass
 
 
-# The acceleration of a load case's self-weight, in m/s2. IFC states none; this is the value engineering codes and
-# Etere use.
+# The acceleration of a load case's self-weight, in m/s2, as ifc2ca reads every value in SI (units.py). IFC states
+# none; this is the value engineering codes use.
 GRAVITY = 9.81
 
 
@@ -131,12 +131,13 @@ def _is_rectangle(profile: dict) -> bool:
     )
 
 
-def _shape_section(profile: ios.entity_instance) -> dict | None:
-    """The section values of a profile from its dimensions, for the shapes ifc2ca has a formula for: an I-shape,
-    without its fillets. None for another shape."""
-    if not profile.is_a("IfcIShapeProfileDef"):
+def _shape_section(profile: dict) -> dict | None:
+    """The section values of a parsed profile from its dimensions, for the shapes ifc2ca has a formula for: an
+    I-shape, without its fillets. None for another shape."""
+    if profile["type"] != "IfcIShapeProfileDef":
         return None
-    tf, tw, h, b = profile.FlangeThickness, profile.WebThickness, profile.OverallDepth, profile.OverallWidth
+    tf, tw = profile["FlangeThickness"], profile["WebThickness"]
+    h, b = profile["OverallDepth"], profile["OverallWidth"]
     return {
         "CrossSectionArea": b * h - (b - tw) * (h - 2 * tf),
         "MomentOfInertiaY": b * (h**3) / 12 - (b - tw) * ((h - 2 * tf) ** 3) / 12,
@@ -200,6 +201,21 @@ class Ifc2CA:
 
         self.folder_path = self.path.parent / f"{self.path.stem}_ifc2ca"
         self.env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"))
+        self._units = None
+
+    @property
+    def units(self) -> Units:
+        """The units of the file, which ifc2ca reads every value from in SI (units.Units). Read again for another
+        file, and at the start of each parse_model."""
+        if getattr(self, "_units", None) is None or self._units.file is not self.file:
+            self._units = Units(self.file)
+        return self._units
+
+    def _get_placement(self, placement: ios.entity_instance | None) -> np.ndarray:
+        """The matrix of a placement, with its origin in metres."""
+        matrix = np.array(get_placement(placement), dtype=float)
+        matrix[:3, 3] = self.units.read(matrix[:3, 3].tolist(), "LENGTHUNIT")
+        return matrix
 
     def set_salome_path(self, path: os.PathLike | str):
         self.salome_path = path
@@ -488,13 +504,13 @@ class Ifc2CA:
             points = [geometry] if representation.RepresentationType == "Vertex" else geometry
             points = [tuple(float(v) for v in (transform @ np.array([*point, 1.0]))[:3]) for point in points]
             geometry = points[0] if representation.RepresentationType == "Vertex" else points
-        return geometry
+        return self.units.read(geometry, "LENGTHUNIT")
 
     def parse_material(self, material: ios.entity_instance):
         data = material.get_info()
         data["ref_id"] = self.get_ref_id(material)
 
-        psets = ifcopenshell.util.element.get_psets(material)
+        psets = self.units.property_sets(material)
         properties = dict()
         for _, pset_properties in psets.items():
             properties |= pset_properties
@@ -515,10 +531,10 @@ class Ifc2CA:
         return data
 
     def parse_profile(self, profile: ios.entity_instance):
-        data = profile.get_info()
+        data = self.units.attributes(profile)
         data["ref_id"] = self.get_ref_id(profile)
 
-        psets = ifcopenshell.util.element.get_psets(profile)
+        psets = self.units.property_sets(profile)
         properties = dict()
         for _, pset_properties in psets.items():
             properties |= pset_properties
@@ -530,7 +546,7 @@ class Ifc2CA:
         # A profile that states none is a rectangle (given by its dimensions) or takes its shape's values alone.
         # A value left missing is refused before any file is written (_check_member_data).
         stated = {key: properties[key] for key in SECTION_PROPERTIES if properties.get(key) is not None}
-        shape = _shape_section(profile)
+        shape = _shape_section(data)
         if stated:
             data["section"] = (shape or {}) | stated
             data["section_filled"] = [key for key in SECTION_PROPERTIES if key not in stated and shape]
@@ -553,9 +569,10 @@ class Ifc2CA:
                 return None
 
         # An unset stiffness is free (None) on a connection's own condition, and rigid on a relation's
-        # (should_fix_condition), as a relation that states no condition is.
+        # (should_fix_condition), as a relation that states no condition is. A stiffness is read in SI by its
+        # measure type; True or False as it is.
         unset = True if should_fix_condition else None
-        value = lambda v: unset if v is None else v.wrappedValue
+        value = lambda v: unset if v is None else self.units.measure(v.wrappedValue, v.is_a())
 
         if geometry_type == "Vertex":
             return {
@@ -585,7 +602,7 @@ class Ifc2CA:
             }
 
     def parse_member(self, member: ios.entity_instance):
-        data = member.get_info()
+        data = self.units.attributes(member)
 
         data["ObjectType"] = ifcopenshell.util.element.get_predefined_type(member)
         data["ref_id"] = self.get_ref_id(member)
@@ -598,7 +615,7 @@ class Ifc2CA:
             placement = self._get_curve_placement(member, data["geometry"][0], data["geometry"][1])
 
         elif member.is_a("IfcStructuralSurfaceMember"):
-            placement = get_placement(repr_item.FaceSurface.Position)
+            placement = self._get_placement(repr_item.FaceSurface.Position)
 
         else:
             assert False, member
@@ -635,7 +652,7 @@ class Ifc2CA:
         return data
 
     def parse_connection(self, connection: ios.entity_instance):
-        data = connection.get_info()
+        data = self.units.attributes(connection)
 
         data["ObjectType"] = ifcopenshell.util.element.get_predefined_type(connection)
         data["ref_id"] = self.get_ref_id(connection)
@@ -646,7 +663,7 @@ class Ifc2CA:
 
         if connection.is_a("IfcStructuralPointConnection"):
             if connection.ConditionCoordinateSystem is not None:
-                placement = get_placement(connection.ConditionCoordinateSystem)
+                placement = self._get_placement(connection.ConditionCoordinateSystem)
             else:
                 placement = np.eye(4)
                 for i, v in enumerate(placement[:3]):
@@ -656,7 +673,7 @@ class Ifc2CA:
             placement = self._get_curve_placement(connection, data["geometry"][0], data["geometry"][1])
 
         elif connection.is_a("IfcStructuralSurfaceConnection"):
-            placement = get_placement(repr_item.FaceSurface.Position)
+            placement = self._get_placement(repr_item.FaceSurface.Position)
 
         else:
             assert False, connection
@@ -686,7 +703,7 @@ class Ifc2CA:
             if rel.ConditionCoordinateSystem is None:
                 data[i]["orientation"] = member["orientation"]
             else:
-                placement = get_placement(rel.ConditionCoordinateSystem)
+                placement = self._get_placement(rel.ConditionCoordinateSystem)
                 _, orientation = self.parse_transformation_matrix(placement)
                 data[i]["orientation"] = member["orientation"].dot(orientation)
 
@@ -701,7 +718,7 @@ class Ifc2CA:
             if rel.is_a("IfcRelConnectsWithEccentricity") and rel.RelatedStructuralConnection.is_a(
                 "IfcStructuralPointConnection"
             ):
-                point_on_member = rel.ConnectionConstraint.PointOnRelatingElement.Coordinates
+                point_on_member = self.units.attribute(rel.ConnectionConstraint.PointOnRelatingElement, "Coordinates")
                 member_length = float(np.linalg.norm(np.array(member["geometry"][0]) - np.array(member["geometry"][1])))
                 x_local = min(max(0.0, point_on_member[0]), member_length)
                 point_on_member = (
@@ -714,9 +731,7 @@ class Ifc2CA:
                 }
             else:
                 data[i]["eccentricity"] = (
-                    rel.ConnectionConstraint.get_info(recursive=True)
-                    if rel.is_a("IfcRelConnectsWithEccentricity")
-                    else None
+                    self.units.info(rel.ConnectionConstraint) if rel.is_a("IfcRelConnectsWithEccentricity") else None
                 )
 
         return data
@@ -842,17 +857,18 @@ class Ifc2CA:
             load_group_coeff = 1.0 if load_group.Coefficient is None else load_group.Coefficient
             active_load_case_ids = [lc.id() for lc in self.get_load_cases(load_group=load_group)]
         load = action.AppliedLoad
+        si = self.units.attributes(load)
 
-        data["actions"].append(action.get_info() | {"AppliedLoad": action.AppliedLoad.get_info()})
+        data["actions"].append(action.get_info() | {"AppliedLoad": si})
         if item["geometry_type"] in ["Vertex", "Edge"]:
             force_projection_coeff, moment_projection_coeff = None, None
             if action.is_a("IfcStructuralPointAction") and load.is_a("IfcStructuralLoadSingleForce"):
-                FX = tempFX = load.ForceX if load.ForceX is not None else 0.0
-                FY = tempFY = load.ForceY if load.ForceY is not None else 0.0
-                FZ = tempFZ = load.ForceZ if load.ForceZ is not None else 0.0
-                MX = tempMX = load.MomentX if load.MomentX is not None else 0.0
-                MY = tempMY = load.MomentY if load.MomentY is not None else 0.0
-                MZ = tempMZ = load.MomentZ if load.MomentZ is not None else 0.0
+                FX = tempFX = si["ForceX"] if si["ForceX"] is not None else 0.0
+                FY = tempFY = si["ForceY"] if si["ForceY"] is not None else 0.0
+                FZ = tempFZ = si["ForceZ"] if si["ForceZ"] is not None else 0.0
+                MX = tempMX = si["MomentX"] if si["MomentX"] is not None else 0.0
+                MY = tempMY = si["MomentY"] if si["MomentY"] is not None else 0.0
+                MZ = tempMZ = si["MomentZ"] if si["MomentZ"] is not None else 0.0
                 force_projection_coeff = 1.0
                 moment_projection_coeff = 1.0
                 if action.GlobalOrLocal == "LOCAL_COORDS":
@@ -865,12 +881,12 @@ class Ifc2CA:
                     MZ = np.array([tempMX, tempMY, tempMZ]).dot(item["orientation"][:, 2])
 
             elif action.is_a("IfcStructuralLinearAction") and load.is_a("IfcStructuralLoadLinearForce"):
-                FX = tempFX = load.LinearForceX if load.LinearForceX is not None else 0.0
-                FY = tempFY = load.LinearForceY if load.LinearForceY is not None else 0.0
-                FZ = tempFZ = load.LinearForceZ if load.LinearForceZ is not None else 0.0
-                MX = tempMX = load.LinearMomentX if load.LinearMomentX is not None else 0.0
-                MY = tempMY = load.LinearMomentY if load.LinearMomentY is not None else 0.0
-                MZ = tempMZ = load.LinearMomentZ if load.LinearMomentZ is not None else 0.0
+                FX = tempFX = si["LinearForceX"] if si["LinearForceX"] is not None else 0.0
+                FY = tempFY = si["LinearForceY"] if si["LinearForceY"] is not None else 0.0
+                FZ = tempFZ = si["LinearForceZ"] if si["LinearForceZ"] is not None else 0.0
+                MX = tempMX = si["LinearMomentX"] if si["LinearMomentX"] is not None else 0.0
+                MY = tempMY = si["LinearMomentY"] if si["LinearMomentY"] is not None else 0.0
+                MZ = tempMZ = si["LinearMomentZ"] if si["LinearMomentZ"] is not None else 0.0
                 if action.GlobalOrLocal == "LOCAL_COORDS":
                     # adjust for global/local and projected/true
                     FX = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 0])
@@ -922,9 +938,9 @@ class Ifc2CA:
 
         elif item["geometry_type"] == "Face":
             if action.is_a("IfcStructuralSurfaceAction") and load.is_a("IfcStructuralLoadPlanarForce"):
-                FX = tempFX = load.PlanarForceX if load.PlanarForceX is not None else 0.0
-                FY = tempFY = load.PlanarForceY if load.PlanarForceY is not None else 0.0
-                FZ = tempFZ = load.PlanarForceZ if load.PlanarForceZ is not None else 0.0
+                FX = tempFX = si["PlanarForceX"] if si["PlanarForceX"] is not None else 0.0
+                FY = tempFY = si["PlanarForceY"] if si["PlanarForceY"] is not None else 0.0
+                FZ = tempFZ = si["PlanarForceZ"] if si["PlanarForceZ"] is not None else 0.0
                 if action.GlobalOrLocal == "LOCAL_COORDS":
                     # adjust for global/local and projected/true
                     FX = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 0])
@@ -964,34 +980,23 @@ class Ifc2CA:
         case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
         return np.array(coefficients, dtype=float) * case_coeff
 
-    def _gravity(self) -> float:
-        """The weight of one mass unit in force units: GRAVITY times the mass unit in kg over the force unit in N.
-        Density times this times an area (or a thickness) is then a force per length (or per area) in the model's
-        units, whatever its length unit; an undeclared mass or force unit is the SI kilogram or newton."""
-        kilograms = 1.0
-        if ifcopenshell.util.unit.get_project_unit(self.file, "MASSUNIT") is not None:
-            kilograms = ifcopenshell.util.unit.calculate_unit_scale(self.file, "MASSUNIT") / 1000.0  # given in grams
-        newtons = ifcopenshell.util.unit.calculate_unit_scale(self.file, "FORCEUNIT")
-        return GRAVITY * kilograms / newtons
-
     def _weight_per_unit(self, member: dict) -> float:
         """The weight of a member per length (a curve member: density times g times its section's area) or per
-        area (a surface member: density times g times its thickness), in model units; zero where its material
+        area (a surface member: density times g times its thickness), in N/m or N/m2; zero where its material
         states no MassDensity."""
         density = self._density(member["material"])
         if density == 0.0:
             return 0.0
         if member["geometry_type"] == "Edge":
-            return density * self._gravity() * _profile_area(self.parse_profile(member["profile"]))
-        return density * self._gravity() * member["Thickness"]
+            return density * GRAVITY * _profile_area(self.parse_profile(member["profile"]))
+        return density * GRAVITY * member["Thickness"]
 
-    @staticmethod
-    def _density(material: ios.entity_instance | None) -> float:
-        """The MassDensity a material states, or 0 where it states none (or the member has no material, which only
-        a LOAD_TRANSFER member may lack)."""
+    def _density(self, material: ios.entity_instance | None) -> float:
+        """The MassDensity a material states, in kg/m3, or 0 where it states none (or the member has no material,
+        which only a LOAD_TRANSFER member may lack)."""
         if material is None:
             return 0.0
-        psets = ifcopenshell.util.element.get_psets(material).values()
+        psets = self.units.property_sets(material).values()
         return float(next((p["MassDensity"] for p in psets if p.get("MassDensity") is not None), 0.0))
 
     def _add_self_weight(self, members: list[dict], load_cases: list[ios.entity_instance]):
@@ -1045,7 +1050,7 @@ class Ifc2CA:
             return None
         else:
             result_groups = [self.get_result_group(r) for r in reactions]
-            reactions = [r.get_info(recursive=True) for r in reactions]
+            reactions = [self.units.info(r) for r in reactions]
             for i, r in enumerate(reactions):
                 r["result_group"] = result_groups[i].GlobalId
             [self._add_result_type(r, ifc_item.is_a("IfcStructuralMember")) for r in reactions]
@@ -1107,8 +1112,8 @@ class Ifc2CA:
 
     def get_load_totals(self, items: list[dict], load_cases: list[ios.entity_instance]) -> list[np.ndarray]:
         """The resultant of each load case as the IFC model states it: forces FX FY FZ and moments MX MY MZ about
-        the global origin, in global axes, read from the IFC apart from the conversion (parse_item_loads), so that
-        a load lost or changed between the two shows when they are compared. items are the parsed members and
+        the global origin, in global axes and SI units, read from the IFC apart from the conversion
+        (parse_item_loads), so that a load lost or changed between the two shows when they are compared. items are the parsed members and
         connections of the model; actions on other items are not counted, nor actions in no load group or load case.
 
         A point load counts at its point, a line load as its intensity times the length of its member, or the
@@ -1190,8 +1195,10 @@ class Ifc2CA:
         local = action.GlobalOrLocal == "LOCAL_COORDS"
         projected = getattr(action, "ProjectedOrTrue", None) == "PROJECTED_LENGTH" and not local
 
+        si = self.units.attributes(load)
+
         def vector(names):
-            values = np.array([getattr(load, name, None) or 0.0 for name in names], dtype=float)
+            values = np.array([si.get(name) or 0.0 for name in names], dtype=float)
             return axes.T @ values if local else values
 
         def across(direction, unit):
@@ -1240,7 +1247,8 @@ class Ifc2CA:
         """IFC4 asks every structural item of an analysis model to use the model's SharedPlacement, so that the
         items' topology shares one frame, and ifc2ca reads the topology in that frame. Items placed otherwise
         raise Ifc2CAError, naming them and where they are placed. Without a SharedPlacement the frame is the
-        identity, which every item's placement is then compared with."""
+        identity, which every item's placement is then compared with. Placements are compared, and shown, in the
+        file's length unit."""
         items = list(self.get_members(model=model)) + list(self.get_connections(model=model))
         placements = [get_placement(item.ObjectPlacement) for item in items]
         scale = max([1.0, *[float(np.abs(p[:3, 3]).max()) for p in [shared, *placements]]])
@@ -1251,7 +1259,10 @@ class Ifc2CA:
             ):
                 continue
             at = ", ".join(f"{float(v):.6g}" for v in placement[:3, 3])
-            lines.append(f"{self.get_ref_id(item).replace('|', ' #')} '{item.Name or ''}', placed at ({at})")
+            lines.append(
+                f"{self.get_ref_id(item).replace('|', ' #')} '{item.Name or ''}', placed at ({at}) "
+                f"{self.units.symbol('LENGTHUNIT')}"
+            )
         if lines:
             where = "its SharedPlacement" if model.SharedPlacement else "the identity, as it has no SharedPlacement"
             raise Ifc2CAError(
@@ -1305,7 +1316,8 @@ class Ifc2CA:
             if not curve and member["Thickness"] is None:
                 lines.append(f"{where}: its Thickness is unset")
             elif not curve and member["Thickness"] <= 0.0:
-                lines.append(f"{where}: its Thickness is {member['Thickness']:g}, where it must be above zero")
+                thickness = self.units.shown(member["Thickness"], "LENGTHUNIT")
+                lines.append(f"{where}: its Thickness is {thickness}, where it must be above zero")
 
         def used_by(names):
             return f"used by {', '.join(names[:3])}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
@@ -1347,6 +1359,9 @@ class Ifc2CA:
             )
 
     def parse_model(self, model: ios.entity_instance):
+        """The model's data, with every value in SI units (units.py), and the file's length unit under
+        "length_unit" for messages."""
+        self._units = Units(self.file)
         data = {"model": model.get_info()}
 
         data["model"]["ObjectType"] = ifcopenshell.util.element.get_predefined_type(model)
@@ -1355,11 +1370,11 @@ class Ifc2CA:
         if model.HasResults:
             data["model"]["HasResults"] = [item.Name for item in model.HasResults]
         data["model"]["ref_id"] = self.get_ref_id(model)
-        placement = get_placement(model.SharedPlacement)
-        origin, orientation = self.parse_transformation_matrix(placement)
+        origin, orientation = self.parse_transformation_matrix(self._get_placement(model.SharedPlacement))
         data["model"]["origin"] = origin
         data["model"]["orientation"] = orientation
-        self._check_shared_placement(model, placement)
+        data["length_unit"] = {"symbol": self.units.symbol("LENGTHUNIT"), "metres": self.units.scale("LENGTHUNIT")}
+        self._check_shared_placement(model, get_placement(model.SharedPlacement))
 
         # members and connections
         members = [self.parse_member(member) for member in self.get_members(model=model)]
@@ -1406,6 +1421,8 @@ class Ifc2CA:
         data["members"] = members
         data["connections"] = connections
         data["db"] = self._build_db(members)
+        if note := self.units.unassigned_note():
+            logger.warning(note)
 
         return json.loads(json.dumps(data, cls=IFC2JSONEncoder))
 
@@ -1445,6 +1462,8 @@ class Ifc2CA:
         return results
 
     def create_mesh(self, model, parameters):
+        """Mesh the model with Salome. parameters["mesh_size"] is the target element size in the file's length
+        unit, and names the mesh; the mesh itself is in metres, as every value ifc2ca reads (units.py)."""
         structural_model_id = model.id()
         # Parsed before anything is written, so that a model ifc2ca refuses leaves no files.
         data = self.parse_model(model)
@@ -1466,7 +1485,7 @@ class Ifc2CA:
         else:
             script_json_path, script_med_path = str(json_path.resolve()), str(med_path.resolve())
         rendered_script = template.render(
-            mesh_size=parameters["mesh_size"],
+            mesh_size=repr(float(self.units.read(float(parameters["mesh_size"]), "LENGTHUNIT"))),
             json_path=script_json_path,
             med_path=script_med_path,
             mesh_name=mesh_name,
@@ -1607,7 +1626,7 @@ class Ifc2CA:
                 logger.warning("No IFC load totals in the model's data: load conversion not checked")
             for rows, describe in ((conversion, load_conversion_line), (equilibrium, solution_equilibrium_line)):
                 for row in rows:
-                    line = describe(row)
+                    line = describe(self.units.row(row), self.units.symbol("FORCEUNIT"))
                     if max(row["relative_force"], row["relative_moment"]) > EQUILIBRIUM_TOLERANCE:
                         logger.warning("%s, above %g", line, EQUILIBRIUM_TOLERANCE)
                     else:
@@ -1619,6 +1638,8 @@ class Ifc2CA:
         #     return {"Exception": e, "comm_path": comm_path, "export_path": export_path}
 
     def write_results_to_ifc(self, mesh, target, fields):
+        """Write the results of a Code_Aster run into the IFC file, in its units (units.py), and return their
+        rows, in the same units."""
         model = self.file.by_id(mesh["structural_model_id"])
         json_path = self.folder_path / f"Model_{model.id()}.json"
 
@@ -1638,7 +1659,8 @@ class Ifc2CA:
     def read_results(self, mesh, target: str, fields) -> list[dict]:
         """The results of a Code_Aster run, read from its MED files and nothing written: one dict per member,
         case and node for "Displacements" and "InternalForces", one per case and support point for "Reactions".
-        The rows go to csv.DictWriter as they are, and to JSON through results.nested_rows."""
+        Values are in the IFC file's units (units.py), the unit of each column given by Units.column_symbols. The
+        rows go to csv.DictWriter as they are, and to JSON through results.nested_rows."""
         unknown = set(fields) - set(FIELDS)
         if unknown:
             raise ValueError(f"Unknown result fields {sorted(unknown)}; choose from {FIELDS}")
@@ -1661,9 +1683,11 @@ class Ifc2CA:
                     rows += load_conversion_rows(result, data, scope, equilibrium)
                 else:
                     rows += member_rows(result, data, scope, field)
-        return rows
+        return [self.units.row(row) for row in rows]
 
     def parse_model_results(self, model: ios.entity_instance, result_type: str = "ALL"):
+        """The model's results as the IFC file holds them, with every value in SI units, as parse_model reads."""
+        self._units = Units(self.file)
         data = {"model": model.get_info()}
 
         data["model"]["ObjectType"] = ifcopenshell.util.element.get_predefined_type(model)
@@ -1672,8 +1696,7 @@ class Ifc2CA:
         if model.HasResults:
             data["model"]["HasResults"] = [item.Name for item in model.HasResults]
         data["model"]["ref_id"] = self.get_ref_id(model)
-        placement = get_placement(model.SharedPlacement)
-        origin, orientation = self.parse_transformation_matrix(placement)
+        origin, orientation = self.parse_transformation_matrix(self._get_placement(model.SharedPlacement))
         data["model"]["origin"] = origin
         data["model"]["orientation"] = orientation
 

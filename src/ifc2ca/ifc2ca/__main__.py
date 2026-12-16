@@ -31,6 +31,7 @@ from pathlib import Path
 from .ca2ifc import written
 from .ifc2ca import CONTAINER_ENGINES, DEFAULT_IMAGE, DEFAULT_SALOME_IMAGE, Ifc2CA, Ifc2CAError, IFC2JSONEncoder
 from .results import FIELDS, nested_rows
+from .units import Units
 
 TARGETS = ["Any", "LoadCase", "LoadCombination"]
 
@@ -94,25 +95,32 @@ def _run_files(project: Ifc2CA, mesh, target: str, fields: list[str]) -> dict[st
     return {field: project.folder_path / f"{mesh['name']}_{label}_{field}.csv" for field in dict.fromkeys(fields)}
 
 
-def _write_csv(rows: list[dict], output: str | None):
+def _write_csv(rows: list[dict], output: str | None, units: Units | None = None):
     """Rows as CSV, with the columns of every row in order of first appearance, to the file or to standard output.
-    Numbers are written to ca2ifc.WRITTEN_DIGITS significant digits (see ca2ifc.written)."""
+    Given the file's units, a column with a unit has it in its header, as DX [mm]. Numbers are written to
+    ca2ifc.WRITTEN_DIGITS significant digits (see ca2ifc.written)."""
     rows = [{key: written(value) for key, value in row.items()} for row in rows]
     stream = open(output, "w", newline="", encoding="utf-8") if output else sys.stdout
     try:
         columns = list(dict.fromkeys(key for row in rows for key in row))
+        symbols = units.column_symbols(columns) if units else {}
         writer = csv.DictWriter(stream, fieldnames=columns)
-        writer.writeheader()
+        writer.writerow(
+            {column: f"{column} [{symbols[column]}]" if column in symbols else column for column in columns}
+        )
         writer.writerows(rows)
     finally:
         if output:
             stream.close()
 
 
-def _write_nested(rows: list[dict], output: Path | None):
+def _write_nested(rows: list[dict], output: Path | None, units: Units | None = None):
     """Rows as one JSON document nested by field, case and item (see results.nested_rows), without indentation, to
-    the file or to standard output. Numbers are written as by _write_csv."""
-    data = nested_rows([{key: written(value) for key, value in row.items()} for row in rows])
+    the file or to standard output. Given the file's units, the unit of each column that has one is under "units".
+    Numbers are written as by _write_csv."""
+    columns = dict.fromkeys(key for row in rows for key in row)
+    data = {"units": units.column_symbols(columns)} if units else {}
+    data |= nested_rows([{key: written(value) for key, value in row.items()} for row in rows])
     text = json.dumps(data, separators=(",", ":")) + "\n"
     if output is None:
         sys.stdout.write(text)
@@ -159,7 +167,7 @@ def _main(argv: list[str] | None) -> int:
     mesh = commands.add_parser(
         "mesh", parents=[engine], help="Write the Salome meshing script, and run it if Salome is given"
     )
-    mesh.add_argument("--mesh-size", type=float, required=True, help="Target element size, in model length units")
+    mesh.add_argument("--mesh-size", type=float, required=True, help="Target element size, in the file's length unit")
     salome = mesh.add_mutually_exclusive_group()
     salome.add_argument("--salome", help="Path to the Salome launcher")
     salome.add_argument(
@@ -263,7 +271,7 @@ def _main(argv: list[str] | None) -> int:
             if len(fields) > 1:
                 raise SystemExit("-o - prints one CSV field; drop -o, or give a file name, to write several")
             rows = project.read_results(mesh, args.target, fields)
-            _write_csv([row for row in rows if row["result"] == fields[0]], None)
+            _write_csv([row for row in rows if row["result"] == fields[0]], None, project.units)
             return 0
         if not args.output:
             files = _run_files(project, mesh, args.target, fields)
@@ -274,7 +282,7 @@ def _main(argv: list[str] | None) -> int:
         rows = project.read_results(mesh, args.target, fields)
         for field, path in files.items():
             mine = [row for row in rows if row["result"] == field]
-            _write_csv(mine, str(path))
+            _write_csv(mine, str(path), project.units)
             print(f"{field}: {path} ({len(mine)} rows)")
     elif args.command == "results" and args.format == "json":
         mesh = _mesh(project, model, args.mesh)
@@ -285,7 +293,7 @@ def _main(argv: list[str] | None) -> int:
         else:
             path = project.folder_path / f"{mesh['name']}_{_run_label(project, mesh, args.target)}_results.json"
         rows = project.read_results(mesh, args.target, list(dict.fromkeys(args.fields)))
-        _write_nested(rows, path)
+        _write_nested(rows, path, project.units)
         if path is not None:
             print(f"results: {path} ({len(rows)} rows)")
     elif args.command == "results":

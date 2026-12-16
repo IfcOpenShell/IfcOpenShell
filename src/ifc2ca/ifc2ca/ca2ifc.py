@@ -22,6 +22,8 @@ import ifcopenshell as ios
 import meshlane
 import numpy as np
 
+from .units import Units, column_unit
+
 flatten = itertools.chain.from_iterable
 
 # Results written to IFC, CSV and JSON keep this many significant digits: a change of 5e-10 of each value at most,
@@ -179,10 +181,14 @@ def get_item_result_data(model, field_label, name, item, field_type):
 
 
 def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, data):
+    """Write the results of one run's file into the IFC file, in its units (units.py), as Code_Aster's results and
+    the model's data are in SI. A kind of result the file assigns no unit, such as a moment per length, is written
+    in SI and its SI unit is added to the file's units. Returns the rows written, in the same units."""
     if not rmed_path.exists():
         print(f"Med file with results not found for case_instant: {global_case}")
         return []
 
+    units = Units(ifc_file)
     result = meshlane.read(rmed_path, "med")
     parsed_data = []
     if global_case == "LC":
@@ -228,28 +234,32 @@ def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, dat
     for field in field_types:
         if field == "InternalForces":
             parsed_data = parsed_data + internal_forces_to_ifc(
-                ifc_file, result, model_cases, result_cases, data["members"]
+                ifc_file, result, model_cases, result_cases, data["members"], units
             )
         elif field == "Displacements":
             parsed_data = parsed_data + displacements_to_ifc(
-                ifc_file, result, model_cases, result_cases, data["members"]
+                ifc_file, result, model_cases, result_cases, data["members"], units
             )
         elif field == "Reactions":
-            parsed_data = parsed_data + reactions_to_ifc(ifc_file, result, model_cases, result_cases, data, global_case)
+            parsed_data = parsed_data + reactions_to_ifc(
+                ifc_file, result, model_cases, result_cases, data, global_case, units
+            )
 
+    units.assign_written()
     return parsed_data
 
 
-def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, scope):
+def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, scope, units=None):
     """One reaction per support connection and case, in global axes: an IfcStructuralPointReaction at a point
     support, an IfcStructuralCurveReaction along a curve support and an IfcStructuralSurfaceReaction over a surface
     support, with one value per support point. A point shared by two supports is written with the first of them.
-    Returns the rows of results.reaction_rows."""
+    Returns the rows of results.reaction_rows, in the file's units as the reactions are written."""
     from .connectivity import model_tolerance
     from .results import REACTIONS, reaction_rows, support_points
 
+    units = units or Units(ifc_file)
     tolerance = model_tolerance(data)
-    rows = reaction_rows(result, data, scope, tolerance)
+    rows = [units.row(row) for row in reaction_rows(result, data, scope, tolerance)]
     points = support_points(result, data, tolerance)
     owner = {id(point): point["supports"][0] for point in points}
     for i_case, case_instance in enumerate(model_cases):
@@ -307,7 +317,10 @@ def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, sco
                         Name=name,
                         Values=loads,
                         Locations=[
-                            tuple(written(float(v)) for v in axes @ (point["coordinates"] - origin))
+                            tuple(
+                                written(units.write(float(v), "LENGTHUNIT"))
+                                for v in axes @ (point["coordinates"] - origin)
+                            )
                             for point, _ in mine
                         ],
                     ),
@@ -325,7 +338,8 @@ def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, sco
                         Name=name,
                         Values=loads,
                         Locations=[
-                            (written(float(np.linalg.norm(point["coordinates"] - start))),) for point, _ in mine
+                            (written(units.write(float(np.linalg.norm(point["coordinates"] - start)), "LENGTHUNIT")),)
+                            for point, _ in mine
                         ],
                     ),
                 )
@@ -347,7 +361,26 @@ def field_labels(result, name, count):
     return labels
 
 
-def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, items):
+def _item_in_file_units(info, units):
+    """An item's nodes (get_item_data) with their positions in the file's length unit, along the item to
+    WRITTEN_DIGITS."""
+    info["coords"] = units.write(info["coords"], "LENGTHUNIT")
+    info["local_coords"] = written(units.write(info["local_coords"], "LENGTHUNIT"))
+    return info
+
+
+def _values_in_file_units(values, units):
+    """An item's result values (get_item_result_data) in the file's units, each by its column's kind of quantity
+    (units.column_unit), to WRITTEN_DIGITS."""
+    return {key: written(units.write(column, column_unit(key))) for key, column in values.items()}
+
+
+def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units=None):
+    """The internal forces of every member, per case, in the file's units: at each node of a curve member an
+    IfcStructuralLoadSingleForce (N, VY and VZ as forces, MT, MFY and MFZ as moments), and of a surface member an
+    IfcStructuralLoadLinearForce, as its forces and moments are per length (NXX, NYY and NXY as LinearForceX to Z,
+    MXX, MYY and MXY as LinearMomentX to Z)."""
+    units = units or Units(ifc_file)
     result_cases = [dict() for _ in model_cases]
     field_cases = field_labels(result, "ELEMENT_FORCE", len(result_cases))
 
@@ -379,12 +412,11 @@ def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, ite
     for _, item in enumerate(items):
         group_name = getGroupName(item["ref_id"])
         name = item["Name"]
-        info = get_item_data(result, group_name, item)
+        info = _item_in_file_units(get_item_data(result, group_name, item), units)
         assert len(info["coords"]) >= 2
-        info["local_coords"] = written(info["local_coords"])
         for iCase, field_case in enumerate(field_cases):
             forces = get_item_result_data(result, field_case, group_name, item, field_type="InternalForces")
-            forces = {key: written(values) for key, values in forces.items()}
+            forces = _values_in_file_units(forces, units)
             reaction = ifc_file.create_entity(
                 "IfcStructuralCurveReaction" if item["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
                 **{
@@ -458,15 +490,15 @@ def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, ite
                     data.append([name, f"LCC-{iCase + 1} @ {distance}", location, NXX, NYY, NXY, MXX, MYY, MXY])
 
                     pointValue = ifc_file.create_entity(
-                        "IfcStructuralLoadSingleForce",
+                        "IfcStructuralLoadLinearForce",
                         **{
                             "Name": "Internal Forces for " + model_cases[iCase]["Name"] + f" @ {distance} on {name}",
-                            "ForceX": NXX,
-                            "ForceY": NYY,
-                            "ForceZ": NXY,
-                            "MomentX": MXX,
-                            "MomentY": MYY,
-                            "MomentZ": MXY,
+                            "LinearForceX": NXX,
+                            "LinearForceY": NYY,
+                            "LinearForceZ": NXY,
+                            "LinearMomentX": MXX,
+                            "LinearMomentY": MYY,
+                            "LinearMomentZ": MXY,
                         },
                     )
                     reaction.AppliedLoad.Values += (pointValue,)
@@ -474,7 +506,9 @@ def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, ite
     return data
 
 
-def displacements_to_ifc(ifc_file, result, model_cases, result_root_cases, items):
+def displacements_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units=None):
+    """The displacements of every member's nodes, per case, in the file's length and angle units."""
+    units = units or Units(ifc_file)
     result_cases = [dict() for _ in model_cases]
     field_cases = field_labels(result, "MODEL_DISP", len(result_cases))
 
@@ -506,12 +540,11 @@ def displacements_to_ifc(ifc_file, result, model_cases, result_root_cases, items
     for _, item in enumerate(items):
         group_name = getGroupName(item["ref_id"])
         name = item["Name"]
-        info = get_item_data(result, group_name, item)
+        info = _item_in_file_units(get_item_data(result, group_name, item), units)
         assert len(info["coords"]) >= 2
-        info["local_coords"] = written(info["local_coords"])
         for iCase, case_instance in enumerate(field_cases):
             displacements = get_item_result_data(result, case_instance, group_name, item, field_type="Displacements")
-            displacements = {key: written(values) for key, values in displacements.items()}
+            displacements = _values_in_file_units(displacements, units)
             reaction = ifc_file.create_entity(
                 "IfcStructuralCurveReaction" if item["geometry_type"] == "Edge" else "IfcStructuralSurfaceReaction",
                 **{
