@@ -461,18 +461,24 @@ def _inside_edge(point, conn: dict, tolerance: float) -> bool:
 
 
 def _border_points(face: dict, conn: dict, tolerance: float) -> list[tuple]:
-    """The points of a surface connection's border that may lie on a curve connection's line: its corners, and the
-    points of the line where a side of the border crosses it."""
+    """The points of a surface's border that may lie on a curve connection's line: its corners, and the points of
+    the line where a side of the border crosses it."""
     corners = [np.array(p, dtype=float) for p in face["geometry"]]
+    return [tuple(p) for p in corners] + _crossings(list(zip(corners, corners[1:] + corners[:1])), conn, tolerance)
+
+
+def _crossings(segments: list, conn: dict, tolerance: float) -> list[tuple]:
+    """The points of a curve connection's line where a segment crosses it, within the tolerance. A segment along
+    the line meets it at its ends alone, which are not counted here."""
     a, b = (np.array(p, dtype=float) for p in conn["geometry"])
     u = b - a
-    points = [tuple(p) for p in corners]
-    for p, q in zip(corners, corners[1:] + corners[:1]):
+    points = []
+    for p, q in segments:
         v = q - p
         w = a - p
         uu, uv, vv, uw, vw = u @ u, u @ v, v @ v, u @ w, v @ w
         det = uu * vv - uv * uv
-        # A side along the line meets it at its corners alone.
+        # A segment along the line meets it at its ends alone.
         if det <= 1e-12 * uu * vv:
             continue
         s, t = (uv * vw - vv * uw) / det, (uu * vw - uv * uw) / det
@@ -480,6 +486,37 @@ def _border_points(face: dict, conn: dict, tolerance: float) -> list[tuple]:
         if 0.0 <= s <= 1.0 and -slack <= t <= 1.0 + slack and np.linalg.norm(a + s * u - p - t * v) <= tolerance:
             points.append(tuple(a + s * u))
     return points
+
+
+def partial_line_relations(data: dict) -> dict[str, list[str]]:
+    """The members that may meet only part of a curve connection's line, by its ref_id: a member crossing the line,
+    along a stretch of it, or a surface the line runs past. Such a relation pairs the member's nodes with the line's
+    nodes where they meet, a node group of their own, and the line's nodes that no member meets are held in the
+    directions the line's own condition leaves free. A member taken here that meets the whole line is paired the
+    same way, with the line's every node."""
+    tolerance = model_tolerance(data)
+    lines = {conn["ref_id"]: conn for conn in data["connections"] if conn["geometry_type"] == "Edge"}
+    partial = {}
+    for member in data["members"]:
+        for rel in member["connections"]:
+            conn = lines.get(rel["related_connection"])
+            if conn is not None and not rel["eccentricity"] and not _meets_whole_line(member, conn, tolerance):
+                partial.setdefault(conn["ref_id"], []).append(member["ref_id"])
+    return partial
+
+
+def _meets_whole_line(member: dict, conn: dict, tolerance: float) -> bool:
+    """Whether a member reaches every point of a curve connection's line: a curve member both its ends, a surface
+    both its ends with no side of its border crossing it between them."""
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    geometry = np.array(member["geometry"], dtype=float)
+    if member["geometry_type"] == "Edge":
+        return _point_segment(a, *geometry) <= tolerance and _point_segment(b, *geometry) <= tolerance
+    if member["geometry_type"] == "Face":
+        if _point_polygon(a, geometry) > tolerance or _point_polygon(b, geometry) > tolerance:
+            return False
+        return not any(_inside_edge(p, conn, tolerance) for p in _crossings(_edges(geometry), conn, tolerance))
+    return False
 
 
 def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
@@ -490,9 +527,9 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     edge, and the edge is meshed piece by piece from those vertices. The connection's line and the other members'
     edges along it are meshed the same way only if they are split at the same points, and their nodes are tied
     pairwise. So each point of a related member that lies inside the line splits the line and every related
-    member's edge along it, and so does each point where the border of a surface connection of that member meets
-    the line. So does every point where another connection ends inside the line, so that the line has a node there
-    for plan_ties to tie once."""
+    member's edge along it, and so does each point where the member's line, the border of its surface, or the border
+    of a surface connection of that member crosses the line. So does every point where another connection ends
+    inside the line, so that the line has a node there for plan_ties to tie once."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
     ends = np.array([p for conn in data["connections"] for p in _end_points(conn)], dtype=float).reshape(-1, 3)
@@ -509,6 +546,12 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
             candidates[ref_id].extend(
                 tuple(p) for p in ([geometry] if member["geometry_type"] == "Vertex" else geometry)
             )
+            # Where the member's line, or the border of its surface, crosses the line.
+            if member["geometry_type"] == "Edge":
+                ends = [np.array(p, dtype=float) for p in geometry]
+                candidates[ref_id].extend(_crossings([ends], connections[ref_id], tolerance))
+            elif member["geometry_type"] == "Face":
+                candidates[ref_id].extend(_border_points(member, connections[ref_id], tolerance))
             for rel in member["connections"]:
                 if rel["eccentricity"]:
                     candidates[ref_id].append(tuple(rel["eccentricity"]["point_on_member"]))

@@ -49,4 +49,15 @@ surface_ties = plan_surface_ties(
     {{ tolerance }},
 )
 {%- endif %}
+{%- if alone %}
+
+# The rows holding the nodes of a line that no member meets, in the directions the line's own condition leaves
+# free, where the mesh read above has such nodes
+alone_ties = [
+    {%- for tie in alone %}
+    {{ tie }},
+    {%- endfor %}
+]
+alone_ties = [tie for tie in alone_ties if mesh.hasGroupOfNodes(tie["GROUP_NO_1"][0])]
+{%- endif %}
 {{"\n"}}

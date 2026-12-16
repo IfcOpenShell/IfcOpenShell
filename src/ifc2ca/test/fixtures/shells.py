@@ -490,17 +490,19 @@ def box(
 PLATE_A, PLATE_T, PLATE_PRESSURE = 4.0, 0.1, 10.0e3
 
 
-def plate(post: float | None = None, edge_offset: float = 0.0, level: float = 0.0) -> ifcopenshell.file:
+def plate(
+    post: float | None = None, edge_offset: float = 0.0, level: float = 0.0, past: float = 0.0
+) -> ifcopenshell.file:
     """The plate lies at z = level. With post, a pinned point support under the plate's centre, that far below it.
     With edge_offset, the support along the first edge is drawn that far outside it, as a file written with
-    rounding can draw it."""
+    rounding can draw it. With past, the support along the first edge runs that far past both its corners."""
     b = Builder("Simply supported plate")
     a, z = PLATE_A, level
     corners = [(0, 0, z), (a, 0, z), (a, a, z), (0, a, z)]
     panel = b.panel("Plate", corners, (0, 0, 1), (1, 0, 0), PLATE_T)
     for i, (p, q) in enumerate(zip(corners, corners[1:] + corners[:1])):
         if i == 0:
-            p, q = (p[0], p[1] - edge_offset, p[2]), (q[0], q[1] - edge_offset, q[2])
+            p, q = (p[0] - past, p[1] - edge_offset, p[2]), (q[0] + past, q[1] - edge_offset, q[2])
         b.curve_connection(f"Edge {i}", p, q, (0, 0, 1), "pinned", [(panel, "none")])
     if post is not None:
         b.point_connection("Post", (a / 2, a / 2, z - post), "pinned", [(panel, "none")])
@@ -636,11 +638,13 @@ def frame(overrun: float = 0.0) -> ifcopenshell.file:
 
 # A beam over two equal spans on three pinned supports, the first also holding its twist, with a point load at the
 # middle of each span: the end supports carry 5/16 of a load each and the middle one 11/8. With beside, the middle
-# support is drawn that far beside the beam, as a file written with rounding can draw it.
+# support is drawn that far beside the beam, as a file written with rounding can draw it. With crossing, the middle
+# support is a line support across the beam, 2 long, drawn that far above it; with sleeper as well, a second beam
+# lies along the whole line support, tied to it, and carries nothing.
 SPANS_L, SPANS_LOAD = 3.0, 10.0e3
 
 
-def two_spans(beside: float = 0.0) -> ifcopenshell.file:
+def two_spans(beside: float = 0.0, crossing: bool = False, sleeper: bool = False) -> ifcopenshell.file:
     b = Builder("Two spans")
     l = SPANS_L
     profile = b.f.create_entity(
@@ -648,12 +652,37 @@ def two_spans(beside: float = 0.0) -> ifcopenshell.file:
     )
     beam = b.beam("Beam", (0, 0, 0), (2 * l, 0, 0), (0, 0, 1), profile)
     b.point_connection("A", (0, 0, 0), "dof:t,t,t,t,f,f", [(beam, "none")])
-    b.point_connection("B", (l, beside, 0), "pinned", [(beam, "none")])
+    if crossing:
+        a, c = (l, -1.0, beside), (l, 1.0, beside)
+        related = [(beam, "none")] + ([(b.beam("Sleeper", a, c, (0, 0, 1), profile), "none")] if sleeper else [])
+        b.curve_connection("B", a, c, (0, 0, 1), "pinned", related)
+    else:
+        b.point_connection("B", (l, beside, 0), "pinned", [(beam, "none")])
     b.point_connection("C", (2 * l, 0, 0), "pinned", [(beam, "none")])
     loads = [
         b.point_connection(name, (x, 0, 0), "none", [(beam, "none")]) for name, x in (("P1", l / 2), ("P2", 1.5 * l))
     ]
     b.load_case("LC1", [(point, "point", (0.0, 0.0, -SPANS_LOAD)) for point in loads])
+    return b.finish()
+
+
+# A beam pinned at one end, its other end lying along part of a fixed line support that runs on past it, with a
+# point load at the middle of its span: the line support clamps the beam where it starts, so the end support
+# carries 5/16 of the load and the line support 11/16.
+PROPPED_L, PROPPED_S, PROPPED_PAST, PROPPED_LOAD = 3.0, 1.0, 1.0, 10.0e3
+
+
+def propped_beam() -> ifcopenshell.file:
+    b = Builder("Propped beam")
+    l, s = PROPPED_L, PROPPED_S
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beam = b.beam("Beam", (0, 0, 0), (l + s, 0, 0), (0, 0, 1), profile)
+    b.point_connection("A", (0, 0, 0), "dof:t,t,t,t,f,f", [(beam, "none")])
+    b.curve_connection("B", (l, 0, 0), (l + s + PROPPED_PAST, 0, 0), (0, 0, 1), "fixed", [(beam, "none")])
+    load = b.point_connection("P", (l / 2, 0, 0), "none", [(beam, "none")])
+    b.load_case("LC1", [(load, "point", (0.0, 0.0, -PROPPED_LOAD))])
     return b.finish()
 
 

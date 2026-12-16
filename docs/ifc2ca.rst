@@ -76,6 +76,11 @@ as one drawn exactly.
 A relationship that states no condition, or leaves a value of its condition unset, is rigid in that
 direction. A connection's own condition is free where it leaves a value unset.
 
+A member may meet only part of a curve connection's line: a beam crossing a line support, a beam lying along
+a stretch of it, or a slab whose edge support runs past its corners. The member is tied to the line where
+they meet, and the line's nodes that no member meets are held in the directions the line's own condition
+leaves free, which changes no result.
+
 A surface connection with a condition holds the nodes of its members that lie on it, a slab's inside its
 face or a beam's along the stretch of the beam on it, in the directions that both its condition and the
 relationship hold rigidly. It has no mesh of its own. Where another support holds such a node already, a

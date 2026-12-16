@@ -29,6 +29,7 @@ from . import runtime
 from .connectivity import (
     DOF_NAMES,
     FreeConnectionsError,
+    _complement,
     _dofs,
     _kind,
     find_free_directions,
@@ -39,6 +40,7 @@ from .connectivity import (
     is_flat,
     line_stretches,
     model_tolerance,
+    partial_line_relations,
     plan_line_ties,
     plan_springs,
     plan_ties,
@@ -86,14 +88,15 @@ class CommandFileConstructor:
     def _mark_empty_edge_rows(self, edges, mesh, tie_points=(), tolerance=0.0):
         """Mark each row of a curve connection's ties that holds no node: one left out at points and stretches
         that hold all the line's nodes, as a line of one segment between two points where connections end, whose
-        ties there hold both its nodes. Code_Aster refuses a tie of no node; such a row is not written. Without
-        the mesh, every row is written."""
+        ties there hold both its nodes. A relation's row holds the line's nodes of its group, all of them unless the
+        member meets part of the line. Code_Aster refuses a tie of no node; such a row is not written. Without the
+        mesh, every row is written."""
         points = {point["name"]: np.array(point["coordinates"], dtype=float) for point in tie_points}
         for conn in edges:
-            nodes = None
-            if mesh is not None:
-                nodes = {int(n) for n in mesh.point_sets.get(self.getGroupName(conn["ref_id"]), ())}
             for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]:
+                nodes = None
+                if mesh is not None:
+                    nodes = {int(n) for n in mesh.point_sets.get(liaisons["groupNames"][-1], ())}
                 liaisons["empty"] = [
                     nodes is not None and nodes <= self._left_out(nodes, sans, mesh, points, tolerance)
                     for sans in liaisons["sans"]
@@ -326,6 +329,7 @@ class CommandFileConstructor:
         data = self.data
         members = data["members"]
         connections = data["connections"]
+        partial = partial_line_relations(data)
         # --> Delete this reference data and repopulate it with the objects
         # while going through members
         for conn in connections:
@@ -373,6 +377,9 @@ class CommandFileConstructor:
                     rel["unifiedGroupName"] = self.getGroupName(rel["related_connection"]) + "_0DC_%g" % rel["index"]
                 else:
                     rel["groupName2"] = self.getGroupName(rel["related_connection"])
+                    if rel["relating_member"] in partial.get(conn["ref_id"], ()):
+                        # The line's nodes where the member meets it, grouped by the Salome script.
+                        rel["groupName2"] += "_1DC_" + self.getGroupName(rel["relating_member"])
                 self.calculateConstraints(rel)
                 if conn["geometry_type"] == "Face":
                     self._face_rows(conn, rel)
@@ -420,6 +427,7 @@ class CommandFileConstructor:
             )
         for conn in connections:
             self._restrain(conn, conn["free_directions"])
+            conn["alone"] = self._alone_rows(conn) if conn["ref_id"] in partial else []
         tie_points = plan_ties(data)
         gaps = gaps_report(data)
         if gaps:
@@ -448,6 +456,35 @@ class CommandFileConstructor:
             "coeffs": [tuple(axis) for axis in held],
             "dofs": [("DX", "DY", "DZ") for _ in held],
         }
+
+    def _alone_rows(self, conn):
+        """The LIAISON_GROUP occurrences holding a line's nodes that no member meets, grouped by the Salome script
+        where the mesh has such nodes, in the directions the line's own rows and springs leave free: tied to
+        nothing else, they would leave the model singular. They carry nothing, so this changes no result."""
+        reached = {"T": [], "R": []}
+        liaisons = conn["liaisons"]
+        for name, axis in zip(liaisons["names"], liaisons["axes"]):
+            reached[_kind(name)].append(axis)
+        for i, stiffness in enumerate(conn["stiffnesses"]):
+            if stiffness > 0:
+                reached[_kind(DOF_NAMES[i])].append(conn["orientation"][i % 3])
+        group = (conn["groupName"] + "_OFF",)
+        ties = []
+        for kind, dofs in (("T", ("DX", "DY", "DZ")), ("R", ("DRX", "DRY", "DRZ"))):
+            for direction in _complement(reached[kind]):
+                side1, side2 = self._short(tuple(zip(dofs, direction)), tuple((dof, 0.0) for dof in dofs))
+                ties.append(
+                    {
+                        "GROUP_NO_1": group,
+                        "GROUP_NO_2": group,
+                        "DDL_1": tuple(dof for dof, _ in side1),
+                        "DDL_2": tuple(dof for dof, _ in side2),
+                        "COEF_MULT_1": tuple(float(c) for _, c in side1),
+                        "COEF_MULT_2": tuple(float(c) for _, c in side2),
+                        "COEF_IMPO": 0.0,
+                    }
+                )
+        return ties
 
     @staticmethod
     def _restrain(conn, directions):
@@ -557,6 +594,7 @@ class CommandFileConstructor:
                 read_mesh.render(
                     tie_points=tie_points,
                     surface=surface,
+                    alone=[tie for conn in connections for tie in conn["alone"]],
                     spring_groups=spring_groups,
                     tolerance=tolerance,
                     xyz=lambda c: tuple(c[:2]) if flat else tuple(c),
@@ -611,6 +649,7 @@ class CommandFileConstructor:
                     rigidLinkGroupNames=rigidLinkGroupNames,
                     ties=self._ties(connections, tolerance),
                     surface=surface,
+                    alone=[tie for conn in connections for tie in conn["alone"]],
                     unifiedConnections=[conn for conn in connections if len(conn["unifiedGroupNames"]) > 1],
                 )
             )
