@@ -105,15 +105,17 @@ def assign_container(
     if not products:
         return
 
-    products_set = set(products)
+    unique_products = list(dict.fromkeys(products))
+    products_set = set(unique_products)
     structure_rel = next(iter(relating_structure.ContainsElements), None)
 
-    previous_containers_rels: set[ifcopenshell.entity_instance] = set()
+    previous_containers_rels: list[ifcopenshell.entity_instance] = []
+    seen_previous_rels: set[ifcopenshell.entity_instance] = set()
     products_without_containers: list[ifcopenshell.entity_instance] = []
     products_with_containers: list[ifcopenshell.entity_instance] = []
 
     # check if there is anything to change
-    for product in products_set:
+    for product in unique_products:
         product_rel = next(iter(product.ContainedInStructure), None)
 
         if product_rel is None:
@@ -122,7 +124,9 @@ def assign_container(
 
         # either structure_rel is None or product is part of different rel
         if product_rel != structure_rel:
-            previous_containers_rels.add(product_rel)
+            if product_rel not in seen_previous_rels:
+                seen_previous_rels.add(product_rel)
+                previous_containers_rels.append(product_rel)
             products_with_containers.append(product)
 
         # products with already assigned containers will be skipped
@@ -137,9 +141,9 @@ def assign_container(
 
     # unassign elements from previous containers
     for rel in previous_containers_rels:
-        related_elements = set(rel.RelatedElements) - products_set
+        related_elements = [e for e in rel.RelatedElements if e not in products_set]
         if related_elements:
-            rel.RelatedElements = list(related_elements)
+            rel.RelatedElements = related_elements
             ifcopenshell.api.owner.update_owner_history(file, element=rel)
         else:
             history = rel.OwnerHistory
@@ -149,7 +153,7 @@ def assign_container(
 
     # assign elements to a new container
     if structure_rel:
-        structure_rel.RelatedElements = list(set(structure_rel.RelatedElements) | products_set)
+        structure_rel.RelatedElements = list(dict.fromkeys(list(structure_rel.RelatedElements) + unique_products))
         ifcopenshell.api.owner.update_owner_history(file, element=structure_rel)
     else:
         structure_rel = file.create_entity(
@@ -157,7 +161,7 @@ def assign_container(
             **{
                 "GlobalId": ifcopenshell.guid.new(),
                 "OwnerHistory": ifcopenshell.api.owner.create_owner_history(file),
-                "RelatedElements": list(products_set),
+                "RelatedElements": unique_products,
                 "RelatingStructure": relating_structure,
             },
         )
