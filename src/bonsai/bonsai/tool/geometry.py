@@ -1560,6 +1560,8 @@ class Geometry(bonsai.core.tool.Geometry):
             collection.objects.link(new_obj)
         new_obj.matrix_world = obj.matrix_world
         bpy.data.objects.remove(obj)
+        # Resync the view layer, or iterating view_layer.objects can yield None for the removed object.
+        bpy.context.view_layer.update()
         return new_obj
 
     @classmethod

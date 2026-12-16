@@ -450,7 +450,11 @@ class TestReimportElementRepresentations(NewFile):
         tool.Ifc.set(ifc)
         element = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcSlab")
         obj = bpy.data.objects.new("Slab", None)
-        bpy.context.scene.collection.objects.link(obj)
+        # A hidden collection, like IfcTypeProduct: removing the old object leaves a stale view layer base.
+        collection = bpy.data.collections.new("Hidden")
+        bpy.context.scene.collection.children.link(collection)
+        collection.objects.link(obj)
+        bpy.context.view_layer.layer_collection.children[collection.name].hide_viewport = True
         tool.Ifc.link(element, obj)
         representation = ifcopenshell.api.geometry.add_slab_representation(ifc, context=body, depth=0.2)
         ifcopenshell.api.geometry.assign_representation(ifc, product=element, representation=representation)
@@ -460,6 +464,7 @@ class TestReimportElementRepresentations(NewFile):
         obj = tool.Ifc.get_object(element)
         assert isinstance(obj.data, bpy.types.Mesh)
         assert obj.data.vertices
+        assert None not in list(bpy.context.view_layer.objects)
 
 
 class TestRemoveConnection(NewFile):
