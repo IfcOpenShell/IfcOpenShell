@@ -127,3 +127,25 @@ def test_a_beam_crossing_a_line_is_tied_to_the_lines_node_where_they_cross(shell
     }
     assert (f"{beam}_1DC_{line}", f"{line}_1DC_{beam}") in tied
     assert not any(two == line for one, two in tied if one == f"{beam}_1DC_{line}")
+
+
+def test_a_member_meeting_part_of_two_lines_takes_no_part_in_the_ties_where_it_is_not(shells):
+    """Two line supports along a slab's edges meet at its corner, and a beam related to both crosses each away from
+    the corner. Taken at the corner as well, the beam's ties there would stand for the slab's own, which would then
+    be left out: the slab's rows at the corner are all kept, and one line's own row there, which the slab joining
+    the two lines repeats, is left out."""
+    b = shells.Builder("Corner")
+    side = shells.FRAME_SIDE
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=side, YDim=side
+    )
+    beam = b.beam("Beam", (3, -1, 0), (-1, 3, 0), (0, 0, 1), profile)
+    slab = b.panel("Slab", [(0, 0, 0), (4, 0, 0), (4, 4, 0), (0, 4, 0)], (0, 0, 1), (1, 0, 0), 0.2)
+    for name, end in (("X", (4, 0, 0)), ("Y", (0, 4, 0))):
+        b.curve_connection(name, (0, 0, 0), end, (0, 0, 1), "dof:f,f,t,f,f,f", [(beam, "none"), (slab, "none")])
+    data = _data(b.finish())
+    CommandFileConstructor(data).prepare()
+    for conn in data["connections"]:
+        (rows,) = [rel["liaisons"] for rel in conn["related_members"] if "Surface" in rel["relating_member"]]
+        assert rows["sans"] == [[] for _ in rows["names"]]
+    assert sorted(sans for conn in data["connections"] for sans in conn["liaisons"]["sans"]) == [[], ["PT_1"]]
