@@ -23,8 +23,6 @@ import logging
 import os
 import shutil
 import subprocess
-from copy import deepcopy
-from decimal import Context, Decimal
 from pathlib import Path
 
 import ifcopenshell as ios
@@ -39,7 +37,7 @@ import meshlane
 import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
-from . import ca2ifc, member_data
+from . import ca2ifc, loads, member_data
 from .connectivity import (
     FreeConnectionsError,
     check_gaps,
@@ -64,9 +62,6 @@ from .scriptCodeAster import CommandFileConstructor
 from .units import Units
 
 logger = logging.getLogger(__name__)
-
-# Combined loads are summed exactly (two 17-digit factors give at most 34 digits).
-_EXACT = Context(prec=60)
 
 # The container image run_code_aster uses by default. Images built with Code_Aster's spack recipe, as this one, put
 # the launcher on the PATH only once /opt/activate.sh is sourced and have no entrypoint that sources it, so the
@@ -109,17 +104,6 @@ def container_command(engine: str | None, folder: os.PathLike | str, image: str,
 
 
 __all__ = ["IFC2JSONEncoder", "Ifc2CA", "Ifc2CAError"]
-
-
-# The acceleration of a load case's self-weight, in m/s2, as ifc2ca reads every value in SI (units.py). IFC states
-# none; this is the value engineering codes use.
-GRAVITY = 9.81
-
-
-def is_load_case(group: ios.entity_instance) -> bool:
-    """A load group with PredefinedType LOAD_CASE: an IfcStructuralLoadCase, or a plain IfcStructuralLoadGroup,
-    which IFC also allows to be a load case."""
-    return group.is_a("IfcStructuralLoadGroup") and group.PredefinedType == "LOAD_CASE"
 
 
 def _run_label(cases: list[str]) -> str:
@@ -242,12 +226,7 @@ class Ifc2CA:
         load_group_ids: list[int] | None = None,
     ):
         if load_group is not None:
-            actions = [
-                item
-                for item in ifcopenshell.util.element.get_grouped_by(load_group)
-                if item.is_a("IfcStructuralAction")
-            ]
-            return actions
+            return loads.group_actions(load_group)
 
         if item is not None:
             actions = [
@@ -276,16 +255,7 @@ class Ifc2CA:
     def get_load_group(self, action: ios.entity_instance):
         """The load group of an action, or the load case it is grouped into directly, as IFC allows a LOAD_CASE to
         group actions as well as load groups. None if it is in neither."""
-        if action.HasAssignments is None:
-            return None
-        groups = [item.RelatingGroup for item in action.HasAssignments]
-        load_groups = [g for g in groups if g.is_a("IfcStructuralLoadGroup") and g.PredefinedType == "LOAD_GROUP"]
-        if len(load_groups):
-            return load_groups[0]
-        load_cases = [g for g in groups if is_load_case(g)]
-        if len(load_cases):
-            return load_cases[0]
-        return None
+        return loads.load_group(action)
 
     def get_result_group(self, action: ios.entity_instance):
         if action.HasAssignments is None:
@@ -327,52 +297,30 @@ class Ifc2CA:
 
     def get_load_groups(self, load_case: ios.entity_instance | None = None, model: ios.entity_instance | None = None):
         if load_case is not None:
-            load_groups = [
-                item
-                for item in ifcopenshell.util.element.get_grouped_by(load_case)
-                if (item.is_a("IfcStructuralLoadGroup") and item.PredefinedType == "LOAD_GROUP")
-            ]
-            return load_groups
+            return loads.case_load_groups(load_case)
 
         if model is not None:
-            load_group_set = set()
+            load_groups = set()
             for load_case in self.get_load_cases(model):
-                load_groups = set(
-                    [
-                        item
-                        for item in ifcopenshell.util.element.get_grouped_by(load_case)
-                        if (item.is_a("IfcStructuralLoadGroup") and item.PredefinedType == "LOAD_GROUP")
-                    ]
-                )
-                load_group_set = load_group_set.union(load_groups)
-            load_groups = list(load_group_set)
-            load_groups.sort(key=lambda x: x.id())
-
-            return load_groups
+                load_groups |= set(loads.case_load_groups(load_case))
+            return sorted(load_groups, key=lambda x: x.id())
 
         return [item for item in self.file.by_type("IfcStructuralLoadGroup") if item.PredefinedType == "LOAD_GROUP"]
 
     ## functions related to load cases and load combinations
     def get_load_cases(self, model: ios.entity_instance | None = None, load_group: ios.entity_instance | None = None):
         if model is not None:
-            load_case_set = set(self.get_analysis_load_cases(model))
+            load_cases = set(self.get_analysis_load_cases(model))
             for comb in self.get_load_combinations(model):
-                load_cases = set(
-                    [item for item in ifcopenshell.util.element.get_grouped_by(comb) if is_load_case(item)]
-                )
-                load_case_set = load_case_set.union(load_cases)
-            load_cases = list(load_case_set)
-            load_cases.sort(key=lambda x: x.id())
-
-            return load_cases
+                load_cases |= {
+                    item for item in ifcopenshell.util.element.get_grouped_by(comb) if loads.is_load_case(item)
+                }
+            return sorted(load_cases, key=lambda x: x.id())
 
         if load_group is not None:
-            if load_group.HasAssignments is None:
-                return []
-            load_cases = [item.RelatingGroup for item in load_group.HasAssignments if is_load_case(item.RelatingGroup)]
-            return load_cases
+            return loads.group_load_cases(load_group)
 
-        return [item for item in self.file.by_type("IfcStructuralLoadGroup") if is_load_case(item)]
+        return [item for item in self.file.by_type("IfcStructuralLoadGroup") if loads.is_load_case(item)]
 
     def get_load_combinations(self, model: ios.entity_instance | None = None):
         if model is not None:
@@ -391,14 +339,12 @@ class Ifc2CA:
         ]
 
     def get_combination_assignments(self, load_combination: ios.entity_instance):
-        return [
-            rel for rel in self.file.by_type("IfcRelAssignsToGroup") if rel.RelatingGroup.id() == load_combination.id()
-        ]
+        return loads.combination_assignments(self.file, load_combination)
 
     def get_analysis_load_cases(self, model: ios.entity_instance):
         if model.LoadedBy is None:
             return []
-        return [item for item in model.LoadedBy if is_load_case(item)]
+        return [item for item in model.LoadedBy if loads.is_load_case(item)]
 
     def get_analysis_cases(self, model: ios.entity_instance):
         if model.LoadedBy is None:
@@ -638,296 +584,10 @@ class Ifc2CA:
         load_group_ids: list[int],
         load_cases: list[ios.entity_instance],
     ):
-        ifc_item = self.file.by_id(item["id"])
-        actions = self.get_actions(item=ifc_item, load_group_ids=load_group_ids)
-        if not len(actions):
-            return None
-
-        if item["geometry_type"] in ["Vertex", "Edge"]:
-            data = {
-                "actions": [],
-                "loadGroups": [],
-                "loadsLC": {
-                    "FX": np.array([0.0 for _ in load_cases]),
-                    "FY": np.array([0.0 for _ in load_cases]),
-                    "FZ": np.array([0.0 for _ in load_cases]),
-                    "MX": np.array([0.0 for _ in load_cases]),
-                    "MY": np.array([0.0 for _ in load_cases]),
-                    "MZ": np.array([0.0 for _ in load_cases]),
-                },
-                "loadsCOMB": {
-                    "FX": None,
-                    "FY": None,
-                    "FZ": None,
-                    "MX": None,
-                    "MY": None,
-                    "MZ": None,
-                },
-            }
-        elif item["geometry_type"] == "Face":
-            data = {
-                "actions": [],
-                "loadGroups": [],
-                "loadsLC": {
-                    "FX": np.array([0.0 for _ in load_cases]),
-                    "FY": np.array([0.0 for _ in load_cases]),
-                    "FZ": np.array([0.0 for _ in load_cases]),
-                },
-                "loadsCOMB": {
-                    "FX": None,
-                    "FY": None,
-                    "FZ": None,
-                },
-            }
-
-        else:
-            assert False, item["geometry_type"]
-
-        unread = [action for action in actions if action.AppliedLoad.is_a("IfcStructuralLoadConfiguration")]
-        if unread:
-            logger.warning(
-                "Actions %s on %s apply an IfcStructuralLoadConfiguration, which ifc2ca does not read yet, "
-                "and are skipped",
-                [self.get_ref_id(action) for action in unread],
-                item["ref_id"],
-            )
-            actions = [action for action in actions if action not in unread]
-            if not actions:
-                return None
-        for action in actions:
-            self._refuse_unsupported_action(item, action)
-        for action in actions:
-            self._add_action_loads(item, action, data, load_cases)
-
-        loadsLC = deepcopy(data["loadsLC"])
-        loadsCOMB = deepcopy(data["loadsCOMB"])
-        for key, load in data["loadsLC"].items():
-            if np.max(np.abs(load)) == 0.0:
-                del loadsLC[key]
-                del loadsCOMB[key]
-        if len(loadsLC) == 0:
-            logger.warning(
-                "Actions %s for item %s not accounted for in the load assignments",
-                [self.get_ref_id(action) for action in actions],
-                item["ref_id"],
-            )
-            return None
-        else:
-            data["loadsLC"] = loadsLC
-            data["loadsCOMB"] = loadsCOMB
-
-        return data
-
-    def _refuse_unsupported_action(self, item: dict, action: ios.entity_instance):
-        """ifc2ca applies each load over the whole of the item it acts on, and reads point loads on point
-        connections only. A point action on a member, or an action with geometry of its own, raises Ifc2CAError
-        naming the action, the item and what to change."""
-        where = f"{message_name(ref_id(action), action.Name)} on {message_name(item['ref_id'], item.get('Name'))}"
-        if action.is_a("IfcStructuralPointAction") and item["geometry_type"] != "Vertex":
-            raise Ifc2CAError(
-                f"{where}: a point load on a member is not supported. Put it on an IfcStructuralPointConnection "
-                "at its point, joined to the member."
-            )
-        if action.Representation is not None:
-            raise Ifc2CAError(
-                f"{where}: a load with geometry of its own is not supported; ifc2ca applies a load over the whole of "
-                "its item. Remove its geometry to load the whole item, or split the item where the load acts."
-            )
-
-    def _add_action_loads(
-        self,
-        item: dict,
-        action: ios.entity_instance,
-        data: dict,
-        load_cases: list[ios.entity_instance],
-    ):
-        load_group = self.get_load_group(action)
-        if is_load_case(load_group):
-            # An action grouped directly into its load case, whose coefficient is applied below.
-            load_group_coeff = 1.0
-            active_load_case_ids = [load_group.id()]
-        else:
-            load_group_coeff = 1.0 if load_group.Coefficient is None else load_group.Coefficient
-            active_load_case_ids = [lc.id() for lc in self.get_load_cases(load_group=load_group)]
-        load = action.AppliedLoad
-        si = self.units.attributes(load)
-
-        data["actions"].append(action.get_info() | {"AppliedLoad": si})
-        if item["geometry_type"] in ["Vertex", "Edge"]:
-            force_projection_coeff, moment_projection_coeff = None, None
-            if action.is_a("IfcStructuralPointAction") and load.is_a("IfcStructuralLoadSingleForce"):
-                FX = tempFX = si["ForceX"] if si["ForceX"] is not None else 0.0
-                FY = tempFY = si["ForceY"] if si["ForceY"] is not None else 0.0
-                FZ = tempFZ = si["ForceZ"] if si["ForceZ"] is not None else 0.0
-                MX = tempMX = si["MomentX"] if si["MomentX"] is not None else 0.0
-                MY = tempMY = si["MomentY"] if si["MomentY"] is not None else 0.0
-                MZ = tempMZ = si["MomentZ"] if si["MomentZ"] is not None else 0.0
-                force_projection_coeff = 1.0
-                moment_projection_coeff = 1.0
-                if action.GlobalOrLocal == "LOCAL_COORDS":
-                    # adjust for global/local
-                    FX = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 0])
-                    FY = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 1])
-                    FZ = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 2])
-                    MX = np.array([tempMX, tempMY, tempMZ]).dot(item["orientation"][:, 0])
-                    MY = np.array([tempMX, tempMY, tempMZ]).dot(item["orientation"][:, 1])
-                    MZ = np.array([tempMX, tempMY, tempMZ]).dot(item["orientation"][:, 2])
-
-            elif action.is_a("IfcStructuralLinearAction") and load.is_a("IfcStructuralLoadLinearForce"):
-                FX = tempFX = si["LinearForceX"] if si["LinearForceX"] is not None else 0.0
-                FY = tempFY = si["LinearForceY"] if si["LinearForceY"] is not None else 0.0
-                FZ = tempFZ = si["LinearForceZ"] if si["LinearForceZ"] is not None else 0.0
-                MX = tempMX = si["LinearMomentX"] if si["LinearMomentX"] is not None else 0.0
-                MY = tempMY = si["LinearMomentY"] if si["LinearMomentY"] is not None else 0.0
-                MZ = tempMZ = si["LinearMomentZ"] if si["LinearMomentZ"] is not None else 0.0
-                if action.GlobalOrLocal == "LOCAL_COORDS":
-                    # adjust for global/local and projected/true
-                    FX = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 0])
-                    FY = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 1])
-                    FZ = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 2])
-                    MX = np.array([tempMX, tempMY, tempMZ]).dot(item["orientation"][:, 0])
-                    MY = np.array([tempMX, tempMY, tempMZ]).dot(item["orientation"][:, 1])
-                    MZ = np.array([tempMX, tempMY, tempMZ]).dot(item["orientation"][:, 2])
-                    force_projection_coeff = 1.0
-                    moment_projection_coeff = 1.0
-                else:
-                    if action.ProjectedOrTrue == "PROJECTED_LENGTH":
-                        # A load per length of the member projected along the load acts on L sin(angle between
-                        # the load and the member), so per true length it is scaled by that sine. The clamp keeps
-                        # a load along the member, whose cosine can exceed 1 by rounding, at zero.
-                        if force_length := np.linalg.norm(np.array([FX, FY, FZ])):
-                            unit_force = np.array([FX, FY, FZ]) / force_length
-                            cosine = unit_force.dot(item["orientation"][0])
-                            force_projection_coeff = np.sqrt(max(0.0, 1 - cosine * cosine))
-                            assert force_projection_coeff >= 0, f"{force_projection_coeff}"
-                        else:
-                            force_projection_coeff = 1.0
-
-                        if moment_length := np.linalg.norm(np.array([MX, MY, MZ])):
-                            unit_moment = np.array([MX, MY, MZ]) / moment_length
-                            cosine = unit_moment.dot(item["orientation"][0])
-                            moment_projection_coeff = np.sqrt(max(0.0, 1 - cosine * cosine))
-                            assert moment_projection_coeff >= 0, f"{moment_projection_coeff}"
-                        else:
-                            moment_projection_coeff = 1.0
-                    else:
-                        force_projection_coeff = 1.0
-                        moment_projection_coeff = 1.0
-
-            else:
-                assert False, action
-
-            for iLC, load_case in enumerate(load_cases):
-                if load_case.id() in active_load_case_ids:
-                    assert force_projection_coeff is not None and moment_projection_coeff is not None
-                    load_case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
-                    data["loadGroups"].append(load_group.Name)
-                    data["loadsLC"]["FX"][iLC] += FX * load_group_coeff * load_case_coeff * force_projection_coeff
-                    data["loadsLC"]["FY"][iLC] += FY * load_group_coeff * load_case_coeff * force_projection_coeff
-                    data["loadsLC"]["FZ"][iLC] += FZ * load_group_coeff * load_case_coeff * force_projection_coeff
-                    data["loadsLC"]["MX"][iLC] += MX * load_group_coeff * load_case_coeff * moment_projection_coeff
-                    data["loadsLC"]["MY"][iLC] += MY * load_group_coeff * load_case_coeff * moment_projection_coeff
-                    data["loadsLC"]["MZ"][iLC] += MZ * load_group_coeff * load_case_coeff * moment_projection_coeff
-
-        elif item["geometry_type"] == "Face":
-            if action.is_a("IfcStructuralSurfaceAction") and load.is_a("IfcStructuralLoadPlanarForce"):
-                FX = tempFX = si["PlanarForceX"] if si["PlanarForceX"] is not None else 0.0
-                FY = tempFY = si["PlanarForceY"] if si["PlanarForceY"] is not None else 0.0
-                FZ = tempFZ = si["PlanarForceZ"] if si["PlanarForceZ"] is not None else 0.0
-                if action.GlobalOrLocal == "LOCAL_COORDS":
-                    # adjust for global/local and projected/true
-                    FX = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 0])
-                    FY = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 1])
-                    FZ = np.array([tempFX, tempFY, tempFZ]).dot(item["orientation"][:, 2])
-                    force_projection_coeff = 1.0
-                else:
-                    if action.ProjectedOrTrue == "PROJECTED_LENGTH":
-                        # A load per area of the surface projected along the load acts on A |cos(angle between the
-                        # load and the surface's normal)|.
-                        if force_length := np.linalg.norm(np.array([FX, FY, FZ])):
-                            unit_force = np.array([FX, FY, FZ]) / force_length
-                            force_projection_coeff = abs(unit_force.dot(item["orientation"][2]))
-                            assert force_projection_coeff >= 0, f"{force_projection_coeff}"
-                        else:
-                            force_projection_coeff = 1.0
-                    else:
-                        force_projection_coeff = 1.0
-
-            else:
-                assert False, action
-
-            for iLC, load_case in enumerate(load_cases):
-                if load_case.id() in active_load_case_ids:
-                    load_case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
-                    data["loadGroups"].append(load_group.Name)
-                    data["loadsLC"]["FX"][iLC] += FX * load_group_coeff * load_case_coeff * force_projection_coeff
-                    data["loadsLC"]["FY"][iLC] += FY * load_group_coeff * load_case_coeff * force_projection_coeff
-                    data["loadsLC"]["FZ"][iLC] += FZ * load_group_coeff * load_case_coeff * force_projection_coeff
-
-    @staticmethod
-    def _self_weight_coefficients(load_case: ios.entity_instance) -> np.ndarray | None:
-        """The load case's SelfWeightCoefficients times its coefficient, or None when it states no self-weight."""
-        coefficients = getattr(load_case, "SelfWeightCoefficients", None)
-        if not coefficients or not any(coefficients):
-            return None
-        case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
-        return np.array(coefficients, dtype=float) * case_coeff
-
-    def _weight_per_unit(self, member: dict) -> float:
-        """The weight of a member per length (a curve member: density times g times its section's area) or per
-        area (a surface member: density times g times its thickness), in N/m or N/m2; zero where its material
-        states no MassDensity."""
-        density = self._density(member["material"])
-        if density == 0.0:
-            return 0.0
-        if member["geometry_type"] == "Edge":
-            return density * GRAVITY * member_data.profile_area(self.parse_profile(member["profile"]))
-        return density * GRAVITY * member["Thickness"]
-
-    def _density(self, material: ios.entity_instance) -> float:
-        """The MassDensity a material states, in kg/m3, or 0 where it states none."""
-        psets = self.units.property_sets(material).values()
-        return float(next((p["MassDensity"] for p in psets if p.get("MassDensity") is not None), 0.0))
-
-    def _add_self_weight(self, members: list[dict], load_cases: list[ios.entity_instance]):
-        """Add the self-weight each load case states (its SelfWeightCoefficients, the share of the weight along
-        global x, y and z) to the loads of every member: a force per length along a curve member and a force per
-        area over a surface member, in global axes. Code_Aster takes these as the members' other distributed
-        loads are taken (FORCE_POUTRE, FORCE_COQUE), where PESANTEUR would add a second distributed load to beams
-        that also carry one, which it refuses."""
-        coefficients = [self._self_weight_coefficients(load_case) for load_case in load_cases]
-        if not any(c is not None for c in coefficients):
-            return
-        materials = dict.fromkeys(m["material"] for m in members if m["material"] is not None)
-        for material in [material for material in materials if not self._density(material)]:
-            logger.warning(
-                "Material %r states no MassDensity: its members carry no self-weight. Give it a MassDensity if they "
-                "should.",
-                material.Name,
-            )
-        for member in members:
-            weight = self._weight_per_unit(member)
-            if member["loads"] is None:
-                keys = ("FX", "FY", "FZ", "MX", "MY", "MZ") if member["geometry_type"] == "Edge" else ("FX", "FY", "FZ")
-                member["loads"] = {
-                    "actions": [],
-                    "loadGroups": [],
-                    "loadsLC": {key: np.zeros(len(load_cases)) for key in keys},
-                    "loadsCOMB": {key: None for key in keys},
-                }
-            loads = member["loads"]
-            for key in ("FX", "FY", "FZ"):
-                if key not in loads["loadsLC"]:
-                    loads["loadsLC"][key] = np.zeros(len(load_cases))
-                    loads["loadsCOMB"][key] = None
-            for iLC, c in enumerate(coefficients):
-                if c is None:
-                    continue
-                for axis, key in enumerate(("FX", "FY", "FZ")):
-                    loads["loadsLC"][key][iLC] += weight * c[axis]
-            for key in [key for key, load in loads["loadsLC"].items() if np.max(np.abs(load)) == 0.0]:
-                del loads["loadsLC"][key]
-                del loads["loadsCOMB"][key]
+        """The loads of a member or connection per load case, from its actions in the given load groups or load
+        cases (loads.item_loads)."""
+        actions = self.get_actions(item=self.file.by_id(item["id"]), load_group_ids=load_group_ids)
+        return loads.item_loads(self.units, item, actions, load_cases)
 
     def parse_item_results(
         self,
@@ -960,178 +620,20 @@ class Ifc2CA:
         reaction["result_type"] = None
 
     def parse_combination_loads(self, items, load_combinations, load_case_ids):
-        for item in items:
-            if item["loads"] is not None:
-                for key, _ in item["loads"]["loadsCOMB"].items():
-                    item["loads"]["loadsCOMB"][key] = np.array([0.0 for _ in load_combinations])
-
-        for iComb, comb in enumerate(load_combinations):
-            comb_factors = self.get_combination_factors(comb, load_case_ids)
-            # print(comb_factors)
-            for item in items:
-                if item["loads"] is None:
-                    continue
-                for key, load in item["loads"]["loadsLC"].items():
-                    item["loads"]["loadsCOMB"][key][iComb] = self._combine(comb_factors, load)
-
-    @staticmethod
-    def _combine(factors, values) -> float:
-        """Sum of each factor times its value, as the float nearest to the exact sum.
-
-        The sum is exact, in decimal, from the shortest decimal form of each number, so the written value
-        does not depend on how the platform sums floating-point numbers.
-        """
-        total = Decimal(0)
-        for factor, value in zip(factors, values):
-            total = _EXACT.add(total, _EXACT.multiply(Decimal(repr(float(factor))), Decimal(repr(float(value)))))
-        return float(total)
+        """Fill the items' loads per load combination (loads.add_combination_loads)."""
+        loads.add_combination_loads(self.file, items, load_combinations, load_case_ids)
 
     def get_combination_factors(self, load_combination, load_case_ids: list[int]):
-        comb_coeff = 1.0 if load_combination.Coefficient is None else load_combination.Coefficient
-        comb_factors = np.array([0.0 for _ in load_case_ids])
-        for assignment in self.get_combination_assignments(load_combination):
-            for group in assignment.RelatedObjects:
-                if group.id() in load_case_ids:
-                    iLC = load_case_ids.index(group.id())
-                    if assignment.is_a("IfcRelAssignsToGroupByFactor"):
-                        comb_factors[iLC] += assignment.Factor * comb_coeff
-                    else:
-                        comb_factors[iLC] += 1.0 * comb_coeff
-
-        return comb_factors
+        """The factor of each load case in a load combination (loads.combination_factors)."""
+        return loads.combination_factors(self.file, load_combination, load_case_ids)
 
     def get_load_totals(self, items: list[dict], load_cases: list[ios.entity_instance]) -> list[np.ndarray]:
-        """The resultant of each load case as the IFC model states it: forces FX FY FZ and moments MX MY MZ about
-        the global origin, in global axes and SI units, read from the IFC apart from the conversion
-        (parse_item_loads), so that a load lost or changed between the two shows when they are compared. items are the parsed members and
-        connections of the model; actions on other items are not counted, nor actions in no load group or load case.
-
-        A point load counts at its point, a line load as its intensity times the length of its member, or the
-        member's length projected along the load where the action says PROJECTED_LENGTH, at the member's middle, and
-        a planar load as its intensity times the area of its surface, or its area projected along the load, at the
-        surface's centroid. Local loads are turned to global axes with the item's axes."""
-        by_id = {item["id"]: item for item in items}
-        totals = []
-        for load_case in load_cases:
-            case_coeff = 1.0 if load_case.Coefficient is None else load_case.Coefficient
-            total = np.zeros(6)
-            # The actions of the case's load groups, then those grouped directly into the case.
-            direct = [
-                item
-                for rel in load_case.IsGroupedBy or []
-                for item in rel.RelatedObjects
-                if item.is_a("IfcStructuralAction")
-            ]
-            groups = [
-                (
-                    self.get_actions(load_group=load_group),
-                    1.0 if load_group.Coefficient is None else load_group.Coefficient,
-                )
-                for load_group in self.get_load_groups(load_case=load_case)
-            ] + [(direct, 1.0)]
-            for actions, group_coeff in groups:
-                for action in actions:
-                    rels = action.AssignedToStructuralItem
-                    item = by_id.get(rels[0].RelatingElement.id()) if rels else None
-                    if item is None:
-                        continue
-                    resultant = self._action_resultant(action, item)
-                    if resultant is None:
-                        logger.warning("Load conversion: %s is not counted in the IFC totals", self.get_ref_id(action))
-                        continue
-                    total += case_coeff * group_coeff * resultant
-            coefficients = self._self_weight_coefficients(load_case)
-            if coefficients is not None:
-                for item in items:
-                    if item["type"] in ("IfcStructuralCurveMember", "IfcStructuralSurfaceMember"):
-                        total += self._self_weight_resultant(item, coefficients)
-            totals.append(total)
-        return totals
-
-    def _self_weight_resultant(self, member: dict, coefficients: np.ndarray) -> np.ndarray:
-        """The self-weight of one member as the IFC states it: its weight per length or area times its length or
-        area, along the coefficients, at its middle or centroid; force and moment about the global origin."""
-        geometry = np.asarray(member["geometry"], dtype=float)
-        if member["geometry_type"] == "Edge":
-            size = float(np.linalg.norm(geometry[1] - geometry[0]))
-            where = geometry.mean(axis=0)
-        else:
-            first = geometry[0]
-            fan = [np.cross(a - first, b - first) / 2 for a, b in zip(geometry[1:-1], geometry[2:])]
-            area_vector = np.sum(fan, axis=0)
-            size = float(np.linalg.norm(area_vector))
-            normal = area_vector / size
-            weights = [float(t @ normal) for t in fan]
-            centres = [(first + a + b) / 3 for a, b in zip(geometry[1:-1], geometry[2:])]
-            where = sum(w * c for w, c in zip(weights, centres)) / sum(weights)
-        force = self._weight_per_unit(member) * size * coefficients
-        return np.concatenate([force, np.cross(where, force)])
+        """The resultant of each load case as the IFC model states it (loads.load_totals)."""
+        return loads.load_totals(self.units, items, load_cases)
 
     def get_combination_totals(self, load_combination: ios.entity_instance, load_cases, case_totals) -> np.ndarray:
         """The resultant of a load combination: its load cases' totals by their factors and its coefficient."""
-        coeff = 1.0 if load_combination.Coefficient is None else load_combination.Coefficient
-        total = np.zeros(6)
-        for rel in load_combination.IsGroupedBy or []:
-            factor = rel.Factor if rel.is_a("IfcRelAssignsToGroupByFactor") else 1.0
-            for case in rel.RelatedObjects:
-                if case in load_cases:
-                    total += coeff * factor * case_totals[load_cases.index(case)]
-        return total
-
-    def _action_resultant(self, action: ios.entity_instance, item: dict) -> np.ndarray | None:
-        """The force and the moment about the global origin of one action, or None for a load not counted."""
-        load = action.AppliedLoad
-        axes = np.asarray(item["orientation"], dtype=float)  # rows: the item's x, y and z in global axes
-        local = action.GlobalOrLocal == "LOCAL_COORDS"
-        projected = getattr(action, "ProjectedOrTrue", None) == "PROJECTED_LENGTH" and not local
-
-        si = self.units.attributes(load)
-
-        def vector(names):
-            values = np.array([si.get(name) or 0.0 for name in names], dtype=float)
-            return axes.T @ values if local else values
-
-        def across(direction, unit):
-            """The share of a length or area seen from the direction of a load: sin for a line, |cos| for a plane."""
-            length = np.linalg.norm(direction)
-            return 1.0 if length == 0.0 else unit(direction / length)
-
-        geometry = np.asarray(item["geometry"], dtype=float)
-        if load.is_a("IfcStructuralLoadSingleForce") and action.is_a("IfcStructuralPointAction"):
-            # A point action on a member is refused before the totals are read (_refuse_unsupported_action).
-            if item["geometry_type"] != "Vertex":
-                return None
-            force, moment = vector(("ForceX", "ForceY", "ForceZ")), vector(("MomentX", "MomentY", "MomentZ"))
-            where = geometry
-        elif load.is_a("IfcStructuralLoadLinearForce") and item["geometry_type"] == "Edge":
-            force = vector(("LinearForceX", "LinearForceY", "LinearForceZ"))
-            moment = vector(("LinearMomentX", "LinearMomentY", "LinearMomentZ"))
-            edge = geometry[1] - geometry[0]
-            length = float(np.linalg.norm(edge))
-            tangent = edge / length
-
-            def sine(unit):
-                return float(np.sqrt(max(0.0, 1.0 - float(unit @ tangent) ** 2)))
-
-            force = force * length * (across(force, sine) if projected else 1.0)
-            moment = moment * length * (across(moment, sine) if projected else 1.0)
-            where = geometry.mean(axis=0)
-        elif load.is_a("IfcStructuralLoadPlanarForce") and item["geometry_type"] == "Face":
-            force = vector(("PlanarForceX", "PlanarForceY", "PlanarForceZ"))
-            moment = np.zeros(3)
-            # A planar polygon: its vector area, and its centroid from a fan of triangles.
-            first = geometry[0]
-            fan = [np.cross(a - first, b - first) / 2 for a, b in zip(geometry[1:-1], geometry[2:])]
-            area_vector = np.sum(fan, axis=0)
-            area = float(np.linalg.norm(area_vector))
-            normal = area_vector / area
-            weights = [float(t @ normal) for t in fan]
-            centres = [(first + a + b) / 3 for a, b in zip(geometry[1:-1], geometry[2:])]
-            where = sum(w * c for w, c in zip(weights, centres)) / sum(weights)
-            force = force * area * (across(force, lambda unit: abs(float(unit @ normal))) if projected else 1.0)
-        else:
-            return None
-        return np.concatenate([force, moment + np.cross(where, force)])
+        return loads.combination_total(load_combination, load_cases, case_totals)
 
     def _check_shared_placement(self, model: ios.entity_instance, shared: np.ndarray):
         """IFC4 asks every structural item of an analysis model to use the model's SharedPlacement, so that the
@@ -1201,7 +703,7 @@ class Ifc2CA:
                 load_group_ids=load_group_ids + load_case_ids,
                 load_cases=load_cases,
             )
-        self._add_self_weight(members, load_cases)
+        loads.add_self_weight(self.units, members, load_cases)
         load_combinations = self.get_load_combinations(model=model)
         if len(load_combinations):
             self.parse_combination_loads(members + connections, load_combinations, load_case_ids)
@@ -1221,7 +723,7 @@ class Ifc2CA:
             combination["load_cases"] = [
                 item.Name
                 for item in ifcopenshell.util.element.get_grouped_by(self.file.by_id(combination["id"]))
-                if is_load_case(item)
+                if loads.is_load_case(item)
             ]
 
         data["members"] = members

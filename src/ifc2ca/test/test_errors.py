@@ -36,7 +36,7 @@ def project(portal_frame_path, tmp_path):
 
 def test_actions_without_load_are_logged(project, caplog):
     project.file.by_type("IfcStructuralLoadSingleForce")[0].ForceX = 0.0
-    with caplog.at_level(logging.WARNING, logger="ifc2ca.ifc2ca"):
+    with caplog.at_level(logging.WARNING, logger="ifc2ca.loads"):
         data = project.parse_model(project.get_models()[0])
     assert next(c for c in data["connections"] if c["Name"] == "N2")["loads"] is None
     assert "not accounted for in the load assignments" in caplog.text

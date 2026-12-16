@@ -36,7 +36,7 @@ import pytest
 
 from ifc2ca import Ifc2CA, ca2ifc
 from ifc2ca.__main__ import _write_csv, _write_nested
-from ifc2ca.ifc2ca import GRAVITY
+from ifc2ca.loads import GRAVITY
 from ifc2ca.units import unit_scale, unit_symbol
 
 
