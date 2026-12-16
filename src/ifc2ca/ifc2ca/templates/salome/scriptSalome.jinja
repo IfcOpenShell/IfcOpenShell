@@ -427,9 +427,7 @@ class MODEL:
 
                     tempgroup = bldMesh.GroupOnGeom(
                         el["linkPointObjs"][j][1],
-                        self.getGroupName(rel["related_connection"])
-                        + "_0DC_"
-                        + self.getGroupName(rel["related_connection"]),
+                        self.getGroupName(rel["related_connection"]) + "_0DC_%g" % rel["index"],
                         SMESH.NODE,
                     )
                     smesh.SetName(
@@ -460,7 +458,7 @@ class MODEL:
             if conn["geometry_type"] == "Face":
                 continue
             elements = [e for node in conn["nodes"] for e in bldMesh.GetNodeInverseElements(node, SMESH.ELEM0D)]
-            tempgroup = bldMesh.MakeGroupByIds(self.getGroupName(conn["ref_id"]), SMESH.ELEM0D, elements)
+            tempgroup = bldMesh.MakeGroupByIds(self.getGroupName(conn["ref_id"] + "_0D"), SMESH.ELEM0D, elements)
             smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"] + "_0D"))
 
         # The nodes strictly inside each stretch where curve connections overlap, of their lines and of their
