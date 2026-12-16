@@ -23,7 +23,7 @@ import shutil
 
 import pytest
 
-from ifc2ca import Ifc2CA
+from ifc2ca import Ifc2CA, loads
 
 
 @pytest.fixture
@@ -56,11 +56,11 @@ def test_a_large_combined_load_keeps_all_its_digits(project):
 
 def test_a_combination_is_summed_in_decimal():
     # The roof joists of the ACCORD paper's model under LLC-2: 1.35 x 0.225 + 0.75 x 0.45 = 0.64125.
-    assert Ifc2CA._combine([1.35, 0.75], [-0.225, -0.45]) == -0.64125
-    assert Ifc2CA._combine([1.0], [1.234565]) == 1.234565
-    assert Ifc2CA._combine([1.35, 1.5], [-12000.0, 8000.0]) == -4200.0
+    assert loads.combine([1.35, 0.75], [-0.225, -0.45]) == -0.64125
+    assert loads.combine([1.0], [1.234565]) == 1.234565
+    assert loads.combine([1.35, 1.5], [-12000.0, 8000.0]) == -4200.0
     # Summed in floating point, 0.1 + 0.2 is 0.30000000000000004.
-    assert Ifc2CA._combine([1.0, 1.0], [0.1, 0.2]) == 0.3
+    assert loads.combine([1.0, 1.0], [0.1, 0.2]) == 0.3
 
 
 def test_a_combination_carries_the_load_the_ifc_states(project):

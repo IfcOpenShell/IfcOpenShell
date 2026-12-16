@@ -28,7 +28,7 @@ import ifcopenshell.api.unit
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.ifc2ca import GRAVITY
+from ifc2ca.loads import GRAVITY
 
 
 def _parse(ifc_file):
