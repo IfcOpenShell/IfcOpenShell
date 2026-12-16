@@ -10,6 +10,8 @@
 - A material without a `MassDensity` weighs nothing, with a warning naming it, where a case with self-weight was refused, and its `RHO` is written as 0.0, where it was left empty and the command file did not parse
 - A value a relation's condition leaves unset is rigid, as a relation that states no condition is, where it was free. A connection's own condition stays free where it leaves a value unset
 - Directions of connection nodes that no member, restraint or spring reaches, such as the rotations of a hinge that every relationship releases, are restrained on the connection, which changes no result, with a warning naming the connections and the directions and asking for the model to restrain them. The model was refused, and run with Code_Aster stopping on the singular matrix under `--skip-connection-check`, which now concerns the relationships that do not reach their connections alone
+- Salome joins the members and connections that the connection check takes as meeting: each partition merges shapes closer than the model's tolerance. With its own tolerance, 1e-7 in the model's unit, a member drawn 2 micrometres past its connection got an element that short, on which Code_Aster stopped with a zero pivot (`FACTOR_11`), and a connection drawn a hair beside a member, or a support a hair off a slab, was left unjoined to it
+- Points are written to Code_Aster as (x, y) only when every node of the mesh lies at one z, exactly, as Code_Aster tests it, the nodes read from the mesh file. A support a hair off a slab's plane stopped the run (`MODELISA9_23`)
 
 ## 14/12/26
 

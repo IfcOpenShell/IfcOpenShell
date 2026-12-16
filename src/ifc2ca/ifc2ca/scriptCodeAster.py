@@ -435,8 +435,9 @@ class CommandFileConstructor:
             f.write(start_process.render())
 
             read_mesh = self.env.get_template("codeaster/read_mesh.jinja")
-            # Code_Aster takes a mesh at one z as plane, and its points as (x, y).
-            flat = is_flat(data)
+            # Code_Aster takes a mesh at one z as plane, and its points as (x, y): asked only when points are written.
+            writes_points = tie_points or any("coordinates" in group for group in spring_groups)
+            flat = bool(writes_points) and is_flat(data, mesh_path)
             f.write(
                 read_mesh.render(
                     tie_points=tie_points,

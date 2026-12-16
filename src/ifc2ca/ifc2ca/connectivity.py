@@ -37,7 +37,9 @@ rows; that is quicker, and taken there.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
+import h5py
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -412,13 +414,25 @@ def plan_springs(data: dict, mesh) -> list[dict]:
     return points + groups
 
 
-def is_flat(data: dict) -> bool:
-    """Whether all the model lies at one z. Code_Aster then takes the mesh as plane, and a point as (x, y)."""
-    zs = []
-    for item in data["members"] + data["connections"]:
-        geometry = item["geometry"]
-        zs.extend([geometry[2]] if item["geometry_type"] == "Vertex" else [p[2] for p in geometry])
-    return bool(zs) and max(zs) - min(zs) <= model_tolerance(data)
+def is_flat(data: dict, mesh_path=None) -> bool:
+    """Whether Code_Aster takes the mesh as plane, and a point as (x, y): every node at one z, exactly. A node a
+    hair off it makes the mesh three-dimensional to Code_Aster. The nodes are read from the mesh file when it is
+    given, as Salome merges points closer than the model's tolerance at a place of its own; else the model's
+    points are."""
+    if mesh_path is not None and Path(mesh_path).exists():
+        with h5py.File(mesh_path, "r") as f:
+            (mesh,) = f["ENS_MAA"].values()
+            (step,) = [group for group in mesh.values() if isinstance(group, h5py.Group)]
+            coordinates = np.asarray(step["NOE"]["COO"], dtype=float)
+        # MED keeps the coordinates by axis: every x, then every y, then every z.
+        zs = coordinates[2 * (coordinates.size // 3) :]
+    else:
+        zs = []
+        for item in data["members"] + data["connections"]:
+            geometry = item["geometry"]
+            zs.extend([geometry[2]] if item["geometry_type"] == "Vertex" else [p[2] for p in geometry])
+        zs = np.array(zs, dtype=float)
+    return bool(zs.size) and bool((zs == zs[0]).all())
 
 
 def _end_points(conn: dict) -> list:

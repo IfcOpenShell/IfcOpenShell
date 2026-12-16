@@ -40,6 +40,11 @@ with open(json_path, "r") as f:
 split_points = json.loads(r"""{{ split_points }}""")
 # The stretches where curve connections overlap, whose inside nodes are grouped (connectivity.line_stretches).
 stretches = json.loads(r"""{{ stretches }}""")
+# The model's tolerance (connectivity.model_tolerance): points and shapes closer than it are the same, as the
+# connection check takes them. Each partition merges them; its own tolerance, 1e-7, would cut a member a hair
+# past its connection into an element as short as the overrun, and leave a connection a hair beside a member
+# unjoined to it.
+tolerance = {{ tolerance }}
 
 
 class MODEL:
@@ -107,7 +112,9 @@ class MODEL:
             shapeType = "EDGE"
         if geometry_type == "Face":
             shapeType = "FACE"
-        return self.geompy.MakePartition(objects, [], [], [], self.geompy.ShapeType[shapeType], 0, [], 1)
+        return self.geompy.MakePartition(
+            objects, [], [], [], self.geompy.ShapeType[shapeType], 0, [], 1, theFuzzyParam=tolerance
+        )
 
     def length(self, geometry):
         return (
@@ -529,7 +536,7 @@ class MODEL:
                         distance, nearest = min(
                             (sum((a - b) ** 2 for a, b in zip(places[n], xyz)) ** 0.5, n) for n in places
                         )
-                        if distance > tolLoc:
+                        if distance > tolerance:
                             print(f"NOTE: node {node} of {name} is {distance} from the nearest connection node")
                         segments.append(bldMesh.AddEdge([nearest, node]))
                     grpName.Add(segments)

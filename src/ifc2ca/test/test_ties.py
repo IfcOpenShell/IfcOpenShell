@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import GROUND, _redundant, model_tolerance
+from ifc2ca.connectivity import GROUND, _redundant, is_flat, model_tolerance
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
@@ -232,3 +232,11 @@ def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(s
     assert all(rows["empty"][i] is not written for rows, i in both_ends)
     others = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) < 2]
     assert others and not any(rows["empty"][i] for rows, i in others)
+
+
+@pytest.mark.parametrize("level, post, flat", [(0.0, None, True), (3.0, None, True), (3.0, 2.0e-6, False)])
+def test_points_are_written_in_the_plane_only_for_a_model_at_one_z(shells, level, post, flat):
+    """Code_Aster takes a mesh as plane, and its points as (x, y), only if every node is at one z, exactly: a plate
+    with a support a hair under it is three-dimensional to it. The Code_Aster tests read the mesh's own nodes."""
+    project = Ifc2CA(ifc_file=shells.plate(post=post, level=level))
+    assert is_flat(project.parse_model(project.get_models()[0])) is flat
