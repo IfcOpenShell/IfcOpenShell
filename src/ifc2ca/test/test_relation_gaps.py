@@ -87,7 +87,7 @@ def test_a_gap_is_refused_with_the_free_connections_by_name(portal_frame_path):
         CommandFileConstructor(data).prepare()
     message = str(refusal.value)
     assert message.startswith("2 relationship(s) join a member to a connection it does not reach:")
-    assert f"is 0.2 from IfcStructuralPointConnection #{knee.id()} 'N2'" in message
+    assert f"is 0.2 m from IfcStructuralPointConnection #{knee.id()} 'N2'" in message
     assert "IfcRelConnectsWithEccentricity" in message
 
 

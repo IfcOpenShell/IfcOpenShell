@@ -45,6 +45,7 @@ import pytest
 
 from ifc2ca import Ifc2CA, ca2ifc, results
 from ifc2ca.scriptCodeAster import CommandFileConstructor
+from ifc2ca.units import column_unit
 
 SALOME = os.environ.get("IFC2CA_SALOME")
 SALOME_IMAGE = os.environ.get("IFC2CA_SALOME_IMAGE")
@@ -651,3 +652,37 @@ def test_a_box_with_a_rigid_panel_at_sprung_joints_on_sprung_supports_balances(s
     joint, support = shells.BOX_VARIANTS["js"]
     analysis = analyse(shells.box(joint, support, first="none"), "box_js_rigid", 0.5)
     assert_balanced(analysis, _box_loads(shells))
+
+
+@pytest.mark.parametrize(
+    "name, mesh_size",
+    [("wall_on_springs", 0.5), ("eccentric_hinged_frame", 0.5), ("l_panels_weight", 0.25), ("sprung_box", 0.5)],
+)
+def test_a_model_restated_in_mm_and_kn_gives_the_same_results(shells, analyse, name, mesh_size):
+    """The model restated in mm, kN and the units made of them (shells.restated), meshed at the same size given in
+    mm, gives the same mesh and displacements, which Code_Aster computes in SI, and the same results read back,
+    in the file's units: line springs, point springs and joint springs, an eccentricity, a hinge, self-weight, and
+    point, line and planar loads."""
+    joint, support = shells.BOX_VARIANTS["js"]
+    original = {
+        "wall_on_springs": shells.wall_on_springs,
+        "eccentric_hinged_frame": lambda: shells.hinged_frame(beam_offset=0.3),
+        "l_panels_weight": lambda: shells.l_panels(self_weight=True),
+        "sprung_box": lambda: shells.box(joint, support, first="none"),
+    }[name]()
+    si = analyse(original, name, mesh_size)
+    mm = analyse(shells.restated(original), name + "_mm", mesh_size * 1000)
+    assert mm.points == pytest.approx(si.points, abs=1e-12)
+    for a, b in zip(mm.displacements, si.displacements):
+        assert a == pytest.approx(b, rel=1e-6, abs=1e-6 * np.abs(b).max())
+    assert len(mm.rows) == len(si.rows)
+    units = mm.project.units
+    columns = {column for row in si.rows for column, value in row.items() if isinstance(value, float)}
+    size = {column: max(abs(row.get(column) or 0.0) for row in si.rows) for column in columns}
+    for row_mm, row_si in zip(mm.rows, si.rows):
+        assert {k: v for k, v in row_mm.items() if not isinstance(v, float)} == {
+            k: v for k, v in row_si.items() if not isinstance(v, float)
+        }
+        for column in columns & set(row_si):
+            scale = units.scale(kind) if (kind := column_unit(column)) else 1.0
+            assert row_mm[column] * scale == pytest.approx(row_si[column], abs=1e-6 * size[column] + 1e-12), column

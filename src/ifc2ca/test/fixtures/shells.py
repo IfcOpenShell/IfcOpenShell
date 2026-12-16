@@ -35,6 +35,7 @@ import math
 
 import ifcopenshell
 import ifcopenshell.guid
+import ifcopenshell.util.unit
 
 # The box: plan X by Y, height H, shells of thickness T.
 BOX_X, BOX_Y, BOX_H, BOX_T = 6.0, 4.0, 3.0, 0.2
@@ -811,3 +812,144 @@ def tilted_panel(angle=TILT_ANGLE) -> ifcopenshell.file:
     b.curve_connection("Base", corners[0], corners[1], (0, 0, 1), "fixed", [(panel, "none")])
     b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -TILT_PRESSURE), "projected")])
     return b.finish()
+
+
+def every_kind() -> ifcopenshell.file:
+    """A model with a value of every kind ifc2ca reads, for the reading of units, not for an analysis: lengths (its
+    topology and placements, a thickness, an I-shape's dimensions and an eccentricity), section values stated in a
+    property set, a modulus and a density, springs at a point, along a line and over a surface, and point, line and
+    planar loads with moments, under self-weight."""
+    b = Builder("Every kind of value")
+    f = b.f
+    profile = f.create_entity(
+        "IfcIShapeProfileDef",
+        ProfileType="AREA",
+        ProfileName="I",
+        OverallWidth=0.15,
+        OverallDepth=0.3,
+        WebThickness=0.0071,
+        FlangeThickness=0.0107,
+    )
+    # MomentOfInertiaZ and TorsionalConstantX come from the shape.
+    f.create_entity(
+        "IfcProfileProperties",
+        Name="Pset_ProfileMechanical",
+        ProfileDefinition=profile,
+        Properties=[
+            b._property("CrossSectionArea", 5.38e-3, "IfcAreaMeasure"),
+            b._property("MomentOfInertiaY", 8.36e-5, "IfcMomentOfInertiaMeasure"),
+            b._property("WarpingConstant", 1.26e-7, "IfcWarpingConstantMeasure"),
+        ],
+    )
+    beam = b.beam("Beam", (0, 0, 0), (4, 0, 0), (0, 0, 1), profile)
+    corners = [(0, 1, 0), (4, 1, 0), (4, 3, 0), (0, 3, 0)]
+    slab = b.panel("Slab", corners, (0, 0, 1), (1, 0, 0), 0.2)
+    b.point_connection("Spring", (0, 0, 0), "spring:1e7:1e6", [(beam, "none")])
+    b.point_connection("Offset", (4, 0, -0.3), "pinned", [(beam, "none", 4.0)])
+    point = b.point_connection("Point", (2, 0, 0), "none", [(beam, "none")])
+    b.curve_connection("Edge", (0, 3, 0), (4, 3, 0), (0, 0, 1), "dof:k=1e6,t,k=2e6,t,f,k=3e5", [(slab, "none")])
+    b.surface_connection("Ground", corners, (0, 0, 1), (1, 0, 0), "spring:5e6:0", [(slab, "none")])
+    actions = [(point, "point", (1e3, 0.0, -5e3)), (beam, "line", (0.0, 0.0, -2e3))]
+    b.load_case("LC1", actions + [(slab, "planar", (0.0, 0.0, -3e3), "projected")], self_weight=(0.0, 0.0, -1.0))
+    for load in f.by_type("IfcStructuralLoadSingleForce"):
+        load.MomentY = 2e3
+    for load in f.by_type("IfcStructuralLoadLinearForce"):
+        load.LinearMomentX = 500.0
+    return b.finish()
+
+
+# Every kind of value restated (restated): its measure type and what one of its new unit is in SI.
+RESTATED = (
+    ("IfcLengthMeasure", 1e-3),
+    ("IfcPlaneAngleMeasure", math.pi / 180),
+    ("IfcForceMeasure", 1e3),
+    ("IfcTorqueMeasure", 1e3),
+    ("IfcLinearForceMeasure", 1e3),
+    ("IfcLinearMomentMeasure", 1e3),
+    ("IfcPlanarForceMeasure", 1e3),
+    ("IfcModulusOfElasticityMeasure", 1e6),
+    ("IfcShearModulusMeasure", 1e6),
+    ("IfcMassDensityMeasure", 1e3),
+    ("IfcAreaMeasure", 1e-6),
+    ("IfcMomentOfInertiaMeasure", 1e-12),
+    ("IfcWarpingConstantMeasure", 1e-18),
+    ("IfcLinearStiffnessMeasure", 1e6),
+    ("IfcRotationalStiffnessMeasure", 1e3),
+    ("IfcModulusOfLinearSubgradeReactionMeasure", 1e3),
+    ("IfcModulusOfRotationalSubgradeReactionMeasure", 1e3),
+    ("IfcModulusOfSubgradeReactionMeasure", 1e3),
+)
+
+
+def restated(ifc_file: ifcopenshell.file) -> ifcopenshell.file:
+    """A copy of the model with every value restated, and the project's units changed to match: lengths in mm,
+    angles in degrees, forces in kN, moments in kN.m, line loads in kN/m and kN.m/m, pressures in kN/m2, moduli in
+    N/mm2, densities in t/m3, section values in mm2, mm4 and mm6, and springs in kN/mm, kN.m/rad, kN/m2, kN/rad and
+    kN/m3. Each value is written to 12 digits, as a file states it: 0.3 m as 300 mm. ifc2ca must read it as the
+    original."""
+    f = ifcopenshell.file.from_string(ifc_file.to_string())
+
+    def restate(value, factor):
+        if isinstance(value, tuple):
+            return tuple(restate(v, factor) for v in value)
+        return float(f"{value / factor:.12g}")
+
+    for measure, factor in RESTATED:
+        for element, attribute, value in list(ifcopenshell.util.unit.iter_element_and_attributes_per_type(f, measure)):
+            if isinstance(value, ifcopenshell.entity_instance):
+                value.wrappedValue = restate(value.wrappedValue, factor)
+            else:
+                setattr(element, attribute.name(), restate(value, factor))
+
+    def si(kind, name, prefix=None):
+        return f.create_entity("IfcSIUnit", UnitType=kind, Name=name, Prefix=prefix)
+
+    def derived(kind, *elements):
+        return f.create_entity(
+            "IfcDerivedUnit",
+            UnitType=kind,
+            Elements=[f.create_entity("IfcDerivedUnitElement", Unit=u, Exponent=e) for u, e in elements],
+        )
+
+    mm, m, kn, n, rad = (
+        si("LENGTHUNIT", "METRE", "MILLI"),
+        si("LENGTHUNIT", "METRE"),
+        si("FORCEUNIT", "NEWTON", "KILO"),
+        si("FORCEUNIT", "NEWTON"),
+        si("PLANEANGLEUNIT", "RADIAN"),
+    )
+    degree = f.create_entity(
+        "IfcConversionBasedUnit",
+        Dimensions=f.create_entity("IfcDimensionalExponents", 0, 0, 0, 0, 0, 0, 0),
+        UnitType="PLANEANGLEUNIT",
+        Name="degree",
+        ConversionFactor=f.create_entity(
+            "IfcMeasureWithUnit",
+            ValueComponent=f.create_entity("IfcPlaneAngleMeasure", math.pi / 180),
+            UnitComponent=rad,
+        ),
+    )
+    units = [
+        mm,
+        degree,
+        kn,
+        derived("TORQUEUNIT", (kn, 1), (m, 1)),
+        derived("LINEARFORCEUNIT", (kn, 1), (m, -1)),
+        derived("LINEARMOMENTUNIT", (kn, 1), (m, 1), (m, -1)),
+        derived("PLANARFORCEUNIT", (kn, 1), (m, -2)),
+        derived("MODULUSOFELASTICITYUNIT", (n, 1), (mm, -2)),
+        derived("SHEARMODULUSUNIT", (n, 1), (mm, -2)),
+        derived("MASSDENSITYUNIT", (si("MASSUNIT", "GRAM", "MEGA"), 1), (m, -3)),
+        si("AREAUNIT", "SQUARE_METRE", "MILLI"),
+        derived("MOMENTOFINERTIAUNIT", (mm, 4)),
+        derived("WARPINGCONSTANTUNIT", (mm, 6)),
+        derived("LINEARSTIFFNESSUNIT", (kn, 1), (mm, -1)),
+        derived("ROTATIONALSTIFFNESSUNIT", (kn, 1), (m, 1), (rad, -1)),
+        derived("MODULUSOFLINEARSUBGRADEREACTIONUNIT", (kn, 1), (m, -2)),
+        derived("MODULUSOFROTATIONALSUBGRADEREACTIONUNIT", (kn, 1), (rad, -1)),
+        derived("MODULUSOFSUBGRADEREACTIONUNIT", (kn, 1), (m, -3)),
+    ]
+    (assignment,) = f.by_type("IfcUnitAssignment")
+    kinds = {unit.UnitType for unit in units}
+    assignment.Units = [u for u in assignment.Units if getattr(u, "UnitType", None) not in kinds] + units
+    return f

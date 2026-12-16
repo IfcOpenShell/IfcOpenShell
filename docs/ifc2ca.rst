@@ -102,10 +102,17 @@ connection they act on. A point load on a member, or a load with geometry of its
 before any file is written: put a point load on a point connection joined to the member, and split a
 member where a load acts on part of it.
 
+Every value is read in SI units, whatever units the file uses: in the unit its property states, if it states
+one, else in the unit the project's ``IfcUnitAssignment`` gives its kind, else in SI. The mesh, the command
+file and Code_Aster work in SI, and ``parse`` writes the model in SI, with the file's length unit under
+``length_unit``. Where the file assigns no unit to a kind of value it uses, while its unit of length, force,
+mass or angle is not SI, a warning names those kinds, as their values may have been meant in the file's other
+units: a planar load in a file in millimetres and kilonewtons that assigns no ``PLANARFORCEUNIT`` is read in
+N/m². Messages give lengths in the file's length unit.
+
 A load case's ``SelfWeightCoefficients`` load every member with its own weight, along the coefficients in
 global axes: a curve member by its density times g times its section's area per length, a surface member by
-its density times g times its thickness per area, with g = 9.81 m/s² taken as the weight of the model's mass
-unit in its force unit, so that a model in inches, pounds and pound-force is weighed as one in metres. They are
+its density times g times its thickness per area, with g = 9.81 m/s². They are
 written as the members' other distributed loads are, so that a beam carries one distributed load, which
 Code_Aster requires. A material that states no ``MassDensity`` weighs nothing, with a warning naming it.
 
@@ -170,7 +177,8 @@ files of several models keep apart in the one folder. The commands' options:
     - ``-o FILE``: the JSON file to write. Without it, the JSON is printed to standard output.
 
 ``mesh``
-    - ``--mesh-size SIZE``: the target element size, in model length units. Required.
+    - ``--mesh-size SIZE``: the target element size, in the file's length unit, which the mesh name keeps:
+      ``Model_14_v500`` for 500 mm. Required.
     - ``--salome PATH``: the Salome launcher. Without it or ``--salome-image``, the meshing script is written
       but not run.
     - ``--salome-image [IMAGE]``: run Salome in a container of the image, ``docker.io/simvia/salome:9.16.0``
@@ -211,17 +219,27 @@ The table has one row per member, load case or combination, and node of the memb
 Reactions have one row per case and support point, ``FX`` to ``MZ`` in global axes: the forces the supports
 apply to the structure, the ground restraints and the forces of the springs to the ground. A point where two
 supports meet is one row naming both. Values are written to CSV, JSON and IFC with nine significant digits, a
-change of 5e-10 of each value at most, in shorter files; ``Ifc2CA.read_results`` returns them as
-Code_Aster computed them, with every digit.
+change of 5e-10 of each value at most, in shorter files; ``Ifc2CA.read_results`` returns them with every
+digit.
 
-The JSON document holds the same values, nested by field, then case, then item. An item is keyed by its
+Results are given in the file's units, in CSV, JSON and IFC and by ``read_results``: positions and
+displacements in its length unit, rotations in its angle unit, forces in its force unit and moments in its
+torque unit. A surface member's forces and moments are per length, in its ``LINEARFORCEUNIT`` and
+``LINEARMOMENTUNIT``, and are written into the IFC file as ``IfcStructuralLoadLinearForce`` values. A CSV
+header names each column's unit, as ``DX [mm]``. A kind of result the file assigns no unit is given in SI,
+and writing into the IFC file adds that SI unit to its ``IfcUnitAssignment``, so that the file states the
+units of the results it holds.
+
+The JSON document holds the same values, nested by field, then case, then item, after the unit of each
+column under ``units``. An item is keyed by its
 ``GlobalId`` and holds its name under ``item`` and each column once, as the list of its values in the order of
 the rows, which for a member is the order of its nodes. A check has no item: under its case are its values.
 The file has no indentation; shortened, and broken into lines here:
 
 .. code-block:: text
 
-    {"InternalForces": {"LC1": {"1X9hJNEW16neephvIt_lyG": {"item": "Wall S", "node": [0, 1, ...],
+    {"units": {"x": "m", ..., "MYY": "N.m/m", ...},
+     "InternalForces": {"LC1": {"1X9hJNEW16neephvIt_lyG": {"item": "Wall S", "node": [0, 1, ...],
         "x": [0.0, 0.0, ...], ..., "MYY": [-9.7999823, -0.555713652, ...], ...}, ...}},
      "SolutionEquilibrium": {"LC1": {"applied_FX": 0.0, ..., "relative_force": 1.37273083e-13, ...}}}
 
@@ -233,6 +251,7 @@ so that, in Python:
     wall = data["InternalForces"]["LC1"]["1X9hJNEW16neephvIt_lyG"]
     wall["MYY"][i]  # MYY at the wall's node wall["node"][i], at (wall["x"][i], wall["y"][i], wall["z"][i])
     data["SolutionEquilibrium"]["LC1"]["relative_force"]
+    data["units"]["MYY"]  # "N.m/m"
 
 A point where two supports meet is keyed by both ``GlobalId`` values, as its row names them. Rows the document
 cannot keep apart are refused, for example an item without a ``GlobalId`` or two names under one.
