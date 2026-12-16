@@ -5,6 +5,9 @@
 - A failed `ExportMED` in the Salome script raises with its cause, where it printed a line and went on
 - A test checks that the mesh file is MED 4.0, which Code_Aster 17.4 reads
 - Remove `_deprecated`, the scripts of the first version
+- Refuse, before any file is written and naming them, the members without what the analysis needs: a material with a `YoungModulus` for every member, an `IfcMaterialProfileSet` with a material and a profile whose section ifc2ca can write for a curve member, and a material and a `Thickness` above zero for a surface member. They stopped with an `AttributeError`, or failed in Code_Aster. A `LOAD_TRANSFER` surface member needs neither
+- A profile's section takes the values its `Pset_ProfileMechanical` states, and those it leaves out from an I-shape's dimensions, with a warning naming them. A value missing without a formula for the shape is refused. A pset that left out the `TorsionalConstantX` wrote three section values, which Code_Aster refused, and a solid or hollow rectangle with a pset of other properties is now given by its dimensions
+- A material without a `MassDensity` weighs nothing, with a warning naming it, where a case with self-weight was refused, and its `RHO` is written as 0.0, where it was left empty and the command file did not parse
 
 ## 14/12/26
 
