@@ -546,7 +546,10 @@ class Ifc2CA:
             else:
                 return None
 
-        value = lambda v: v and v.wrappedValue  # an unset stiffness is None
+        # An unset stiffness is free (None) on a connection's own condition, and rigid on a relation's
+        # (should_fix_condition), as a relation that states no condition is.
+        unset = True if should_fix_condition else None
+        value = lambda v: unset if v is None else v.wrappedValue
 
         if geometry_type == "Vertex":
             return {
@@ -1528,9 +1531,10 @@ class Ifc2CA:
         launcher: str = "run_aster",
         check_connections: bool = True,
     ):
-        """Write the command and export files and run Code_Aster. A connection whose nodes have directions that
-        nothing reaches raises Ifc2CAError, naming them; with check_connections False it is logged as a warning
-        and the model is run as it is."""
+        """Write the command and export files and run Code_Aster. A relationship that joins a member to a
+        connection its topology does not reach raises Ifc2CAError, naming them; with check_connections False it is
+        logged as a warning and the model is run as it is. Directions of connection nodes that nothing reaches are
+        restrained, with a warning naming them."""
         model = self.file.by_id(mesh["structural_model_id"])
         json_path = self.folder_path / f"Model_{model.id()}.json"
 

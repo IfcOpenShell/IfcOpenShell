@@ -245,9 +245,10 @@ class CommandFileConstructor:
         relations are left out (see connectivity.plan_ties).
 
         A connection whose nodes have directions that no relation, restraint or spring reaches makes the model
-        singular, and so does a relationship joining a member to a connection its topology does not reach
-        (connectivity.relation_gaps). Both raise FreeConnectionsError, naming them; with check_connections False
-        they are logged as a warning and the model is written as it is."""
+        singular. Those directions reach nothing, so they are restrained on the connection's nodes, which changes
+        no result, and named in a warning. A relationship joining a member to a connection its topology does not
+        reach (connectivity.relation_gaps) raises FreeConnectionsError, naming it; with check_connections False it
+        is logged as a warning and the model is written as it is."""
         data = self.data
         members = data["members"]
         connections = data["connections"]
@@ -301,7 +302,6 @@ class CommandFileConstructor:
                 self.calculateConstraints(rel)
                 conn["related_members"].append(rel)
         # End <--
-        tie_points = plan_ties(data)
         find_free_directions(
             data,
             lambda rel: (
@@ -309,19 +309,44 @@ class CommandFileConstructor:
                 or (includeZeroLength1DSprings and rel["geometry_type"] == "Vertex")
             ),
         )
-        lines = []
+        held = free_connections_report(data)
+        if held:
+            logger.warning(
+                "\n".join(
+                    [
+                        f"The model leaves directions of {len(held)} connection(s) that no member, restraint or "
+                        "spring reaches, which Code_Aster cannot solve. ifc2ca restrains them, which changes no "
+                        "result. Restrain them in the model instead: make one of the connection's relationships "
+                        "rigid in them, restrain the connection, or give them a spring:",
+                        *held,
+                    ]
+                )
+            )
+        for conn in connections:
+            self._restrain(conn, conn["free_directions"])
+        tie_points = plan_ties(data)
         gaps = gaps_report(data)
         if gaps:
-            lines += [f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps]
-        report = free_connections_report(data)
-        if report:
-            lines += [f"{len(report)} connection(s) leave directions that Code_Aster cannot solve:", *report]
-        if lines:
-            message = "\n".join(lines)
+            message = "\n".join(
+                [f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps]
+            )
             if check_connections:
                 raise FreeConnectionsError(message)
             logger.warning(message)
         return tie_points
+
+    @staticmethod
+    def _restrain(conn, directions):
+        """Add rows to a connection's own restraint holding its nodes along each (degrees of freedom, direction)."""
+        liaisons = conn["liaisons"]
+        for dofs, direction in directions:
+            name = "dx" if tuple(dofs) == ("DX", "DY", "DZ") else "drx"
+            liaisons["names"].append(name)
+            liaisons["axes"].append(tuple(direction))
+            liaisons["sans"].append([])
+            liaisons["keep"].append(True)
+            liaisons["coeffs"].append(tuple(direction))
+            liaisons["dofs"].append(_dofs(name))
 
     def create_comm(self, path, cases, mesh_path=None, check_connections: bool = True):
         """Write the command file. The mesh (a MED file) is read when curve connections carry springs, for the

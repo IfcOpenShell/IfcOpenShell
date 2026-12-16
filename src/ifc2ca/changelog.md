@@ -8,6 +8,8 @@
 - Refuse, before any file is written and naming them, the members without what the analysis needs: a material with a `YoungModulus` for every member, an `IfcMaterialProfileSet` with a material and a profile whose section ifc2ca can write for a curve member, and a material and a `Thickness` above zero for a surface member. They stopped with an `AttributeError`, or failed in Code_Aster. A `LOAD_TRANSFER` surface member needs neither
 - A profile's section takes the values its `Pset_ProfileMechanical` states, and those it leaves out from an I-shape's dimensions, with a warning naming them. A value missing without a formula for the shape is refused. A pset that left out the `TorsionalConstantX` wrote three section values, which Code_Aster refused, and a solid or hollow rectangle with a pset of other properties is now given by its dimensions
 - A material without a `MassDensity` weighs nothing, with a warning naming it, where a case with self-weight was refused, and its `RHO` is written as 0.0, where it was left empty and the command file did not parse
+- A value a relation's condition leaves unset is rigid, as a relation that states no condition is, where it was free. A connection's own condition stays free where it leaves a value unset
+- Directions of connection nodes that no member, restraint or spring reaches, such as the rotations of a hinge that every relationship releases, are restrained on the connection, which changes no result, with a warning naming the connections and the directions and asking for the model to restrain them. The model was refused, and run with Code_Aster stopping on the singular matrix under `--skip-connection-check`, which now concerns the relationships that do not reach their connections alone
 
 ## 14/12/26
 

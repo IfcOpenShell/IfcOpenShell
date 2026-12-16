@@ -65,17 +65,20 @@ A solid or hollow rectangle that states none of them is given by its dimensions.
 material or its profile.
 
 Each member meets the connections it is related to. A relationship that joins a member to a connection
-its topology does not reach, such as a beam drawn short of its column or below its slab, is reported with
-the free connections below, naming the member, the connection and their distance. An intended offset is
-stated with ``IfcRelConnectsWithEccentricity``.
+its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``run``
+before it writes the command file, naming the member, the connection and their distance. An intended offset
+is stated with ``IfcRelConnectsWithEccentricity``. ``run --skip-connection-check`` writes and runs the model
+as it is, with the report as a warning.
+
+A relationship that states no condition, or leaves a value of its condition unset, is rigid in that
+direction. A connection's own condition is free where it leaves a value unset.
 
 Each connection needs every direction of its nodes reached by a member, a restraint or a spring. For
 example, at a hinge between a column and a beam, make the column's relationship to the connection rigid
 and release the rotations of the beam's only. If every relationship releases a rotation, nothing holds
-the connection's own rotation and Code_Aster cannot solve the model. ``run`` then stops before writing
-the command file and names each such connection and its free directions. ``run --skip-connection-check``
-writes and runs the model as it is, with the report as a warning; Code_Aster then stops on the singular
-matrix.
+the connection's own rotation and Code_Aster cannot solve the model as it is. ifc2ca then restrains the
+connection in those directions, which changes no result, and names each such connection and the directions
+in a warning, so that the model can be corrected.
 
 Point loads are read on point connections, and line and planar loads over the whole of the member or
 connection they act on. A point load on a member, or a load with geometry of its own, is refused by name

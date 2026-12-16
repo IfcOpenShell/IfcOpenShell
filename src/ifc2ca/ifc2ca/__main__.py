@@ -185,7 +185,7 @@ def _main(argv: list[str] | None) -> int:
     run.add_argument(
         "--skip-connection-check",
         action="store_true",
-        help="Run a model whose connections leave directions free, which Code_Aster then reports as singular",
+        help="Run a model whose relationships join members to connections they do not reach, with a warning",
     )
 
     results = commands.add_parser(

@@ -46,6 +46,23 @@ class TestParseAppliedCondition:
             "drz": None,
         }
 
+    def test_a_relation_reads_an_unset_value_as_rigid(self, converter):
+        # A relation that states no condition is rigid, and so is a direction its condition leaves unset; one it
+        # states free stays free.
+        condition = converter.file.create_entity(
+            "IfcBoundaryNodeCondition",
+            TranslationalStiffnessX=converter.file.create_entity("IfcLinearStiffnessMeasure", 1000.0),
+            RotationalStiffnessY=converter.file.create_entity("IfcBoolean", False),
+        )
+        assert converter.parse_applied_condition(condition, "Vertex", should_fix_condition=True) == {
+            "dx": 1000.0,
+            "dy": True,
+            "dz": True,
+            "drx": True,
+            "dry": False,
+            "drz": True,
+        }
+
     def test_face_with_unset_stiffness(self, converter):
         condition = converter.file.create_entity(
             "IfcBoundaryFaceCondition",
