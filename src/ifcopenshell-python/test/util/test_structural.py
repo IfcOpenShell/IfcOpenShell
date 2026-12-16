@@ -43,6 +43,13 @@ class StructuralModel:
             self.file, products=[self.beam, self.column, self.knee, self.foot], structural_analysis_model=self.model
         )
 
+    def make_placement(self, z, x):
+        origin = self.file.createIfcCartesianPoint((0.0, 0.0, 0.0))
+        axes = self.file.createIfcAxis2Placement3D(
+            origin, self.file.createIfcDirection(z), self.file.createIfcDirection(x)
+        )
+        return self.file.createIfcLocalPlacement(None, axes)
+
     def add_action(self, item):
         load = ifcopenshell.api.structural.add_structural_load(self.file, ifc_class="IfcStructuralLoadSingleForce")
         return ifcopenshell.api.structural.add_structural_activity(
@@ -392,13 +399,6 @@ class TestGetActivityLoadCases(test.bootstrap.IFC4, StructuralModel):
 
 
 class TestGetGlobalAxes(test.bootstrap.IFC4, StructuralModel):
-    def make_placement(self, z, x):
-        origin = self.file.createIfcCartesianPoint((0.0, 0.0, 0.0))
-        axes = self.file.createIfcAxis2Placement3D(
-            origin, self.file.createIfcDirection(z), self.file.createIfcDirection(x)
-        )
-        return self.file.createIfcLocalPlacement(None, axes)
-
     def test_the_project_axes_by_default(self):
         self.make_frame()
         assert numpy.allclose(subject.get_global_axes(self.add_action(self.knee)), numpy.eye(3))
@@ -427,6 +427,27 @@ class TestGetGlobalAxes(test.bootstrap.IFC4, StructuralModel):
         activity = self.add_action(self.knee)
         activity.ObjectPlacement = self.make_placement((0.0, 0.0, 1.0), (0.0, 1.0, 0.0))
         assert numpy.allclose(subject.get_global_axes(activity)[:, 0], [0, 1, 0])
+
+
+class TestGetGlobalAxesIFC2X3(test.bootstrap.IFC2X3, StructuralModel):
+    # IFC2X3 has no SharedPlacement.
+    def test_the_project_axes_by_default(self):
+        self.make_frame()
+        assert numpy.allclose(subject.get_global_axes(self.add_action(self.knee)), numpy.eye(3))
+
+    def test_the_activity_placement(self):
+        self.make_frame()
+        activity = self.add_action(self.knee)
+        activity.ObjectPlacement = self.make_placement((0.0, 0.0, 1.0), (0.0, 1.0, 0.0))
+        assert numpy.allclose(subject.get_global_axes(activity)[:, 0], [0, 1, 0])
+
+    def test_a_load_case_of_the_model(self):
+        self.make_frame()
+        case = ifcopenshell.api.structural.add_structural_load_case(self.file)
+        self.model.LoadedBy = [case]
+        activity = self.add_action(self.knee)
+        ifcopenshell.api.group.assign_group(self.file, products=[activity], group=case)
+        assert numpy.allclose(subject.get_global_axes(activity), numpy.eye(3))
 
 
 class TestIsProjected(test.bootstrap.IFC4):
