@@ -992,11 +992,8 @@ class Ifc2CA:
             return density * GRAVITY * _profile_area(self.parse_profile(member["profile"]))
         return density * GRAVITY * member["Thickness"]
 
-    def _density(self, material: ios.entity_instance | None) -> float:
-        """The MassDensity a material states, in kg/m3, or 0 where it states none (or the member has no material,
-        which only a LOAD_TRANSFER member may lack)."""
-        if material is None:
-            return 0.0
+    def _density(self, material: ios.entity_instance) -> float:
+        """The MassDensity a material states, in kg/m3, or 0 where it states none."""
         psets = self.units.property_sets(material).values()
         return float(next((p["MassDensity"] for p in psets if p.get("MassDensity") is not None), 0.0))
 
@@ -1281,14 +1278,18 @@ class Ifc2CA:
     def _check_member_data(self, members: list[dict]):
         """The analysis needs, for every member, a material that states a YoungModulus; for a curve member, a
         profile whose section ifc2ca can write; for a surface member, a Thickness above zero. Members without them
-        raise Ifc2CAError before any file is written, naming them, their material or their profile. A LOAD_TRANSFER
-        surface member is left out, as it needs neither. A section value a profile's properties leave out and its
-        shape gives is logged as a warning."""
+        raise Ifc2CAError before any file is written, naming them, their material or their profile, and so does a
+        LOAD_TRANSFER member, which passes its loads on without stiffness of its own, as ifc2ca does not pass them
+        on yet. A section value a profile's properties leave out and its shape gives is logged as a warning."""
         lines, materials, profiles = [], {}, {}
         for member in members:
-            if member["ObjectType"] == "LOAD_TRANSFER":
-                continue
             where = f"{member['ref_id'].replace('|', ' #')} '{member.get('Name') or ''}'"
+            if member["ObjectType"] == "LOAD_TRANSFER":
+                lines.append(
+                    f"{where}: it is a LOAD_TRANSFER member, which passes its loads on to the members it rests on "
+                    "without stiffness of its own; ifc2ca does not pass such loads on yet"
+                )
+                continue
             materialset, material = member["material_set"], member["material"]
             curve = member["geometry_type"] == "Edge"
             if materialset is None:
@@ -1746,8 +1747,6 @@ class Ifc2CA:
         return json.loads(json.dumps(data, cls=IFC2JSONEncoder))
 
     def _build_db(self, members: list[dict]) -> dict:
-        # Only a LOAD_TRANSFER member may have no material (_check_member_data), and it is left out here.
-        members = [item for item in members if item["material"] is not None]
         materials = {item["material"] for item in members}
         materialdb = dict(
             zip(
