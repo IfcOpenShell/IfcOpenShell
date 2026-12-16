@@ -202,6 +202,11 @@ class MODEL:
 
                 if not rel["eccentricity"]:
                     el["connObjs"][j] = self.makeObject(conn["geometry"], conn["geometry_type"])
+                    if el["geometry_type"] == "Edge" and conn["geometry_type"] == "Face":
+                        # A curve member's part on a surface connection is the stretch of its line on the surface.
+                        el["connObjs"][j] = self.geompy.MakeCommon(
+                            el["elemObj"], el["connObjs"][j], theFuzzyParam=tolerance
+                        )
                 else:
                     if conn["geometry_type"] == "Vertex":
                         geometry = rel["eccentricity"]["point_on_member"], conn["geometry"]
@@ -238,7 +243,8 @@ class MODEL:
         bldObjs = []
         bldObjs.extend([el["partObj"] for el in members])
         bldObjs.extend(flatten([[link for link in el["linkObjs"] if link] for el in members]))
-        bldObjs.extend([conn["connObj"] for conn in connections])
+        # A surface connection holds the nodes of its members inside it (scriptCodeAster), and has no mesh of its own.
+        bldObjs.extend([conn["connObj"] for conn in connections if conn["geometry_type"] != "Face"])
 
         bldComp = geompy.MakeCompound(bldObjs)
         # bldComp = geompy.MakePartition(bldObjs, [], [], [], self.geompy.ShapeType[buildingShapeType], 0, [], 1)
@@ -328,6 +334,8 @@ class MODEL:
                     )
 
         for conn in connections:
+            if conn["geometry_type"] == "Face":
+                continue
             # conn['connObj'] = geompy.RestoreGivenSubShapes(bldComp, [conn['connObj']], GEOM.FSM_GetInPlace, False, False)[0]
             geompy.addToStudyInFather(bldComp, conn["connObj"], self.getGroupName(conn["ref_id"]))
 
@@ -451,6 +459,9 @@ class MODEL:
                     )
 
         for conn in connections:
+            if conn["geometry_type"] == "Face":
+                conn["nodes"] = []
+                continue
             tempgroup = bldMesh.GroupOnGeom(conn["connObj"], self.getGroupName(conn["ref_id"]), SMESH.NODE)
             smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"]))
             nodesId = bldMesh.GetIDSource(tempgroup.GetNodeIDs(), SMESH.NODE)
@@ -460,9 +471,6 @@ class MODEL:
             if conn["geometry_type"] == "Edge":
                 tempgroup = bldMesh.GroupOnGeom(conn["connObj"], self.getGroupName(conn["ref_id"]), SMESH.EDGE)
                 smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"]))
-            if conn["geometry_type"] == "Face":
-                tempgroup = bldMesh.GroupOnGeom(conn["connObj"], self.getGroupName(conn["ref_id"]), SMESH.FACE)
-                smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"]))
 
         # A 0D element on every connection node, made in one operation (the editor's cost per call grows with
         # the mesh), then each connection's group of the 0D elements on its nodes.
@@ -470,6 +478,8 @@ class MODEL:
         if all_nodes:
             bldMesh.Add0DElementsToAllNodes(bldMesh.GetIDSource(all_nodes, SMESH.NODE))
         for conn in connections:
+            if conn["geometry_type"] == "Face":
+                continue
             elements = [e for node in conn["nodes"] for e in bldMesh.GetNodeInverseElements(node, SMESH.ELEM0D)]
             tempgroup = bldMesh.MakeGroupByIds(self.getGroupName(conn["ref_id"]), SMESH.ELEM0D, elements)
             smesh.SetName(tempgroup, self.getGroupName(conn["ref_id"] + "_0D"))

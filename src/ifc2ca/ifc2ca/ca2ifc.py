@@ -242,8 +242,9 @@ def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, dat
 
 def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, scope):
     """One reaction per support connection and case, in global axes: an IfcStructuralPointReaction at a point
-    support, an IfcStructuralCurveReaction along a curve support with one value per support point. A point shared
-    by two supports is written with the first of them. Returns the rows of results.reaction_rows."""
+    support, an IfcStructuralCurveReaction along a curve support and an IfcStructuralSurfaceReaction over a surface
+    support, with one value per support point. A point shared by two supports is written with the first of them.
+    Returns the rows of results.reaction_rows."""
     from .connectivity import model_tolerance
     from .results import REACTIONS, reaction_rows, support_points
 
@@ -290,6 +291,26 @@ def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, sco
                     Name=name,
                     GlobalOrLocal="GLOBAL_COORDS",
                     AppliedLoad=loads[0],
+                )
+            elif conn["geometry_type"] == "Face":
+                # Each support point by its x and y in the surface's own axes, from the origin of its plane.
+                origin = np.array(conn["origin"], dtype=float)
+                axes = np.array(conn["orientation"], dtype=float)[:2]
+                reaction = ifc_file.create_entity(
+                    "IfcStructuralSurfaceReaction",
+                    GlobalId=ios.guid.new(),
+                    Name=name,
+                    GlobalOrLocal="GLOBAL_COORDS",
+                    PredefinedType="DISCRETE",
+                    AppliedLoad=ifc_file.create_entity(
+                        "IfcStructuralLoadConfiguration",
+                        Name=name,
+                        Values=loads,
+                        Locations=[
+                            tuple(written(float(v)) for v in axes @ (point["coordinates"] - origin))
+                            for point, _ in mine
+                        ],
+                    ),
                 )
             else:
                 start = np.array(conn["geometry"][0], dtype=float)

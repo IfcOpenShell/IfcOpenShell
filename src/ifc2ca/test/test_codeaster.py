@@ -442,12 +442,71 @@ def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, anal
     assert drawn.largest(0, 2) == pytest.approx(exact.largest(0, 2), rel=1e-6)
 
 
-def assert_reactions_written(analysis, entity):
-    """The reactions in the IFC file are those of read_results, one value per support point, none twice, written to
-    nine significant digits."""
+def _euler_beam_deflections(xs, held, ei, load):
+    """The deflections of an Euler beam over the nodes at xs, the nodes where held is True kept from deflecting
+    and free to turn, under a load at its last node: Euler beam elements give them exactly at the nodes."""
+    n = len(xs)
+    stiffness = np.zeros((2 * n, 2 * n))
+    for i in range(n - 1):
+        h = xs[i + 1] - xs[i]
+        element = np.array(
+            [
+                [12, 6 * h, -12, 6 * h],
+                [6 * h, 4 * h * h, -6 * h, 2 * h * h],
+                [-12, -6 * h, 12, -6 * h],
+                [6 * h, 2 * h * h, -6 * h, 4 * h * h],
+            ]
+        )
+        stiffness[2 * i : 2 * i + 4, 2 * i : 2 * i + 4] += ei / h**3 * element
+    force = np.zeros(2 * n)
+    force[2 * (n - 1)] = load
+    free = [d for d in range(2 * n) if d % 2 or not held[d // 2]]
+    solution = np.zeros(2 * n)
+    solution[free] = np.linalg.solve(stiffness[np.ix_(free, free)], force[free])
+    return solution[0::2]
+
+
+def test_a_beam_rooted_on_a_surface_support_deflects_as_on_a_support_at_each_node_under_it(shells, analyse):
+    """The surface support holds the beam's nodes under it from moving, and leaves them free to turn: the beam
+    deflects as an Euler beam with a support at each of those nodes, to a millionth."""
+    analysis = analyse(shells.rooted_beam(), "rooted_beam", 0.25)
+    p, c, side, e = shells.ROOTED_LOAD, shells.ROOTED_C, shells.FRAME_SIDE, shells.CONCRETE["E"]
+    assert_balanced(analysis, [(0.0, 0.0, -p)])
+    # One node at each place along the beam: the connections' nodes there are tied to the beam's.
+    xs, nodes = np.unique(np.round(analysis.points[:, 0], 9), return_index=True)
+    assert len(xs) > 8 and np.sum(xs <= c + 1e-9) >= 3
+    expected = _euler_beam_deflections(xs, xs <= c + 1e-9, e * side**4 / 12, -p)
+    assert analysis.displacements[0][nodes, 2] == pytest.approx(expected, rel=1e-6, abs=1e-9 * abs(expected[-1]))
+    analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Reactions"])
+    (reaction,) = analysis.project.file.by_type("IfcStructuralSurfaceReaction")
+    assert len(reaction.AppliedLoad.Values) == np.sum(xs <= c + 1e-9)
+
+
+def test_supports_on_nodes_a_surface_support_holds_change_nothing(shells, analyse):
+    """A slab cantilevers from two surface supports side by side, which share the nodes of their common edge. A
+    curve support along its edge, one across the border of the two and a post under it hold nodes that the
+    surface supports hold too: each node's rows are written once, and the slab deflects as without them, on the
+    same mesh. A column tied to the slab inside the second support, pinned at its foot, takes its share in both."""
+    held = analyse(shells.grounded_slab(held=True), "grounded_held", 0.25)
+    plain = analyse(shells.grounded_slab(held=False), "grounded_plain", 0.25)
+    x, y, q = shells.GROUND_X, shells.GROUND_Y, shells.GROUND_PRESSURE
+    for analysis in (held, plain):
+        assert_balanced(analysis, [(0.0, 0.0, -q * x * y)])
+    assert len(held.points) == len(plain.points)
+    assert held.displacements[0][:, :3] == pytest.approx(
+        plain.displacements[0][:, :3], abs=1e-9 * abs(plain.largest(0, 2))
+    )
+    assert plain.largest(0, 2) < 0.0
+    plain.project.write_results_to_ifc(plain.mesh, "LoadCase", ["Reactions"])
+    assert_reactions_written(plain, "IfcStructuralSurfaceReaction", "IfcStructuralPointReaction")
+
+
+def assert_reactions_written(analysis, *entities):
+    """The reactions in the IFC file, of the entities given, are those of read_results, one value per support
+    point, none twice, written to nine significant digits."""
     ifc_file = analysis.project.file
-    written = ifc_file.by_type(entity)
-    assert written
+    written = [reaction for entity in entities for reaction in ifc_file.by_type(entity)]
+    assert all(ifc_file.by_type(entity) for entity in entities)
     values = []
     for reaction in written:
         load = reaction.AppliedLoad

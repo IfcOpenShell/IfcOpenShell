@@ -152,8 +152,29 @@ class Builder:
     def _edge(self, a, b):
         return self.f.create_entity("IfcEdge", EdgeStart=self.vertex(a), EdgeEnd=self.vertex(b))
 
-    def panel(self, name, corners, normal, x_axis, thickness):
-        """A shell over the corners, counter-clockwise seen from the side the normal points to."""
+    def surface_connection(self, name, corners, normal, x_axis, condition, related):
+        """A surface connection over the corners, counter-clockwise seen from the side the normal points to.
+        related: (member, relationship condition specification) pairs."""
+        connection = self.f.create_entity(
+            "IfcStructuralSurfaceConnection",
+            GlobalId=self.guid(),
+            Name=name,
+            ObjectPlacement=self.placement,
+            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
+            AppliedCondition=self.condition(condition, "face"),
+        )
+        for member, spec in related:
+            self.f.create_entity(
+                "IfcRelConnectsStructuralMember",
+                GlobalId=self.guid(),
+                RelatingStructuralMember=member,
+                RelatedStructuralConnection=connection,
+                AppliedCondition=self.condition(spec, "face"),
+            )
+        self.items.append(connection)
+        return connection
+
+    def _face(self, corners, normal, x_axis):
         f = self.f
         edges = [
             f.create_entity("IfcOrientedEdge", EdgeElement=self._edge(a, b), Orientation=True)
@@ -178,12 +199,17 @@ class Builder:
             FaceSurface=plane,
             SameSense=True,
         )
+        return face
+
+    def panel(self, name, corners, normal, x_axis, thickness):
+        """A shell over the corners, counter-clockwise seen from the side the normal points to."""
+        f = self.f
         member = f.create_entity(
             "IfcStructuralSurfaceMember",
             GlobalId=self.guid(),
             Name=name,
             ObjectPlacement=self.placement,
-            Representation=self._topology("Face", face),
+            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
             PredefinedType="SHELL",
             Thickness=thickness,
         )
@@ -222,11 +248,16 @@ class Builder:
         )
 
     def condition(self, spec, kind):
-        """An IfcBoundaryEdgeCondition (kind "edge") or IfcBoundaryNodeCondition (kind "node"), or None."""
+        """An IfcBoundaryFaceCondition (kind "face", of the specification's translations), IfcBoundaryEdgeCondition
+        (kind "edge") or IfcBoundaryNodeCondition (kind "node"), or None."""
         values = _dof(spec)
         if values is None:
             return None
-        if kind == "edge":
+        if kind == "face":
+            names = [f"TranslationalStiffnessByArea{a}" for a in "XYZ"]
+            measures = ["IfcModulusOfSubgradeReactionMeasure"] * 3
+            entity = "IfcBoundaryFaceCondition"
+        elif kind == "edge":
             names = [f"TranslationalStiffnessByLength{a}" for a in "XYZ"] + [
                 f"RotationalStiffnessByLength{a}" for a in "XYZ"
             ]
@@ -623,6 +654,55 @@ def two_spans(beside: float = 0.0) -> ifcopenshell.file:
         b.point_connection(name, (x, 0, 0), "none", [(beam, "none")]) for name, x in (("P1", l / 2), ("P2", 1.5 * l))
     ]
     b.load_case("LC1", [(point, "point", (0.0, 0.0, -SPANS_LOAD)) for point in loads])
+    return b.finish()
+
+
+# A beam whose root lies on a surface support holding its translations, with a point load at its tip. A point
+# connection at the root holds its twist alone, which the surface support does not.
+ROOTED_L, ROOTED_C, ROOTED_LOAD = 3.0, 1.0, 10.0e3
+
+
+def rooted_beam(support="pinned", relation="none") -> ifcopenshell.file:
+    b = Builder("Beam rooted on a surface support")
+    l, c = ROOTED_L, ROOTED_C
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beam = b.beam("Beam", (0, 0, 0), (l, 0, 0), (0, 0, 1), profile)
+    ground = [(0, -0.5, 0), (c, -0.5, 0), (c, 0.5, 0), (0, 0.5, 0)]
+    b.surface_connection("Ground", ground, (0, 0, 1), (1, 0, 0), support, [(beam, relation)])
+    b.point_connection("Twist", (0, 0, 0), "dof:f,f,f,t,f,f", [(beam, "none")])
+    tip = b.point_connection("Tip", (l, 0, 0), "none", [(beam, "none")])
+    b.load_case("LC1", [(tip, "point", (0.0, 0.0, -ROOTED_LOAD))])
+    return b.finish()
+
+
+# A slab cantilevered from two surface supports side by side, holding its translations, the first under
+# x = 0 to 1 and the second under x = 1 to 2, under a uniform pressure. With held, a curve support along its edge at
+# x = 0, a curve support across the border of the two at y = 1, from x = 0 to 1.5, and a post at (0.5, 0.5) also
+# hold it, on nodes the surface supports hold; without, the same connections hold nothing and only join the slab,
+# so that the mesh is the same. Both have a column under the slab at (1.5, 1.5), pinned at its foot.
+GROUND_X, GROUND_Y, GROUND_T, GROUND_PRESSURE = 4.0, 2.0, 0.2, 10.0e3
+
+
+def grounded_slab(held: bool = True) -> ifcopenshell.file:
+    b = Builder("Slab on two surface supports")
+    x, y = GROUND_X, GROUND_Y
+    slab = b.panel("Slab", [(0, 0, 0), (x, 0, 0), (x, y, 0), (0, y, 0)], (0, 0, 1), (1, 0, 0), GROUND_T)
+    for name, (x0, x1) in (("Ground 1", (0.0, 1.0)), ("Ground 2", (1.0, 2.0))):
+        corners = [(x0, 0, 0), (x1, 0, 0), (x1, y, 0), (x0, y, 0)]
+        b.surface_connection(name, corners, (0, 0, 1), (1, 0, 0), "pinned", [(slab, "none")])
+    condition = "pinned" if held else "none"
+    b.curve_connection("Edge", (0, 0, 0), (0, y, 0), (0, 0, 1), condition, [(slab, "none")])
+    b.curve_connection("Line", (0, y / 2, 0), (1.5, y / 2, 0), (0, 0, 1), condition, [(slab, "none")])
+    b.point_connection("Post", (0.5, 0.5, 0), condition, [(slab, "none")])
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    column = b.beam("Column", (1.5, 1.5, -3.0), (1.5, 1.5, 0), (1, 0, 0), profile)
+    b.point_connection("Joint", (1.5, 1.5, 0), "none", [(slab, "none"), (column, "none")])
+    b.point_connection("Foot", (1.5, 1.5, -3.0), "pinned", [(column, "none")])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -GROUND_PRESSURE))])
     return b.finish()
 
 

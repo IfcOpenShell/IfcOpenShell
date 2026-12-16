@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
 
+import inspect
 import itertools
 import logging
 from pathlib import Path
@@ -24,14 +25,17 @@ import meshlane
 import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
+from . import runtime
 from .connectivity import (
     DOF_NAMES,
     FreeConnectionsError,
     _dofs,
+    _kind,
     find_free_directions,
     free_connections_report,
     gaps_report,
     has_springs,
+    held_on_face,
     is_flat,
     line_stretches,
     model_tolerance,
@@ -114,7 +118,8 @@ class CommandFileConstructor:
         (connection's group, own, group 1, group 2, terms 1, terms 2, groups left out), each side a tuple of
         (degree of freedom, coefficient). A connection's own rows (its support) tie its nodes alone, so side 2
         is empty. A relation's rows tie the member's nodes to the connection's; `own` is False for an eccentric
-        relation, whose member nodes are not at the connection."""
+        relation, whose member nodes are not at the connection. The command file plans the rows of surface
+        supports itself (_surface_plan)."""
         rows = []
         for conn in connections:
             point = conn["geometry_type"] == "Vertex"
@@ -180,6 +185,75 @@ class CommandFileConstructor:
                 near[names[i]].add(names[j])
                 near[names[j]].add(names[i])
         return near
+
+    def _surface_plan(self, connections, tolerance):
+        """What the command file needs to plan the rows of surface supports on the mesh it reads
+        (runtime.plan_surface_ties): the supports' rows, the translation rows written near them that may hold the
+        same nodes, and the source of that module. None without rows of surface supports."""
+        supports, boxes = [], []
+        for conn in connections:
+            if conn["geometry_type"] != "Face":
+                continue
+            for rel in conn["related_members"]:
+                liaisons = rel["liaisons"]
+                rows = []
+                for i in range(len(liaisons["names"])):
+                    terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
+                    side1, side2 = self._short(terms, tuple((dof, 0.0) for dof, _ in terms))
+                    rows.append(
+                        {
+                            "axis": tuple(float(v) for v in liaisons["axes"][i]),
+                            "DDL_1": tuple(dof for dof, _ in side1),
+                            "COEF_MULT_1": tuple(float(c) for _, c in side1),
+                            "DDL_2": tuple(dof for dof, _ in side2),
+                            "COEF_MULT_2": tuple(float(c) for _, c in side2),
+                        }
+                    )
+                if rows:
+                    supports.append(
+                        {"node": ("member", rel["relating_member"]), "group": rel["groupName1"], "rows": rows}
+                    )
+            points = np.array(conn["geometry"], dtype=float).reshape(-1, 3)
+            boxes.append((points.min(axis=0) - tolerance, points.max(axis=0) + tolerance))
+        if not supports:
+            return None
+
+        def near(conn):
+            points = np.array(conn["geometry"], dtype=float).reshape(-1, 3)
+            low, high = points.min(axis=0), points.max(axis=0)
+            return any(np.all(low <= top) and np.all(bottom <= high) for bottom, top in boxes)
+
+        def written(liaisons, to, point):
+            """The translation rows written of the liaisons, from a node to `to` (None: the ground)."""
+            rows = [
+                i
+                for i, name in enumerate(liaisons["names"])
+                if _kind(name) == "T" and (liaisons["keep"][i] if point else not liaisons["empty"][i])
+            ]
+            return {
+                "to": to,
+                "axes": [tuple(float(v) for v in liaisons["axes"][i]) for i in rows],
+                "sans": [[] if point else list(liaisons["sans"][i]) for i in rows],
+            }
+
+        holders = []
+        for conn in connections:
+            if conn["geometry_type"] not in ("Vertex", "Edge") or not near(conn):
+                continue
+            point = conn["geometry_type"] == "Vertex"
+            node = ("conn", conn["ref_id"])
+            holders.append(
+                {"node": node, "group": conn["groupName"], "links": [written(conn["liaisons"], None, point)]}
+            )
+            for rel in conn["related_members"]:
+                if not rel["eccentricity"]:
+                    member = ("member", rel["relating_member"])
+                    links = [written(rel["liaisons"], node, point)]
+                    holders.append({"node": member, "group": rel["groupName1"], "links": links})
+        # The module's source after its licence header, which the command file carries already.
+        lines = inspect.getsource(runtime).splitlines()
+        source = "\n".join(lines[next(i for i, line in enumerate(lines) if line.startswith('"""')) :])
+        return {"source": source, "holders": repr(holders), "supports": repr(supports)}
 
     def _ties(self, connections, tolerance):
         """The LIAISON_GROUP occurrences of the tie rows, in short form (see _short). Rows of the same equation
@@ -300,8 +374,30 @@ class CommandFileConstructor:
                 else:
                     rel["groupName2"] = self.getGroupName(rel["related_connection"])
                 self.calculateConstraints(rel)
+                if conn["geometry_type"] == "Face":
+                    self._face_rows(conn, rel)
                 conn["related_members"].append(rel)
         # End <--
+        sprung = [
+            conn
+            for conn in connections
+            if conn["geometry_type"] == "Face"
+            and (
+                any(k > 0 for k in conn["stiffnesses"])
+                or any(has_springs(rel["appliedCondition"]) for rel in conn["related_members"])
+            )
+        ]
+        if sprung:
+            logger.warning(
+                "\n".join(
+                    [
+                        f"ifc2ca does not write the springs of surface connections yet. The members of {len(sprung)} "
+                        "surface connection(s) are held only in the directions that both the connection's condition "
+                        "and the relationship's hold rigidly:",
+                        *(f"{conn['ref_id'].replace('|', ' #')} '{conn.get('Name') or ''}'" for conn in sprung),
+                    ]
+                )
+            )
         find_free_directions(
             data,
             lambda rel: (
@@ -334,6 +430,24 @@ class CommandFileConstructor:
                 raise FreeConnectionsError(message)
             logger.warning(message)
         return tie_points
+
+    @staticmethod
+    def _face_rows(conn, rel):
+        """Replace a relationship's rows to a surface connection by rows holding the member's nodes inside it to the
+        ground, along the directions both the connection's condition and the relationship's hold rigidly
+        (connectivity.held_on_face). A surface condition holds no rotation."""
+        group = rel["groupName1"]
+        held = [] if rel["eccentricity"] else held_on_face(conn["liaisons"]["axes"], rel["liaisons"]["axes"])
+        rel["liaisons"] = {
+            "names": list(("dx", "dy", "dz")[: len(held)]),
+            "axes": [tuple(axis) for axis in held],
+            "sans": [[] for _ in held],
+            "keep": [True for _ in held],
+            "empty": [False for _ in held],
+            "groupNames": (group, group, group),
+            "coeffs": [tuple(axis) for axis in held],
+            "dofs": [("DX", "DY", "DZ") for _ in held],
+        }
 
     @staticmethod
     def _restrain(conn, directions):
@@ -382,6 +496,7 @@ class CommandFileConstructor:
         spring_groups = plan_springs(data, mesh if needs_mesh else None)
         tolerance = model_tolerance(data)
         self._mark_empty_edge_rows(edges, mesh, tie_points, tolerance)
+        surface = self._surface_plan(connections, tolerance)
 
         materials = data["db"]["materials"]
         for _, material in materials.items():
@@ -441,6 +556,7 @@ class CommandFileConstructor:
             f.write(
                 read_mesh.render(
                     tie_points=tie_points,
+                    surface=surface,
                     spring_groups=spring_groups,
                     tolerance=tolerance,
                     xyz=lambda c: tuple(c[:2]) if flat else tuple(c),
@@ -494,6 +610,7 @@ class CommandFileConstructor:
                     tuple=tuple,
                     rigidLinkGroupNames=rigidLinkGroupNames,
                     ties=self._ties(connections, tolerance),
+                    surface=surface,
                     unifiedConnections=[conn for conn in connections if len(conn["unifiedGroupNames"]) > 1],
                 )
             )

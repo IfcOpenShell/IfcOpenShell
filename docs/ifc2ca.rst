@@ -76,6 +76,14 @@ as one drawn exactly.
 A relationship that states no condition, or leaves a value of its condition unset, is rigid in that
 direction. A connection's own condition is free where it leaves a value unset.
 
+A surface connection with a condition holds the nodes of its members that lie on it, a slab's inside its
+face or a beam's along the stretch of the beam on it, in the directions that both its condition and the
+relationship hold rigidly. It has no mesh of its own. Where another support holds such a node already, a
+line or point support, or a second surface connection beside it, the command file leaves out the rows that
+would repeat at that node, working them out on the mesh Code_Aster reads. The reactions are written as an
+``IfcStructuralSurfaceReaction`` with a value at each node. The springs of a surface connection are not
+written yet: a warning names the connection, and its members are held only in its rigid directions.
+
 Each connection needs every direction of its nodes reached by a member, a restraint or a spring. For
 example, at a hinge between a column and a beam, make the column's relationship to the connection rigid
 and release the rotations of the beam's only. If every relationship releases a rotation, nothing holds
