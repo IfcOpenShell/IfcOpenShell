@@ -79,7 +79,8 @@ direction. A connection's own condition is free where it leaves a value unset.
 A member may meet only part of a curve connection's line: a beam crossing a line support, a beam lying along
 a stretch of it, or a slab whose edge support runs past its corners. The member is tied to the line where
 they meet, and the line's nodes that no member meets are held in the directions the line's own condition
-leaves free, which changes no result.
+leaves free, which changes no result. Two lines of one member that cross, such as two line supports under a
+slab, are tied there as lines meeting at their ends are.
 
 A surface connection with a condition holds the nodes of its members that lie on it, a slab's inside its
 face or a beam's along the stretch of the beam on it, in the directions that both its condition and the

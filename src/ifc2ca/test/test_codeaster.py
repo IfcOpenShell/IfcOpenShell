@@ -484,6 +484,25 @@ def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, anal
     assert drawn.largest(0, 2) == pytest.approx(exact.largest(0, 2), rel=1e-6)
 
 
+@pytest.mark.parametrize("mesh", [0.25, 0.6])
+def test_two_line_supports_crossing_under_a_plate_hold_it_as_four_meeting_at_the_crossing(shells, analyse, mesh):
+    """Two line supports cross under a plate, each drawn as one line: they hold it as the same supports drawn as
+    four lines meeting at the crossing, with the same reactions and deflection. With 0.6, a line drawn through
+    has a node at the crossing only where it is split there."""
+    through = analyse(shells.plate(cross="through"), f"plate_cross_{mesh:g}", mesh)
+    halves = analyse(shells.plate(cross="halves"), f"plate_halves_{mesh:g}", mesh)
+    a, q = shells.PLATE_A, shells.PLATE_PRESSURE
+    totals = []
+    for analysis in (through, halves):
+        assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+        reactions = _reactions_fz(analysis)
+        cross = sum(fz for item, fz in reactions.items() if item.startswith("Cross"))
+        totals.append({"Cross": cross, **{k: v for k, v in reactions.items() if not k.startswith("Cross")}})
+    assert totals[0]["Cross"] > 0.1 * q * a * a
+    assert totals[0] == pytest.approx(totals[1], rel=1e-6, abs=1e-6 * q * a * a)
+    assert through.largest(0, 2) == pytest.approx(halves.largest(0, 2), rel=1e-6)
+
+
 def _euler_beam_deflections(xs, held, ei, load):
     """The deflections of an Euler beam over the nodes at xs, the nodes where held is True kept from deflecting
     and free to turn, under a load at its last node: Euler beam elements give them exactly at the nodes."""

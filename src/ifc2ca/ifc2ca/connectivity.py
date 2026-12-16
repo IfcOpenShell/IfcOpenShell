@@ -26,12 +26,12 @@ along its own axes. Along a connection those ties form a star around each connec
 meet, at a corner shared by several joints or by two supports, the ties close a loop, and the last relation of
 the loop repeats what the others already impose. Code_Aster refuses a redundant relation.
 
-So at each point where connections end, the ties and restraints are taken row by row over the nodes at that
-point and the ground, each row a linear equation along its axis, and a row is kept only when the rows kept
-before it do not already imply it. Translations and rotations are taken apart, relations on all three axes of a
-kind before those on fewer. Where the axes of the relations on fewer axes are at right angles to each other, as
-the model's own are, the equations part by axis and a spanning tree of the ties along each axis keeps the same
-rows; that is quicker, and taken there.
+So at each point where connections end, or where two lines of one member cross, the ties and restraints are
+taken row by row over the nodes at that point and the ground, each row a linear equation along its axis, and a
+row is kept only when the rows kept before it do not already imply it. Translations and rotations are taken
+apart, relations on all three axes of a kind before those on fewer. Where the axes of the relations on fewer
+axes are at right angles to each other, as the model's own are, the equations part by axis and a spanning tree of
+the ties along each axis keeps the same rows; that is quicker, and taken there.
 """
 
 from __future__ import annotations
@@ -519,6 +519,29 @@ def _meets_whole_line(member: dict, conn: dict, tolerance: float) -> bool:
     return False
 
 
+def _line_crossings(data: dict, tolerance: float) -> list[tuple]:
+    """The points where two curve connections of one member cross inside both lines. Neither ends there, yet the
+    member's node there is tied to both, which plan_ties takes as at a point where connections end."""
+    lines = {conn["ref_id"]: conn for conn in data["connections"] if conn["geometry_type"] == "Edge"}
+    pairs = set()
+    for member in data["members"]:
+        refs = sorted(
+            {
+                rel["related_connection"]
+                for rel in member["connections"]
+                if not rel["eccentricity"] and rel["related_connection"] in lines
+            }
+        )
+        pairs.update((one, two) for i, one in enumerate(refs) for two in refs[i + 1 :])
+    points = []
+    for one, two in sorted(pairs):
+        segment = [tuple(np.array(p, dtype=float) for p in lines[two]["geometry"])]
+        for point in _crossings(segment, lines[one], tolerance):
+            if _inside_edge(point, lines[one], tolerance) and _inside_edge(point, lines[two], tolerance):
+                points.append(point)
+    return points
+
+
 def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     """The points inside each curve connection's line where the line, and the edges of the members it relates,
     are split before meshing, by curve connection ref_id, in order along the line.
@@ -529,10 +552,12 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     pairwise. So each point of a related member that lies inside the line splits the line and every related
     member's edge along it, and so does each point where the member's line, the border of its surface, or the border
     of a surface connection of that member crosses the line. So does every point where another connection ends
-    inside the line, so that the line has a node there for plan_ties to tie once."""
+    inside the line, or where another line of one of its members crosses it, so that the line has a node there for
+    plan_ties to tie once."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
-    ends = np.array([p for conn in data["connections"] for p in _end_points(conn)], dtype=float).reshape(-1, 3)
+    ends = [p for conn in data["connections"] for p in _end_points(conn)] + _line_crossings(data, tolerance)
+    ends = np.array(ends, dtype=float).reshape(-1, 3)
     # Each line's candidates are every connection's end points, then the points of the members it relates.
     candidates = {ref_id: [] for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
     relating = {ref_id: [] for ref_id in candidates}
@@ -585,7 +610,8 @@ def _points_inside_edge(points: np.ndarray, conn: dict, tolerance: float) -> np.
 
 
 def plan_ties(data: dict) -> list[dict]:
-    """Mark the relations to leave out at the points where connections end, and return those points.
+    """Mark the relations to leave out at the points where connections end, or where two lines of one member cross
+    (_line_crossings), and return those points.
 
     A curve connection that such a point lies inside takes part there as one ending there does: its line and the
     edges of its members have a node at the point (coupling_split_points), and its relations there are tied once
@@ -597,7 +623,7 @@ def plan_ties(data: dict) -> list[dict]:
     tolerance = model_tolerance(data)
     connections = data["connections"]
     end_points = [(i, p) for i, conn in enumerate(connections) for p in _end_points(conn)]
-    points = _cluster([p for _, p in end_points], tolerance)
+    points = _cluster([p for _, p in end_points] + _line_crossings(data, tolerance), tolerance)
     # The tests of _inside_edge, for every point against every connection's end points and lines at once.
     end_owner = np.array([i for i, _ in end_points], dtype=int)
     ends = np.array([p for _, p in end_points], dtype=float).reshape(-1, 3)
