@@ -32,4 +32,21 @@ mesh = DEFI_GROUP(
     ),
 )
 {%- endif %}
+{%- if surface %}
+
+# The rows of the surface supports, planned here on the mesh read above, whatever its size: where other rows
+# hold a member's node inside a surface support already, the support's rows that would repeat them are left out
+# at that node (ifc2ca, runtime.py).
+{{ surface.source }}
+
+
+surface_ties = plan_surface_ties(
+    np.reshape(mesh.getCoordinates().getValues(), (mesh.getNumberOfNodes(), -1)),
+    lambda name: mesh.getNodes(name) if mesh.hasGroupOfNodes(name) else [],
+    mesh.setGroupOfNodes,
+    {{ surface.holders }},
+    {{ surface.supports }},
+    {{ tolerance }},
+)
+{%- endif %}
 {{"\n"}}

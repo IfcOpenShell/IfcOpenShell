@@ -42,6 +42,10 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from .runtime import DEPENDENT as _DEPENDENT
+from .runtime import GROUND
+from .runtime import redundant_by_rank as _redundant_by_rank
+
 logger = logging.getLogger(__name__)
 
 DOF_NAMES = ("dx", "dy", "dz", "drx", "dry", "drz")
@@ -50,8 +54,6 @@ _KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
 # Points closer than this fraction of the model's extent are the same point.
 RELATIVE_TOLERANCE = 1e-6
 
-GROUND = ("ground",)
-
 
 def _dofs(name: str) -> tuple[str, str, str]:
     return ("DX", "DY", "DZ") if name in _KINDS["T"] else ("DRX", "DRY", "DRZ")
@@ -59,11 +61,6 @@ def _dofs(name: str) -> tuple[str, str, str]:
 
 def _kind(name: str) -> str:
     return "T" if name in _KINDS["T"] else "R"
-
-
-# A row is implied by the rows kept before it when less than this fraction of it lies outside their span: two
-# ties along axes about 1e-4 radians apart are one.
-_DEPENDENT = 1e-4
 
 
 class _UnionFind:
@@ -463,6 +460,28 @@ def _inside_edge(point, conn: dict, tolerance: float) -> bool:
     return np.linalg.norm(a + t * ab - point) <= tolerance
 
 
+def _border_points(face: dict, conn: dict, tolerance: float) -> list[tuple]:
+    """The points of a surface connection's border that may lie on a curve connection's line: its corners, and the
+    points of the line where a side of the border crosses it."""
+    corners = [np.array(p, dtype=float) for p in face["geometry"]]
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    u = b - a
+    points = [tuple(p) for p in corners]
+    for p, q in zip(corners, corners[1:] + corners[:1]):
+        v = q - p
+        w = a - p
+        uu, uv, vv, uw, vw = u @ u, u @ v, v @ v, u @ w, v @ w
+        det = uu * vv - uv * uv
+        # A side along the line meets it at its corners alone.
+        if det <= 1e-12 * uu * vv:
+            continue
+        s, t = (uv * vw - vv * uw) / det, (uu * vw - uv * uw) / det
+        slack = tolerance / np.sqrt(vv)
+        if 0.0 <= s <= 1.0 and -slack <= t <= 1.0 + slack and np.linalg.norm(a + s * u - p - t * v) <= tolerance:
+            points.append(tuple(a + s * u))
+    return points
+
+
 def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     """The points inside each curve connection's line where the line, and the edges of the members it relates,
     are split before meshing, by curve connection ref_id, in order along the line.
@@ -471,8 +490,9 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     edge, and the edge is meshed piece by piece from those vertices. The connection's line and the other members'
     edges along it are meshed the same way only if they are split at the same points, and their nodes are tied
     pairwise. So each point of a related member that lies inside the line splits the line and every related
-    member's edge along it. So does every point where another connection ends inside the line, so that the line
-    has a node there for plan_ties to tie once."""
+    member's edge along it, and so does each point where the border of a surface connection of that member meets
+    the line. So does every point where another connection ends inside the line, so that the line has a node there
+    for plan_ties to tie once."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
     ends = np.array([p for conn in data["connections"] for p in _end_points(conn)], dtype=float).reshape(-1, 3)
@@ -492,6 +512,10 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
             for rel in member["connections"]:
                 if rel["eccentricity"]:
                     candidates[ref_id].append(tuple(rel["eccentricity"]["point_on_member"]))
+                elif connections[rel["related_connection"]]["geometry_type"] == "Face":
+                    # The member's partition splits it where a surface connection's border meets the line too.
+                    face = connections[rel["related_connection"]]
+                    candidates[ref_id].extend(_border_points(face, connections[ref_id], tolerance))
     split = {}
     for ref_id, points in candidates.items():
         conn = connections[ref_id]
@@ -625,36 +649,6 @@ def _redundant_by_axis(whole: list[tuple], partial: list[tuple], indices: list[i
     return dropped
 
 
-def _redundant_by_rank(edges: list[tuple]) -> list[tuple]:
-    """The rows left out, in order, each one the rows kept before it span."""
-    nodes = {}
-    for a, b, *_ in edges:
-        for node in (a, b):
-            if node != GROUND:
-                nodes.setdefault(node, len(nodes))
-    # An orthonormal basis of the rows kept so far, in its first `count` rows: no more than the columns.
-    basis = np.empty((3 * len(nodes), 3 * len(nodes)))
-    count = 0
-    dropped = []
-    for a, b, liaisons, i, at_vertex in edges:
-        axis = np.asarray(liaisons["axes"][i], dtype=float)
-        row = np.zeros(3 * len(nodes))
-        for node, sign in ((a, 1.0), (b, -1.0)):
-            if node != GROUND:
-                row[3 * nodes[node] : 3 * nodes[node] + 3] += sign * axis
-        norm = float(np.linalg.norm(row))
-        kept = basis[:count]
-        residual = row - kept.T @ (kept @ row)
-        residual -= kept.T @ (kept @ residual)
-        left = float(np.linalg.norm(residual))
-        if left <= _DEPENDENT * norm:
-            dropped.append((liaisons, i, at_vertex))
-        else:
-            basis[count] = residual / left
-            count += 1
-    return dropped
-
-
 def line_stretches(data: dict) -> list[dict]:
     """The stretches of line where two curve connections or more overlap, between consecutive points where any of
     them ends or is split (coupling_split_points), each {"name", "connections", "a", "b", "tolerance"}: the
@@ -723,3 +717,12 @@ def plan_line_ties(data: dict, stretches: list[dict], groups) -> None:
             continue
         for liaisons, i, _ in _redundant(_relation_edges([connections[ref] for ref in stretch["connections"]])):
             liaisons["sans"][i].append(stretch["name"])
+
+
+def held_on_face(support_axes: list, relation_axes: list) -> list[tuple]:
+    """The directions in which a surface support holds the nodes of a member inside it: those that both the support
+    and the relationship hold rigidly. The member is tied to the support along the relationship's directions and
+    the support to the ground along its own, so its nodes are held along the directions common to both. The
+    support has no mesh of its own (the Salome script): the nodes of a mesh of its face would not match the
+    member's."""
+    return _complement(_complement(support_axes) + _complement(relation_axes))
