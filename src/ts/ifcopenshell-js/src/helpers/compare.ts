@@ -74,6 +74,29 @@ export function truthy(value: unknown): boolean {
   return Boolean(value);
 }
 
+/**
+ * Python's ordering of a and b: below 0 when a < b, 0 when equal, above 0 when a > b. Numbers, strings,
+ * Temporal dates and times (their static compare()), and lists and tuples item by item. Other values
+ * throw, as Python's TypeError.
+ */
+export function order(a: unknown, b: unknown): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  if (typeof a === 'boolean' || typeof b === 'boolean') return order(Number(a), Number(b));
+  if (typeof a === 'string' && typeof b === 'string') return a < b ? -1 : a > b ? 1 : 0;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      const result = order(a[i], b[i]);
+      if (result !== 0) return result;
+    }
+    return a.length - b.length;
+  }
+  if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && Object.getPrototypeOf(a) === Object.getPrototypeOf(b)) {
+    const compare = (a.constructor as { compare?: unknown }).compare;
+    if (typeof compare === 'function') return Number((compare as (x: unknown, y: unknown) => unknown)(a, b));
+  }
+  throw new TypeError(`'<' not supported between ${typeof a} and ${typeof b}`);
+}
+
 /** Python's str(value) for None and booleans ("None", "True", "False"); String() of anything else. */
 export function str(value: unknown): string {
   if (value === null || value === undefined) return 'None';

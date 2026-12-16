@@ -47,6 +47,11 @@ def parametrize(decorators, parameters):
         try:
             values = ast.literal_eval(decorator.args[1])
         except ValueError:
+            values = None
+        # range(...) of constants: its cases are known before the run.
+        if values is None and ast.unparse(decorator.args[1]).startswith("range("):
+            values = list(range(*(ast.literal_eval(a) for a in decorator.args[1].args)))
+        if values is None:
             return None, "pytest.mark.parametrize with cases computed at run time"
         values = [list(v) if len(names) > 1 else [v] for v in values]
         cases = [case | dict(zip(names, v)) for case in cases for v in values]

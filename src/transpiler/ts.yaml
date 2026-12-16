@@ -154,6 +154,8 @@ runtime_modules:
   # isodate and dateutil.parser, as util/date uses them (helpers/isodate); a timedelta is microseconds.
   isodate: {module: helpers.isodate, alias: isodate, members: {parse_duration: parseDuration, duration_isoformat: durationIsoformat, Duration: duration}}
   dateutil: {module: helpers.isodate, alias: isodate, members: {parser.isoparse: isoparse, parser.parse: parse}}
+  # random.Random, as the tests use it: CPython's Mersenne Twister and seeding (helpers/random).
+  random: {module: helpers.random, alias: pyRandom, members: {Random: random}}
   # A subset of numpy over nested JS arrays (helpers/linalg): broadcasting and axis= as in numpy, no dtypes.
   # members: the numpy names and their helpers/linalg names; another numpy name keeps its function a stub.
   numpy: {module: helpers.linalg, alias: linalg, members: {array: array, asarray: asarray, copy: copy, add: add, subtract: subtract, multiply: multiply, divide: divide, floor_divide: floorDivide, mod: mod, power: power, negative: negative, dot: dot, matmul: matmul, cross: cross, outer: outer, tensordot: tensordot, linalg.norm: norm, linalg.inv: inverse, linalg.det: det, transpose: transpose, eye: eye, identity: identity, zeros: zeros, ones: ones, full: full, empty: empty, zeros_like: zerosLike, ones_like: onesLike, linspace: linspace, arange: arange, tile: tile, concatenate: concatenate, vstack: vstack, hstack: hstack, column_stack: columnStack, stack: stack, expand_dims: expandDims, append: append, delete: del, roll: roll, pad: pad, where: where, nonzero: nonzero, flatnonzero: flatnonzero, any: any, all: all, sum: sum, mean: mean, prod: prod, min: min, max: max, amin: amin, amax: amax, ptp: ptp, argmax: argmax, argmin: argmin, round: round, around: round, abs: abs, absolute: abs, sign: sign, sqrt: sqrt, square: square, exp: exp, log: log, sin: sin, cos: cos, tan: tan, arcsin: arcsin, arccos: arccos, arctan: arctan, arctan2: arctan2, radians: radians, degrees: degrees, deg2rad: radians, rad2deg: degrees, floor: floor, ceil: ceil, isnan: isnan, isinf: isinf, isclose: isclose, allclose: allclose, array_equal: arrayEqual, minimum: minimum, maximum: maximum, clip: clip, frombuffer: frombuffer, reshape: reshape, ravel: ravel, shape: shape, ndim: ndim, size: size, greater: greater, less: less, equal: equal, logical_and: logicalAnd, logical_or: logicalOr, logical_not: logicalNot, newaxis: newaxis, float64: float64, float32: float32, int32: int32, int64: int64, uint32: uint32, intc: intc, bool_: bool_, float_: float64, int_: int64, double: float64}}
@@ -413,6 +415,20 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: copy}, args: [], keywords: []}
     when: this_module is not none and this_module.startswith("test.") and value | kind in ["unknown", "object", "pyobject", "sequence"]
     output: '{{ "helpers.compare" | use("equality") }}.copy({{ value | emit }})'
+  # all() and any() of untyped values, min() and max() of them, and their ordering: Python's truth and
+  # Python's ordering (helpers/compare), as for == above. Only in the generated tests.
+  - input: {node: Call, func: {node: Name, id: $name}, args: [$values], keywords: []}
+    when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and name in ["all", "any"] and name not in shadowed and values | element_kind not in ["boolean", "entity"]
+    output: 'Array.from<any>({{ values | iterable }}).{{ "every" if name == "all" else "some" }}({{ "helpers.compare" | use("equality") }}.truthy)'
+  - input: {node: Call, func: {node: Name, id: $name}, args: [$values], keywords: $keywords}
+    when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and name in ["min", "max"] and name not in shadowed and keywords | rejectattr("arg", "equalto", "default") | list | length == 0 and values | element_kind in ["unknown", "object", "pyobject", "sequence", "attribute"]
+    output: '{% set default = (keywords | selectattr("arg", "equalto", "default") | first) %}((items: any[]) => {% if default is defined %}items.length === 0 ? {{ default.value | emit }} : {% else %}items.length === 0 ? (() => { throw new Error("ValueError: {{ name }}() arg is an empty sequence"); })() : {% endif %}items.reduce((x: any, y: any) => {{ "helpers.compare" | use("equality") }}.order(y, x) {{ ">" if name == "max" else "<" }} 0 ? y : x))([...{{ values | iterable }}])'
+  - input: {node: Call, func: {node: Name, id: $name}, args: $args, keywords: []}
+    when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and name in ["min", "max"] and name not in shadowed and args | length > 1 and args | selectattr("__class__.__name__", "equalto", "Starred") | list | length == 0 and args | map("kind") | select("in", ["unknown", "object", "pyobject", "sequence", "attribute"]) | list
+    output: '[{% for arg in args %}{{ arg | emit }}{% if not loop.last %}, {% endif %}{% endfor %}].reduce((x: any, y: any) => {{ "helpers.compare" | use("equality") }}.order(y, x) {{ ">" if name == "max" else "<" }} 0 ? y : x)'
+  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
+    when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE"] and left | kind not in ["number", "string"] and right | kind not in ["number", "string"] and (left | kind in ["unknown", "object", "pyobject", "sequence", "attribute"] or right | kind in ["unknown", "object", "pyobject", "sequence", "attribute"])
+    output: '({{ "helpers.compare" | use("equality") }}.order({{ left | emit }}, {{ right | emit }}) {{ {"Lt": "<", "LtE": "<=", "Gt": ">", "GtE": ">="}[op.__class__.__name__] }} 0)'
   # A call of a function from a dict or a list (a dispatch table): positional arguments.
   - input: {node: Call, func: {node: Subscript}, args: $args, keywords: []}
     when: args | selectattr("__class__.__name__", "equalto", "Starred") | list | length == 0
@@ -1163,6 +1179,11 @@ rules:
   - input: {node: GeneratorExp, elt: $clause, generators: [{node: comprehension, target: $target, iter: $iterable,
       ifs: $filters, is_async: 0}]}
     output: 'Array.from<any>({{ iterable | iterable }}){% for filter in filters %}.filter(({{ target | emit }}: any) => {{ filter | condition }}){% endfor %}{% if clause | emit != target | emit %}.map(({{ target | emit }}: any) => ({{ clause | emit }})){% endif %}'
+  # A dict comprehension in a test with keys of unknown type (entities, mostly): a Map, as subscripts of it read it.
+  - input: {node: DictComp, key: $key, value: $value, generators: [{node: comprehension, target: $target,
+      iter: $iterable, ifs: $filters, is_async: 0}]}
+    when: this_module is not none and this_module.startswith("test.") and key | kind in ["unknown", "object", "pyobject", "attribute"]
+    output: 'new Map<any, any>(Array.from<any>({{ iterable | iterable }}){% for filter in filters %}.filter(({{ target | emit }}: any) => {{ filter | condition }}){% endfor %}.map(({{ target | emit }}: any) => [{{ key | emit }}, {{ value | emit }}] as const))'
   - input: {node: DictComp, key: $key, value: $value, generators: [{node: comprehension, target: $target,
       iter: $iterable, ifs: $filters, is_async: 0}]}
     when: node | kind == "map"
