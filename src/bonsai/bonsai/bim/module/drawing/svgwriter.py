@@ -1539,12 +1539,27 @@ class SvgWriter:
         dimension_text = element.Description
         dimension_data = DecoratorData.get_dimension_data(obj)
 
+        # One extension line length per vertex, counted across the splines in order.
+        extension_lines = dimension_data["extension_lines"]
+        vertex_index = 0
+
         assert isinstance(obj.data, bpy.types.Curve)
         for spline in obj.data.splines:
             points = self.get_spline_points(spline)
+            lengths = extension_lines[vertex_index : vertex_index + len(points)]
+            vertex_index += len(points)
+            previous_direction = None
             for i in range(len(points) - 1):
                 v0_global = matrix_world @ points[i].co.xyz
                 v1_global = matrix_world @ points[i + 1].co.xyz
+                direction = (v1_global - v0_global).normalized()
+                start_length = lengths[i] if i < len(lengths) else None
+                end_length = lengths[i + 1] if i + 1 < len(lengths) else None
+                # Segments of a straight string share their vertices' extension lines, so a
+                # vertex the previous segment already drew is not drawn twice.
+                if previous_direction is not None and helper.is_same_direction(previous_direction, direction):
+                    start_length = None
+                previous_direction = direction
                 self.draw_dimension_annotation(
                     v0_global,
                     v1_global,
@@ -1556,6 +1571,8 @@ class SvgWriter:
                     text_suffix=dimension_data["text_suffix"],
                     fill_bg=dimension_data["fill_bg"],
                     custom_unit=dimension_data["custom_unit"],
+                    extension_lines=(start_length, end_length),
+                    extension_line_gap=dimension_data["extension_line_gap"],
                 )
 
     def draw_measureit_arch_dimension_annotations(self) -> None:
@@ -1583,7 +1600,19 @@ class SvgWriter:
         text_suffix="",
         fill_bg=False,
         custom_unit=None,
+        extension_lines: tuple[Optional[float], Optional[float]] = (None, None),
+        extension_line_gap: float = 0.0,
     ) -> None:
+        """Draw one dimension segment: its line, its text and its extension lines.
+
+        :param extension_lines: for the segment's start and end vertex, the distance in
+            metres from the dimension line back to the point it measures, square to the
+            dimension line in the drawing. Positive is to the left of the segment's
+            direction as seen in the drawing, negative to the right. None or 0 draws
+            no extension line at that vertex.
+        :param extension_line_gap: paper millimetres left clear between the measured
+            point and the start of its extension line.
+        """
         offset = Vector([self.raw_width, self.raw_height]) / 2
         v0 = self.project_point_onto_camera(v0_global)
         v1 = self.project_point_onto_camera(v1_global)
@@ -1600,6 +1629,20 @@ class SvgWriter:
 
         line = self.svg.line(start=start, end=end, class_=" ".join(classes))
         self.svg.add(line)
+
+        # An extension line is not a dimension: it takes the annotation's classes but
+        # not its predefined type, so the stylesheet's dimension markers stay off it.
+        extension_classes = [c for c in classes if not c.startswith("PredefinedType-")] + ["extension-line"]
+        for vertex, length in ((start, extension_lines[0]), (end, extension_lines[1])):
+            if not length:
+                continue
+            extension_line = helper.get_extension_line(
+                vertex, perpendicular, length * self.svg_scale, gap=extension_line_gap
+            )
+            if extension_line:
+                self.svg.add(
+                    self.svg.line(start=extension_line[0], end=extension_line[1], class_=" ".join(extension_classes))
+                )
 
         text_tags = []
         text_tag_kwargs = {
