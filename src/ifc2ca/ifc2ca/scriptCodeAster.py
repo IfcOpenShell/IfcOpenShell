@@ -27,7 +27,6 @@ from jinja2 import Environment, FileSystemLoader
 from . import runtime
 from .connectivity import (
     DOF_NAMES,
-    _complement,
     _dofs,
     _kind,
     check_gaps,
@@ -411,7 +410,6 @@ class CommandFileConstructor:
             )
         for conn in connections:
             self._restrain(conn, conn["free_directions"])
-            conn["alone"] = self._alone_rows(conn) if conn["ref_id"] in partial else []
         tie_points = plan_ties(data)
         check_gaps(data, check_connections)
         return tie_points
@@ -432,35 +430,6 @@ class CommandFileConstructor:
             "coeffs": [tuple(axis) for axis in held],
             "dofs": [("DX", "DY", "DZ") for _ in held],
         }
-
-    def _alone_rows(self, conn):
-        """The LIAISON_GROUP occurrences holding a line's nodes that no member meets, grouped by the Salome script
-        where the mesh has such nodes, in the directions the line's own rows and springs leave free: tied to
-        nothing else, they would leave the model singular. They carry nothing, so this changes no result."""
-        reached = {"T": [], "R": []}
-        liaisons = conn["liaisons"]
-        for name, axis in zip(liaisons["names"], liaisons["axes"]):
-            reached[_kind(name)].append(axis)
-        for i, stiffness in enumerate(conn["stiffnesses"]):
-            if stiffness > 0:
-                reached[_kind(DOF_NAMES[i])].append(conn["orientation"][i % 3])
-        group = (conn["groupName"] + "_OFF",)
-        ties = []
-        for kind, dofs in (("T", ("DX", "DY", "DZ")), ("R", ("DRX", "DRY", "DRZ"))):
-            for direction in _complement(reached[kind]):
-                side1, side2 = self._short(tuple(zip(dofs, direction)), tuple((dof, 0.0) for dof in dofs))
-                ties.append(
-                    {
-                        "GROUP_NO_1": group,
-                        "GROUP_NO_2": group,
-                        "DDL_1": tuple(dof for dof, _ in side1),
-                        "DDL_2": tuple(dof for dof, _ in side2),
-                        "COEF_MULT_1": tuple(float(c) for _, c in side1),
-                        "COEF_MULT_2": tuple(float(c) for _, c in side2),
-                        "COEF_IMPO": 0.0,
-                    }
-                )
-        return ties
 
     @staticmethod
     def _restrain(conn, directions):
@@ -573,7 +542,6 @@ class CommandFileConstructor:
                     line_springs=line_springs,
                     surface=surface,
                     line_ties=line_ties,
-                    alone=[tie for conn in connections for tie in conn["alone"]],
                     tolerance=tolerance,
                 )
             )
@@ -628,7 +596,6 @@ class CommandFileConstructor:
                     ties=ties,
                     line_ties=bool(line_ties),
                     surface=surface,
-                    alone=[tie for conn in connections for tie in conn["alone"]],
                     unifiedConnections=[conn for conn in connections if len(conn["unifiedGroupNames"]) > 1],
                 )
             )

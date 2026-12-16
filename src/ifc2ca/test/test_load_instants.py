@@ -82,10 +82,12 @@ def test_a_frame_with_several_load_cases_is_written_as_before(portal_frame_path,
 
 
 def _without_ties(comm):
-    """The command file without its `connection = AFFE_CHAR_MECA(...)` statement, and that statement's ties as
-    rows (group 1, group 2, equation), each equation without zero terms and with its first coefficient positive."""
-    start = comm.index("connection = AFFE_CHAR_MECA(")
-    end = comm.index("\n)\n", start) + 3
+    """The command file without its `connection = AFFE_CHAR_MECA(...)` statement and the ties it takes, and those
+    ties as rows (group 1, group 2, equation), each equation without zero terms and with its first coefficient
+    positive."""
+    statement = comm.index("connection = AFFE_CHAR_MECA(")
+    start = comm.index("liaison_group = (") if "liaison_group = (" in comm else statement
+    end = comm.index("\n)\n", statement) + 3
     stub = {"AFFE_CHAR_MECA": lambda **k: k, "_F": lambda **k: k, "model": None}
     exec(comm[start:end], stub)
 

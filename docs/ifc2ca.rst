@@ -68,21 +68,24 @@ material or its profile.
 Each member meets the connections it is related to. A relationship that joins a member to a connection
 its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``mesh``
 before it writes any file, and ``run`` before it writes the command file, naming the member, the connection
-and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``.
-``--skip-connection-check`` meshes, writes and runs the model as it is, with the report as a warning, where
-Salome may stop on a connection it cannot find on a member. Shapes closer than the model's tolerance, a millionth of its extent,
-meet: the mesh joins a member and a connection that close as the connection check takes them, so that a beam
-drawn a hair past its connection or beside a support, or a support drawn a hair off a slab, is meshed and tied
-as one drawn exactly.
+and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``. A curve or
+surface connection lies on the members related to it, together: a line support running past its slab's
+corners or past the end of its beam, a line support that a beam only crosses, or a surface support larger
+than its slab is stopped the same way, naming the connection and a point of it off its members. A surface
+support related to a beam holds the beam's line, and may be wider. ``--skip-connection-check`` meshes, writes
+and runs the model as it is, with the report as a warning, where Salome may stop on a connection it cannot
+find on a member. Shapes closer than the model's tolerance, a millionth of its extent, meet: the mesh joins a
+member and a connection that close as the connection check takes them, so that a beam drawn a hair past its
+connection or beside a support, or a support drawn a hair off a slab, is meshed and tied as one drawn exactly.
 
 A relationship that states no condition, or leaves a value of its condition unset, is rigid in that
 direction. A connection's own condition is free where it leaves a value unset.
 
-A member may meet only part of a curve connection's line: a beam crossing a line support, a beam lying along
-a stretch of it, or a slab whose edge support runs past its corners. The member is tied to the line where
-they meet, and the line's nodes that no member meets are held in the directions the line's own condition
-leaves free, which changes no result. Two lines of one member that cross, such as two line supports under a
-slab, are tied there as lines meeting at their ends are.
+A member may meet only part of a curve connection's line: a beam crossing a line support that a slab or
+another beam lies along, or one of two beams lying end to end along it. The member is tied to the line where
+they meet, and a spring of its relationship stands for the length of line it lies on, none for a beam that
+only crosses it. Two lines of one member that cross, such as two line supports under a slab, are tied there
+as lines meeting at their ends are.
 
 A surface connection with a condition holds the nodes of its members that lie on it, a slab's inside its
 face or a beam's along the stretch of the beam on it, in the directions that both its condition and the

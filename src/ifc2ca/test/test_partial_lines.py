@@ -19,8 +19,8 @@
 # This file was generated with the assistance of an AI coding tool.
 
 """A member that meets only part of a curve connection's line: a beam crossing it, a beam along a stretch of it, a
-plate it runs past. The member's nodes are tied to the line's nodes where they meet, and the line's nodes that no
-member meets are held in the directions the line's own condition leaves free. The analyses of such models are in
+plate it runs past. The member's nodes are tied to the line's nodes where they meet; the members related to the
+line meet all of it together, or the model is refused (test_relation_gaps.py). The analyses of such models are in
 test_codeaster.py."""
 
 import re
@@ -49,7 +49,7 @@ def _by_name(data, by_ref):
         ("two_spans", {}),
         ("crossing", {"B": ["Beam"]}),
         ("sleeper", {"B": ["Beam"]}),
-        ("propped", {"B": ["Beam"]}),
+        ("propped", {"B": ["Beam", "Rest"]}),
         ("plate", {}),
         ("plate_past", {"Edge 0": ["Plate"]}),
     ],
@@ -77,44 +77,14 @@ def test_a_line_is_split_where_a_beam_crosses_it(shells, above):
     assert np.allclose(points, [(shells.SPANS_L, 0.0, above)], rtol=0.0, atol=1e-12)
 
 
-def test_a_line_is_split_where_it_runs_past_a_plates_corners(shells):
-    data = _data(shells.plate(past=0.5))
-    points = _by_name(data, coupling_split_points(data))["Edge 0"]
-    assert np.allclose(points, [(0.0, 0.0, 0.0), (shells.PLATE_A, 0.0, 0.0)], rtol=0.0, atol=1e-12)
-
-
 def _comm(ifc_file, tmp_path):
     CommandFileConstructor(_data(ifc_file)).create_comm(tmp_path / "model.comm", cases=["LC"])
     return (tmp_path / "model.comm").read_text()
 
 
-def _alone(comm):
-    """The rows holding the line's nodes that no member meets, as the command file lists them."""
-    found = re.search(r"alone_ties = \[\n(.*?)\n\]", comm, re.S)
-    return [] if found is None else re.findall(r"'DDL_1': \('(\w+)',\)", found.group(1))
-
-
-@pytest.mark.parametrize(
-    "model, alone",
-    [("crossing", ["DRX", "DRY", "DRZ"]), ("propped", []), ("plate_past", ["DRX", "DRY", "DRZ"]), ("plate", [])],
-)
-def test_the_nodes_no_member_meets_are_held_where_the_line_leaves_them_free(shells, tmp_path, model, alone):
-    """A pinned line leaves its nodes free to turn; a fixed line holds them in every direction. The rows are kept
-    only where the mesh has such nodes, which it does not where another member meets the whole line."""
-    ifc_file = {
-        "crossing": lambda: shells.two_spans(crossing=True),
-        "propped": lambda: shells.propped_beam(),
-        "plate_past": lambda: shells.plate(past=0.5),
-        "plate": lambda: shells.plate(),
-    }[model]()
-    comm = _comm(ifc_file, tmp_path)
-    assert _alone(comm) == alone
-    assert ("alone_ties = [tie for tie in alone_ties if mesh.hasGroupOfNodes(" in comm) is bool(alone)
-
-
 def test_a_beam_crossing_a_line_is_tied_to_the_lines_node_where_they_cross(shells, tmp_path):
-    comm = _comm(shells.two_spans(crossing=True), tmp_path)
-    data = _data(shells.two_spans(crossing=True))
+    comm = _comm(shells.two_spans(crossing=True, sleeper=True), tmp_path)
+    data = _data(shells.two_spans(crossing=True, sleeper=True))
     constructor = CommandFileConstructor({})
     line = next(constructor.getGroupName(c["ref_id"]) for c in data["connections"] if c.get("Name") == "B")
     beam = next(constructor.getGroupName(m["ref_id"]) for m in data["members"] if m.get("Name") == "Beam")

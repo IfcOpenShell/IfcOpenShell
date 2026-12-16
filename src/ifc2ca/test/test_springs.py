@@ -107,7 +107,12 @@ def test_support_springs_take_the_length_of_each_node():
 
 
 def test_springs_to_a_member_take_the_length_of_their_connection_node():
-    rel = {"ref_id": "IfcRelConnectsStructuralMember|3", "springGroupName": "SM_2_1DS_CC_1", "stiffnesses": K}
+    rel = {
+        "ref_id": "IfcRelConnectsStructuralMember|3",
+        "relating_member": "IfcStructuralSurfaceMember|2",
+        "springGroupName": "SM_2_1DS_CC_1",
+        "stiffnesses": K,
+    }
     conn = _connection((0.0,) * 6, [rel])
     springs = plan_springs({"members": [], "connections": [conn]})
     assert springs == [{"cells": "SM_2_1DS_CC_1", "line": "CC_1", "CARA": "K_TR_D_L", "VALE": K}]
@@ -117,6 +122,43 @@ def test_springs_to_a_member_take_the_length_of_their_connection_node():
     by_node = mesh.by_node(mesh.occurrences(springs))
     for x, length in zip(XS, LENGTHS):
         assert by_node[x] == pytest.approx(tuple(k * length for k in K))
+
+
+def test_springs_to_a_member_on_part_of_the_line_take_the_length_it_lies_on():
+    """The member lies on the line from x = 0 to 3 and crosses it at 6: the segment from 3 to 6 counts for none of
+    its nodes, and its spring where it crosses is zero."""
+    spring = {"cells": "SM_2_1DS_CC_1", "line": "CC_1", "CARA": "K_TR_D_L", "VALE": K}
+    spring["stretches"] = [((0.0, 0.0, 0.0), (3.0, 0.0, 0.0))]
+    mesh = _Mesh()
+    by_node = mesh.by_node(mesh.occurrences([spring]))
+    for x, length in zip(XS, (0.5, 1.5, 1.0, 0.0)):
+        assert by_node[x] == pytest.approx(tuple(k * length for k in K))
+
+
+def test_a_member_lying_on_part_of_a_line_gets_the_stretches_it_lies_on(shells):
+    """A beam crossing a line support that a second beam lies along: the crossing beam lies on no stretch of it,
+    and the second beam on all of it."""
+    ifc_file = shells.two_spans(crossing=True, sleeper=True)
+    for rel in ifc_file.by_type("IfcRelConnectsStructuralMember"):
+        if rel.RelatedStructuralConnection.Name == "B":
+            condition = ifc_file.createIfcBoundaryEdgeCondition(
+                "Spring", *[ifc_file.createIfcModulusOfLinearSubgradeReactionMeasure(1.0e6)] * 3, *[None] * 3
+            )
+            rel.AppliedCondition = condition
+    project = Ifc2CA(ifc_file=ifc_file)
+    data = project.parse_model(project.get_models()[0])
+    CommandFileConstructor(data).prepare()
+    names = {member["ref_id"]: member["Name"] for member in data["members"]}
+    springs = plan_springs(data)
+    by_member = {
+        names[rel["relating_member"]]: spring
+        for conn in data["connections"]
+        for rel in conn["related_members"]
+        for spring in springs
+        if spring["cells"] == rel["springGroupName"]
+    }
+    assert by_member["Beam"]["stretches"] == []
+    assert "stretches" not in by_member["Sleeper"]
 
 
 @pytest.mark.parametrize(
