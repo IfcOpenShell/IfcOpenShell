@@ -24,13 +24,17 @@ The check is linear algebra, independent of how ifc2ca chooses the relations: at
 written there must be linearly independent (Code_Aster refuses a redundant one) and must imply every relation
 of the model there (none is lost)."""
 
+import ast
 import re
 
+import h5py
+import meshlane
 import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import GROUND, _redundant, coupling_split_points, is_flat, model_tolerance
+from ifc2ca.connectivity import GROUND, _redundant, coupling_split_points, model_tolerance
+from ifc2ca.runtime import line_tie_occurrences, point_groups
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
@@ -56,9 +60,7 @@ def test_the_command_file_defines_the_planned_point_groups(shells, tmp_path):
 def _point_groups(comm):
     """The node groups the command file defines at points, by coordinates."""
     groups = {}
-    for name, x, y, z in re.findall(
-        r"NOM = '(PT_\d+)', OPTION = 'ENV_SPHERE', POINT = \(([^,]+), ([^,]+), ([^)]+)\)", comm
-    ):
+    for name, x, y, z in re.findall(r"\('(PT_\d+)', \(([^,]+), ([^,]+), ([^)]+)\)\)", comm):
         groups[(float(x), float(y), float(z))] = name
     return groups
 
@@ -213,60 +215,113 @@ def test_relations_along_other_axes_that_together_repeat_others_are_left_out():
     assert [(rows["axes"][i], at_vertex) for rows, i, at_vertex in _redundant(edges)] == [((c, c, 0), True)]
 
 
-def test_a_flat_model_gives_its_points_in_the_plane(shells, tmp_path):
-    # Code_Aster takes a mesh whose nodes all lie at one z as plane, and refuses a point with three coordinates.
-    project = Ifc2CA(ifc_file=shells.plate())
+def _comm(ifc_file, tmp_path):
+    project = Ifc2CA(ifc_file=ifc_file)
     data = project.parse_model(project.get_models()[0])
-    CommandFileConstructor(data).create_comm(tmp_path / "plate.comm", cases=["LC"])
-    points = re.findall(r"POINT = \(([^)]*)\)", (tmp_path / "plate.comm").read_text())
-    assert len(points) == 4 and all(len(p.split(",")) == 2 for p in points)
+    CommandFileConstructor(data).create_comm(tmp_path / "model.comm", cases=["LC"])
+    return data, (tmp_path / "model.comm").read_text()
+
+
+def test_a_point_group_holds_the_nodes_within_twice_the_tolerance():
+    """As Code_Aster's envelope of a sphere whose radius and precision are the tolerance: nodes at the place or a
+    hair from it, in any direction, and none further; a place without a node gets no group."""
+    points = [(0.0, 0.0, 0.0), (1.9e-3, 0.0, 0.0), (0.0, 2.1e-3, 0.0), (0.0, 0.0, -1.5e-3), (5.0, 0.0, 0.0), (0, 7, 0)]
+    places = [("PT_1", (0.0, 0.0, 0.0)), ("PT_2", (5.0, 0.0, 0.0)), ("PT_3", (9.0, 9.0, 9.0))]
+    found, occurrences = point_groups(points, places, 3, 1.0e-3)
+    assert found == {"PT_1": [0, 1, 3], "PT_2": [4]}
+    assert occurrences == [
+        {"NOM": name, "OPTION": "ENV_SPHERE", "POINT": place, "RAYON": 1.0e-3, "PRECISION": 1.0e-3}
+        for name, place in places[:2]
+    ]
+
+
+@pytest.mark.parametrize("level, off, dimension", [(0.0, 0.0, 2), (3.0, 0.0, 2), (3.0, 2.0e-6, 3)])
+def test_the_command_file_makes_the_group_at_each_point_on_the_mesh_it_reads(shells, tmp_path, level, off, dimension):
+    """The nodes at each point are found on the mesh read, for the planning, and its group is made with the point
+    as Code_Aster takes it: (x, y) on a mesh whose nodes all lie at one z, exactly, and (x, y, z) when a node is a
+    hair off it."""
+    data, comm = _comm(shells.plate(level=level), tmp_path)
+    points = _point_groups(comm)
+    assert len(points) == 4
+    hair = 1.5 * model_tolerance(data)
+    nodes = [at for at in points] + [(at[0], at[1] + hair, at[2]) for at in points] + [(2.0, 2.0, level - off)]
+    mesh = type(
+        "Mesh",
+        (),
+        {
+            "getNumberOfNodes": lambda self: len(nodes),
+            "getCoordinates": lambda self: type("Values", (), {"getValues": lambda self: sum(nodes, ())})(),
+        },
+    )()
+    space = {"mesh": mesh}
+    start = comm.index('"""Work the command file does')
+    exec(comm[start : comm.index("\n)", comm.index("\npoint_nodes, node_groups = point_groups(")) + 2], space)
+    assert space["point_nodes"] == {name: [i, i + 4] for i, name in enumerate(points.values())}
+    assert [group["POINT"] for group in space["node_groups"]] == [at[:dimension] for at in points]
 
 
 class _Mesh:
-    """A mesh standing in for the MED file: every curve connection's node group holds the given number of nodes,
-    evenly along its line from end to end."""
+    """A mesh standing in for the one Code_Aster reads: every curve connection's node group holds the given number
+    of nodes, evenly along its line from end to end, and the node group at each point those within the tolerance
+    of it, as Code_Aster makes it."""
 
-    def __init__(self, data, nodes):
-        constructor = CommandFileConstructor({})
-        points, self.point_sets = [], {}
+    def __init__(self, data, nodes, points_at, tolerance):
+        points, self.groups = [], {}
         for c in data["connections"]:
             if c["geometry_type"] == "Edge":
                 a, b = (np.array(p, dtype=float) for p in c["geometry"])
                 start = len(points)
                 points.extend(a + k / (nodes - 1) * (b - a) for k in range(nodes))
-                self.point_sets[constructor.getGroupName(c["ref_id"])] = list(range(start, len(points)))
-        self.points = np.array(points)
+                self.groups[c["groupName"]] = list(range(start, len(points)))
+        for at, name in points_at.items():
+            self.groups[name] = np.flatnonzero(np.linalg.norm(np.array(points) - at, axis=1) <= tolerance).tolist()
+
+    def nodes_of(self, name):
+        return self.groups.get(name, [])
 
 
-def _edge_rows(data):
-    for conn in data["connections"]:
-        if conn["geometry_type"] == "Edge":
-            yield conn["liaisons"]
-            for rel in conn["related_members"]:
-                yield rel["liaisons"]
+def _call(comm, start):
+    """The arguments of a call the command file makes, from the line that starts it."""
+    begin = comm.index(start)
+    return ast.parse(comm[begin : comm.index("\n)", begin) + 2]).body[0].value.args
 
 
-@pytest.mark.parametrize("nodes, written", [(2, False), (3, True), (None, True)])
-def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(shells, nodes, written):
+@pytest.mark.parametrize("nodes, written", [(2, False), (3, True)])
+def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(shells, tmp_path, nodes, written):
     """A joint of the box meshed as one segment has both its nodes at corners where ties are written: a row
-    left out at both corners holds no node, and is not written; with a node inside, or without the mesh, it is."""
-    project = Ifc2CA(ifc_file=shells.box(*shells.BOX_VARIANTS["ff"]))
-    data = project.parse_model(project.get_models()[0])
-    constructor = CommandFileConstructor(data)
-    tie_points = constructor.prepare()
-    edges = [c for c in data["connections"] if c["geometry_type"] == "Edge"]
-    mesh = None if nodes is None else _Mesh(data, nodes)
-    constructor._mark_empty_edge_rows(edges, mesh, tie_points, model_tolerance(data))
-    both_ends = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) == 2]
+    left out at both corners holds no node, and the command file does not write it; with a node inside, it does.
+    One command file serves both meshes."""
+    data, comm = _comm(shells.box(*shells.BOX_VARIANTS["ff"]), tmp_path)
+    planned = ast.literal_eval(_call(comm, "line_ties = line_tie_occurrences(")[0])
+    mesh = _Mesh(data, nodes, _point_groups(comm), model_tolerance(data))
+    both_ends = [pair for tie in planned for pair in tie["pairs"] if len(pair[2]) == 2]
     assert both_ends, "the precondition: some rows are left out at both ends of their joint"
-    assert all(rows["empty"][i] is not written for rows, i in both_ends)
-    others = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) < 2]
-    assert others and not any(rows["empty"][i] for rows, i in others)
+    for tie in planned:
+        kept = {
+            pair
+            for occurrence in line_tie_occurrences([tie], mesh.nodes_of)
+            for pair in zip(occurrence["GROUP_NO_1"], occurrence["GROUP_NO_2"])
+        }
+        for group1, group2, sans in tie["pairs"]:
+            assert ((group1, group2) in kept) is (written or len(sans) < 2)
 
 
-@pytest.mark.parametrize("level, post, flat", [(0.0, None, True), (3.0, None, True), (3.0, 2.0e-6, False)])
-def test_points_are_written_in_the_plane_only_for_a_model_at_one_z(shells, level, post, flat):
-    """Code_Aster takes a mesh as plane, and its points as (x, y), only if every node is at one z, exactly: a plate
-    with a support a hair under it is three-dimensional to it. The Code_Aster tests read the mesh's own nodes."""
-    project = Ifc2CA(ifc_file=shells.plate(post=post, level=level))
-    assert is_flat(project.parse_model(project.get_models()[0])) is flat
+@pytest.mark.parametrize(
+    "model, planned",
+    [
+        ("plate", "point_nodes, node_groups = point_groups("),
+        ("ff", "line_ties = "),
+        ("ps", "line_springs, cell_groups = "),
+    ],
+)
+def test_the_command_file_is_written_without_reading_a_mesh(shells, tmp_path, monkeypatch, model, planned):
+    """What depends on the mesh, the command file works out on the one Code_Aster reads: writing it reads none."""
+
+    def refused(*args, **kwargs):
+        raise AssertionError("the command file read a mesh")
+
+    monkeypatch.setattr(meshlane, "read", refused)
+    monkeypatch.setattr(h5py, "File", refused)
+    ifc_file = shells.plate() if model == "plate" else shells.box(*shells.BOX_VARIANTS[model])
+    comm = _comm(ifc_file, tmp_path)[1]
+    assert f"\n{planned}" in comm

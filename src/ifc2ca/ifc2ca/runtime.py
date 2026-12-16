@@ -19,7 +19,14 @@
 # This file was generated with the assistance of an AI coding tool.
 
 """Work the command file does itself, on the mesh Code_Aster reads, where it would otherwise depend on the mesh it
-was written from. The command file carries this module's source (scriptCodeAster), so it uses numpy alone."""
+was written from, so that one command file runs on any mesh of its model. The command file carries this module's
+source (scriptCodeAster), so it uses numpy alone.
+
+The groups the work needs are returned as DEFI_GROUP occurrences, for the command file to make them all in one call:
+each call that adds groups to a mesh takes about as long as making all its groups again, seconds on a mesh with
+thousands of them, so that a call per group would take minutes. DEFI_GROUP takes no list of nodes or cells: a group
+is made of those at given positions in a group the mesh has (picked), or of the nodes near a point (point_groups).
+A pick reads only its group, where a search by place reads the whole mesh for each group."""
 
 import numpy as np
 
@@ -29,6 +36,188 @@ GROUND = ("ground",)
 # A row is implied by the rows kept before it when less than this fraction of it lies outside their span: two
 # ties along axes about 1e-4 radians apart are one.
 DEPENDENT = 1e-4
+
+
+def point_dimension(points):
+    """The number of coordinates Code_Aster takes for a point on the mesh: two when every node lies at one z,
+    exactly, as it then takes the mesh as plane, else three. A node a hair off that z makes the mesh
+    three-dimensional to it.
+
+    points: the coordinates of the mesh's nodes, three for each, as Code_Aster gives them."""
+    zs = np.asarray(points, dtype=float)[:, 2]
+    return 2 if (zs == zs[0]).all() else 3
+
+
+def picked(name, keyword, group, positions):
+    """The occurrences making a group of the cells (keyword GROUP_MA) or the nodes (GROUP_NO) at the given positions
+    in a group, counted from 1 in the order the mesh lists the group (NUME_INIT, NUME_FIN): a group of each run of
+    consecutive positions, and their union when there are several."""
+    runs = []
+    for position in sorted(positions):
+        if runs and position == runs[-1][1] + 1:
+            runs[-1][1] = position
+        else:
+            runs.append([position, position])
+    if len(runs) == 1:
+        return [{"NOM": name, keyword: group, "NUME_INIT": runs[0][0], "NUME_FIN": runs[0][1]}]
+    parts = [
+        {"NOM": f"{name}_{k}", keyword: group, "NUME_INIT": first, "NUME_FIN": last}
+        for k, (first, last) in enumerate(runs, start=1)
+    ]
+    return parts + [{"NOM": name, "UNION": tuple(part["NOM"] for part in parts)}]
+
+
+def point_groups(points, places, dimension, tolerance):
+    """The node group at each place: the nodes within twice the tolerance of it, as a sphere's envelope of radius and
+    precision the tolerance takes them (DEFI_GROUP, ENV_SPHERE). Returns ({name: nodes}, the CREA_GROUP_NO occurrences
+    making them); a place without a node gets no group.
+
+    points: the coordinates of the mesh's nodes, numbered from 0; places: (name, coordinates) of each group;
+    dimension: point_dimension."""
+    points = np.asarray(points, dtype=float)
+    reach = 2 * tolerance
+    # The nodes in order of x, so that each place measures its distance to those within reach along x alone.
+    order = np.argsort(points[:, 0], kind="stable")
+    xs = points[order, 0]
+    found, occurrences = {}, []
+    for name, place in places:
+        place = np.asarray(place, dtype=float)
+        start, end = np.searchsorted(xs, place[0] - reach, "left"), np.searchsorted(xs, place[0] + reach, "right")
+        candidates = order[start:end]
+        near = candidates[np.linalg.norm(points[candidates] - place, axis=1) <= reach]
+        if near.size:
+            found[name] = sorted(int(node) for node in near)
+            occurrences.append(
+                {
+                    "NOM": name,
+                    "OPTION": "ENV_SPHERE",
+                    "POINT": tuple(float(v) for v in place[:dimension]),
+                    "RAYON": tolerance,
+                    "PRECISION": tolerance,
+                }
+            )
+    return found, occurrences
+
+
+def group_nodes(mesh, made):
+    """nodes_of for the planners below: the nodes of a group at a point (point_groups), else of the mesh's group,
+    none when the mesh has no such group."""
+
+    def nodes_of(name):
+        if name in made:
+            return made[name]
+        return mesh.getNodes(name) if mesh.hasGroupOfNodes(name) else []
+
+    return nodes_of
+
+
+def group_of_nodes(nodes_of, occurrences):
+    """set_group for plan_surface_ties: adds to occurrences the CREA_GROUP_NO occurrences making a group of the
+    given nodes of the group `within`, picked by their positions in it."""
+
+    def set_group(name, nodes, within):
+        position = {int(node): k for k, node in enumerate(nodes_of(within), start=1)}
+        occurrences.extend(picked(name, "GROUP_NO", within, [position[node] for node in nodes]))
+
+    return set_group
+
+
+def line_tie_occurrences(ties, nodes_of):
+    """The LIAISON_GROUP occurrences, as keyword dictionaries, of the tie rows left out at some nodes.
+
+    Each tie is {"pairs": [(group 1, group 2, groups left out)], "DDL_1", "COEF_MULT_1", "DDL_2", "COEF_MULT_2"}:
+    rows of one equation, which LIAISON_GROUP pairs node to node. A row is left out at the nodes of those of its
+    groups left out that the mesh has: the mesh has no node group for a stretch of a line where it has no node,
+    and such a stretch leaves out nothing. A row whose nodes, those of its group 2, are all left out holds no
+    node, which Code_Aster refuses: it is not written, nor a tie whose rows are all so. A row whose group 2 the
+    mesh lacks is written, for Code_Aster to name the group.
+
+    nodes_of(name): the nodes of a node group, none when the mesh has no such group."""
+    found = {}
+
+    def nodes(name):
+        if name not in found:
+            found[name] = {int(node) for node in nodes_of(name)}
+        return found[name]
+
+    occurrences = []
+    for tie in ties:
+        groups1, groups2, sans = [], [], set()
+        for group1, group2, left_out in tie["pairs"]:
+            present = [name for name in left_out if nodes(name)]
+            if nodes(group2) and nodes(group2) <= set().union(*(nodes(name) for name in present)):
+                continue
+            groups1.append(group1)
+            groups2.append(group2)
+            sans.update(present)
+        if not groups1:
+            continue
+        occurrence = {"GROUP_NO_1": tuple(groups1), "GROUP_NO_2": tuple(groups2)}
+        if sans:
+            occurrence["SANS_GROUP_NO"] = tuple(sorted(sans))
+        occurrence.update({key: tuple(tie[key]) for key in ("DDL_1", "DDL_2", "COEF_MULT_1", "COEF_MULT_2")})
+        occurrence["COEF_IMPO"] = 0.0
+        occurrences.append(occurrence)
+    return occurrences
+
+
+def line_spring_occurrences(points, connectivity, cells_of, springs):
+    """The DISCRET occurrences, as keyword dictionaries, of the springs along curve connections, and the
+    CREA_GROUP_MA occurrences making the cell groups they need.
+
+    A stiffness by length acts at each node of the line times the length the node stands for: half the length of
+    each segment of the line that it ends. Each spring is {"cells": the group of its cells, a point cell at each
+    node of the line or a zero-length segment from it to a member's node, "line": the group of the line's
+    segments, "CARA", "VALE": the six stiffnesses by length}. The cells whose nodes stand for one length, to a
+    billionth of the longest, share an occurrence. Where a group's cells stand for several, each length but the
+    most common, usually that of the ends, gets a group of its cells, picked by their positions in the group, and
+    the most common length the group's other cells. The segments must have two nodes: in a quadratic mesh a middle
+    node's share of a segment is not half of it.
+
+    points: the coordinates of the mesh's nodes, numbered from 0; connectivity: the nodes of each cell, numbered
+    from 0; cells_of(name): the cells of a cell group, in the order the mesh lists them."""
+    points = np.asarray(points, dtype=float)
+    occurrences, groups, made = [], [], 0
+    for spring in springs:
+        lengths = {}
+        for cell in cells_of(spring["line"]):
+            nodes = [int(node) for node in connectivity[cell]]
+            if len(nodes) != 2:
+                raise ValueError(
+                    f"The connection {spring['line']} is meshed with segments of {len(nodes)} nodes; the length "
+                    "a node stands for is defined for segments of two nodes only"
+                )
+            half = float(np.linalg.norm(points[nodes[0]] - points[nodes[1]])) / 2
+            for node in nodes:
+                lengths[node] = lengths.get(node, 0.0) + half
+        largest = max(lengths.values())
+        by_length = {}
+        for position, cell in enumerate(cells_of(spring["cells"]), start=1):
+            node = next(int(node) for node in connectivity[cell] if int(node) in lengths)
+            by_length.setdefault(round(lengths[node] / largest, 9), (lengths[node], []))[1].append(position)
+        common = max(sorted(by_length), key=lambda key: len(by_length[key][1]))
+
+        def occurrence(group, length):
+            vale = tuple(float(k) * length for k in spring["VALE"])
+            return {"GROUP_MA": (group,), "CARA": spring["CARA"], "VALE": vale, "REPERE": "LOCAL"}
+
+        apart = []
+        for key in sorted(by_length):
+            if key == common:
+                continue
+            length, positions = by_length[key]
+            made += 1
+            group = f"TK_{made}"
+            groups.extend(picked(group, "GROUP_MA", spring["cells"], positions))
+            occurrences.append(occurrence(group, length))
+            apart.append(group)
+        group = spring["cells"]
+        if apart:
+            made += 1
+            group = f"TK_{made}"
+            groups.append({"NOM": group, "DIFFE": (spring["cells"], *apart)})
+        occurrences.append(occurrence(group, by_length[common][0]))
+    return occurrences, groups
 
 
 def redundant_by_rank(edges):
@@ -73,11 +262,12 @@ def plan_surface_ties(points, nodes_of, set_group, holders, supports, tolerance)
     member's nodes to the connection's, each row left out on the nodes of its "sans" groups. Code_Aster refuses rows
     that repeat others. So at each place where a support's node meets other nodes of these groups, a support's row
     is left out at the node when the rows there before it, the holders' and the earlier supports', imply it. The
-    nodes a row is left out at get a node group of their own, made with set_group; a row left out at all its nodes
+    nodes a row is left out at get a node group of their own, asked of set_group; a row left out at all its nodes
     is not written.
 
     points: the coordinates of the mesh's nodes, numbered from 0, (x, y) taken at z = 0; nodes_of(name): the nodes of
-    a node group, none when the mesh has no such group; set_group(name, nodes): makes a node group."""
+    a node group, none when the mesh has no such group; set_group(name, nodes, within): makes a group of the given
+    nodes of the group `within`, the support's (group_of_nodes)."""
     points = np.asarray(points, dtype=float)
     points = np.hstack([points, np.zeros((len(points), 3 - points.shape[1]))])
     members = {}
@@ -151,7 +341,7 @@ def plan_surface_ties(points, nodes_of, set_group, holders, supports, tolerance)
             if left_out:
                 made += 1
                 name = f"FS_{made}"
-                set_group(name, sorted(left_out))
+                set_group(name, sorted(left_out), support["group"])
                 tie["SANS_GROUP_NO"] = (name,)
             ties.append(tie)
     return ties

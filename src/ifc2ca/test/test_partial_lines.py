@@ -109,7 +109,7 @@ def test_the_nodes_no_member_meets_are_held_where_the_line_leaves_them_free(shel
     }[model]()
     comm = _comm(ifc_file, tmp_path)
     assert _alone(comm) == alone
-    assert ("mesh.hasGroupOfNodes(" in comm) is bool(alone)
+    assert ("alone_ties = [tie for tie in alone_ties if mesh.hasGroupOfNodes(" in comm) is bool(alone)
 
 
 def test_a_beam_crossing_a_line_is_tied_to_the_lines_node_where_they_cross(shells, tmp_path):

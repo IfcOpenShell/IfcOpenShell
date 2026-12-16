@@ -171,7 +171,10 @@ command writes one CSV file per field into the same folder, named as the run's f
 run label and the field: for a model with load cases only, ``Model_14_v0.5_LC_Displacements.csv`` and
 ``Model_14_v0.5_LC_Reactions.csv``. The run label is ``LC`` for load cases, ``COMB`` for load combinations and
 ``LC_COMB`` for both, as ``--target`` selects them. Each model of an IFC file has mesh names of its own, so the
-files of several models keep apart in the one folder. The commands' options:
+files of several models keep apart in the one folder. The command file is the model's, ``Model_14_LC.comm``, and
+runs on any of its meshes: what depends on the mesh, it works out on the mesh Code_Aster reads. Each mesh's
+export file, ``Model_14_v0.5_LC.export``, names the command file, the mesh and the result files. The commands'
+options:
 
 ``parse``
     - ``-o FILE``: the JSON file to write. Without it, the JSON is printed to standard output.

@@ -37,9 +37,7 @@ the ties along each axis keeps the same rows; that is quicker, and taken there.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
-import h5py
 import numpy as np
 
 from .runtime import DEPENDENT as _DEPENDENT
@@ -314,124 +312,29 @@ def has_springs(condition) -> bool:
     return bool(condition) and any(isinstance(v, float) and v > 0 for v in condition.values())
 
 
-def _cells(mesh, group: str) -> list[list[int]]:
-    """The node indices of each cell of a group of the mesh."""
-    if group not in mesh.cell_sets:
-        raise ValueError(f"The mesh has no cell group {group}")
-    return [cell for block, indices in zip(mesh.cells, mesh.cell_sets[group]) for cell in block.data[indices].tolist()]
-
-
-def _tributary_lengths(mesh, edge_group: str) -> dict[int, float]:
-    """Each node of the segments of a group, with half the length of each segment it ends. Segments of two nodes
-    only: a quadratic mesh, whose segments have three, is refused."""
-    lengths = {}
-    for cell in _cells(mesh, edge_group):
-        if len(cell) != 2:
-            raise ValueError(
-                f"The connection {edge_group} is meshed with segments of {len(cell)} nodes; the tributary length of "
-                "its nodes is defined for segments of two nodes only"
-            )
-        half = float(np.linalg.norm(mesh.points[cell[0]] - mesh.points[cell[1]])) / 2
-        for node in cell:
-            lengths[node] = lengths.get(node, 0.0) + half
-    return lengths
-
-
-def plan_springs(data: dict, mesh) -> list[dict]:
-    """Discrete springs of curve connections, each with the stiffness of the length it stands for.
-
-    A stiffness by length on a curve connection, to the ground or between the connection and a member, is
-    applied at each node of the connection times the node's tributary length, half the length of each
-    segment of the connection the node ends. The lengths are read from the mesh, the cells of a spring
-    group taking the length of their connection node. The cells whose length differs from the most common
-    one, usually those at the ends, get groups of their own.
-
-    Sets "springs" on each curve connection and each relationship to one, a list of (cell group, six
-    stiffnesses), and returns the groups to define in the command file: {"name", "coordinates"} for the
-    cells near a point, then {"name", "intersec"} and {"name", "diffe"} built from them."""
-    tolerance = model_tolerance(data)
-    points, groups, counter = [], [], [0]
-
-    def point_group(coordinates):
-        for point in points:
-            if np.linalg.norm(np.subtract(point["coordinates"], coordinates)) <= tolerance:
-                return point["name"]
-        points.append({"name": f"TP_{len(points) + 1}", "coordinates": tuple(float(v) for v in coordinates)})
-        return points[-1]["name"]
-
-    def split(group, lengths_of_cells, stiffnesses):
-        """(group, stiffnesses times length) entries for the cells of a group, by tributary length."""
-        # Lengths equal to a billionth of the longest are the same, whatever the model's unit of length.
-        largest = max(lengths_of_cells.values())
-        keys = {cell: round(length / largest, 9) for cell, length in lengths_of_cells.items()}
-        common_key = max(set(keys.values()), key=list(keys.values()).count)
-        common = next(length for cell, length in lengths_of_cells.items() if keys[cell] == common_key)
-        entries, apart = [], []
-        for cell, length in lengths_of_cells.items():
-            if keys[cell] != common_key:
-                counter[0] += 1
-                name = f"TK_{counter[0]}"
-                groups.append({"name": name, "intersec": (point_group(mesh.points[cell[0]]), group)})
-                entries.append((name, tuple(k * length for k in stiffnesses)))
-                apart.append(name)
-        if apart:
-            counter[0] += 1
-            name = f"TK_{counter[0]}"
-            groups.append({"name": name, "diffe": (group, *apart)})
-            entries.append((name, tuple(k * common for k in stiffnesses)))
-        else:
-            entries.append((group, tuple(k * common for k in stiffnesses)))
-        return entries
-
+def plan_springs(data: dict) -> list[dict]:
+    """The springs of curve connections, which the command file gives the stiffness of the length each node
+    stands for, measured on the mesh it reads (runtime.line_spring_occurrences): {"cells", "line", "CARA", "VALE"}, a
+    connection's springs to the ground on its point cells (K_TR_D_N) and a relationship's on its zero-length
+    segments to the member (K_TR_D_L), each stiffness by length. Sets "springs" on each curve connection, the
+    (cell group, six stiffnesses) written as they are: zero on the point cells of a connection without springs to
+    the ground."""
+    springs = []
     for conn in data["connections"]:
         if conn["geometry_type"] != "Edge":
             continue
         group = conn["groupName"]
+        conn["springs"] = []
         if any(k > 0 for k in conn["stiffnesses"]):
-            if mesh is None:
-                raise ValueError(
-                    f"The springs of {conn['ref_id']} need the mesh, for the length of each node: give create_comm its mesh_path"
-                )
-            lengths = _tributary_lengths(mesh, group)
-            cells = {tuple(c): lengths[c[0]] for c in _cells(mesh, group + "_0D")}
-            conn["springs"] = split(group + "_0D", cells, conn["stiffnesses"])
+            springs.append({"cells": group + "_0D", "line": group, "CARA": "K_TR_D_N", "VALE": conn["stiffnesses"]})
         else:
-            conn["springs"] = [(group + "_0D", conn["stiffnesses"])]
+            conn["springs"] = [(group + "_0D", tuple(conn["stiffnesses"]))]
         for rel in conn["related_members"]:
-            rel["springs"] = []
             if rel["springGroupName"]:
-                if mesh is None:
-                    raise ValueError(
-                        f"The springs of {rel['ref_id']} need the mesh, for the length of each node: give create_comm its mesh_path"
-                    )
-                lengths = _tributary_lengths(mesh, group)
-                cells = {}
-                for cell in _cells(mesh, rel["springGroupName"]):
-                    node = next(n for n in cell if n in lengths)
-                    cells[tuple(cell)] = lengths[node]
-                rel["springs"] = split(rel["springGroupName"], cells, rel["stiffnesses"])
-    return points + groups
-
-
-def is_flat(data: dict, mesh_path=None) -> bool:
-    """Whether Code_Aster takes the mesh as plane, and a point as (x, y): every node at one z, exactly. A node a
-    hair off it makes the mesh three-dimensional to Code_Aster. The nodes are read from the mesh file when it is
-    given, as Salome merges points closer than the model's tolerance at a place of its own; else the model's
-    points are."""
-    if mesh_path is not None and Path(mesh_path).exists():
-        with h5py.File(mesh_path, "r") as f:
-            (mesh,) = f["ENS_MAA"].values()
-            (step,) = [group for group in mesh.values() if isinstance(group, h5py.Group)]
-            coordinates = np.asarray(step["NOE"]["COO"], dtype=float)
-        # MED keeps the coordinates by axis: every x, then every y, then every z.
-        zs = coordinates[2 * (coordinates.size // 3) :]
-    else:
-        zs = []
-        for item in data["members"] + data["connections"]:
-            geometry = item["geometry"]
-            zs.extend([geometry[2]] if item["geometry_type"] == "Vertex" else [p[2] for p in geometry])
-        zs = np.array(zs, dtype=float)
-    return bool(zs.size) and bool((zs == zs[0]).all())
+                springs.append(
+                    {"cells": rel["springGroupName"], "line": group, "CARA": "K_TR_D_L", "VALE": rel["stiffnesses"]}
+                )
+    return springs
 
 
 def _end_points(conn: dict) -> list:
@@ -778,14 +681,13 @@ def line_stretches(data: dict) -> list[dict]:
     return stretches
 
 
-def plan_line_ties(data: dict, stretches: list[dict], groups) -> None:
-    """Leave out, along each stretch whose node group the mesh holds, the relations that repeat others there: an
-    edge relation left out lists the stretch's group in its row's "sans". Requires the "liaisons" of each
-    connection and relationship, and runs after plan_ties."""
+def plan_line_ties(data: dict, stretches: list[dict]) -> None:
+    """Leave out, along each stretch, the relations that repeat others there: an edge relation left out lists the
+    stretch's group in its row's "sans". The command file leaves them out where its mesh has the stretch's node
+    group (runtime.line_tie_occurrences). Requires the "liaisons" of each connection and relationship, and runs after
+    plan_ties."""
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
     for stretch in stretches:
-        if stretch["name"] not in groups:
-            continue
         for liaisons, i, _ in _redundant(_relation_edges([connections[ref] for ref in stretch["connections"]])):
             liaisons["sans"][i].append(stretch["name"])
 

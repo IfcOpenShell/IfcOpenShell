@@ -238,14 +238,14 @@ def test_without_a_file_name_csv_goes_beside_the_run_files_named_as_they_are(ifc
 
 
 def test_the_csv_names_carry_the_label_of_the_run_files(ifc, meshed, capsys, monkeypatch):
-    # The label is the one run_code_aster names the .comm with, read from the same place, for each target.
+    # The label is the one run_code_aster names the .export with, read from the same place, for each target.
     mesh, _ = meshed
     monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(command, 0))
     for target in ("Any", "LoadCase", "LoadCombination"):
         assert main([ifc, "run", "--mesh", mesh["name"], "--target", target, "--no-docker"]) == 0
-        comm = Path(json.loads(capsys.readouterr().out)["comm_path"])
+        export = Path(json.loads(capsys.readouterr().out)["export_path"])
         assert main([ifc, "results", "--mesh", mesh["name"], "--target", target, "--fields", "Reactions"]) == 0
-        assert (comm.parent / f"{comm.stem}_Reactions.csv").exists()
+        assert (export.parent / f"{export.stem}_Reactions.csv").exists()
         capsys.readouterr()
 
 

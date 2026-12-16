@@ -37,6 +37,7 @@ Salome may mesh differently and move them.
 import json
 import math
 import os
+from pathlib import Path
 
 import h5py
 import meshlane
@@ -100,24 +101,26 @@ def _project(ifc_file, folder, name):
     return project
 
 
+def _analysis(project, model, mesh_size):
+    """Mesh the model at the size, run Code_Aster on the mesh and read the results."""
+    mesh = project.create_mesh(model, {"mesh_size": mesh_size})
+    assert Path(mesh["med_path"]).exists(), "Salome wrote no mesh"
+    paths = project.run_code_aster(mesh, "LoadCase", with_docker=True, docker_image=IMAGE, launcher=LAUNCHER)
+    data = json.loads((project.folder_path / f"Model_{model.id()}.json").read_text())
+    rows = project.read_results(
+        mesh, "LoadCase", ["Reactions", "Displacements", "SolutionEquilibrium", "LoadConversion"]
+    )
+    analysis = Analysis(data, project.folder_path / f"{mesh['name']}_LC.rmed", rows)
+    analysis.project, analysis.mesh, analysis.comm = project, mesh, Path(paths["comm_path"])
+    assert len(analysis.reactions) == len(data["load_cases"])
+    return analysis
+
+
 @pytest.fixture
 def analyse(tmp_path):
     def run(ifc_file, name, mesh_size):
         project = _project(ifc_file, tmp_path, name)
-        model = project.get_models()[0]
-        project.create_mesh(model, {"mesh_size": mesh_size})
-        meshes = project.get_meshes(model)
-        assert len(meshes) == 1, "Salome wrote no mesh"
-        mesh = meshes[0]
-        project.run_code_aster(mesh, "LoadCase", with_docker=True, docker_image=IMAGE, launcher=LAUNCHER)
-        data = json.loads((project.folder_path / f"Model_{model.id()}.json").read_text())
-        rows = project.read_results(
-            mesh, "LoadCase", ["Reactions", "Displacements", "SolutionEquilibrium", "LoadConversion"]
-        )
-        analysis = Analysis(data, project.folder_path / f"{mesh['name']}_LC.rmed", rows)
-        analysis.project, analysis.mesh = project, mesh
-        assert len(analysis.reactions) == len(data["load_cases"])
-        return analysis
+        return _analysis(project, project.get_models()[0], mesh_size)
 
     return run
 
@@ -686,3 +689,38 @@ def test_a_model_restated_in_mm_and_kn_gives_the_same_results(shells, analyse, n
         for column in columns & set(row_si):
             scale = units.scale(kind) if (kind := column_unit(column)) else 1.0
             assert row_mm[column] * scale == pytest.approx(row_si[column], abs=1e-6 * size[column] + 1e-12), column
+
+
+@pytest.mark.parametrize("name", ["wall", "box", "plate"])
+def test_one_command_file_runs_on_every_mesh_of_its_model(shells, tmp_path, name):
+    """The model's command file, written once, runs on two meshes of it in one folder, each with its results: the
+    springs along a line take the length of each mesh's nodes, the ties of a box's joints meshed as one segment
+    between corners are left out, and a plate's points are given in its plane."""
+    ifc_file, sizes = {
+        "wall": (shells.wall_on_springs(), (0.5, 0.4)),
+        "box": (shells.box(*shells.BOX_VARIANTS["ff"]), (0.5, 7.0)),
+        "plate": (shells.plate(cross="through"), (0.25, 0.6)),
+    }[name]
+    project = _project(ifc_file, tmp_path, name)
+    model = project.get_models()[0]
+    first = _analysis(project, model, sizes[0])
+    text = first.comm.read_text()
+    second = _analysis(project, model, sizes[1])
+    assert second.mesh["name"] != first.mesh["name"]
+    assert second.comm == first.comm and second.comm.read_text() == text
+    if name == "wall":
+        q, h = shells.WALL_LOAD, shells.WALL_H
+        for analysis in (first, second):
+            assert_balanced(analysis, [(0.0, 0.0, -q * shells.WALL_L * h)])
+            base = analysis.nodes(analysis.group("Wall", "Base"))
+            assert analysis.displacements[0][base, 2] == pytest.approx(-q * h / shells.WALL_KZ, rel=1e-3)
+    if name == "box":
+        for analysis in (first, second):
+            assert_balanced(analysis, _box_loads(shells))
+        assert (first.largest(0, 2), first.largest(1, 1)) == pytest.approx(BOX_REFERENCES["ff"], rel=1e-6)
+    if name == "plate":
+        a, q = shells.PLATE_A, shells.PLATE_PRESSURE
+        for analysis in (first, second):
+            assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+            cross = sum(fz for item, fz in _reactions_fz(analysis).items() if item.startswith("Cross"))
+            assert cross > 0.1 * q * a * a

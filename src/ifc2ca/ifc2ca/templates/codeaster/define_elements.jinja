@@ -72,18 +72,8 @@ element = AFFE_CARA_ELEM(
             REPERE = 'LOCAL'
         ),
         {%- endfor %}
-        {%- for rel in conn.related_members %}
-        {%- for group, stiffnesses in rel.springs %}
-        _F(
-            GROUP_MA = {{ tuple([group]) }},
-            CARA = 'K_TR_D_L',
-            VALE = {{ stiffnesses }},
-            REPERE = 'LOCAL'
-        ),
         {%- endfor %}
-        {%- endfor %}
-        {%- endfor %}
-    ),
+    ){% if line_springs %} + tuple(_F(**spring) for spring in line_springs){% endif %},
     ORIENTATION = (
         {%- for el in beamElements %}
         _F(
