@@ -52,16 +52,6 @@ element = AFFE_CARA_ELEM(
             VALE = {{ conn.stiffnesses }},
             REPERE = 'LOCAL'
         ),
-        {%- if includeZeroLength1DSprings %}
-        {%- for rel in conn.related_members %}
-        _F(
-            GROUP_MA = {{ tuple([rel.springGroupName]) }},
-            CARA = 'K_TR_D_L',
-            VALE = {{ rel.stiffnesses }},
-            REPERE = 'LOCAL'
-        ),
-        {%- endfor %}
-        {%- endif %}
         {%- endfor %}
         {%- for conn in edgeConnections %}
         {%- for group, stiffnesses in conn.springs %}
@@ -88,15 +78,6 @@ element = AFFE_CARA_ELEM(
             CARA = 'VECT_X_Y',
             VALE = {{ tuple(conn.orientation[0] + conn.orientation[1]) }}
         ),
-        {%- if includeZeroLength1DSprings %}
-        {%- for rel in conn.related_members %}
-        _F(
-            GROUP_MA = {{ tuple([rel.springGroupName]) }},
-            CARA = 'VECT_X_Y',
-            VALE = {{ tuple(rel.orientation[0] + rel.orientation[1]) }},
-        ),
-        {%- endfor %}
-        {%- endif %}
         {%- endfor %}
         {%- for conn in edgeConnections %}
         _F(

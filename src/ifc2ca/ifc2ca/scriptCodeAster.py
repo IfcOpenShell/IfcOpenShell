@@ -17,7 +17,6 @@
 # along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
 
 import inspect
-import itertools
 import logging
 from pathlib import Path
 
@@ -43,10 +42,6 @@ from .connectivity import (
 )
 
 logger = logging.getLogger(__name__)
-
-flatten = itertools.chain.from_iterable
-
-includeZeroLength1DSprings = False
 
 
 class CommandFileConstructor:
@@ -388,13 +383,7 @@ class CommandFileConstructor:
                     ]
                 )
             )
-        find_free_directions(
-            data,
-            lambda rel: (
-                (rel["geometry_type"] == "Edge" and bool(rel["springGroupName"]))
-                or (includeZeroLength1DSprings and rel["geometry_type"] == "Vertex")
-            ),
-        )
+        find_free_directions(data, lambda rel: rel["geometry_type"] == "Edge" and bool(rel["springGroupName"]))
         held = free_connections_report(data)
         if held:
             logger.warning(
@@ -496,12 +485,6 @@ class CommandFileConstructor:
         point0DGroupNames = tuple(
             [self.getGroupName(el["ref_id"]) + "_0D" for el in connections if el["geometry_type"] == "Vertex"]
         )
-        if includeZeroLength1DSprings:
-            spring1DGroupNames = tuple(
-                flatten(
-                    [[rel["springGroupName"] for rel in el["connections"] if rel["springGroupName"]] for el in members]
-                )
-            )
         point1DGroupNames = tuple(
             [self.getGroupName(el["ref_id"]) + "_0D" for el in connections if el["geometry_type"] == "Edge"]
         )
@@ -511,12 +494,6 @@ class CommandFileConstructor:
             conn["unifiedGroupNames"] = [
                 rel["unifiedGroupName"] for rel in conn["related_members"] if rel["eccentricity"]
             ]
-            # if not conn['appliedCondition'] and len(conn['unifiedGroupNames']) == 1:
-            #     conn['appliedCondition'] = {
-            #         'dx': True,
-            #         'dy': True,
-            #         'dz': True
-            #     }
             if len(conn["unifiedGroupNames"]):
                 conn["unifiedGroupNames"].insert(0, self.getGroupName(conn["ref_id"]))
                 conn["unifiedGroupNames"] = tuple(conn["unifiedGroupNames"])
@@ -552,8 +529,6 @@ class CommandFileConstructor:
                     faceGroupNames=faceGroupNames,
                     edgeGroupNames=edgeGroupNames,
                     point0DGroupNames=point0DGroupNames,
-                    point0DGroupNamesPlus=point0DGroupNames
-                    + (spring1DGroupNames if includeZeroLength1DSprings else tuple()),
                     point1DGroupNames=point1DGroupNames + tuple(edge_springs),
                     rigidLinkGroupNames=rigidLinkGroupNames,
                 )
@@ -574,7 +549,6 @@ class CommandFileConstructor:
                     len=len,
                     tuple=tuple,
                     getGroupName=self.getGroupName,
-                    includeZeroLength1DSprings=includeZeroLength1DSprings,
                     profiles=profiles,
                     rigidLinkGroupNames=rigidLinkGroupNames,
                     beamElements=[el for el in members if el["geometry_type"] == "Edge"],
@@ -582,7 +556,6 @@ class CommandFileConstructor:
                     vertexConnections=[conn for conn in connections if conn["geometry_type"] == "Vertex"],
                     edgeConnections=[conn for conn in connections if conn["geometry_type"] == "Edge"],
                     line_springs=bool(line_springs),
-                    # faceConnections=[conn for conn in connections if conn["geometry_type"] == "Face"],
                 )
             )
 
