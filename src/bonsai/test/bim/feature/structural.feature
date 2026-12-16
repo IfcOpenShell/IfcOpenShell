@@ -142,6 +142,25 @@ Scenario: Edit the axis of a curve member from the Structural Tool
     When I press "bim.structural_hotkey(hotkey='A_E')"
     Then I evaluate expression "assert bpy.context.active_object.BIMStructuralProperties.is_editing_axis"
 
+Scenario: Apply a load from the Structural Tool - items of more than one kind are refused without an error
+    Given an empty IFC project
+    And I set "scene.BIMStructuralProperties.structural_item_class" to "IfcStructuralCurveMember"
+    And I press "bim.add_structural_item"
+    And I set "scene.BIMStructuralProperties.structural_item_class" to "IfcStructuralSurfaceMember"
+    And I press "bim.add_structural_item"
+    And the object "IfcStructuralCurveMember/Unnamed" is selected
+    And additionally the object "IfcStructuralSurfaceMember/Unnamed" is selected
+    When I press "bim.structural_hotkey(hotkey='S_L')"
+    Then I evaluate expression "assert not tool.Ifc.get().by_type('IfcStructuralAction')"
+
+Scenario: Apply a load from the Structural Tool - items that take no loads are refused without an error
+    Given an empty IFC project
+    And I set "scene.BIMStructuralProperties.structural_item_class" to "IfcStructuralCurveConnection"
+    And I press "bim.add_structural_item"
+    And the object "IfcStructuralCurveConnection/Unnamed" is selected
+    When I press "bim.structural_hotkey(hotkey='S_L')"
+    Then I evaluate expression "assert not tool.Ifc.get().by_type('IfcStructuralAction')"
+
 Scenario: Update representation - a structural surface member stays a face with its local axes
     Given an empty IFC project
     And I trigger "Add Element"
