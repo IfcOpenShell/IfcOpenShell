@@ -42,6 +42,7 @@ from jinja2 import Environment, FileSystemLoader
 from . import ca2ifc
 from .connectivity import (
     FreeConnectionsError,
+    check_gaps,
     coupling_split_points,
     line_stretches,
     model_tolerance,
@@ -1461,12 +1462,19 @@ class Ifc2CA:
         ]
         return results
 
-    def create_mesh(self, model, parameters):
+    def create_mesh(self, model, parameters, check_connections: bool = True):
         """Mesh the model with Salome. parameters["mesh_size"] is the target element size in the file's length
-        unit, and names the mesh; the mesh itself is in metres, as every value ifc2ca reads (units.py)."""
+        unit, and names the mesh; the mesh itself is in metres, as every value ifc2ca reads (units.py). A
+        relationship that joins a member to a connection its topology does not reach raises Ifc2CAError, naming
+        them, before any file is written, as Salome cannot find the connection on the member; with
+        check_connections False it is logged as a warning and the model is meshed as it is."""
         structural_model_id = model.id()
-        # Parsed before anything is written, so that a model ifc2ca refuses leaves no files.
+        # Parsed and checked before anything is written, so that a model ifc2ca refuses leaves no files.
         data = self.parse_model(model)
+        try:
+            check_gaps(data, check_connections)
+        except FreeConnectionsError as error:
+            raise Ifc2CAError(str(error)) from error
         if not self.folder_path.exists():
             self.folder_path.mkdir()
 

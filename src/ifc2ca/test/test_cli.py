@@ -30,6 +30,7 @@ import ifcopenshell
 import ifcopenshell.guid
 import pytest
 
+from ifc2ca import Ifc2CA
 from ifc2ca.__main__ import _write_csv, main
 
 
@@ -60,6 +61,14 @@ def test_the_checks_after_a_run_are_shown_on_standard_error(ifc, capsys, monkeyp
     assert main([ifc, "info"]) == 0
     assert "INFO Load conversion LC1: shown" in capsys.readouterr().err
     assert not logging.getLogger("ifc2ca").handlers
+
+
+def test_mesh_passes_the_connection_check_choice(ifc, capsys, monkeypatch):
+    calls = []
+    monkeypatch.setattr(Ifc2CA, "create_mesh", lambda self, model, parameters, **kwargs: calls.append(kwargs) or {})
+    assert main([ifc, "mesh", "--mesh-size", "0.5"]) == 0
+    assert main([ifc, "mesh", "--mesh-size", "0.5", "--skip-connection-check"]) == 0
+    assert calls == [{"check_connections": True}, {"check_connections": False}]
 
 
 def test_mesh_then_run_without_docker(ifc, capsys, monkeypatch):

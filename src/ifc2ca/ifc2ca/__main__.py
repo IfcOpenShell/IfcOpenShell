@@ -168,6 +168,11 @@ def _main(argv: list[str] | None) -> int:
         "mesh", parents=[engine], help="Write the Salome meshing script, and run it if Salome is given"
     )
     mesh.add_argument("--mesh-size", type=float, required=True, help="Target element size, in the file's length unit")
+    mesh.add_argument(
+        "--skip-connection-check",
+        action="store_true",
+        help="Mesh a model whose relationships join members to connections they do not reach, with a warning",
+    )
     salome = mesh.add_mutually_exclusive_group()
     salome.add_argument("--salome", help="Path to the Salome launcher")
     salome.add_argument(
@@ -246,7 +251,9 @@ def _main(argv: list[str] | None) -> int:
         if args.salome_image:
             project.set_salome_image(args.salome_image)
         try:
-            mesh = project.create_mesh(model, {"mesh_size": args.mesh_size})
+            mesh = project.create_mesh(
+                model, {"mesh_size": args.mesh_size}, check_connections=not args.skip_connection_check
+            )
         except Ifc2CAError as error:
             raise SystemExit(str(error)) from error
         _write(mesh, None)

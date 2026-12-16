@@ -65,10 +65,11 @@ A solid or hollow rectangle that states none of them is given by its dimensions.
 material or its profile.
 
 Each member meets the connections it is related to. A relationship that joins a member to a connection
-its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``run``
-before it writes the command file, naming the member, the connection and their distance. An intended offset
-is stated with ``IfcRelConnectsWithEccentricity``. ``run --skip-connection-check`` writes and runs the model
-as it is, with the report as a warning. Shapes closer than the model's tolerance, a millionth of its extent,
+its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``mesh``
+before it writes any file, and ``run`` before it writes the command file, naming the member, the connection
+and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``.
+``--skip-connection-check`` meshes, writes and runs the model as it is, with the report as a warning, where
+Salome may stop on a connection it cannot find on a member. Shapes closer than the model's tolerance, a millionth of its extent,
 meet: the mesh joins a member and a connection that close as the connection check takes them, so that a beam
 drawn a hair past its connection or beside a support, or a support drawn a hair off a slab, is meshed and tied
 as one drawn exactly.
@@ -188,6 +189,8 @@ options:
       where none is named.
     - ``--engine``: ``docker`` or ``podman``, to run the image with. Without it, docker, or podman where only it
       is installed.
+    - ``--skip-connection-check``: mesh a model whose members do not reach their connections, reporting them
+      as a warning.
 
 ``run``
     - ``--mesh NAME``: a mesh created by ``mesh``. Required.
@@ -198,8 +201,8 @@ options:
     - ``--engine``: as for ``mesh``.
     - ``--launcher NAME``: the Code_Aster launcher, ``run_aster`` (the default) or ``as_run``.
     - ``--no-docker``: call the launcher from the ``PATH`` in place of a container.
-    - ``--skip-connection-check``: run a model whose connections leave directions free, or whose members do
-      not reach their connections, reporting them as a warning. Code_Aster then reports the model as singular.
+    - ``--skip-connection-check``: run a model whose members do not reach their connections, reporting them
+      as a warning. Code_Aster may then report the model as singular.
 
 ``results``
     - ``--mesh NAME``: the mesh the results were computed on. Required.
