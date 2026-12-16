@@ -39,7 +39,6 @@ import math
 import os
 from pathlib import Path
 
-import h5py
 import meshlane
 import numpy as np
 import pytest
@@ -47,6 +46,9 @@ import pytest
 from ifc2ca import Ifc2CA, ca2ifc, results
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 from ifc2ca.units import column_unit
+
+# A dependency of ifc2ca, taken this way as the repository's type check runs without it.
+h5py = pytest.importorskip("h5py")
 
 SALOME = os.environ.get("IFC2CA_SALOME")
 SALOME_IMAGE = os.environ.get("IFC2CA_SALOME_IMAGE")

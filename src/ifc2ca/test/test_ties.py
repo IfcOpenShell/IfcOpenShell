@@ -27,7 +27,6 @@ of the model there (none is lost)."""
 import ast
 import re
 
-import h5py
 import meshlane
 import numpy as np
 import pytest
@@ -37,6 +36,9 @@ from ifc2ca import Ifc2CA
 from ifc2ca.connectivity import GROUND, _redundant, coupling_split_points, model_tolerance
 from ifc2ca.runtime import group_nodes, line_tie_occurrences, point_groups
 from ifc2ca.scriptCodeAster import CommandFileConstructor
+
+# A dependency of ifc2ca, taken this way as the repository's type check runs without it.
+h5py = pytest.importorskip("h5py")
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
 
