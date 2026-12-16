@@ -2,7 +2,7 @@ P actions make_etude
 P memory_limit {{ allocated_memory }}
 P time_limit {{ time_limit }}
 P version stable
-F comm {{ model_name }}_{{ run_label }}.comm D  1
+F comm {{ comm_name }} D  1
 F libr {{ model_name }}.med D  20
 F mess {{ model_name }}_{{ run_label }}.mess R  6
 {%- if "LC" in cases %}

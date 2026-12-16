@@ -34,7 +34,7 @@ def _point(name, at, relations=(), support=None):
         "geometry_type": "Vertex",
         "geometry": list(at),
         "groupName": name,
-        "liaisons": {"coeffs": [], "dofs": [], "groupNames": (name,) * 3, "keep": [], "sans": [], "empty": []},
+        "liaisons": {"coeffs": [], "dofs": [], "groupNames": (name,) * 3, "keep": [], "sans": []},
         "related_members": [],
     }
     if support:
@@ -67,6 +67,7 @@ def test_the_same_equation_at_connections_apart_is_one_occurrence_without_its_ze
             "groups1": ["CM_1_0DC_PC_1", "CM_2_0DC_PC_2"],
             "groups2": ["PC_1", "PC_2"],
             "sans": (),
+            "pairs": [("CM_1_0DC_PC_1", "PC_1", ()), ("CM_2_0DC_PC_2", "PC_2", ())],
             "side1": (("DX", 1.0),),
             "side2": (("DX", -1.0),),
         }
@@ -100,6 +101,7 @@ def test_a_support_ties_its_own_nodes_and_an_equation_is_negated_exactly_to_read
             "groups1": ["PC_1", "PC_2"],
             "groups2": ["PC_1", "PC_2"],
             "sans": (),
+            "pairs": [("PC_1", "PC_1", ()), ("PC_2", "PC_2", ())],
             "side1": (("DY", 1.0),),
             "side2": (("DY", 0.0),),
         }

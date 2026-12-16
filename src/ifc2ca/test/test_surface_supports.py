@@ -31,7 +31,7 @@ import pytest
 
 from ifc2ca import Ifc2CA
 from ifc2ca.connectivity import coupling_split_points, held_on_face
-from ifc2ca.runtime import plan_surface_ties
+from ifc2ca.runtime import group_of_nodes, plan_surface_ties
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 X, Y, Z = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
@@ -115,8 +115,33 @@ class FakeMesh:
     def hasGroupOfNodes(self, name):
         return name in self.groups
 
-    def setGroupOfNodes(self, name, nodes):
-        self.groups[name] = list(nodes)
+    def make(self, occurrences):
+        """Make the node groups as DEFI_GROUP does, from the occurrences in order."""
+        for group in occurrences:
+            if "NUME_INIT" in group:
+                nodes = self.groups[group["GROUP_NO"]][group["NUME_INIT"] - 1 : group["NUME_FIN"]]
+            else:
+                nodes = [node for name in group["UNION"] for node in self.groups[name]]
+            self.groups[group["NOM"]] = nodes
+
+
+def test_the_nodes_a_row_is_left_out_at_get_a_group_picked_from_the_support():
+    """DEFI_GROUP takes no list of nodes: the nodes are picked by their positions in the support's group, as the
+    mesh lists it, a run of positions at a time. A node of another group at the same place stays out."""
+    points = SLAB_POINTS + [(2.0, 0.0, 0.0)]
+    mesh = FakeMesh(points, {"F1": [3, 2, 4, 0, 1], "PT_1": [5]})
+    made = []
+    set_group = group_of_nodes(mesh.getNodes, made)
+    set_group("FS_1", [2, 4, 1], "F1")
+    assert made == [
+        {"NOM": "FS_1_1", "GROUP_NO": "F1", "NUME_INIT": 2, "NUME_FIN": 3},
+        {"NOM": "FS_1_2", "GROUP_NO": "F1", "NUME_INIT": 5, "NUME_FIN": 5},
+        {"NOM": "FS_1", "UNION": ("FS_1_1", "FS_1_2")},
+    ]
+    set_group("FS_2", [2], "F1")
+    assert made[-1] == {"NOM": "FS_2", "GROUP_NO": "F1", "NUME_INIT": 2, "NUME_FIN": 2}
+    mesh.make(made)
+    assert sorted(mesh.groups["FS_1"]) == [1, 2, 4] and mesh.groups["FS_2"] == [2]
 
 
 def test_the_command_file_plans_the_surface_rows_with_its_own_copy_of_the_planner(shells, tmp_path):
@@ -155,7 +180,7 @@ def _plan(points, groups, holders, supports):
     ties = plan_surface_ties(
         np.asarray(points, dtype=float),
         lambda name: groups.get(name, []),
-        lambda name, nodes: made.setdefault(name, list(nodes)),
+        lambda name, nodes, within: made.setdefault(name, list(nodes)),
         holders,
         supports,
         TOL,

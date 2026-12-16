@@ -1,15 +1,12 @@
 # STEP: DEFINE SUPPORTS AND CONSTRAINTS
 connection = AFFE_CHAR_MECA(
     MODELE = model,
-    {%- if ties or surface or alone %}
+    {%- if ties or line_ties or surface or alone %}
     LIAISON_GROUP = (
         {%- for tie in ties %}
         _F(
             GROUP_NO_1 = {{ tuple(tie.groups1) }},
             GROUP_NO_2 = {{ tuple(tie.groups2) }},
-            {%- if tie.sans %}
-            SANS_GROUP_NO = {{ tie.sans }},
-            {%- endif %}
             DDL_1 = {{ tuple(tie.side1 | map(attribute=0)) }},
             DDL_2 = {{ tuple(tie.side2 | map(attribute=0)) }},
             COEF_MULT_1 = {{ tuple(tie.side1 | map(attribute=1)) }},
@@ -17,7 +14,7 @@ connection = AFFE_CHAR_MECA(
             COEF_IMPO = 0.0
         ),
         {%- endfor %}
-    ){% if surface %} + tuple(_F(**tie) for tie in surface_ties){% endif %}{% if alone %} + tuple(_F(**tie) for tie in alone_ties){% endif %},
+    ){% if line_ties %} + tuple(_F(**tie) for tie in line_ties){% endif %}{% if surface %} + tuple(_F(**tie) for tie in surface_ties){% endif %}{% if alone %} + tuple(_F(**tie) for tie in alone_ties){% endif %},
     {%- endif %}
     {%- if unifiedConnections %}
     LIAISON_UNIF = (

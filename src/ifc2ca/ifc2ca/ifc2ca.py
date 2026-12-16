@@ -1541,9 +1541,9 @@ class Ifc2CA:
         return cases
 
     def get_run_label(self, mesh, target: str) -> str:
-        """The label in the names of a run's files, after the mesh name: LC, COMB or LC_COMB, from the target and
-        the model's load cases and combinations, as run_code_aster names the .comm and .export files. Empty when
-        the target has nothing to run."""
+        """The label in the names of a run's files, after the mesh name, and of its command file, after the
+        model's: LC, COMB or LC_COMB, from the target and the model's load cases and combinations, as
+        run_code_aster names them. Empty when the target has nothing to run."""
         model = self.file.by_id(mesh["structural_model_id"])
         with open(self.folder_path / f"Model_{model.id()}.json", "r") as f:
             data = json.load(f)
@@ -1571,21 +1571,18 @@ class Ifc2CA:
         cases = self._get_run_case_labels(data, target)
         run_label = _run_label(cases)
 
-        comm_path = self.folder_path / f"{mesh['name']}_{run_label}.comm"
+        # One command file for the model, which runs on any of its meshes; the export file names the mesh.
+        comm_path = self.folder_path / f"Model_{model.id()}_{run_label}.comm"
 
         constructor = CommandFileConstructor(data)
         try:
-            constructor.create_comm(
-                comm_path,
-                cases=cases,
-                mesh_path=self.folder_path / f"{mesh['name']}.med",
-                check_connections=check_connections,
-            )
+            constructor.create_comm(comm_path, cases=cases, check_connections=check_connections)
         except FreeConnectionsError as error:
             raise Ifc2CAError(str(error)) from error
 
         export_template = self.env.get_template("codeaster/export")
         export_content = export_template.render(
+            comm_name=comm_path.name,
             model_name=mesh["name"],
             allocated_memory=7000.0,  # in MBs
             time_limit=900000.0,  # in seconds

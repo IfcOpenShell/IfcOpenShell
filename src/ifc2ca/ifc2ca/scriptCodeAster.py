@@ -21,7 +21,6 @@ import itertools
 import logging
 from pathlib import Path
 
-import meshlane
 import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
@@ -37,7 +36,6 @@ from .connectivity import (
     gaps_report,
     has_springs,
     held_on_face,
-    is_flat,
     line_stretches,
     model_tolerance,
     partial_line_relations,
@@ -85,36 +83,6 @@ class CommandFileConstructor:
                 stiffnesses[i] = value
         return rows, tuple(stiffnesses)
 
-    def _mark_empty_edge_rows(self, edges, mesh, tie_points=(), tolerance=0.0):
-        """Mark each row of a curve connection's ties that holds no node: one left out at points and stretches
-        that hold all the line's nodes, as a line of one segment between two points where connections end, whose
-        ties there hold both its nodes. A relation's row holds the line's nodes of its group, all of them unless the
-        member meets part of the line. Code_Aster refuses a tie of no node; such a row is not written. Without the
-        mesh, every row is written."""
-        points = {point["name"]: np.array(point["coordinates"], dtype=float) for point in tie_points}
-        for conn in edges:
-            for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]:
-                nodes = None
-                if mesh is not None:
-                    nodes = {int(n) for n in mesh.point_sets.get(liaisons["groupNames"][-1], ())}
-                liaisons["empty"] = [
-                    nodes is not None and nodes <= self._left_out(nodes, sans, mesh, points, tolerance)
-                    for sans in liaisons["sans"]
-                ]
-
-    @staticmethod
-    def _left_out(nodes, sans, mesh, points, tolerance):
-        """The nodes of the line that the row's SANS_GROUP_NO takes out: those at its points, within the radius
-        of their node groups, and those in its stretches' node groups."""
-        out = set()
-        for name in sans:
-            if name in points:
-                near = np.linalg.norm(mesh.points[sorted(nodes)] - points[name], axis=1) <= tolerance
-                out |= {n for n, hit in zip(sorted(nodes), near) if hit}
-            else:
-                out |= {int(n) for n in mesh.point_sets.get(name, ())}
-        return out
-
     @staticmethod
     def _tie_rows(connections):
         """Every tie row that is written, as one equation over node pairs, c1 . D(node 1) + c2 . D(node 2) = 0:
@@ -122,7 +90,8 @@ class CommandFileConstructor:
         (degree of freedom, coefficient). A connection's own rows (its support) tie its nodes alone, so side 2
         is empty. A relation's rows tie the member's nodes to the connection's; `own` is False for an eccentric
         relation, whose member nodes are not at the connection. The command file plans the rows of surface
-        supports itself (_surface_plan)."""
+        supports itself (_surface_plan), and leaves out, on its mesh, the rows of lines that hold no node
+        (runtime.line_tie_occurrences)."""
         rows = []
         for conn in connections:
             point = conn["geometry_type"] == "Vertex"
@@ -130,7 +99,7 @@ class CommandFileConstructor:
                 continue
             liaisons = conn["liaisons"]
             for i in range(len(liaisons["coeffs"])):
-                if (point and not liaisons["keep"][i]) or (not point and liaisons["empty"][i]):
+                if point and not liaisons["keep"][i]:
                     continue
                 terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
                 group = liaisons["groupNames"][0]
@@ -139,7 +108,7 @@ class CommandFileConstructor:
             for rel in conn["related_members"]:
                 liaisons = rel["liaisons"]
                 for i in range(len(liaisons["coeffs"])):
-                    if (point and not liaisons["keep"][i]) or (not point and liaisons["empty"][i]):
+                    if point and not liaisons["keep"][i]:
                         continue
                     terms = tuple(zip(liaisons["dofs"][i], liaisons["coeffs"][i]))
                     sans = () if point else tuple(liaisons["sans"][i])
@@ -191,8 +160,8 @@ class CommandFileConstructor:
 
     def _surface_plan(self, connections, tolerance):
         """What the command file needs to plan the rows of surface supports on the mesh it reads
-        (runtime.plan_surface_ties): the supports' rows, the translation rows written near them that may hold the
-        same nodes, and the source of that module. None without rows of surface supports."""
+        (runtime.plan_surface_ties): the supports' rows and the translation rows written near them that may hold
+        the same nodes. None without rows of surface supports."""
         supports, boxes = [], []
         for conn in connections:
             if conn["geometry_type"] != "Face":
@@ -227,11 +196,13 @@ class CommandFileConstructor:
             return any(np.all(low <= top) and np.all(bottom <= high) for bottom, top in boxes)
 
         def written(liaisons, to, point):
-            """The translation rows written of the liaisons, from a node to `to` (None: the ground)."""
+            """The translation rows written of the liaisons, from a node to `to` (None: the ground). A line's row
+            that its mesh leaves without a node holds none of the nodes the plan meets, as all of them are left out
+            of it."""
             rows = [
                 i
                 for i, name in enumerate(liaisons["names"])
-                if _kind(name) == "T" and (liaisons["keep"][i] if point else not liaisons["empty"][i])
+                if _kind(name) == "T" and (liaisons["keep"][i] or not point)
             ]
             return {
                 "to": to,
@@ -253,24 +224,36 @@ class CommandFileConstructor:
                     member = ("member", rel["relating_member"])
                     links = [written(rel["liaisons"], node, point)]
                     holders.append({"node": member, "group": rel["groupName1"], "links": links})
-        # The module's source after its licence header, which the command file carries already.
+        return {"holders": repr(holders), "supports": repr(supports)}
+
+    @staticmethod
+    def _runtime_source():
+        """The source of runtime.py after its licence header, which the command file carries already."""
         lines = inspect.getsource(runtime).splitlines()
-        source = "\n".join(lines[next(i for i, line in enumerate(lines) if line.startswith('"""')) :])
-        return {"source": source, "holders": repr(holders), "supports": repr(supports)}
+        return "\n".join(lines[next(i for i, line in enumerate(lines) if line.startswith('"""')) :])
 
     def _ties(self, connections, tolerance):
         """The LIAISON_GROUP occurrences of the tie rows, in short form (see _short). Rows of the same equation
         share an occurrence, which Code_Aster pairs node to node by position, when their connections lie
         further apart than the tolerance: each node's nearest partner is then its own. A row of an eccentric
         relation has an occurrence of its own. One occurrence holds many rows, so the Code_Aster command
-        AFFE_CHAR_MECA reads a few hundred occurrences in place of tens of thousands."""
+        AFFE_CHAR_MECA reads a few hundred occurrences in place of tens of thousands. Each occurrence keeps its
+        rows as "pairs", (group 1, group 2, groups left out), for the command file to plan those left out at some
+        nodes on its mesh (runtime.line_tie_occurrences)."""
         near = self._near_connections(connections, tolerance)
         ties, open_ties = [], {}
         for conn, own, group1, group2, terms1, terms2, sans in self._tie_rows(connections):
             side1, side2 = self._short(terms1, terms2 or tuple((dof, 0.0) for dof, _ in terms1))
             if not own:
                 ties.append(
-                    {"groups1": [group1], "groups2": [group2], "sans": set(sans), "side1": side1, "side2": side2}
+                    {
+                        "groups1": [group1],
+                        "groups2": [group2],
+                        "sans": set(sans),
+                        "pairs": [(group1, group2, tuple(sans))],
+                        "side1": side1,
+                        "side2": side2,
+                    }
                 )
                 continue
             key = (group1 == group2, side1, side2)
@@ -283,6 +266,7 @@ class CommandFileConstructor:
                     "groups1": [],
                     "groups2": [],
                     "sans": set(),
+                    "pairs": [],
                     "side1": side1,
                     "side2": side2,
                 }
@@ -292,6 +276,7 @@ class CommandFileConstructor:
             tie["groups1"].append(group1)
             tie["groups2"].append(group2)
             tie["sans"].update(sans)
+            tie["pairs"].append((group1, group2, tuple(sans)))
         for tie in ties:
             tie["sans"] = tuple(sorted(tie["sans"]))
             tie.pop("connections", None)
@@ -451,7 +436,6 @@ class CommandFileConstructor:
             "axes": [tuple(axis) for axis in held],
             "sans": [[] for _ in held],
             "keep": [True for _ in held],
-            "empty": [False for _ in held],
             "groupNames": (group, group, group),
             "coeffs": [tuple(axis) for axis in held],
             "dofs": [("DX", "DY", "DZ") for _ in held],
@@ -500,8 +484,10 @@ class CommandFileConstructor:
             liaisons["dofs"].append(_dofs(name))
 
     def create_comm(self, path, cases, mesh_path=None, check_connections: bool = True):
-        """Write the command file. The mesh (a MED file) is read when curve connections carry springs, for the
-        length each node stands for. check_connections: see prepare."""
+        """Write the command file. It reads no mesh, so that it runs on any mesh of the model: what depends on the
+        mesh, the length each node of a line with springs stands for, the rows left out at nodes that other rows
+        hold, and whether a point has two coordinates or three, the command file works out on the mesh Code_Aster
+        reads (runtime.py). mesh_path is not used. check_connections: see prepare."""
         self.comm_path = Path(path)
         self.cases = cases
 
@@ -516,24 +502,25 @@ class CommandFileConstructor:
             for rel in conn["related_members"]
             if rel["springGroupName"]
         ]
-        needs_mesh = edge_springs or any(
-            conn["geometry_type"] == "Edge" and any(k > 0 for k in conn["stiffnesses"]) for conn in connections
-        )
-        edges = [conn for conn in connections if conn["geometry_type"] == "Edge"]
-        stretches = line_stretches(data)
-        left_out_at_ends = any(
-            any(liaisons["sans"])
-            for conn in edges
-            for liaisons in [conn["liaisons"]] + [rel["liaisons"] for rel in conn["related_members"]]
-        )
-        reads_mesh = needs_mesh or left_out_at_ends or stretches
-        mesh = meshlane.read(mesh_path, "med") if mesh_path and reads_mesh else None
-        if mesh is not None:
-            plan_line_ties(data, stretches, mesh.point_sets)
-        spring_groups = plan_springs(data, mesh if needs_mesh else None)
+        plan_line_ties(data, line_stretches(data))
+        line_springs = plan_springs(data)
         tolerance = model_tolerance(data)
-        self._mark_empty_edge_rows(edges, mesh, tie_points, tolerance)
         surface = self._surface_plan(connections, tolerance)
+        # Rows left out at some nodes are planned on the mesh; the others are written as they are.
+        ties = self._ties(connections, tolerance)
+        line_ties = [
+            {
+                "pairs": tie["pairs"],
+                "DDL_1": tuple(dof for dof, _ in tie["side1"]),
+                "DDL_2": tuple(dof for dof, _ in tie["side2"]),
+                "COEF_MULT_1": tuple(float(c) for _, c in tie["side1"]),
+                "COEF_MULT_2": tuple(float(c) for _, c in tie["side2"]),
+            }
+            for tie in ties
+            if tie["sans"]
+        ]
+        ties = [tie for tie in ties if not tie["sans"]]
+        planned = tie_points or surface or line_ties or line_springs
 
         materials = data["db"]["materials"]
         for _, material in materials.items():
@@ -587,17 +574,15 @@ class CommandFileConstructor:
             f.write(start_process.render())
 
             read_mesh = self.env.get_template("codeaster/read_mesh.jinja")
-            # Code_Aster takes a mesh at one z as plane, and its points as (x, y): asked only when points are written.
-            writes_points = tie_points or any("coordinates" in group for group in spring_groups)
-            flat = bool(writes_points) and is_flat(data, mesh_path)
             f.write(
                 read_mesh.render(
+                    runtime=self._runtime_source() if planned else None,
                     tie_points=tie_points,
+                    line_springs=line_springs,
                     surface=surface,
+                    line_ties=line_ties,
                     alone=[tie for conn in connections for tie in conn["alone"]],
-                    spring_groups=spring_groups,
                     tolerance=tolerance,
-                    xyz=lambda c: tuple(c[:2]) if flat else tuple(c),
                 )
             )
 
@@ -636,6 +621,7 @@ class CommandFileConstructor:
                     shellElements=[el for el in members if el["geometry_type"] == "Face"],
                     vertexConnections=[conn for conn in connections if conn["geometry_type"] == "Vertex"],
                     edgeConnections=[conn for conn in connections if conn["geometry_type"] == "Edge"],
+                    line_springs=bool(line_springs),
                     # faceConnections=[conn for conn in connections if conn["geometry_type"] == "Face"],
                 )
             )
@@ -647,7 +633,8 @@ class CommandFileConstructor:
                     range=range,
                     tuple=tuple,
                     rigidLinkGroupNames=rigidLinkGroupNames,
-                    ties=self._ties(connections, tolerance),
+                    ties=ties,
+                    line_ties=bool(line_ties),
                     surface=surface,
                     alone=[tie for conn in connections for tie in conn["alone"]],
                     unifiedConnections=[conn for conn in connections if len(conn["unifiedGroupNames"]) > 1],
