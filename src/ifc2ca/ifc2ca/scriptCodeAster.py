@@ -314,7 +314,8 @@ class CommandFileConstructor:
         A connection whose nodes have directions that no relation, restraint or spring reaches makes the model
         singular. Those directions reach nothing, so they are restrained on the connection's nodes, which changes
         no result, and named in a warning. A relationship joining a member to a connection its topology does not
-        reach (connectivity.relation_gaps) raises FreeConnectionsError, naming it; with check_connections False it
+        reach (connectivity.relation_gaps), or a connection lying partly off its members
+        (connectivity.off_members_report), raises FreeConnectionsError, naming it; with check_connections False it
         is logged as a warning and the model is written as it is."""
         data = self.data
         self._name_groups(partial_line_relations(data))
