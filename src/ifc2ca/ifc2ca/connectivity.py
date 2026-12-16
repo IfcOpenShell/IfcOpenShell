@@ -141,27 +141,34 @@ def find_free_directions(data: dict, written_springs) -> None:
             conn["free_directions"] = []
             continue
         reached = {"T": [], "R": []}
-        liaisons = conn["liaisons"]
-        for name, axis in zip(liaisons["names"], liaisons["axes"]):
-            reached[_kind(name)].append(axis)
-        for i, stiffness in enumerate(conn["stiffnesses"]):
-            if stiffness > 0:
-                reached[_kind(DOF_NAMES[i])].append(conn["orientation"][i % 3])
-        for rel in conn["related_members"]:
-            if rel["eccentricity"]:
-                # Unified with the connection node on all six degrees of freedom.
-                reached["T"].extend(np.eye(3).tolist())
-                reached["R"].extend(np.eye(3).tolist())
-                continue
-            for name, axis in zip(rel["liaisons"]["names"], rel["liaisons"]["axes"]):
-                reached[_kind(name)].append(axis)
-            if written_springs(rel):
-                for i, stiffness in enumerate(rel["stiffnesses"]):
-                    if stiffness > 0:
-                        reached[_kind(DOF_NAMES[i])].append(rel["orientation"][i % 3])
+        for kind, axis in _reaching(conn, written_springs):
+            reached[kind].append(axis)
         conn["free_directions"] = [
             (_dofs(_KINDS[kind][0]), direction) for kind in ("T", "R") for direction in _complement(reached[kind])
         ]
+
+
+def _reaching(conn: dict, written_springs) -> list[tuple]:
+    """(kind, axis) of each row and spring that reaches a connection's nodes, in order: its own restraint and
+    springs, then the rows of each relation to it, and the springs of those whose springs are written."""
+    reaching = _rows_and_springs(conn, True)
+    for rel in conn["related_members"]:
+        if rel["eccentricity"]:
+            # Unified with the connection node on all six degrees of freedom.
+            reaching += [(kind, axis) for kind in ("T", "R") for axis in np.eye(3).tolist()]
+        else:
+            reaching += _rows_and_springs(rel, written_springs(rel))
+    return reaching
+
+
+def _rows_and_springs(item: dict, springs: bool) -> list[tuple]:
+    """(kind, axis) of each row of a connection's or relationship's liaisons, then, with springs, of each of its
+    degrees of freedom a spring holds."""
+    found = [(_kind(name), axis) for name, axis in zip(item["liaisons"]["names"], item["liaisons"]["axes"])]
+    if springs:
+        stiffnesses = enumerate(item["stiffnesses"])
+        found += [(_kind(DOF_NAMES[i]), item["orientation"][i % 3]) for i, stiffness in stiffnesses if stiffness > 0]
+    return found
 
 
 def _direction_name(direction) -> str:
@@ -372,12 +379,19 @@ def _line_crossings(data: dict, tolerance: float) -> list[tuple]:
         )
         for i, one in enumerate(refs):
             for two in refs[i + 1 :]:
-                segment = [tuple(np.array(p, dtype=float) for p in lines[two]["geometry"])]
-                for point in segment_crossings(segment, lines[one], tolerance):
-                    inside = inside_line(point, lines[one], tolerance) and inside_line(point, lines[two], tolerance)
-                    reached = geometry_distance(point, "Vertex", member["geometry"], member["geometry_type"])
-                    if inside and reached <= tolerance:
-                        points.append(point)
+                points += _crossings_reached(member, lines[one], lines[two], tolerance)
+    return points
+
+
+def _crossings_reached(member: dict, one: dict, two: dict, tolerance: float) -> list[tuple]:
+    """The points where the lines of curve connections one and two cross inside both, where the member reaches."""
+    segment = [tuple(np.array(p, dtype=float) for p in two["geometry"])]
+    points = []
+    for point in segment_crossings(segment, one, tolerance):
+        inside = inside_line(point, one, tolerance) and inside_line(point, two, tolerance)
+        reached = geometry_distance(point, "Vertex", member["geometry"], member["geometry_type"])
+        if inside and reached <= tolerance:
+            points.append(point)
     return points
 
 
@@ -406,23 +420,7 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
                 relating[rel["related_connection"]].append(member)
     for ref_id, members in relating.items():
         for member in members:
-            geometry = member["geometry"]
-            candidates[ref_id].extend(
-                tuple(p) for p in ([geometry] if member["geometry_type"] == "Vertex" else geometry)
-            )
-            # Where the member's line, or the border of its surface, crosses the line.
-            if member["geometry_type"] == "Edge":
-                member_line = [np.array(p, dtype=float) for p in geometry]
-                candidates[ref_id].extend(segment_crossings([member_line], connections[ref_id], tolerance))
-            elif member["geometry_type"] == "Face":
-                candidates[ref_id].extend(border_points(member, connections[ref_id], tolerance))
-            for rel in member["connections"]:
-                if rel["eccentricity"]:
-                    candidates[ref_id].append(tuple(rel["eccentricity"]["point_on_member"]))
-                elif connections[rel["related_connection"]]["geometry_type"] == "Face":
-                    # The member's partition splits it where a surface connection's border meets the line too.
-                    face = connections[rel["related_connection"]]
-                    candidates[ref_id].extend(border_points(face, connections[ref_id], tolerance))
+            candidates[ref_id] += _member_split_points(member, connections[ref_id], connections, tolerance)
     split = {}
     for ref_id, points in candidates.items():
         conn = connections[ref_id]
@@ -433,6 +431,26 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
             inside.sort(key=lambda p: float(np.dot(np.subtract(p, a), b - a)))
             split[ref_id] = [[float(x) for x in p] for p in inside]
     return split
+
+
+def _member_split_points(member: dict, line: dict, connections: dict, tolerance: float) -> list[tuple]:
+    """The points of a member related to a curve connection that may split the connection's line
+    (coupling_split_points): the member's own points, where its line or the border of its surface crosses the line,
+    the member's ends of its eccentric relations, and where the border of a surface connection of the member crosses
+    the line. connections: every connection, by ref_id."""
+    geometry = member["geometry"]
+    points = [tuple(p) for p in ([geometry] if member["geometry_type"] == "Vertex" else geometry)]
+    if member["geometry_type"] == "Edge":
+        points += segment_crossings([[np.array(p, dtype=float) for p in geometry]], line, tolerance)
+    elif member["geometry_type"] == "Face":
+        points += border_points(member, line, tolerance)
+    for rel in member["connections"]:
+        if rel["eccentricity"]:
+            points.append(tuple(rel["eccentricity"]["point_on_member"]))
+        elif connections[rel["related_connection"]]["geometry_type"] == "Face":
+            # The member's partition splits it where a surface connection's border meets the line too.
+            points += border_points(connections[rel["related_connection"]], line, tolerance)
+    return points
 
 
 def plan_ties(data: dict) -> list[dict]:
