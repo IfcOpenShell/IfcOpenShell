@@ -38,6 +38,7 @@ import json
 import math
 import os
 
+import h5py
 import meshlane
 import numpy as np
 import pytest
@@ -86,16 +87,22 @@ class Analysis:
         return constructor.getGroupName(names[member]) + "_1DC_" + constructor.getGroupName(names[connection])
 
 
+def _project(ifc_file, folder, name):
+    """An Ifc2CA project of the file, written to the folder, set to mesh with the Salome these tests are given."""
+    path = folder / f"{name}.ifc"
+    ifc_file.write(str(path))
+    project = Ifc2CA(path)
+    if SALOME_IMAGE:
+        project.set_salome_image(SALOME_IMAGE)
+    else:
+        project.set_salome_path(SALOME)
+    return project
+
+
 @pytest.fixture
 def analyse(tmp_path):
     def run(ifc_file, name, mesh_size):
-        path = tmp_path / f"{name}.ifc"
-        ifc_file.write(str(path))
-        project = Ifc2CA(path)
-        if SALOME_IMAGE:
-            project.set_salome_image(SALOME_IMAGE)
-        else:
-            project.set_salome_path(SALOME)
+        project = _project(ifc_file, tmp_path, name)
         model = project.get_models()[0]
         project.create_mesh(model, {"mesh_size": mesh_size})
         meshes = project.get_meshes(model)
@@ -353,6 +360,16 @@ def test_a_spring_between_two_walls_acts_along_the_relationship_axes(shells, ana
     # Node by node, so that the end nodes, which stand for half a segment, are checked as well.
     assert upper[:, 2] - lower[:, 2] == pytest.approx(-q * h / shells.JOINT_K, rel=1e-3)
     assert upper[:, :2] == pytest.approx(lower[:, :2], abs=1e-9)
+
+
+def test_salome_writes_the_mesh_in_med_4_0(shells, tmp_path):
+    """Salome 9.16 writes MED 6.0 unless asked for an older version, and Code_Aster 17.4 reads up to MED 4.2: the
+    script asks for 4.0 (ExportMED minor=40)."""
+    project = _project(shells.frame(), tmp_path, "frame")
+    mesh = project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
+    with h5py.File(mesh["med_path"], "r") as med:
+        info = med["INFOS_GENERALES"].attrs
+        assert (int(info["MAJ"]), int(info["MIN"])) == (4, 0)
 
 
 def test_a_frame_with_one_load_case_runs_and_writes_its_results(shells, analyse):

@@ -158,8 +158,6 @@ exclude = [
     # Too dev.
     "src/bcf/setup.py",
     "src/bsdd/yml_to_classes.py",
-    # Deprecated.
-    "src/ifc2ca/_deprecated",
 ]
 
 [tool.poe.tasks]

@@ -541,20 +541,19 @@ class MODEL:
         init_time += elapsed_time
         print("Mesh Groups Defined in %g sec" % (elapsed_time))
 
-        try:
-            if NEW_SALOME:
-                bldMesh.ExportMED(
-                    self.medFilename,
-                    auto_groups=0,
-                    minor=40,
-                    overwrite=1,
-                    meshPart=None,
-                    autoDimension=0,
-                )
-            else:
-                bldMesh.ExportMED(self.medFilename, 0, SMESH.MED_V2_2, 1, None, 0)
-        except:
-            print("ExportMED() failed. Invalid file name?")
+        # A failed export raises with its cause, and the run reports the missing mesh. MED 4.0 (minor=40), as
+        # Code_Aster 17.4 reads up to MED 4.2 and Salome 9.16 writes MED 6.0 by default.
+        if NEW_SALOME:
+            bldMesh.ExportMED(
+                self.medFilename,
+                auto_groups=0,
+                minor=40,
+                overwrite=1,
+                meshPart=None,
+                autoDimension=0,
+            )
+        else:
+            bldMesh.ExportMED(self.medFilename, 0, SMESH.MED_V2_2, 1, None, 0)
 
         # if salome.sg.hasDesktop():
         #     if NEW_SALOME:
