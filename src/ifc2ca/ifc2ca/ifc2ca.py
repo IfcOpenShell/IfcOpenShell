@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -31,7 +30,7 @@ import meshlane
 import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
-from . import ca2ifc, loads, member_data, structural_items
+from . import ca2ifc, ifc_results, loads, member_data, structural_items
 from .connectivity import (
     FreeConnectionsError,
     check_gaps,
@@ -40,15 +39,15 @@ from .connectivity import (
     model_tolerance,
     partial_line_relations,
 )
+from .containers import CONTAINER_FOLDER, DEFAULT_IMAGE, DEFAULT_SALOME_IMAGE, container_command
 from .errors import Ifc2CAError, ref_id
 from .placement import get_placement
 from .results import (
     EQUILIBRIUM_TOLERANCE,
     FIELDS,
+    field_rows,
     load_conversion_line,
     load_conversion_rows,
-    member_rows,
-    reaction_rows,
     solution_equilibrium_line,
     solution_equilibrium_rows,
 )
@@ -56,46 +55,6 @@ from .scriptCodeAster import CommandFileConstructor
 from .units import Units
 
 logger = logging.getLogger(__name__)
-
-# The container image run_code_aster uses by default. Images built with Code_Aster's spack recipe, as this one, put
-# the launcher on the PATH only once /opt/activate.sh is sourced and have no entrypoint that sources it, so the
-# command in the container sources it where it exists. The names are given in full, with their registry, as podman
-# refuses a short name it cannot resolve without asking.
-DEFAULT_IMAGE = "docker.io/simvia/code_aster:17.4.22"
-# The container image create_mesh runs the Salome script in, when it is asked to run Salome in a container.
-DEFAULT_SALOME_IMAGE = "docker.io/simvia/salome:9.16.0"
-CONTAINER_ENGINES = ("docker", "podman")
-_ACTIVATE = 'if [ -f /opt/activate.sh ]; then . /opt/activate.sh; fi; exec "$@"'
-# Where the folder of a model's files is mounted in a container.
-_CONTAINER_FOLDER = "/home/aster/shared"
-
-
-def find_container_engine() -> str:
-    """The container engine on the PATH: docker where it is installed, podman where only it is, as on Fedora, and
-    docker where neither is found, for its error to name it."""
-    for engine in CONTAINER_ENGINES:
-        if shutil.which(engine):
-            return engine
-    return "docker"
-
-
-def container_command(engine: str | None, folder: os.PathLike | str, image: str, command: list[str]) -> list[str]:
-    """The command that runs a command in a container of the image, with the folder mounted and as its working
-    directory at /home/aster/shared. Under podman the folder is relabelled for SELinux and the container runs as
-    its root, which rootless podman maps to the user, who then owns the files it writes. The images' own user would
-    be mapped to none who can write the folder, and --userns=keep-id first copies the image for its mapping, which
-    takes long for these. The engine is found with find_container_engine where not given."""
-    engine = engine or find_container_engine()
-    if engine not in CONTAINER_ENGINES:
-        raise ValueError(f"Unknown container engine {engine!r}. Expected one of {', '.join(CONTAINER_ENGINES)}.")
-    volume = f"{Path(folder).resolve()}:{_CONTAINER_FOLDER}"
-    options = ["--rm"]
-    if engine == "podman":
-        volume += ":Z"
-        options += ["--user", "0:0"]
-    options += ["-v", volume, "-w", _CONTAINER_FOLDER]
-    return [engine, "run", *options, image, "bash", "-c", _ACTIVATE, "ifc2ca", *command]
-
 
 __all__ = ["IFC2JSONEncoder", "Ifc2CA", "Ifc2CAError"]
 
@@ -219,14 +178,8 @@ class Ifc2CA:
         return loads.load_group(action)
 
     def get_result_group(self, action: ios.entity_instance):
-        if action.HasAssignments is None:
-            return None
-        result_groups = [
-            item.RelatingGroup for item in action.HasAssignments if item.RelatingGroup.is_a("IfcStructuralResultGroup")
-        ]
-        if len(result_groups):
-            return result_groups[0]
-        return None
+        """The result group a reaction is assigned to, or None."""
+        return ifc_results.result_group(action)
 
     def get_reactions(
         self,
@@ -235,24 +188,10 @@ class Ifc2CA:
         result_group_ids: list[int] | None = None,
     ):
         if result_group is not None:
-            reactions = [
-                item
-                for item in ifcopenshell.util.element.get_grouped_by(result_group)
-                if item.is_a("IfcStructuralReaction")
-            ]
-            return reactions
+            return ifc_results.group_reactions(result_group)
 
         if item is not None:
-            reactions = [
-                reaction.RelatedStructuralActivity
-                for reaction in item.AssignedStructuralActivity
-                if reaction.RelatedStructuralActivity.is_a("IfcStructuralReaction")
-            ]
-            if result_group_ids is None:
-                return reactions
-
-            reactions = [reaction for reaction in reactions if self.get_result_group(reaction).id() in result_group_ids]
-            return reactions
+            return ifc_results.item_reactions(item, result_group_ids)
 
         return [item for item in self.file.by_type("IfcStructuralReaction")]
 
@@ -317,8 +256,8 @@ class Ifc2CA:
             return []
         return list(model.HasResults)
 
-    # expose GET/PARSE api functions
-    # functions to convert to json
+    # expose PARSE api functions
+    ## functions that read the items, their loads and their results, with every value in SI units
     def get_ref_id(self, entity: ios.entity_instance):
         return ref_id(entity)
 
@@ -373,30 +312,8 @@ class Ifc2CA:
         item: dict,
         result_group_ids: list[int],
     ):
-        ifc_item = self.file.by_id(item["id"])
-        reactions = self.get_reactions(item=ifc_item, result_group_ids=result_group_ids)
-        if not len(reactions):
-            return None
-        else:
-            result_groups = [self.get_result_group(r) for r in reactions]
-            reactions = [self.units.info(r) for r in reactions]
-            for i, r in enumerate(reactions):
-                r["result_group"] = result_groups[i].GlobalId
-            [self._add_result_type(r, ifc_item.is_a("IfcStructuralMember")) for r in reactions]
-
-        return reactions
-
-    def _add_result_type(self, reaction: dict, to_member: bool):
-        if reaction["AppliedLoad"] and reaction["AppliedLoad"]["type"] == "IfcStructuralLoadConfiguration":
-            load_types = set([load["type"] for load in reaction["AppliedLoad"]["Values"]])
-            if len(load_types) == 1:
-                load_type = load_types.pop()
-                if load_type == "IfcStructuralLoadSingleDisplacement":
-                    reaction["result_type"] = "GLOBAL_DISPLACEMENT"
-                elif load_type in ["IfcStructuralLoadSingleForce", "IfcStructuralLoadLinearForce"]:
-                    reaction["result_type"] = "INTERNAL_FORCE" if to_member else "REACTION_FORCE"
-                return
-        reaction["result_type"] = None
+        """The reactions of a member or connection in the given result groups (ifc_results.item_results)."""
+        return ifc_results.item_results(self.units, self.file.by_id(item["id"]), result_group_ids)
 
     def parse_combination_loads(self, items, load_combinations, load_case_ids):
         """Fill the items' loads per load combination (loads.add_combination_loads)."""
@@ -414,34 +331,50 @@ class Ifc2CA:
         """The resultant of a load combination: its load cases' totals by their factors and its coefficient."""
         return loads.combination_total(load_combination, load_cases, case_totals)
 
+    def _model_info(self, model: ios.entity_instance) -> dict:
+        """The model's attributes, with its predefined type (ObjectType), the names of its load and result cases,
+        its ref_id, and the origin and orientation of its SharedPlacement in metres."""
+        info = model.get_info()
+        info["ObjectType"] = ifcopenshell.util.element.get_predefined_type(model)
+        if model.LoadedBy:
+            info["LoadedBy"] = [item.Name for item in model.LoadedBy]
+        if model.HasResults:
+            info["HasResults"] = [item.Name for item in model.HasResults]
+        info["ref_id"] = self.get_ref_id(model)
+        placement = structural_items.placement_matrix(self.units, model.SharedPlacement)
+        origin, orientation = self.parse_transformation_matrix(placement)
+        info["origin"] = origin
+        info["orientation"] = orientation
+        return info
+
     def parse_model(self, model: ios.entity_instance):
         """The model's data, with every value in SI units (units.py), and the file's length unit under
         "length_unit" for messages."""
         self._units = Units(self.file)
-        data = {"model": model.get_info()}
-
-        data["model"]["ObjectType"] = ifcopenshell.util.element.get_predefined_type(model)
-        if model.LoadedBy:
-            data["model"]["LoadedBy"] = [item.Name for item in model.LoadedBy]
-        if model.HasResults:
-            data["model"]["HasResults"] = [item.Name for item in model.HasResults]
-        data["model"]["ref_id"] = self.get_ref_id(model)
-        placement = structural_items.placement_matrix(self.units, model.SharedPlacement)
-        origin, orientation = self.parse_transformation_matrix(placement)
-        data["model"]["origin"] = origin
-        data["model"]["orientation"] = orientation
+        data = {"model": self._model_info(model)}
         data["length_unit"] = {"symbol": self.units.symbol("LENGTHUNIT"), "metres": self.units.scale("LENGTHUNIT")}
         items = list(self.get_members(model=model)) + list(self.get_connections(model=model))
         structural_items.check_shared_placement(self.units, model, items, get_placement(model.SharedPlacement))
 
-        # members and connections
         members = [self.parse_member(member) for member in self.get_members(model=model)]
         member_data.check_member_data(self.units, members)
         connections = [self.parse_connection(connection) for connection in self.get_connections(model=model)]
         for member in members:
             member["connections"] = self.parse_member_connections(member, connections=connections)
+        self._parse_loads(model, data, members, connections)
 
-        # loads, laod cases and laod combinations
+        data["members"] = members
+        data["connections"] = connections
+        data["db"] = member_data.build_db(self.units, members)
+        if note := self.units.unassigned_note():
+            logger.warning(note)
+
+        return json.loads(json.dumps(data, cls=IFC2JSONEncoder))
+
+    def _parse_loads(self, model: ios.entity_instance, data: dict, members: list[dict], connections: list[dict]):
+        """Fill the items' loads per load case and load combination, with the members' self-weight, and the model's
+        load cases and combinations in its data, each with the IFC's own load totals for the load conversion check
+        after a run."""
         load_cases = self.get_load_cases(model=model)
         load_case_ids = [load_case.id() for load_case in load_cases]
         load_groups = self.get_load_groups(model=model)
@@ -458,7 +391,6 @@ class Ifc2CA:
         if len(load_combinations):
             self.parse_combination_loads(members + connections, load_combinations, load_case_ids)
 
-        # The IFC's own load totals, for the load conversion check after a run.
         case_totals = self.get_load_totals(members + connections, load_cases)
         data["load_cases"] = [
             load_case.get_info() | {"ifc_totals": total} for load_case, total in zip(load_cases, case_totals)
@@ -475,14 +407,6 @@ class Ifc2CA:
                 for item in ifcopenshell.util.element.get_grouped_by(self.file.by_id(combination["id"]))
                 if loads.is_load_case(item)
             ]
-
-        data["members"] = members
-        data["connections"] = connections
-        data["db"] = member_data.build_db(self.units, members)
-        if note := self.units.unassigned_note():
-            logger.warning(note)
-
-        return json.loads(json.dumps(data, cls=IFC2JSONEncoder))
 
     # expose CRUD api functions
     # functions for meshes
@@ -535,7 +459,6 @@ class Ifc2CA:
         if not self.folder_path.exists():
             self.folder_path.mkdir()
 
-        template = self.env.get_template("salome/scriptSalome.jinja")
         split_points = coupling_split_points(data)
         mesh_name = f"Model_{structural_model_id}_v{parameters['mesh_size']}"
 
@@ -544,34 +467,13 @@ class Ifc2CA:
         with json_path.open("w") as f:
             json.dump(data, f, indent=4)
 
-        if self.salome_image is not None:
-            # In a container the script reads and writes the files where the folder is mounted.
-            script_json_path, script_med_path = (f"{_CONTAINER_FOLDER}/{p.name}" for p in (json_path, med_path))
-        else:
-            script_json_path, script_med_path = str(json_path.resolve()), str(med_path.resolve())
-        rendered_script = template.render(
-            mesh_size=repr(float(self.units.read(float(parameters["mesh_size"]), "LENGTHUNIT"))),
-            json_path=script_json_path,
-            med_path=script_med_path,
-            mesh_name=mesh_name,
-            split_points=json.dumps(split_points),
-            stretches=json.dumps(line_stretches(data)),
-            partial_lines=json.dumps(partial_line_relations(data)),
-            tolerance=repr(model_tolerance(data)),
-        )
-
-        # Write the rendered script to the new location
+        rendered_script = self._salome_script(data, split_points, mesh_name, json_path, med_path, parameters)
         script_path = self.folder_path / f"ScriptSalome_Model_{structural_model_id}_v{parameters['mesh_size']}.py"
         with open(script_path, "w") as f:
             f.write(rendered_script)
 
-        if self.salome_image is not None:
-            command = container_command(
-                self.container_engine, self.folder_path, self.salome_image, ["salome", "-t", script_path.name]
-            )
-        elif self.salome_path is not None:
-            command = ["python", Path(self.salome_path), "-t", script_path]
-        else:
+        command = self._salome_command(script_path)
+        if command is None:
             logger.warning("Salome path not provided. Mesh operation aborted. Script written to: %s", script_path)
             return {
                 "name": mesh_name,
@@ -591,6 +493,35 @@ class Ifc2CA:
             "med_path": med_path,
         }
 
+    def _salome_script(self, data, split_points, mesh_name, json_path: Path, med_path: Path, parameters) -> str:
+        """The Salome script that meshes the model of these data into the MED file."""
+        if self.salome_image is not None:
+            # In a container the script reads and writes the files where the folder is mounted.
+            script_json_path, script_med_path = (f"{CONTAINER_FOLDER}/{p.name}" for p in (json_path, med_path))
+        else:
+            script_json_path, script_med_path = str(json_path.resolve()), str(med_path.resolve())
+        return self.env.get_template("salome/scriptSalome.jinja").render(
+            mesh_size=repr(float(self.units.read(float(parameters["mesh_size"]), "LENGTHUNIT"))),
+            json_path=script_json_path,
+            med_path=script_med_path,
+            mesh_name=mesh_name,
+            split_points=json.dumps(split_points),
+            stretches=json.dumps(line_stretches(data)),
+            partial_lines=json.dumps(partial_line_relations(data)),
+            tolerance=repr(model_tolerance(data)),
+        )
+
+    def _salome_command(self, script_path: Path) -> list | None:
+        """The command that runs the Salome script: in a container of salome_image, or with the Salome at
+        salome_path. None where neither is set."""
+        if self.salome_image is not None:
+            return container_command(
+                self.container_engine, self.folder_path, self.salome_image, ["salome", "-t", script_path.name]
+            )
+        if self.salome_path is not None:
+            return ["python", Path(self.salome_path), "-t", script_path]
+        return None
+
     def _get_run_case_labels(self, data, target):
         if target not in ["Any", "LoadCase", "LoadCombination"]:
             raise ValueError(f"Unknown target {target!r}. Expected 'Any', 'LoadCase' or 'LoadCombination'.")
@@ -605,13 +536,17 @@ class Ifc2CA:
 
         return cases
 
+    def _model_data(self, mesh) -> tuple[ios.entity_instance, dict]:
+        """The model a mesh was made of, and the data create_mesh wrote for it."""
+        model = self.file.by_id(mesh["structural_model_id"])
+        with open(self.folder_path / f"Model_{model.id()}.json", "r") as f:
+            return model, json.load(f)
+
     def get_run_label(self, mesh, target: str) -> str:
         """The label in the names of a run's files, after the mesh name, and of its command file, after the
         model's: LC, COMB or LC_COMB, from the target and the model's load cases and combinations, as
         run_code_aster names them. Empty when the target has nothing to run."""
-        model = self.file.by_id(mesh["structural_model_id"])
-        with open(self.folder_path / f"Model_{model.id()}.json", "r") as f:
-            data = json.load(f)
+        _, data = self._model_data(mesh)
         return _run_label(self._get_run_case_labels(data, target))
 
     def run_code_aster(
@@ -627,12 +562,7 @@ class Ifc2CA:
         connection its topology does not reach raises Ifc2CAError, naming them; with check_connections False it is
         logged as a warning and the model is run as it is. Directions of connection nodes that nothing reaches are
         restrained, with a warning naming them."""
-        model = self.file.by_id(mesh["structural_model_id"])
-        json_path = self.folder_path / f"Model_{model.id()}.json"
-
-        # Read data from data file
-        with open(json_path, "r") as f:
-            data = json.load(f)
+        model, data = self._model_data(mesh)
         cases = self._get_run_case_labels(data, target)
         run_label = _run_label(cases)
 
@@ -694,29 +624,15 @@ class Ifc2CA:
                     else:
                         logger.info(line)
 
-        # except Exception as e:
-        #     # print(f"Exception `{e}` raised. Run operation aborted.")
-        #     # print(f"The command and export file paths can be found in the return statement.")
-        #     return {"Exception": e, "comm_path": comm_path, "export_path": export_path}
-
     def write_results_to_ifc(self, mesh, target, fields):
         """Write the results of a Code_Aster run into the IFC file, in its units (units.py), and return their
         rows, in the same units."""
-        model = self.file.by_id(mesh["structural_model_id"])
-        json_path = self.folder_path / f"Model_{model.id()}.json"
-
-        # Read data from data file
-        with open(json_path, "r") as f:
-            data = json.load(f)
-        cases = self._get_run_case_labels(data, target)
-        model_name = mesh["name"]
-
-        parsed_data = []
-        for case_instant in cases:
-            rmed_path = self.folder_path / f"{model_name}_{case_instant}.rmed"
-
-            parsed_data = parsed_data + ca2ifc.results_to_ifc(self.file, model, rmed_path, case_instant, fields, data)
-        return parsed_data
+        model, data = self._model_data(mesh)
+        rows = []
+        for case_instant in self._get_run_case_labels(data, target):
+            rmed_path = self.folder_path / f"{mesh['name']}_{case_instant}.rmed"
+            rows = rows + ca2ifc.results_to_ifc(self.file, model, rmed_path, case_instant, fields, data)
+        return rows
 
     def read_results(self, mesh, target: str, fields) -> list[dict]:
         """The results of a Code_Aster run, read from its MED files and nothing written: one dict per member,
@@ -726,76 +642,32 @@ class Ifc2CA:
         unknown = set(fields) - set(FIELDS)
         if unknown:
             raise ValueError(f"Unknown result fields {sorted(unknown)}; choose from {FIELDS}")
-        model = self.file.by_id(mesh["structural_model_id"])
-        with open(self.folder_path / f"Model_{model.id()}.json", "r") as f:
-            data = json.load(f)
+        _, data = self._model_data(mesh)
         rows = []
         for scope in self._get_run_case_labels(data, target):
             rmed_path = self.folder_path / f"{mesh['name']}_{scope}.rmed"
             if not rmed_path.exists():
                 raise Ifc2CAError(f"No result file {rmed_path}")
-            result = meshlane.read(rmed_path, "med")
-            for field in fields:
-                if field == "Reactions":
-                    rows += reaction_rows(result, data, scope, model_tolerance(data))
-                elif field == "SolutionEquilibrium":
-                    rows += solution_equilibrium_rows(result, data, scope, model_tolerance(data))
-                elif field == "LoadConversion":
-                    equilibrium = solution_equilibrium_rows(result, data, scope, model_tolerance(data))
-                    rows += load_conversion_rows(result, data, scope, equilibrium)
-                else:
-                    rows += member_rows(result, data, scope, field)
+            rows += field_rows(meshlane.read(rmed_path, "med"), data, scope, fields, model_tolerance(data))
         return [self.units.row(row) for row in rows]
 
     def parse_model_results(self, model: ios.entity_instance, result_type: str = "ALL"):
         """The model's results as the IFC file holds them, with every value in SI units, as parse_model reads."""
         self._units = Units(self.file)
-        data = {"model": model.get_info()}
-
-        data["model"]["ObjectType"] = ifcopenshell.util.element.get_predefined_type(model)
-        if model.LoadedBy:
-            data["model"]["LoadedBy"] = [item.Name for item in model.LoadedBy]
-        if model.HasResults:
-            data["model"]["HasResults"] = [item.Name for item in model.HasResults]
-        data["model"]["ref_id"] = self.get_ref_id(model)
-        placement = structural_items.placement_matrix(self.units, model.SharedPlacement)
-        origin, orientation = self.parse_transformation_matrix(placement)
-        data["model"]["origin"] = origin
-        data["model"]["orientation"] = orientation
-
-        # members and connections
+        data = {"model": self._model_info(model)}
         members = [self.parse_member(member) for member in self.get_members(model=model)]
         connections = [self.parse_connection(connection) for connection in self.get_connections(model=model)]
 
-        # Results and result groups
         result_cases = self.get_result_cases(model=model)
         data["result_cases"] = [result_case.get_info() for result_case in result_cases]
         result_groups = []
-        for iCase, result_case in enumerate(data["result_cases"]):
-            result_case["groups"] = [
-                item
-                for item in ifcopenshell.util.element.get_grouped_by(result_cases[iCase])
-                if item.is_a("IfcStructuralResultGroup")
-            ]
-            result_groups.extend(result_case["groups"])
-            result_case["groups"] = [item.get_info() for item in result_case["groups"]]
-
-        if result_type == "ALL":
-            result_group_ids = [result_group.id() for result_group in result_groups]
-        elif result_type in ["INTERNAL_FORCE", "GLOBAL_DISPLACEMENT"]:
-            result_group_ids = [
-                result_group.id() for result_group in result_groups if result_group.ObjectType == result_type
-            ]
-        else:
-            raise ValueError(
-                f"Unknown result_type {result_type!r}. Expected 'ALL', 'INTERNAL_FORCE', or 'GLOBAL_DISPLACEMENT'."
-            )
-
+        for result_case, case_data in zip(result_cases, data["result_cases"]):
+            groups = ifc_results.case_result_groups(result_case)
+            result_groups.extend(groups)
+            case_data["groups"] = [group.get_info() for group in groups]
+        result_group_ids = ifc_results.result_group_ids(result_groups, result_type)
         for item in members + connections:
-            item["results"] = self.parse_item_results(
-                item=item,
-                result_group_ids=result_group_ids,
-            )
+            item["results"] = self.parse_item_results(item=item, result_group_ids=result_group_ids)
 
         data["members"] = members
         data["connections"] = connections
@@ -834,18 +706,13 @@ class Ifc2CA:
 
         return data
 
-    def toJSON(data):
-        return json.dumps(data, indent=4, sort_keys=False, cls=IFC2JSONEncoder)
-
 
 class IFC2JSONEncoder(json.JSONEncoder):
     def default(self, o):
-        obj = o
-        # print(type(obj), obj)
-        if isinstance(obj, ios.entity_instance):
-            return ref_id(obj)
-        if isinstance(obj, np.ndarray):
-            return obj.tolist()
+        if isinstance(o, ios.entity_instance):
+            return ref_id(o)
+        if isinstance(o, np.ndarray):
+            return o.tolist()
 
         # Let the base class default method raise the TypeError
-        return json.JSONEncoder.default(self, obj)
+        return json.JSONEncoder.default(self, o)

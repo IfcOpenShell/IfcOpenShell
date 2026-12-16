@@ -256,6 +256,22 @@ def load_conversion_rows(result, data: dict, scope: str, equilibrium: list[dict]
     return rows
 
 
+def field_rows(result, data: dict, scope: str, fields, tolerance: float) -> list[dict]:
+    """The rows of one case of a run for each of the fields (FIELDS), in their order."""
+    rows = []
+    for field in fields:
+        if field == "Reactions":
+            rows += reaction_rows(result, data, scope, tolerance)
+        elif field == "SolutionEquilibrium":
+            rows += solution_equilibrium_rows(result, data, scope, tolerance)
+        elif field == "LoadConversion":
+            equilibrium = solution_equilibrium_rows(result, data, scope, tolerance)
+            rows += load_conversion_rows(result, data, scope, equilibrium)
+        else:
+            rows += member_rows(result, data, scope, field)
+    return rows
+
+
 def load_conversion_line(row: dict, unit: str = "") -> str:
     """The report line of a load conversion row, its forces in the given unit."""
 
