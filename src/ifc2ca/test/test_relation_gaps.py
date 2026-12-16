@@ -27,7 +27,8 @@ import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import FreeConnectionsError, geometry_distance, off_members_report, relation_gaps
+from ifc2ca.connectivity import FreeConnectionsError, off_members_report, relation_gaps
+from ifc2ca.geometry import geometry_distance
 from ifc2ca.ifc2ca import Ifc2CAError
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
