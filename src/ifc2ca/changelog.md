@@ -23,6 +23,7 @@
 - A surface member's internal forces are written into the IFC file as `IfcStructuralLoadLinearForce`, forces and moments per length, where they were written as `IfcStructuralLoadSingleForce`, a force and a moment
 - Messages give lengths in the file's length unit, with its symbol
 - One command file serves every mesh of a model, `Model_<id>_<label>.comm`, and each mesh's export file names it with its own mesh and result files. The command file was written for one mesh, which it read for the length each node of a curve connection with springs stands for and for the ties to leave out at nodes other ties hold, and had to be written again after meshing again. It works these out on the mesh Code_Aster reads (`runtime.py`) and makes the groups they need in one `DEFI_GROUP` call, as each call that adds groups takes seconds on a mesh with thousands of groups, picking the cells and nodes by their positions in the groups Salome writes (`NUME_INIT`, `NUME_FIN`) rather than searching the whole mesh around a point for each; `create_comm` reads no mesh
+- `mesh` checks that each member reaches the connections it is related to before it writes any file, as `run` does, and refuses the model naming them, with `--skip-connection-check` (`create_mesh(check_connections=False)`) to mesh it as it is. Salome stopped on such a model, unable to find the connection on the member (`GetInPlace`), before the check named it
 
 ## 14/12/26
 

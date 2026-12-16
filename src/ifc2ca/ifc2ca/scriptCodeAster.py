@@ -27,13 +27,12 @@ from jinja2 import Environment, FileSystemLoader
 from . import runtime
 from .connectivity import (
     DOF_NAMES,
-    FreeConnectionsError,
     _complement,
     _dofs,
     _kind,
+    check_gaps,
     find_free_directions,
     free_connections_report,
-    gaps_report,
     has_springs,
     held_on_face,
     line_stretches,
@@ -414,14 +413,7 @@ class CommandFileConstructor:
             self._restrain(conn, conn["free_directions"])
             conn["alone"] = self._alone_rows(conn) if conn["ref_id"] in partial else []
         tie_points = plan_ties(data)
-        gaps = gaps_report(data)
-        if gaps:
-            message = "\n".join(
-                [f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps]
-            )
-            if check_connections:
-                raise FreeConnectionsError(message)
-            logger.warning(message)
+        check_gaps(data, check_connections)
         return tie_points
 
     @staticmethod

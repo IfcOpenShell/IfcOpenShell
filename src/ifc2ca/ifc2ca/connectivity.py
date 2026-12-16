@@ -308,6 +308,18 @@ def gaps_report(data: dict) -> list[str]:
     ]
 
 
+def check_gaps(data: dict, check_connections: bool = True) -> None:
+    """Raise FreeConnectionsError naming the relationships that join a member to a connection its topology does not
+    reach (gaps_report); with check_connections False, log them as a warning."""
+    gaps = gaps_report(data)
+    if not gaps:
+        return
+    message = "\n".join([f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps])
+    if check_connections:
+        raise FreeConnectionsError(message)
+    logger.warning(message)
+
+
 def has_springs(condition) -> bool:
     return bool(condition) and any(isinstance(v, float) and v > 0 for v in condition.values())
 

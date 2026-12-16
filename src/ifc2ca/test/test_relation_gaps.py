@@ -99,6 +99,21 @@ def test_a_gap_is_only_a_warning_without_the_connection_check(portal_frame_path,
     assert "does not reach" in caplog.text
 
 
+def test_a_gap_stops_the_mesh_before_any_file_is_written(portal_frame_path, tmp_path, caplog):
+    """Salome cannot find a connection on a member it does not reach, and stops on it unnamed: the mesh is refused
+    first, naming them, unless the check is skipped."""
+    project = Ifc2CA(portal_frame_path)
+    project.folder_path = tmp_path / "out"
+    knee = _moved_knee(project, (0.0, 0.2, 0.0))
+    model = project.get_models()[0]
+    with pytest.raises(Ifc2CAError) as refusal:
+        project.create_mesh(model, {"mesh_size": 0.5})
+    assert f"is 0.2 m from IfcStructuralPointConnection #{knee.id()} 'N2'" in str(refusal.value)
+    assert not project.folder_path.exists()
+    mesh = project.create_mesh(model, {"mesh_size": 0.5}, check_connections=False)
+    assert "does not reach" in caplog.text and mesh["script_path"].exists()
+
+
 def test_an_item_placed_apart_from_the_model_is_refused(portal_frame_path):
     project = Ifc2CA(portal_frame_path)
     beam = next(m for m in project.file.by_type("IfcStructuralCurveMember") if m.Name == "B1")
