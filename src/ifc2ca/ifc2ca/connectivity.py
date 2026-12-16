@@ -437,10 +437,11 @@ def _meets_whole_line(member: dict, conn: dict, tolerance: float) -> bool:
 
 
 def _line_crossings(data: dict, tolerance: float) -> list[tuple]:
-    """The points where two curve connections of one member cross inside both lines. Neither ends there, yet the
-    member's node there is tied to both, which plan_ties takes as at a point where connections end."""
+    """The points where two curve connections of one member cross inside both lines, where the member reaches.
+    Neither ends there, yet the member's node there is tied to both, which plan_ties takes as at a point where
+    connections end."""
     lines = {conn["ref_id"]: conn for conn in data["connections"] if conn["geometry_type"] == "Edge"}
-    pairs = set()
+    points = []
     for member in data["members"]:
         refs = sorted(
             {
@@ -449,13 +450,14 @@ def _line_crossings(data: dict, tolerance: float) -> list[tuple]:
                 if not rel["eccentricity"] and rel["related_connection"] in lines
             }
         )
-        pairs.update((one, two) for i, one in enumerate(refs) for two in refs[i + 1 :])
-    points = []
-    for one, two in sorted(pairs):
-        segment = [tuple(np.array(p, dtype=float) for p in lines[two]["geometry"])]
-        for point in _crossings(segment, lines[one], tolerance):
-            if _inside_edge(point, lines[one], tolerance) and _inside_edge(point, lines[two], tolerance):
-                points.append(point)
+        for i, one in enumerate(refs):
+            for two in refs[i + 1 :]:
+                segment = [tuple(np.array(p, dtype=float) for p in lines[two]["geometry"])]
+                for point in _crossings(segment, lines[one], tolerance):
+                    inside = _inside_edge(point, lines[one], tolerance) and _inside_edge(point, lines[two], tolerance)
+                    reached = geometry_distance(point, "Vertex", member["geometry"], member["geometry_type"])
+                    if inside and reached <= tolerance:
+                        points.append(point)
     return points
 
 
@@ -490,8 +492,8 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
             )
             # Where the member's line, or the border of its surface, crosses the line.
             if member["geometry_type"] == "Edge":
-                ends = [np.array(p, dtype=float) for p in geometry]
-                candidates[ref_id].extend(_crossings([ends], connections[ref_id], tolerance))
+                member_line = [np.array(p, dtype=float) for p in geometry]
+                candidates[ref_id].extend(_crossings([member_line], connections[ref_id], tolerance))
             elif member["geometry_type"] == "Face":
                 candidates[ref_id].extend(_border_points(member, connections[ref_id], tolerance))
             for rel in member["connections"]:
@@ -559,7 +561,7 @@ def plan_ties(data: dict) -> list[dict]:
         indices = set(end_owner[at_end].tolist()) | set(edge_owner[inside & on_line].tolist())
         here = [connections[i] for i in sorted(indices)]
 
-        dropped = _redundant(_relation_edges(here))
+        dropped = _redundant(_relation_edges(here, _reaches(data, point, tolerance)))
         if dropped:
             name = f"PT_{len(used) + 1}"
             used.append({"name": name, "coordinates": tuple(float(v) for v in point)})
@@ -573,9 +575,21 @@ def plan_ties(data: dict) -> list[dict]:
     return used
 
 
-def _relation_edges(here: list[dict]) -> list[tuple]:
+def _reaches(data: dict, place, tolerance: float):
+    """Whether a member, by ref_id, reaches a point: a member that meets only part of a line takes part in the ties
+    of the line's points it meets alone."""
+    members = {member["ref_id"]: member for member in data["members"]}
+
+    def reaches(ref_id: str) -> bool:
+        member = members[ref_id]
+        return geometry_distance(place, "Vertex", member["geometry"], member["geometry_type"]) <= tolerance
+
+    return reaches
+
+
+def _relation_edges(here: list[dict], reaches) -> list[tuple]:
     """The relations of the connections as edges of a graph: (node a, node b, liaisons, row index, at a vertex),
-    restraints first."""
+    restraints first. A relation to a line is taken only where its member reaches (_reaches)."""
     edges = []
     for conn in here:
         liaisons = conn["liaisons"]
@@ -584,6 +598,8 @@ def _relation_edges(here: list[dict]) -> list[tuple]:
     for conn in here:
         for rel in conn["related_members"]:
             if rel["eccentricity"]:
+                continue
+            if conn["geometry_type"] == "Edge" and not reaches(rel["relating_member"]):
                 continue
             liaisons = rel["liaisons"]
             for i in range(len(liaisons["names"])):
@@ -697,10 +713,14 @@ def plan_line_ties(data: dict, stretches: list[dict]) -> None:
     """Leave out, along each stretch, the relations that repeat others there: an edge relation left out lists the
     stretch's group in its row's "sans". The command file leaves them out where its mesh has the stretch's node
     group (runtime.line_tie_occurrences). Requires the "liaisons" of each connection and relationship, and runs after
-    plan_ties."""
+    plan_ties. A member that meets part of a line meets a stretch whole or not at all, as the line is split where
+    the member's points lie on it (coupling_split_points), so it takes part where it reaches the stretch's middle."""
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
+    tolerance = model_tolerance(data)
     for stretch in stretches:
-        for liaisons, i, _ in _redundant(_relation_edges([connections[ref] for ref in stretch["connections"]])):
+        here = [connections[ref] for ref in stretch["connections"]]
+        middle = (np.array(stretch["a"]) + np.array(stretch["b"])) / 2
+        for liaisons, i, _ in _redundant(_relation_edges(here, _reaches(data, middle, tolerance))):
             liaisons["sans"][i].append(stretch["name"])
 
 

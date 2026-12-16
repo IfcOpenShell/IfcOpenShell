@@ -57,6 +57,26 @@ def test_points_at_the_ends_of_a_line_do_not_split_it(shells, tmp_path):
     assert coupling_split_points(data) == {}
 
 
+@pytest.mark.parametrize("beam_elsewhere", [False, True])
+def test_a_line_ending_inside_another_splits_it_whatever_other_members_relate(beam_elsewhere):
+    """Two line supports in a T under a slab: the stem ends inside the bar, which is split there. A beam on a line of
+    its own elsewhere in the model changes nothing."""
+    slab = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [0.0, 10.0, 0.0]]
+    connections = [
+        {"ref_id": "bar", "geometry_type": "Edge", "geometry": [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]},
+        {"ref_id": "stem", "geometry_type": "Edge", "geometry": [[5.0, 0.0, 0.0], [5.0, 10.0, 0.0]]},
+    ]
+    members = [{"ref_id": "slab", "geometry_type": "Face", "geometry": slab, "connections": ["bar", "stem"]}]
+    if beam_elsewhere:
+        line = [[20.0, 0.0, 0.0], [30.0, 0.0, 0.0]]
+        connections.append({"ref_id": "under", "geometry_type": "Edge", "geometry": line})
+        members.append({"ref_id": "beam", "geometry_type": "Edge", "geometry": line, "connections": ["under"]})
+    for member in members:
+        member["connections"] = [{"related_connection": c, "eccentricity": None} for c in member["connections"]]
+    split = coupling_split_points({"connections": connections, "members": members})
+    assert split["bar"] == [[5.0, 0.0, 0.0]]
+
+
 def test_the_box_has_nothing_to_split(shells, tmp_path):
     """The box's joints meet at their ends only."""
     data = _data(shells.box(*shells.BOX_VARIANTS["ff"]), tmp_path)[1]
