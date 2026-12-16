@@ -275,6 +275,40 @@ class BIM_PT_structural_member(Panel):
             row.label(text=StructuralMemberData.data["active_object_class"] or "Structural Member")
 
 
+class BIM_PT_structural_member_building_elements(Panel):
+    bl_label = "Building Elements"
+    bl_idname = "BIM_PT_structural_member_building_elements"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "object"
+    bl_order = 1
+    bl_parent_id = "BIM_PT_tab_object_structural"
+
+    @classmethod
+    def poll(cls, context):
+        if not (obj := context.active_object) or not tool.Ifc.get():
+            return False
+        element = tool.Ifc.get_entity(obj)
+        return bool(element and element.is_a("IfcStructuralMember"))
+
+    def draw(self, context):
+        if not StructuralMemberData.is_loaded:
+            StructuralMemberData.load()
+        elements = StructuralMemberData.data["building_elements"]
+
+        row = self.layout.row(align=True)
+        row.label(text=f"{len(elements)} Linked" if elements else "No Building Elements Linked", icon="LINKED")
+        row.operator("bim.assign_structural_building_elements", text="", icon="ADD")
+        for element in elements:
+            row = self.layout.row(align=True)
+            row.label(text=element["label"], icon="OBJECT_DATA")
+            op = row.operator("bim.select_entity", text="", icon="RESTRICT_SELECT_OFF")
+            op.ifc_id = element["id"]
+            if element["can_unassign"]:
+                op = row.operator("bim.unassign_structural_building_element", text="", icon="X")
+                op.element = element["id"]
+
+
 def get_load_case_eye(load_case: int) -> str:
     """An open eye for the load case whose loads are shown, closed for the others"""
     props = tool.Structural.get_structural_props()
