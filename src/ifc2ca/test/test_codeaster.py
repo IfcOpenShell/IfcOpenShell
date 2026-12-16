@@ -225,8 +225,11 @@ def _navier_centre(a, q, d, terms=199):
     return 16 * q * a**4 / (math.pi**6 * d) * total
 
 
-def test_a_simply_supported_plate_deflects_as_navier(shells, analyse):
-    analysis = analyse(shells.plate(), "plate", 0.25)
+@pytest.mark.parametrize("level", [0.0, 3.0])
+def test_a_simply_supported_plate_deflects_as_navier(shells, analyse, level):
+    """At z = 0 and at z = 3, Code_Aster takes the mesh as plane: the points where supports meet are written in
+    the plane."""
+    analysis = analyse(shells.plate(level=level), "plate", 0.25)
     # Four curve supports sharing their corners: each corner is written once.
     analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Reactions"])
     assert_reactions_written(analysis, "IfcStructuralCurveReaction")
@@ -390,6 +393,53 @@ def test_a_frame_with_one_load_case_runs_and_writes_its_results(shells, analyse)
     rows = analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Displacements", "Reactions"])
     assert rows
     assert_reactions_written(analysis, "IfcStructuralPointReaction")
+
+
+def test_a_beam_drawn_a_hair_past_its_knee_is_tied_there(shells, analyse):
+    """The beam starts 2 micrometres behind the knee, within the model's tolerance, which the connection check
+    takes for the same point: the mesh merges the two, and the frame carries its load as the one drawn exactly,
+    to the micrometre the beam's end moves (a millionth of its span)."""
+    analysis = analyse(shells.frame(overrun=2.0e-6), "frame_overrun", 0.5)
+    p, l, h, side, e = (
+        shells.FRAME_LOAD,
+        shells.FRAME_SPAN,
+        shells.FRAME_HEIGHT,
+        shells.FRAME_SIDE,
+        shells.CONCRETE["E"],
+    )
+    assert_balanced(analysis, [(0.0, 0.0, -p)])
+    i, area = side**4 / 12, side**2
+    expected = p * l**3 / (3 * e * i) + p * l**2 * h / (e * i) + p * h / (e * area)
+    tip = np.argmin(np.linalg.norm(analysis.points - (l, 0.0, h), axis=1))
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=1e-5)
+
+
+def test_a_support_drawn_a_hair_beside_a_beam_carries_its_share(shells, analyse):
+    """The middle support of a beam over two spans is drawn 2 micrometres beside it, within the model's
+    tolerance: the beam is split there and tied to it, and the supports carry 5/16, 11/8 and 5/16 of a span's
+    load, as over supports drawn exactly."""
+    analysis = analyse(shells.two_spans(beside=2.0e-6), "two_spans_beside", 0.5)
+    p = shells.SPANS_LOAD
+    assert_balanced(analysis, [(0.0, 0.0, -2 * p)])
+    reactions = {row["item"]: row["FZ"] for row in analysis.rows if row["result"] == "Reactions"}
+    assert reactions == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 8, "C": 5 * p / 16}, rel=1e-6)
+
+
+def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, analyse):
+    """A pinned post 2 micrometres under the plate's centre and an edge support 2 micrometres outside its edge,
+    within the model's tolerance, hold the plate as the same supports drawn exactly: the same reactions and the
+    same deflection, to the change in the mesh the 2 micrometres make."""
+    drawn = analyse(shells.plate(post=2.0e-6, edge_offset=2.0e-6), "plate_off", 0.25)
+    exact = analyse(shells.plate(post=0.0), "plate_exact", 0.25)
+    a, q = shells.PLATE_A, shells.PLATE_PRESSURE
+    for analysis in (drawn, exact):
+        assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+    reactions = [
+        {row["item"]: row["FZ"] for row in analysis.rows if row["result"] == "Reactions"} for analysis in (drawn, exact)
+    ]
+    assert reactions[0]["Post"] > 0.1 * q * a * a
+    assert reactions[0] == pytest.approx(reactions[1], rel=1e-6, abs=1e-6 * q * a * a)
+    assert drawn.largest(0, 2) == pytest.approx(exact.largest(0, 2), rel=1e-6)
 
 
 def assert_reactions_written(analysis, entity):

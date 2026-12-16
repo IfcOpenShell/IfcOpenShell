@@ -1466,6 +1466,7 @@ class Ifc2CA:
             mesh_name=mesh_name,
             split_points=json.dumps(split_points),
             stretches=json.dumps(line_stretches(data)),
+            tolerance=repr(model_tolerance(data)),
         )
 
         # Write the rendered script to the new location

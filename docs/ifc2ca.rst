@@ -68,7 +68,10 @@ Each member meets the connections it is related to. A relationship that joins a 
 its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``run``
 before it writes the command file, naming the member, the connection and their distance. An intended offset
 is stated with ``IfcRelConnectsWithEccentricity``. ``run --skip-connection-check`` writes and runs the model
-as it is, with the report as a warning.
+as it is, with the report as a warning. Shapes closer than the model's tolerance, a millionth of its extent,
+meet: the mesh joins a member and a connection that close as the connection check takes them, so that a beam
+drawn a hair past its connection or beside a support, or a support drawn a hair off a slab, is meshed and tied
+as one drawn exactly.
 
 A relationship that states no condition, or leaves a value of its condition unset, is rigid in that
 direction. A connection's own condition is free where it leaves a value unset.

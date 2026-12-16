@@ -459,13 +459,20 @@ def box(
 PLATE_A, PLATE_T, PLATE_PRESSURE = 4.0, 0.1, 10.0e3
 
 
-def plate() -> ifcopenshell.file:
+def plate(post: float | None = None, edge_offset: float = 0.0, level: float = 0.0) -> ifcopenshell.file:
+    """The plate lies at z = level. With post, a pinned point support under the plate's centre, that far below it.
+    With edge_offset, the support along the first edge is drawn that far outside it, as a file written with
+    rounding can draw it."""
     b = Builder("Simply supported plate")
-    a = PLATE_A
-    corners = [(0, 0, 0), (a, 0, 0), (a, a, 0), (0, a, 0)]
+    a, z = PLATE_A, level
+    corners = [(0, 0, z), (a, 0, z), (a, a, z), (0, a, z)]
     panel = b.panel("Plate", corners, (0, 0, 1), (1, 0, 0), PLATE_T)
     for i, (p, q) in enumerate(zip(corners, corners[1:] + corners[:1])):
+        if i == 0:
+            p, q = (p[0], p[1] - edge_offset, p[2]), (q[0], q[1] - edge_offset, q[2])
         b.curve_connection(f"Edge {i}", p, q, (0, 0, 1), "pinned", [(panel, "none")])
+    if post is not None:
+        b.point_connection("Post", (a / 2, a / 2, z - post), "pinned", [(panel, "none")])
     b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -PLATE_PRESSURE))])
     return b.finish()
 
@@ -576,22 +583,46 @@ def stacked_walls() -> ifcopenshell.file:
 
 
 # A frame of a column and a beam, rigidly joined, the column clamped at its base and the beam loaded at its tip:
-# one load case. Square sections, so that the bending stiffness does not depend on the section's axes.
+# one load case. Square sections, so that the bending stiffness does not depend on the section's axes. With
+# overrun, the beam starts that far behind the knee, as a file written with rounding can draw it.
 FRAME_SPAN, FRAME_HEIGHT, FRAME_SIDE, FRAME_LOAD = 3.0, 4.0, 0.3, 10.0e3
 
 
-def frame() -> ifcopenshell.file:
+def frame(overrun: float = 0.0) -> ifcopenshell.file:
     b = Builder("Frame")
     l, h = FRAME_SPAN, FRAME_HEIGHT
     profile = b.f.create_entity(
         "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
     )
     column = b.beam("Column", (0, 0, 0), (0, 0, h), (1, 0, 0), profile)
-    beam = b.beam("Beam", (0, 0, h), (l, 0, h), (0, 0, 1), profile)
+    beam = b.beam("Beam", (-overrun, 0, h), (l, 0, h), (0, 0, 1), profile)
     b.point_connection("Base", (0, 0, 0), "fixed", [(column, "none")])
     b.point_connection("Knee", (0, 0, h), "none", [(column, "none"), (beam, "none")])
     tip = b.point_connection("Tip", (l, 0, h), "none", [(beam, "none")])
     b.load_case("LC1", [(tip, "point", (0.0, 0.0, -FRAME_LOAD))])
+    return b.finish()
+
+
+# A beam over two equal spans on three pinned supports, the first also holding its twist, with a point load at the
+# middle of each span: the end supports carry 5/16 of a load each and the middle one 11/8. With beside, the middle
+# support is drawn that far beside the beam, as a file written with rounding can draw it.
+SPANS_L, SPANS_LOAD = 3.0, 10.0e3
+
+
+def two_spans(beside: float = 0.0) -> ifcopenshell.file:
+    b = Builder("Two spans")
+    l = SPANS_L
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beam = b.beam("Beam", (0, 0, 0), (2 * l, 0, 0), (0, 0, 1), profile)
+    b.point_connection("A", (0, 0, 0), "dof:t,t,t,t,f,f", [(beam, "none")])
+    b.point_connection("B", (l, beside, 0), "pinned", [(beam, "none")])
+    b.point_connection("C", (2 * l, 0, 0), "pinned", [(beam, "none")])
+    loads = [
+        b.point_connection(name, (x, 0, 0), "none", [(beam, "none")]) for name, x in (("P1", l / 2), ("P2", 1.5 * l))
+    ]
+    b.load_case("LC1", [(point, "point", (0.0, 0.0, -SPANS_LOAD)) for point in loads])
     return b.finish()
 
 
