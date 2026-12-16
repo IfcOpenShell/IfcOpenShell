@@ -16,6 +16,7 @@
 - A curve member on a surface connection is held along its stretch on the surface, where the Salome script stopped
 - A curve connection is also split where the border of a surface connection of one of its members meets it, so that its nodes and the member's pair up
 - A member that meets only part of a curve connection's line, as a beam crossing a line support, a beam along a stretch of it, or a slab whose edge support runs past its corners, is tied to the line where they meet. The member's group took in the whole line, nodes without its rotations included, and Code_Aster stopped (`CHARGES2_31`). The line is split where the member's line or a surface's border crosses it, and the line's nodes that no member meets are held in the directions its own condition leaves free, where the mesh has such nodes, which changes no result
+- Two curve connections of one member that cross inside both lines, as two line supports crossing under a slab, are split where they cross and tied there once, as where connections end. The member's node there was tied to both restrained lines, a relation too many, and Code_Aster stopped on a singular matrix (`FACTOR_11`)
 
 ## 14/12/26
 

@@ -491,11 +491,17 @@ PLATE_A, PLATE_T, PLATE_PRESSURE = 4.0, 0.1, 10.0e3
 
 
 def plate(
-    post: float | None = None, edge_offset: float = 0.0, level: float = 0.0, past: float = 0.0
+    post: float | None = None,
+    edge_offset: float = 0.0,
+    level: float = 0.0,
+    past: float = 0.0,
+    cross: str | None = None,
 ) -> ifcopenshell.file:
     """The plate lies at z = level. With post, a pinned point support under the plate's centre, that far below it.
     With edge_offset, the support along the first edge is drawn that far outside it, as a file written with
-    rounding can draw it. With past, the support along the first edge runs that far past both its corners."""
+    rounding can draw it. With past, the support along the first edge runs that far past both its corners. With
+    cross, two pinned line supports cross under the plate's centre, stopping half a metre short of its edges:
+    "through" draws each as one line, "halves" as two lines meeting at the centre."""
     b = Builder("Simply supported plate")
     a, z = PLATE_A, level
     corners = [(0, 0, z), (a, 0, z), (a, a, z), (0, a, z)]
@@ -506,6 +512,13 @@ def plate(
         b.curve_connection(f"Edge {i}", p, q, (0, 0, 1), "pinned", [(panel, "none")])
     if post is not None:
         b.point_connection("Post", (a / 2, a / 2, z - post), "pinned", [(panel, "none")])
+    if cross is not None:
+        c, e = a / 2, 0.5
+        lines = [((e, c, z), (a - e, c, z)), ((c, e, z), (c, a - e, z))]
+        if cross == "halves":
+            lines = [(p, (c, c, z)) for p, _ in lines] + [((c, c, z), q) for _, q in lines]
+        for i, (p, q) in enumerate(lines):
+            b.curve_connection(f"Cross {i}", p, q, (0, 0, 1), "pinned", [(panel, "none")])
     b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -PLATE_PRESSURE))])
     return b.finish()
 

@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import GROUND, _redundant, is_flat, model_tolerance
+from ifc2ca.connectivity import GROUND, _redundant, coupling_split_points, is_flat, model_tolerance
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
@@ -68,9 +68,18 @@ def _ends(conn):
     return [tuple(geometry)] if conn["geometry_type"] == "Vertex" else [tuple(geometry[0]), tuple(geometry[1])]
 
 
+def _inside_line(point, conn):
+    """Whether the point lies inside a curve connection's line, which then takes part there as if it ended there."""
+    if conn["geometry_type"] != "Edge":
+        return False
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    t = float(np.dot(np.subtract(point, a), b - a) / np.dot(b - a, b - a))
+    return 1e-9 < t < 1.0 - 1e-9 and np.allclose(a + t * (b - a), point)
+
+
 def _rows_at(data, point, group):
     """Every relation row at the point as (kind, vector over the nodes there, written there)."""
-    here = [c for c in data["connections"] if any(np.allclose(point, p) for p in _ends(c))]
+    here = [c for c in data["connections"] if any(np.allclose(point, p) for p in _ends(c)) or _inside_line(point, c)]
     entries = []  # (kind, {node: axis}, written)
     for conn in here:
         liaisons = conn["liaisons"]
@@ -101,12 +110,12 @@ def _matrix(entries, kind):
     return np.array(rows).reshape(len(rows), 3 * len(nodes))
 
 
-def _check_corners(data, groups):
+def _check_corners(data, groups, crossings=()):
+    """Check the rows at every point where connections end, and at the crossings given."""
     points = []
-    for conn in data["connections"]:
-        for p in _ends(conn):
-            if not any(np.allclose(p, q) for q in points):
-                points.append(p)
+    for p in [p for conn in data["connections"] for p in _ends(conn)] + list(crossings):
+        if not any(np.allclose(p, q) for q in points):
+            points.append(p)
     dropped = 0
     for point in points:
         group = next((name for coordinates, name in groups.items() if np.allclose(coordinates, point)), None)
@@ -153,6 +162,27 @@ def test_the_box_corners_carry_each_relation_once(shells, variant, tmp_path):
 def test_relations_on_some_axes_are_written_once(shells, joint, support, tmp_path):
     data, groups = _construct(shells.box(joint, support), tmp_path)
     assert _check_corners(data, groups) > 0
+
+
+@pytest.mark.parametrize("cross, dropped", [("through", 3), ("halves", 9)])
+def test_two_line_supports_crossing_under_a_plate_tie_it_once_where_they_cross(shells, cross, dropped, tmp_path):
+    """Two pinned line supports cross under the plate's centre, drawn through it as two lines or as four meeting
+    there: the plate's node there is tied to each, and each line restrained, so the ties close a loop through the
+    ground on translations, one per line past the first. At each of the plate's four corners two edge supports
+    close one more."""
+    data, groups = _construct(shells.plate(cross=cross), tmp_path)
+    centre = (shells.PLATE_A / 2, shells.PLATE_A / 2, 0.0)
+    assert any(np.allclose(centre, coordinates) for coordinates in groups)
+    assert _check_corners(data, groups, [centre]) == 3 * 4 + dropped
+
+
+def test_two_lines_crossing_are_split_where_they_cross(shells):
+    project = Ifc2CA(ifc_file=shells.plate(cross="through"))
+    data = project.parse_model(project.get_models()[0])
+    names = {conn["ref_id"]: conn.get("Name") for conn in data["connections"]}
+    split = {names[ref]: points for ref, points in coupling_split_points(data).items()}
+    centre = [(shells.PLATE_A / 2, shells.PLATE_A / 2, 0.0)]
+    assert np.allclose(split["Cross 0"], centre) and np.allclose(split["Cross 1"], centre)
 
 
 def test_a_frame_needs_no_relation_left_out(portal_frame_path, tmp_path):
