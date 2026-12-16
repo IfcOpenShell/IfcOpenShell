@@ -15,6 +15,7 @@
 - A surface connection with a condition holds its members' nodes on it, in the directions both its condition and the relationship hold rigidly, where it wrote no row. It is not meshed itself. The command file works out, on the mesh Code_Aster reads, the nodes that another support holds already and leaves the repeated rows out there (`runtime.py`, whose source the command file carries). The reactions are written as an `IfcStructuralSurfaceReaction`, one value at each node. Its springs are not written yet, with a warning naming the connection
 - A curve member on a surface connection is held along its stretch on the surface, where the Salome script stopped
 - A curve connection is also split where the border of a surface connection of one of its members meets it, so that its nodes and the member's pair up
+- A member that meets only part of a curve connection's line, as a beam crossing a line support, a beam along a stretch of it, or a slab whose edge support runs past its corners, is tied to the line where they meet. The member's group took in the whole line, nodes without its rotations included, and Code_Aster stopped (`CHARGES2_31`). The line is split where the member's line or a surface's border crosses it, and the line's nodes that no member meets are held in the directions its own condition leaves free, where the mesh has such nodes, which changes no result
 
 ## 14/12/26
 

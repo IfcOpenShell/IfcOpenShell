@@ -1,7 +1,7 @@
 # STEP: DEFINE SUPPORTS AND CONSTRAINTS
 connection = AFFE_CHAR_MECA(
     MODELE = model,
-    {%- if ties or surface %}
+    {%- if ties or surface or alone %}
     LIAISON_GROUP = (
         {%- for tie in ties %}
         _F(
@@ -17,7 +17,7 @@ connection = AFFE_CHAR_MECA(
             COEF_IMPO = 0.0
         ),
         {%- endfor %}
-    ){% if surface %} + tuple(_F(**tie) for tie in surface_ties){% endif %},
+    ){% if surface %} + tuple(_F(**tie) for tie in surface_ties){% endif %}{% if alone %} + tuple(_F(**tie) for tie in alone_ties){% endif %},
     {%- endif %}
     {%- if unifiedConnections %}
     LIAISON_UNIF = (

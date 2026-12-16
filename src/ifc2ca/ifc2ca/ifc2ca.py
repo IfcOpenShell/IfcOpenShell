@@ -41,7 +41,13 @@ import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
 from . import ca2ifc
-from .connectivity import FreeConnectionsError, coupling_split_points, line_stretches, model_tolerance
+from .connectivity import (
+    FreeConnectionsError,
+    coupling_split_points,
+    line_stretches,
+    model_tolerance,
+    partial_line_relations,
+)
 from .placement import get_placement
 from .results import (
     EQUILIBRIUM_TOLERANCE,
@@ -1466,6 +1472,7 @@ class Ifc2CA:
             mesh_name=mesh_name,
             split_points=json.dumps(split_points),
             stretches=json.dumps(line_stretches(data)),
+            partial_lines=json.dumps(partial_line_relations(data)),
             tolerance=repr(model_tolerance(data)),
         )
 

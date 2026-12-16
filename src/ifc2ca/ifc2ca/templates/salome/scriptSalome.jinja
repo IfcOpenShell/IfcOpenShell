@@ -40,6 +40,8 @@ with open(json_path, "r") as f:
 split_points = json.loads(r"""{{ split_points }}""")
 # The stretches where curve connections overlap, whose inside nodes are grouped (connectivity.line_stretches).
 stretches = json.loads(r"""{{ stretches }}""")
+# The members that may meet only part of a curve connection's line (connectivity.partial_line_relations).
+partial_lines = json.loads(r"""{{ partial_lines }}""")
 # The model's tolerance (connectivity.model_tolerance): points and shapes closer than it are the same, as the
 # connection check takes them. Each partition merges them; its own tolerance, 1e-7, would cut a member a hair
 # past its connection into an element as short as the overrun, and leave a connection a hair beside a member
@@ -205,6 +207,12 @@ class MODEL:
                     if el["geometry_type"] == "Edge" and conn["geometry_type"] == "Face":
                         # A curve member's part on a surface connection is the stretch of its line on the surface.
                         el["connObjs"][j] = self.geompy.MakeCommon(
+                            el["elemObj"], el["connObjs"][j], theFuzzyParam=tolerance
+                        )
+                    elif conn["geometry_type"] == "Edge":
+                        # A member's part on a curve connection is where the member meets its line: the stretch of
+                        # the line on the member, or the point where they cross.
+                        el["connObjs"][j] = self.geompy.MakeSection(
                             el["elemObj"], el["connObjs"][j], theFuzzyParam=tolerance
                         )
                 else:
@@ -511,6 +519,29 @@ class MODEL:
                 tempgroup = bldMesh.CreateEmptyGroup(SMESH.NODE, stretch["name"])
                 tempgroup.Add(inside)
                 smesh.SetName(tempgroup, stretch["name"])
+
+        # A line's nodes where a member that may meet only part of it does, paired with the member's own, and the
+        # line's nodes that no member meets (scriptCodeAster holds them in the directions its condition leaves free).
+        for ref, partial in partial_lines.items():
+            nodes = np.array(by_ref[ref]["nodes"], dtype=int)
+            xyz = np.array([bldMesh.GetNodeXYZ(int(node)) for node in nodes], dtype=float).reshape(-1, 3)
+            reached = np.zeros(len(nodes), dtype=bool)
+            for rel in rels_of.get(ref, []):
+                own = np.array([bldMesh.GetNodeXYZ(int(node)) for node in rel["nodes"]], dtype=float).reshape(-1, 3)
+                near = np.array(
+                    [len(own) > 0 and np.linalg.norm(own - p, axis=1).min() <= tolerance for p in xyz], dtype=bool
+                )
+                reached |= near
+                if rel["relating_member"] in partial:
+                    name = self.getGroupName(ref) + "_1DC_" + self.getGroupName(rel["relating_member"])
+                    tempgroup = bldMesh.CreateEmptyGroup(SMESH.NODE, name)
+                    tempgroup.Add([int(node) for node in nodes[near]])
+                    smesh.SetName(tempgroup, name)
+            if not reached.all():
+                name = self.getGroupName(ref) + "_OFF"
+                tempgroup = bldMesh.CreateEmptyGroup(SMESH.NODE, name)
+                tempgroup.Add([int(node) for node in nodes[~reached]])
+                smesh.SetName(tempgroup, name)
 
         # create 1D SEG2 spring elements
         for el in members:

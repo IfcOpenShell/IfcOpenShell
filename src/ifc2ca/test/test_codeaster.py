@@ -425,6 +425,48 @@ def test_a_support_drawn_a_hair_beside_a_beam_carries_its_share(shells, analyse)
     assert reactions == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 8, "C": 5 * p / 16}, rel=1e-6)
 
 
+def _reactions_fz(analysis):
+    """The vertical reaction of each support, summed over its nodes."""
+    reactions = {}
+    for row in analysis.rows:
+        if row["result"] == "Reactions":
+            reactions[row["item"]] = reactions.get(row["item"], 0.0) + row["FZ"]
+    return reactions
+
+
+@pytest.mark.parametrize("above, sleeper", [(0.0, False), (2.0e-6, False), (0.0, True)])
+def test_a_line_support_across_a_beam_holds_it_where_they_cross(shells, analyse, above, sleeper):
+    """The middle support of a beam over two spans is a line support across the beam, drawn through it or 2
+    micrometres above it, and with sleeper a second beam lies along the whole line: the beam is tied to the line
+    where they cross, and the supports carry 5/16, 11/8 and 5/16 of a span's load."""
+    model = shells.two_spans(beside=above, crossing=True, sleeper=sleeper)
+    analysis = analyse(model, f"two_spans_crossing_{above:g}_{sleeper}", 0.5)
+    p = shells.SPANS_LOAD
+    assert_balanced(analysis, [(0.0, 0.0, -2 * p)])
+    assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 8, "C": 5 * p / 16}, rel=1e-6)
+
+
+def test_a_beam_along_part_of_a_line_support_is_held_where_it_lies(shells, analyse):
+    """A beam's end lies along part of a fixed line support that runs on past it: the line clamps the beam where
+    the line starts, and the supports carry 5/16 and 11/16 of the load."""
+    analysis = analyse(shells.propped_beam(), "propped_beam", 0.5)
+    p = shells.PROPPED_LOAD
+    assert_balanced(analysis, [(0.0, 0.0, -p)])
+    assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 16}, rel=1e-6)
+
+
+def test_an_edge_support_running_past_a_plates_corners_holds_it_as_one_ending_there(shells, analyse):
+    """The support along a plate's first edge runs half a metre past both corners: it holds the plate as the
+    same support ending at the corners, with the same reactions and deflection."""
+    past = analyse(shells.plate(past=0.5), "plate_past", 0.25)
+    exact = analyse(shells.plate(), "plate_exact", 0.25)
+    a, q = shells.PLATE_A, shells.PLATE_PRESSURE
+    for analysis in (past, exact):
+        assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+    assert _reactions_fz(past) == pytest.approx(_reactions_fz(exact), rel=1e-6, abs=1e-6 * q * a * a)
+    assert past.largest(0, 2) == pytest.approx(exact.largest(0, 2), rel=1e-6)
+
+
 def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, analyse):
     """A pinned post 2 micrometres under the plate's centre and an edge support 2 micrometres outside its edge,
     within the model's tolerance, hold the plate as the same supports drawn exactly: the same reactions and the
