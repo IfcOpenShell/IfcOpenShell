@@ -1,5 +1,11 @@
 # A change log of the ifc2ca files
 
+## 16/12/26
+
+- A failed `ExportMED` in the Salome script raises with its cause, where it printed a line and went on
+- A test checks that the mesh file is MED 4.0, which Code_Aster 17.4 reads
+- Remove `_deprecated`, the scripts of the first version
+
 ## 14/12/26
 
 - Read actions grouped directly in a load case, as IFC allows a `LOAD_CASE` to group actions as well as load groups: they load that case, and the load conversion check counts them, where they were skipped as in no load group. An action that applies an `IfcStructuralLoadConfiguration` is skipped with a warning, as ifc2ca does not read it yet
