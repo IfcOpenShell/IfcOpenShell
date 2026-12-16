@@ -18,13 +18,10 @@
 
 import itertools
 import json
-import os
 import time
-from pathlib import Path
 
 import numpy as np
 import salome
-import salome_notebook
 import salome_version
 
 flatten = itertools.chain.from_iterable
@@ -118,17 +115,7 @@ class MODEL:
             objects, [], [], [], self.geompy.ShapeType[shapeType], 0, [], 1, theFuzzyParam=tolerance
         )
 
-    def length(self, geometry):
-        return (
-            (geometry[1][0] - geometry[0][0]) ** 2
-            + (geometry[1][1] - geometry[0][1]) ** 2
-            + (geometry[1][2] - geometry[0][2]) ** 2
-        ) ** 0.5
-
     def create(self):
-        # Read data from input file
-        # data = data
-
         self.members = members = data["members"]
         self.connections = connections = data["connections"]
         # --> Delete this reference data and repopulate it with the objects
@@ -152,18 +139,14 @@ class MODEL:
         salome.standalone()
         salome.salome_init()
         theStudy = salome.myStudy
-        notebook = salome_notebook.NoteBook(theStudy)
 
         ###
         ### GEOM component
         ###
-        import math
-
-        import GEOM
-        import SALOMEDS
         from salome.geom import geomBuilder
 
-        gg = salome.ImportComponentGUI("GEOM")
+        # Loads the geometry module in Salome's window, where the script runs in one.
+        salome.ImportComponentGUI("GEOM")
         if NEW_SALOME:
             geompy = geomBuilder.New()
         else:
@@ -255,12 +238,10 @@ class MODEL:
         bldObjs.extend([conn["connObj"] for conn in connections if conn["geometry_type"] != "Face"])
 
         bldComp = geompy.MakeCompound(bldObjs)
-        # bldComp = geompy.MakePartition(bldObjs, [], [], [], self.geompy.ShapeType[buildingShapeType], 0, [], 1)
         geompy.addToStudy(bldComp, "bldComp")
 
         # Loop 2
         for el in members:
-            # geompy.addToStudy(el['partObj'], self.getGroupName(el['ref_id']))
             geompy.addToStudyInFather(el["partObj"], el["elemObj"], self.getGroupName(el["ref_id"]))
             for j, rel in enumerate(el["connections"]):
                 conn = by_ref[rel["related_connection"]]
@@ -276,14 +257,8 @@ class MODEL:
                     el["connObjs"][j],
                     self.getGroupName(el["ref_id"]) + rel["conn_string"] + self.getGroupName(rel["related_connection"]),
                 )
-                if rel["eccentricity"]:
-                    pass
-                    # geompy.addToStudy(el['linkObjs'][j], self.getGroupName(el['ref_id']) + '_1DR_' + self.getGroupName(rel['related_connection']))
-                    # geompy.addToStudyInFather(el['linkObjs'][j], el['linkPointObjs'][j][0], self.getGroupName(rel['related_connection']) + '_0DC_' + self.getGroupName(el['ref_id']))
-                    # geompy.addToStudyInFather(el['linkObjs'][j], el['linkPointObjs'][j][0], self.getGroupName(rel['related_connection']) + '_0DC_%g' % rel['index'])
 
         for conn in connections:
-            # geompy.addToStudy(conn['connObj'], self.getGroupName(conn['ref_id']))
             geompy.addToStudyInFather(conn["connObj"], conn["connObj"], self.getGroupName(conn["ref_id"]))
 
         elapsed_time = time.time() - init_time
@@ -315,7 +290,6 @@ class MODEL:
 
         # Loop 3
         for el in members:
-            # el['partObj'] = geompy.RestoreGivenSubShapes(bldComp, [el['partObj']], GEOM.FSM_GetInPlace, False, False)[0]
             geompy.addToStudyInFather(bldComp, el["elemObj"], self.getGroupName(el["ref_id"]))
 
             for j, rel in enumerate(el["connections"]):
@@ -344,7 +318,6 @@ class MODEL:
         for conn in connections:
             if conn["geometry_type"] == "Face":
                 continue
-            # conn['connObj'] = geompy.RestoreGivenSubShapes(bldComp, [conn['connObj']], GEOM.FSM_GetInPlace, False, False)[0]
             geompy.addToStudyInFather(bldComp, conn["connObj"], self.getGroupName(conn["ref_id"]))
 
         elapsed_time = time.time() - init_time
@@ -380,7 +353,7 @@ class MODEL:
             NETGEN2D_Pars.SetSecondOrder(0)
             NETGEN2D_Pars.SetFuseEdges(254)
 
-        isDone = bldMesh.Compute()
+        bldMesh.Compute()
 
         ## Set names of Mesh objects
         smesh.SetName(Regular_1D.GetAlgorithm(), "Regular_1D")
@@ -417,8 +390,6 @@ class MODEL:
                 shapeType = SMESH.FACE
             tempgroup = bldMesh.GroupOnGeom(el["elemObj"], self.getGroupName(el["ref_id"]), shapeType)
             smesh.SetName(tempgroup, self.getGroupName(el["ref_id"]))
-            # tempgroup = bldMesh.GroupOnGeom(el["elemObj"], self.getGroupName(el["ref_id"]), SMESH.NODE)
-            # smesh.SetName(tempgroup, self.getGroupName(el["ref_id"]))
 
             for j, rel in enumerate(el["connections"]):
                 tempgroup = bldMesh.GroupOnGeom(
@@ -595,12 +566,6 @@ class MODEL:
             )
         else:
             bldMesh.ExportMED(self.medFilename, 0, SMESH.MED_V2_2, 1, None, 0)
-
-        # if salome.sg.hasDesktop():
-        #     if NEW_SALOME:
-        #         salome.sg.updateObjBrowser()
-        #     else:
-        #         salome.sg.updateObjBrowser(1)
 
         elapsed_time = init_time - start_time
         print("ALL Operations Completed in %g sec" % (elapsed_time))
