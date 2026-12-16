@@ -27,7 +27,7 @@ import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import FreeConnectionsError, geometry_distance, relation_gaps
+from ifc2ca.connectivity import FreeConnectionsError, geometry_distance, off_members_report, relation_gaps
 from ifc2ca.ifc2ca import Ifc2CAError
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
@@ -112,6 +112,49 @@ def test_a_gap_stops_the_mesh_before_any_file_is_written(portal_frame_path, tmp_
     assert not project.folder_path.exists()
     mesh = project.create_mesh(model, {"mesh_size": 0.5}, check_connections=False)
     assert "does not reach" in caplog.text and mesh["script_path"].exists()
+
+
+def _model_data(ifc_file):
+    project = Ifc2CA(ifc_file=ifc_file)
+    return project.parse_model(project.get_models()[0])
+
+
+@pytest.mark.parametrize(
+    "model, connection, off",
+    [
+        ("plate_past", "Edge 0", "its line from (4, 0, 0) m to (4.5, 0, 0) m lies on none of its members"),
+        ("propped", "B", "its line from (4, 0, 0) m to (5, 0, 0) m lies on none of its members"),
+        ("crossing", "B", "its line from (3, -1, 0) m to (3, 1, 0) m lies on none of its members"),
+        ("ground_past", "Ground 1", "its point (-0.25, 1, 0) m lies on none of the surfaces related to it"),
+    ],
+)
+def test_a_connection_partly_off_its_members_is_refused_by_name(shells, model, connection, off):
+    """A line support running past its plate's corners or past its beam's end, one that a beam only crosses, and a
+    surface support running past its slab's edge: their nodes off the members would be held by nothing."""
+    ifc_file = {
+        "plate_past": lambda: shells.plate(past=0.5),
+        "propped": lambda: shells.propped_beam(rest=False),
+        "crossing": lambda: shells.two_spans(crossing=True),
+        "ground_past": lambda: shells.grounded_slab(past=0.5),
+    }[model]()
+    with pytest.raises(FreeConnectionsError) as refusal:
+        CommandFileConstructor(_model_data(ifc_file)).prepare()
+    message = str(refusal.value)
+    assert "lie partly off the members related to them" in message
+    assert any(f"'{connection}': {off}" in line for line in message.splitlines())
+
+
+@pytest.mark.parametrize("model", ["plate", "sleeper", "grounded", "rooted"])
+def test_connections_on_their_members_together_are_kept(shells, model):
+    """A beam crossing a line support that a second beam lies along, lines and surface supports inside a slab, and
+    a surface support under a beam, wider than the beam: it holds the beam's line."""
+    ifc_file = {
+        "plate": lambda: shells.plate(),
+        "sleeper": lambda: shells.two_spans(crossing=True, sleeper=True),
+        "grounded": lambda: shells.grounded_slab(),
+        "rooted": lambda: shells.rooted_beam(),
+    }[model]()
+    assert off_members_report(_model_data(ifc_file)) == []
 
 
 def test_an_item_placed_apart_from_the_model_is_refused(portal_frame_path):

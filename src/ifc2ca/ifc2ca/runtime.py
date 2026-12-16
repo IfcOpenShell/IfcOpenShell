@@ -168,7 +168,10 @@ def line_spring_occurrences(points, connectivity, cells_of, springs):
     A stiffness by length acts at each node of the line times the length the node stands for: half the length of
     each segment of the line that it ends. Each spring is {"cells": the group of its cells, a point cell at each
     node of the line or a zero-length segment from it to a member's node, "line": the group of the line's
-    segments, "CARA", "VALE": the six stiffnesses by length}. The cells whose nodes stand for one length, to a
+    segments, "CARA", "VALE": the six stiffnesses by length}, and, for a member that meets part of the line,
+    "stretches": the (start, end) points of the stretches it lies on, outside which a segment counts for none of
+    its nodes. The line is split at their ends, so a segment lies inside a stretch or outside all of them. A
+    member that only crosses the line lies on no stretch, and its spring there is zero. The cells whose nodes stand for one length, to a
     billionth of the longest, share an occurrence. Where a group's cells stand for several, each length but the
     most common, usually that of the ends, gets a group of its cells, picked by their positions in the group, and
     the most common length the group's other cells. The segments must have two nodes: in a quadratic mesh a middle
@@ -179,7 +182,7 @@ def line_spring_occurrences(points, connectivity, cells_of, springs):
     points = np.asarray(points, dtype=float)
     occurrences, groups, made = [], [], 0
     for spring in springs:
-        lengths = {}
+        line_nodes, lengths = set(), {}
         for cell in cells_of(spring["line"]):
             nodes = [int(node) for node in connectivity[cell]]
             if len(nodes) != 2:
@@ -187,14 +190,18 @@ def line_spring_occurrences(points, connectivity, cells_of, springs):
                     f"The connection {spring['line']} is meshed with segments of {len(nodes)} nodes; the length "
                     "a node stands for is defined for segments of two nodes only"
                 )
+            line_nodes.update(nodes)
+            if "stretches" in spring and not _in_stretches(points[nodes].mean(axis=0), spring["stretches"]):
+                continue
             half = float(np.linalg.norm(points[nodes[0]] - points[nodes[1]])) / 2
             for node in nodes:
                 lengths[node] = lengths.get(node, 0.0) + half
-        largest = max(lengths.values())
+        largest = max(lengths.values(), default=0.0) or 1.0
         by_length = {}
         for position, cell in enumerate(cells_of(spring["cells"]), start=1):
-            node = next(int(node) for node in connectivity[cell] if int(node) in lengths)
-            by_length.setdefault(round(lengths[node] / largest, 9), (lengths[node], []))[1].append(position)
+            node = next(int(node) for node in connectivity[cell] if int(node) in line_nodes)
+            length = lengths.get(node, 0.0)
+            by_length.setdefault(round(length / largest, 9), (length, []))[1].append(position)
         common = max(sorted(by_length), key=lambda key: len(by_length[key][1]))
 
         def occurrence(group, length):
@@ -218,6 +225,16 @@ def line_spring_occurrences(points, connectivity, cells_of, springs):
             groups.append({"NOM": group, "DIFFE": (spring["cells"], *apart)})
         occurrences.append(occurrence(group, by_length[common][0]))
     return occurrences, groups
+
+
+def _in_stretches(point, stretches):
+    """Whether a point of a line lies strictly between the ends of one of the stretches of it."""
+    for start, end in stretches:
+        start, end = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
+        t = float((point - start) @ (end - start)) / float((end - start) @ (end - start))
+        if 0.0 < t < 1.0:
+            return True
+    return False
 
 
 def redundant_by_rank(edges):

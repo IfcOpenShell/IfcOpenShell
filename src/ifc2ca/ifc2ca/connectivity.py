@@ -308,16 +308,156 @@ def gaps_report(data: dict) -> list[str]:
     ]
 
 
+def line_stretches_met(member: dict, conn: dict, tolerance: float) -> list[tuple[float, float]]:
+    """The stretches of a curve connection's line that a member lies on, as (start, end) distances along the line
+    from its first point: a curve member along the line, or a surface whose plane holds the line, inside it or on
+    its border. A member across the line meets it at a point, no stretch."""
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    length = float(np.linalg.norm(b - a))
+    u = (b - a) / length
+    geometry = np.array(member["geometry"], dtype=float)
+
+    def along(p) -> float:
+        return min(length, max(0.0, float((p - a) @ u)))
+
+    def off_line(p) -> float:
+        return float(np.linalg.norm(p - a - ((p - a) @ u) * u))
+
+    if member["geometry_type"] == "Edge":
+        start, end = sorted(along(p) for p in geometry)
+        on_line = all(off_line(p) <= tolerance for p in geometry)
+        return [(start, end)] if on_line and end - start > tolerance else []
+    if member["geometry_type"] != "Face":
+        return []
+    normal, origin = _plane(geometry)
+    if abs(float((a - origin) @ normal)) > tolerance or abs(float((b - origin) @ normal)) > tolerance:
+        return []
+    # Inside the plane, the line goes in or out of the surface only where its border crosses or touches it.
+    cuts = [along(p) for p in geometry if off_line(p) <= tolerance]
+    cuts += [along(np.array(p)) for p in _crossings(_edges(geometry), conn, tolerance)]
+    cuts = sorted({0.0, length, *cuts})
+    met = []
+    for start, end in zip(cuts, cuts[1:]):
+        if end - start > tolerance and _point_polygon(a + (start + end) / 2 * u, geometry) <= tolerance:
+            if met and met[-1][1] >= start - tolerance:
+                start = met.pop()[0]
+            met.append((start, end))
+    return met
+
+
+def _face_point_off(conn: dict, surfaces: list, tolerance: float):
+    """A point of a surface connection that lies on none of the given surfaces of its plane, or None.
+
+    In the connection's plane, the polygons' edges part it into strips, between the abscissae of their corners and
+    of the points where two edges cross, and each strip into pieces, between the edges across the strip. No edge
+    goes through a piece, so a piece lies on a surface wholly or not at all, and its middle tells which."""
+    polygon = np.array(conn["geometry"], dtype=float)
+    normal, origin = _plane(polygon)
+    x_axis = (polygon[1] - polygon[0]) / np.linalg.norm(polygon[1] - polygon[0])
+    y_axis = np.cross(normal, x_axis)
+    edges = [
+        (
+            np.array([(p - origin) @ x_axis, (p - origin) @ y_axis]),
+            np.array([(q - origin) @ x_axis, (q - origin) @ y_axis]),
+        )
+        for shape in [polygon, *surfaces]
+        for p, q in _edges(np.array(shape, dtype=float))
+    ]
+    xs = {float(p[0]) for edge in edges for p in edge}
+    for i, (p, q) in enumerate(edges):
+        for r, s in edges[i + 1 :]:
+            d, e = q - p, s - r
+            cross = d[0] * e[1] - d[1] * e[0]
+            if cross != 0.0:
+                t = ((r[0] - p[0]) * e[1] - (r[1] - p[1]) * e[0]) / cross
+                w = ((r[0] - p[0]) * d[1] - (r[1] - p[1]) * d[0]) / cross
+                if 0.0 <= t <= 1.0 and 0.0 <= w <= 1.0:
+                    xs.add(float(p[0] + t * d[0]))
+    xs = sorted(xs)
+    for x0, x1 in zip(xs, xs[1:]):
+        if x1 - x0 <= tolerance:
+            continue
+        x = (x0 + x1) / 2
+        ys = sorted(
+            float(p[1] + (x - p[0]) * (q[1] - p[1]) / (q[0] - p[0]))
+            for p, q in edges
+            if min(p[0], q[0]) < x < max(p[0], q[0])
+        )
+        for y0, y1 in zip(ys, ys[1:]):
+            point = origin + x * x_axis + (y0 + y1) / 2 * y_axis
+            if y1 - y0 > tolerance and _inside(point, polygon, normal):
+                if all(_point_polygon(point, np.array(s, dtype=float)) > tolerance for s in surfaces):
+                    return point
+    return None
+
+
+def off_members_report(data: dict) -> list[str]:
+    """One line per curve or surface connection that lies partly off the members related to it, naming it and a
+    place of it off them, in the file's length unit: a line support running past its slab's corners or past the
+    end of its beam, a line support that a beam only crosses, a surface support larger than its slab. A surface
+    connection is held to the surfaces related to it in its own plane, where it has any: a surface support under
+    a beam holds the beam's line alone. A connection related with an IfcRelConnectsWithEccentricity is left out."""
+    tolerance = model_tolerance(data)
+    unit = data.get("length_unit") or {"symbol": "m", "metres": 1.0}
+    related = {}
+    for member in data["members"]:
+        for rel in member["connections"]:
+            related.setdefault(rel["related_connection"], []).append((rel, member))
+
+    def place(point) -> str:
+        return "(" + ", ".join(f"{float(v) / unit['metres']:.6g}" for v in point) + f") {unit['symbol']}"
+
+    lines = []
+    for conn in data["connections"]:
+        rels = related.get(conn["ref_id"], [])
+        if not rels or any(rel["eccentricity"] for rel, _ in rels):
+            continue
+        where = f"{conn['ref_id'].replace('|', ' #')} '{conn.get('Name') or ''}'"
+        if conn["geometry_type"] == "Edge":
+            a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+            length = float(np.linalg.norm(b - a))
+            reached = 0.0
+            stretches = sorted(s for _, member in rels for s in line_stretches_met(member, conn, tolerance))
+            for start, end in stretches + [(length, length)]:
+                if start - reached > tolerance:
+                    off = [a + (b - a) * reached / length, a + (b - a) * start / length]
+                    lines.append(
+                        f"{where}: its line from {place(off[0])} to {place(off[1])} lies on none of its members"
+                    )
+                reached = max(reached, end)
+        elif conn["geometry_type"] == "Face":
+            normal, origin = _plane(np.array(conn["geometry"], dtype=float))
+            surfaces = [
+                member["geometry"]
+                for _, member in rels
+                if member["geometry_type"] == "Face"
+                and all(abs(float((np.array(p) - origin) @ normal)) <= tolerance for p in member["geometry"])
+            ]
+            point = _face_point_off(conn, surfaces, tolerance) if surfaces else None
+            if point is not None:
+                lines.append(f"{where}: its point {place(point)} lies on none of the surfaces related to it")
+    return lines
+
+
 def check_gaps(data: dict, check_connections: bool = True) -> None:
     """Raise FreeConnectionsError naming the relationships that join a member to a connection its topology does not
-    reach (gaps_report); with check_connections False, log them as a warning."""
-    gaps = gaps_report(data)
-    if not gaps:
+    reach (gaps_report), and the connections that lie partly off their members (off_members_report); with
+    check_connections False, log them as a warning."""
+    gaps, off = gaps_report(data), off_members_report(data)
+    if not gaps and not off:
         return
-    message = "\n".join([f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps])
+    lines = []
+    if gaps:
+        lines += [f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps]
+    if off:
+        lines += [
+            f"{len(off)} connection(s) lie partly off the members related to them. Draw each within its members, "
+            "or relate it to a member that lies there:",
+            *off,
+        ]
     if check_connections:
-        raise FreeConnectionsError(message)
-    logger.warning(message)
+        raise FreeConnectionsError("\n".join(lines))
+    logger.warning("\n".join(lines))
 
 
 def has_springs(condition) -> bool:
@@ -328,9 +468,13 @@ def plan_springs(data: dict) -> list[dict]:
     """The springs of curve connections, which the command file gives the stiffness of the length each node
     stands for, measured on the mesh it reads (runtime.line_spring_occurrences): {"cells", "line", "CARA", "VALE"}, a
     connection's springs to the ground on its point cells (K_TR_D_N) and a relationship's on its zero-length
-    segments to the member (K_TR_D_L), each stiffness by length. Sets "springs" on each curve connection, the
-    (cell group, six stiffnesses) written as they are: zero on the point cells of a connection without springs to
-    the ground."""
+    segments to the member (K_TR_D_L), each stiffness by length. A member that may meet only part of the line
+    (partial_line_relations) has "stretches" as well, the (start, end) points of the stretches it lies on, which
+    alone count in the lengths its nodes stand for. Sets "springs" on each curve connection, the (cell group, six
+    stiffnesses) written as they are: zero on the point cells of a connection without springs to the ground."""
+    tolerance = model_tolerance(data)
+    members = {member["ref_id"]: member for member in data["members"]}
+    partial = partial_line_relations(data)
     springs = []
     for conn in data["connections"]:
         if conn["geometry_type"] != "Edge":
@@ -341,11 +485,16 @@ def plan_springs(data: dict) -> list[dict]:
             springs.append({"cells": group + "_0D", "line": group, "CARA": "K_TR_D_N", "VALE": conn["stiffnesses"]})
         else:
             conn["springs"] = [(group + "_0D", tuple(conn["stiffnesses"]))]
+        a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+        u = (b - a) / np.linalg.norm(b - a)
         for rel in conn["related_members"]:
-            if rel["springGroupName"]:
-                springs.append(
-                    {"cells": rel["springGroupName"], "line": group, "CARA": "K_TR_D_L", "VALE": rel["stiffnesses"]}
-                )
+            if not rel["springGroupName"]:
+                continue
+            spring = {"cells": rel["springGroupName"], "line": group, "CARA": "K_TR_D_L", "VALE": rel["stiffnesses"]}
+            if rel["relating_member"] in partial.get(conn["ref_id"], ()):
+                stretches = line_stretches_met(members[rel["relating_member"]], conn, tolerance)
+                spring["stretches"] = [tuple(tuple(float(v) for v in a + t * u) for t in s) for s in stretches]
+            springs.append(spring)
     return springs
 
 
@@ -408,9 +557,9 @@ def _crossings(segments: list, conn: dict, tolerance: float) -> list[tuple]:
 def partial_line_relations(data: dict) -> dict[str, list[str]]:
     """The members that may meet only part of a curve connection's line, by its ref_id: a member crossing the line,
     along a stretch of it, or a surface the line runs past. Such a relation pairs the member's nodes with the line's
-    nodes where they meet, a node group of their own, and the line's nodes that no member meets are held in the
-    directions the line's own condition leaves free. A member taken here that meets the whole line is paired the
-    same way, with the line's every node."""
+    nodes where they meet, a node group of their own; the members related to the line meet all of it together
+    (off_members_report). A member taken here that meets the whole line is paired the same way, with the line's
+    every node."""
     tolerance = model_tolerance(data)
     lines = {conn["ref_id"]: conn for conn in data["connections"] if conn["geometry_type"] == "Edge"}
     partial = {}

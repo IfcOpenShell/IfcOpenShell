@@ -438,37 +438,43 @@ def _reactions_fz(analysis):
     return reactions
 
 
-@pytest.mark.parametrize("above, sleeper", [(0.0, False), (2.0e-6, False), (0.0, True)])
-def test_a_line_support_across_a_beam_holds_it_where_they_cross(shells, analyse, above, sleeper):
+@pytest.mark.parametrize("above", [0.0, 2.0e-6])
+def test_a_line_support_across_a_beam_holds_it_where_they_cross(shells, analyse, above):
     """The middle support of a beam over two spans is a line support across the beam, drawn through it or 2
-    micrometres above it, and with sleeper a second beam lies along the whole line: the beam is tied to the line
-    where they cross, and the supports carry 5/16, 11/8 and 5/16 of a span's load."""
-    model = shells.two_spans(beside=above, crossing=True, sleeper=sleeper)
-    analysis = analyse(model, f"two_spans_crossing_{above:g}_{sleeper}", 0.5)
+    micrometres above it, that a second beam lies along: the beam is tied to the line where they cross, and the
+    supports carry 5/16, 11/8 and 5/16 of a span's load."""
+    model = shells.two_spans(beside=above, crossing=True, sleeper=True)
+    analysis = analyse(model, f"two_spans_crossing_{above:g}", 0.5)
     p = shells.SPANS_LOAD
     assert_balanced(analysis, [(0.0, 0.0, -2 * p)])
     assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 8, "C": 5 * p / 16}, rel=1e-6)
 
 
+def test_beams_along_parts_of_a_sprung_line_settle_evenly(shells, analyse):
+    """Each beam's spring stands for the length of the line it lies on, not the half segment past its end: under
+    a uniform load the two beams settle alike, their joined ends as their far ends, by about the load over the
+    stiffness (the springs act at the nodes, so the settlement varies along a beam by a fraction of a percent).
+    The reactions, and the equilibrium check made with them, are not checked: they do not cover a support joined
+    to its members by springs (results.py)."""
+    analysis = analyse(shells.sprung_beams(), "sprung_beams", 0.5)
+    q, k = shells.SPRUNG_LOAD, shells.SPRUNG_K
+    settled = {}
+    for name in ("Left", "Right"):
+        nodes = analysis.nodes(analysis.group(name, "Line"))
+        settled[name] = analysis.displacements[0][nodes, 2][np.argsort(np.asarray(analysis.points)[nodes, 0])]
+    left, right = settled["Left"], settled["Right"]
+    assert right == pytest.approx(left, rel=1e-6)
+    assert left[-1] == pytest.approx(left[0], rel=1e-6)
+    assert np.mean(left) == pytest.approx(-q / k, rel=1e-2)
+
+
 def test_a_beam_along_part_of_a_line_support_is_held_where_it_lies(shells, analyse):
-    """A beam's end lies along part of a fixed line support that runs on past it: the line clamps the beam where
-    the line starts, and the supports carry 5/16 and 11/16 of the load."""
+    """A beam's end lies along part of a fixed line support, and a second beam along the rest: the line clamps
+    the first beam where the line starts, and the supports carry 5/16 and 11/16 of the load."""
     analysis = analyse(shells.propped_beam(), "propped_beam", 0.5)
     p = shells.PROPPED_LOAD
     assert_balanced(analysis, [(0.0, 0.0, -p)])
     assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 16}, rel=1e-6)
-
-
-def test_an_edge_support_running_past_a_plates_corners_holds_it_as_one_ending_there(shells, analyse):
-    """The support along a plate's first edge runs half a metre past both corners: it holds the plate as the
-    same support ending at the corners, with the same reactions and deflection."""
-    past = analyse(shells.plate(past=0.5), "plate_past", 0.25)
-    exact = analyse(shells.plate(), "plate_exact", 0.25)
-    a, q = shells.PLATE_A, shells.PLATE_PRESSURE
-    for analysis in (past, exact):
-        assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
-    assert _reactions_fz(past) == pytest.approx(_reactions_fz(exact), rel=1e-6, abs=1e-6 * q * a * a)
-    assert past.largest(0, 2) == pytest.approx(exact.largest(0, 2), rel=1e-6)
 
 
 def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, analyse):

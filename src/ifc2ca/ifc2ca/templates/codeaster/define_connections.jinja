@@ -1,20 +1,32 @@
 # STEP: DEFINE SUPPORTS AND CONSTRAINTS
+{%- if ties or line_ties or surface %}
+liaison_group = (
+    {%- for tie in ties %}
+    _F(
+        GROUP_NO_1 = {{ tuple(tie.groups1) }},
+        GROUP_NO_2 = {{ tuple(tie.groups2) }},
+        DDL_1 = {{ tuple(tie.side1 | map(attribute=0)) }},
+        DDL_2 = {{ tuple(tie.side2 | map(attribute=0)) }},
+        COEF_MULT_1 = {{ tuple(tie.side1 | map(attribute=1)) }},
+        COEF_MULT_2 = {{ tuple(tie.side2 | map(attribute=1)) }},
+        COEF_IMPO = 0.0
+    ),
+    {%- endfor %}
+)
+{%- if line_ties %}
+liaison_group += tuple(_F(**tie) for tie in line_ties)
+{%- endif %}
+{%- if surface %}
+liaison_group += tuple(_F(**tie) for tie in surface_ties)
+{%- endif %}
+{%- endif %}
 connection = AFFE_CHAR_MECA(
     MODELE = model,
-    {%- if ties or line_ties or surface or alone %}
-    LIAISON_GROUP = (
-        {%- for tie in ties %}
-        _F(
-            GROUP_NO_1 = {{ tuple(tie.groups1) }},
-            GROUP_NO_2 = {{ tuple(tie.groups2) }},
-            DDL_1 = {{ tuple(tie.side1 | map(attribute=0)) }},
-            DDL_2 = {{ tuple(tie.side2 | map(attribute=0)) }},
-            COEF_MULT_1 = {{ tuple(tie.side1 | map(attribute=1)) }},
-            COEF_MULT_2 = {{ tuple(tie.side2 | map(attribute=1)) }},
-            COEF_IMPO = 0.0
-        ),
-        {%- endfor %}
-    ){% if line_ties %} + tuple(_F(**tie) for tie in line_ties){% endif %}{% if surface %} + tuple(_F(**tie) for tie in surface_ties){% endif %}{% if alone %} + tuple(_F(**tie) for tie in alone_ties){% endif %},
+    {%- if ties %}
+    LIAISON_GROUP = liaison_group,
+    {%- elif line_ties or surface %}
+    # The rows worked out on the mesh may all be left out.
+    **({"LIAISON_GROUP": liaison_group} if liaison_group else {}),
     {%- endif %}
     {%- if unifiedConnections %}
     LIAISON_UNIF = (

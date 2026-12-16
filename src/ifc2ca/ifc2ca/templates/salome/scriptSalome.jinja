@@ -520,27 +520,20 @@ class MODEL:
                 tempgroup.Add(inside)
                 smesh.SetName(tempgroup, stretch["name"])
 
-        # A line's nodes where a member that may meet only part of it does, paired with the member's own, and the
-        # line's nodes that no member meets (scriptCodeAster holds them in the directions its condition leaves free).
+        # A line's nodes where a member that may meet only part of it does, paired with the member's own.
         for ref, partial in partial_lines.items():
             nodes = np.array(by_ref[ref]["nodes"], dtype=int)
             xyz = np.array([bldMesh.GetNodeXYZ(int(node)) for node in nodes], dtype=float).reshape(-1, 3)
-            reached = np.zeros(len(nodes), dtype=bool)
             for rel in rels_of.get(ref, []):
+                if rel["relating_member"] not in partial:
+                    continue
                 own = np.array([bldMesh.GetNodeXYZ(int(node)) for node in rel["nodes"]], dtype=float).reshape(-1, 3)
                 near = np.array(
                     [len(own) > 0 and np.linalg.norm(own - p, axis=1).min() <= tolerance for p in xyz], dtype=bool
                 )
-                reached |= near
-                if rel["relating_member"] in partial:
-                    name = self.getGroupName(ref) + "_1DC_" + self.getGroupName(rel["relating_member"])
-                    tempgroup = bldMesh.CreateEmptyGroup(SMESH.NODE, name)
-                    tempgroup.Add([int(node) for node in nodes[near]])
-                    smesh.SetName(tempgroup, name)
-            if not reached.all():
-                name = self.getGroupName(ref) + "_OFF"
+                name = self.getGroupName(ref) + "_1DC_" + self.getGroupName(rel["relating_member"])
                 tempgroup = bldMesh.CreateEmptyGroup(SMESH.NODE, name)
-                tempgroup.Add([int(node) for node in nodes[~reached]])
+                tempgroup.Add([int(node) for node in nodes[near]])
                 smesh.SetName(tempgroup, name)
 
         # create 1D SEG2 spring elements

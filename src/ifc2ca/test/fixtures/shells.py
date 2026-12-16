@@ -682,11 +682,12 @@ def two_spans(beside: float = 0.0, crossing: bool = False, sleeper: bool = False
 
 # A beam pinned at one end, its other end lying along part of a fixed line support that runs on past it, with a
 # point load at the middle of its span: the line support clamps the beam where it starts, so the end support
-# carries 5/16 of the load and the line support 11/16.
+# carries 5/16 of the load and the line support 11/16. With rest, a second beam lies along the rest of the line
+# and carries nothing; without, the line runs past the beam alone.
 PROPPED_L, PROPPED_S, PROPPED_PAST, PROPPED_LOAD = 3.0, 1.0, 1.0, 10.0e3
 
 
-def propped_beam() -> ifcopenshell.file:
+def propped_beam(rest: bool = True) -> ifcopenshell.file:
     b = Builder("Propped beam")
     l, s = PROPPED_L, PROPPED_S
     profile = b.f.create_entity(
@@ -694,9 +695,30 @@ def propped_beam() -> ifcopenshell.file:
     )
     beam = b.beam("Beam", (0, 0, 0), (l + s, 0, 0), (0, 0, 1), profile)
     b.point_connection("A", (0, 0, 0), "dof:t,t,t,t,f,f", [(beam, "none")])
-    b.curve_connection("B", (l, 0, 0), (l + s + PROPPED_PAST, 0, 0), (0, 0, 1), "fixed", [(beam, "none")])
+    related = [(beam, "none")]
+    if rest:
+        related.append((b.beam("Rest", (l + s, 0, 0), (l + s + PROPPED_PAST, 0, 0), (0, 0, 1), profile), "none"))
+    b.curve_connection("B", (l, 0, 0), (l + s + PROPPED_PAST, 0, 0), (0, 0, 1), "fixed", related)
     load = b.point_connection("P", (l / 2, 0, 0), "none", [(beam, "none")])
     b.load_case("LC1", [(load, "point", (0.0, 0.0, -PROPPED_LOAD))])
+    return b.finish()
+
+
+# Two beams end to end along a fixed line support, each joined to it by a spring of SPRUNG_K by length along z
+# (rigid along x and y and in twist), under a uniform load: each settles by SPRUNG_LOAD / SPRUNG_K everywhere.
+SPRUNG_L, SPRUNG_K, SPRUNG_LOAD = 2.0, 1.0e7, 10.0e3
+
+
+def sprung_beams() -> ifcopenshell.file:
+    b = Builder("Two beams on a sprung line")
+    l = SPRUNG_L
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beams = [b.beam(name, (x, 0, 0), (x + l, 0, 0), (0, 0, 1), profile) for name, x in (("Left", 0), ("Right", l))]
+    relation = f"dof:t,t,k={SPRUNG_K},t,f,f"
+    b.curve_connection("Line", (0, 0, 0), (2 * l, 0, 0), (0, 0, 1), "fixed", [(beam, relation) for beam in beams])
+    b.load_case("LC1", [(beam, "line", (0.0, 0.0, -SPRUNG_LOAD)) for beam in beams])
     return b.finish()
 
 
@@ -724,15 +746,16 @@ def rooted_beam(support="pinned", relation="none") -> ifcopenshell.file:
 # x = 0 to 1 and the second under x = 1 to 2, under a uniform pressure. With held, a curve support along its edge at
 # x = 0, a curve support across the border of the two at y = 1, from x = 0 to 1.5, and a post at (0.5, 0.5) also
 # hold it, on nodes the surface supports hold; without, the same connections hold nothing and only join the slab,
-# so that the mesh is the same. Both have a column under the slab at (1.5, 1.5), pinned at its foot.
+# so that the mesh is the same. Both have a column under the slab at (1.5, 1.5), pinned at its foot. With past, the
+# first surface support runs that far past the slab's edge at x = 0.
 GROUND_X, GROUND_Y, GROUND_T, GROUND_PRESSURE = 4.0, 2.0, 0.2, 10.0e3
 
 
-def grounded_slab(held: bool = True) -> ifcopenshell.file:
+def grounded_slab(held: bool = True, past: float = 0.0) -> ifcopenshell.file:
     b = Builder("Slab on two surface supports")
     x, y = GROUND_X, GROUND_Y
     slab = b.panel("Slab", [(0, 0, 0), (x, 0, 0), (x, y, 0), (0, y, 0)], (0, 0, 1), (1, 0, 0), GROUND_T)
-    for name, (x0, x1) in (("Ground 1", (0.0, 1.0)), ("Ground 2", (1.0, 2.0))):
+    for name, (x0, x1) in (("Ground 1", (-past, 1.0)), ("Ground 2", (1.0, 2.0))):
         corners = [(x0, 0, 0), (x1, 0, 0), (x1, y, 0), (x0, y, 0)]
         b.surface_connection(name, corners, (0, 0, 1), (1, 0, 0), "pinned", [(slab, "none")])
     condition = "pinned" if held else "none"
