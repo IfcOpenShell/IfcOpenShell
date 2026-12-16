@@ -128,11 +128,12 @@ def test_a_surface_member_needs_a_thickness_above_zero(shells, thickness, words)
     assert f"'Slab': {words}" in _refusal(b.finish())
 
 
-def test_a_load_transfer_surface_needs_no_material_nor_thickness(shells):
-    b, slab = _slab(shells, None)
+def test_a_load_transfer_member_is_refused_by_name(shells):
+    """A LOAD_TRANSFER member passes its loads on without stiffness, which ifc2ca does not do yet: analysed as a
+    shell, it would add stiffness the model says it lacks."""
+    b, slab = _slab(shells, 0.2)
     slab.PredefinedType, slab.ObjectType = "USERDEFINED", "LOAD_TRANSFER"
-    b.f.remove(_association(b, slab))
-    assert _parse(b.finish())["members"][0]["material"] is None
+    assert "'Slab': it is a LOAD_TRANSFER member" in _refusal(b.finish())
 
 
 def test_a_material_without_young_modulus_is_refused_by_name(shells):

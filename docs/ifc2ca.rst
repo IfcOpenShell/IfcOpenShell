@@ -57,9 +57,10 @@ elsewhere is refused, naming the items.
 
 Each member needs a material that states a ``YoungModulus``. A curve member takes its material and its
 profile from an ``IfcMaterialProfileSet``, and a surface member its material from an ``IfcMaterial`` or an
-``IfcMaterialLayerSet`` and its ``Thickness``, which must be above zero. A ``LOAD_TRANSFER`` surface member
-needs neither. A profile gives its section by the ``CrossSectionArea``, ``MomentOfInertiaY``,
-``MomentOfInertiaZ`` and ``TorsionalConstantX`` of its ``Pset_ProfileMechanical``. An I-shape takes from its
+``IfcMaterialLayerSet`` and its ``Thickness``, which must be above zero. A ``LOAD_TRANSFER`` member is refused,
+as it passes its loads on without stiffness of its own, which ifc2ca does not do yet. A profile gives its
+section by the ``CrossSectionArea``, ``MomentOfInertiaY``, ``MomentOfInertiaZ`` and ``TorsionalConstantX`` of
+its ``Pset_ProfileMechanical``. An I-shape takes from its
 dimensions the values the pset leaves out, with a warning naming them, or all four where it has no such pset.
 A solid or hollow rectangle that states none of them is given by its dimensions. A member without these is refused before any file is written, naming it, its
 material or its profile.
