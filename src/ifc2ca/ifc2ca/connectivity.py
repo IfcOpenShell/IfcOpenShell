@@ -40,6 +40,19 @@ import logging
 
 import numpy as np
 
+from .geometry import (
+    border_points,
+    distinct_points,
+    end_points,
+    face_point_off,
+    geometry_distance,
+    inside_line,
+    line_stretches_met,
+    meets_whole_line,
+    points_inside_line,
+    polygon_plane,
+    segment_crossings,
+)
 from .runtime import DEPENDENT as _DEPENDENT
 from .runtime import GROUND
 from .runtime import redundant_by_rank as _redundant_by_rank
@@ -175,95 +188,6 @@ def free_connections_report(data: dict) -> list[str]:
     return lines
 
 
-def _point_segment(p, a, b) -> float:
-    ab = b - a
-    denominator = float(ab @ ab)
-    t = 0.0 if denominator == 0.0 else min(1.0, max(0.0, float((p - a) @ ab) / denominator))
-    return float(np.linalg.norm(p - (a + t * ab)))
-
-
-def _segment_segment(a, b, c, d) -> float:
-    """The shortest distance between segments ab and cd."""
-    u, v, w = b - a, d - c, a - c
-    uu, uv, vv, uw, vw = float(u @ u), float(u @ v), float(v @ v), float(u @ w), float(v @ w)
-    denominator = uu * vv - uv * uv
-    if uu == 0.0 or vv == 0.0 or denominator <= 1e-12 * uu * vv:
-        # A point, or parallel segments: the nearest pair includes an end of one of them.
-        return min(_point_segment(a, c, d), _point_segment(b, c, d), _point_segment(c, a, b), _point_segment(d, a, b))
-    s = min(1.0, max(0.0, (uv * vw - vv * uw) / denominator))
-    t = min(1.0, max(0.0, (uu * vw - uv * uw) / denominator))
-    distance = float(np.linalg.norm(a + s * u - (c + t * v)))
-    return min(
-        distance, _point_segment(a, c, d), _point_segment(b, c, d), _point_segment(c, a, b), _point_segment(d, a, b)
-    )
-
-
-def _plane(polygon):
-    """A planar polygon's unit normal (Newell's method) and a point of it."""
-    normal = np.zeros(3)
-    for p, q in zip(polygon, np.roll(polygon, -1, axis=0)):
-        normal += np.cross(p, q)
-    return normal / np.linalg.norm(normal), polygon[0]
-
-
-def _inside(point, polygon, normal) -> bool:
-    """Whether a point of the polygon's plane lies inside it: crossings along a ray in the plane's projection."""
-    drop = int(np.argmax(np.abs(normal)))
-    keep = [i for i in range(3) if i != drop]
-    x, y = point[keep]
-    inside = False
-    for p, q in zip(polygon[:, keep], np.roll(polygon[:, keep], -1, axis=0)):
-        if (p[1] > y) != (q[1] > y) and x < p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1]):
-            inside = not inside
-    return inside
-
-
-def _edges(polygon):
-    return list(zip(polygon, np.roll(polygon, -1, axis=0)))
-
-
-def _point_polygon(p, polygon) -> float:
-    normal, origin = _plane(polygon)
-    height = float((p - origin) @ normal)
-    if _inside(p - height * normal, polygon, normal):
-        return abs(height)
-    return min(_point_segment(p, a, b) for a, b in _edges(polygon))
-
-
-def _segment_polygon(a, b, polygon) -> float:
-    normal, origin = _plane(polygon)
-    ha, hb = float((a - origin) @ normal), float((b - origin) @ normal)
-    if ha * hb <= 0.0 and ha != hb:
-        crossing = a + (b - a) * ha / (ha - hb)
-        if _inside(crossing, polygon, normal):
-            return 0.0
-    return min(
-        _point_polygon(a, polygon),
-        _point_polygon(b, polygon),
-        *(_segment_segment(a, b, c, d) for c, d in _edges(polygon)),
-    )
-
-
-def geometry_distance(geometry_a, type_a: str, geometry_b, type_b: str) -> float:
-    """The shortest distance between two items' topology: a Vertex (a point), an Edge (a segment) or a Face (a
-    planar polygon), as parsed."""
-    a, b = np.asarray(geometry_a, dtype=float), np.asarray(geometry_b, dtype=float)
-    if type_a == "Face" and type_b != "Face":
-        return geometry_distance(geometry_b, type_b, geometry_a, type_a)
-    if type_b == "Vertex" and type_a != "Vertex":
-        return geometry_distance(geometry_b, type_b, geometry_a, type_a)
-    if type_a == "Vertex":
-        if type_b == "Vertex":
-            return float(np.linalg.norm(a - b))
-        return _point_segment(a, *b) if type_b == "Edge" else _point_polygon(a, b)
-    if type_a == "Edge":
-        return _segment_segment(*a, *b) if type_b == "Edge" else _segment_polygon(*a, b)
-    return min(
-        *(_segment_polygon(p, q, b) for p, q in _edges(a)),
-        *(_segment_polygon(p, q, a) for p, q in _edges(b)),
-    )
-
-
 def relation_gaps(data: dict) -> list[dict]:
     """The relationships that join a member to a connection its topology does not reach, farther apart than the
     model's tolerance: a member drawn short of its connection, or beside it. An IfcRelConnectsWithEccentricity
@@ -308,89 +232,6 @@ def gaps_report(data: dict) -> list[str]:
     ]
 
 
-def line_stretches_met(member: dict, conn: dict, tolerance: float) -> list[tuple[float, float]]:
-    """The stretches of a curve connection's line that a member lies on, as (start, end) distances along the line
-    from its first point: a curve member along the line, or a surface whose plane holds the line, inside it or on
-    its border. A member across the line meets it at a point, no stretch."""
-    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
-    length = float(np.linalg.norm(b - a))
-    u = (b - a) / length
-    geometry = np.array(member["geometry"], dtype=float)
-
-    def along(p) -> float:
-        return min(length, max(0.0, float((p - a) @ u)))
-
-    def off_line(p) -> float:
-        return float(np.linalg.norm(p - a - ((p - a) @ u) * u))
-
-    if member["geometry_type"] == "Edge":
-        start, end = sorted(along(p) for p in geometry)
-        on_line = all(off_line(p) <= tolerance for p in geometry)
-        return [(start, end)] if on_line and end - start > tolerance else []
-    if member["geometry_type"] != "Face":
-        return []
-    normal, origin = _plane(geometry)
-    if abs(float((a - origin) @ normal)) > tolerance or abs(float((b - origin) @ normal)) > tolerance:
-        return []
-    # Inside the plane, the line goes in or out of the surface only where its border crosses or touches it.
-    cuts = [along(p) for p in geometry if off_line(p) <= tolerance]
-    cuts += [along(np.array(p)) for p in _crossings(_edges(geometry), conn, tolerance)]
-    cuts = sorted({0.0, length, *cuts})
-    met = []
-    for start, end in zip(cuts, cuts[1:]):
-        if end - start > tolerance and _point_polygon(a + (start + end) / 2 * u, geometry) <= tolerance:
-            if met and met[-1][1] >= start - tolerance:
-                start = met.pop()[0]
-            met.append((start, end))
-    return met
-
-
-def _face_point_off(conn: dict, surfaces: list, tolerance: float):
-    """A point of a surface connection that lies on none of the given surfaces of its plane, or None.
-
-    In the connection's plane, the polygons' edges part it into strips, between the abscissae of their corners and
-    of the points where two edges cross, and each strip into pieces, between the edges across the strip. No edge
-    goes through a piece, so a piece lies on a surface wholly or not at all, and its middle tells which."""
-    polygon = np.array(conn["geometry"], dtype=float)
-    normal, origin = _plane(polygon)
-    x_axis = (polygon[1] - polygon[0]) / np.linalg.norm(polygon[1] - polygon[0])
-    y_axis = np.cross(normal, x_axis)
-    edges = [
-        (
-            np.array([(p - origin) @ x_axis, (p - origin) @ y_axis]),
-            np.array([(q - origin) @ x_axis, (q - origin) @ y_axis]),
-        )
-        for shape in [polygon, *surfaces]
-        for p, q in _edges(np.array(shape, dtype=float))
-    ]
-    xs = {float(p[0]) for edge in edges for p in edge}
-    for i, (p, q) in enumerate(edges):
-        for r, s in edges[i + 1 :]:
-            d, e = q - p, s - r
-            cross = d[0] * e[1] - d[1] * e[0]
-            if cross != 0.0:
-                t = ((r[0] - p[0]) * e[1] - (r[1] - p[1]) * e[0]) / cross
-                w = ((r[0] - p[0]) * d[1] - (r[1] - p[1]) * d[0]) / cross
-                if 0.0 <= t <= 1.0 and 0.0 <= w <= 1.0:
-                    xs.add(float(p[0] + t * d[0]))
-    xs = sorted(xs)
-    for x0, x1 in zip(xs, xs[1:]):
-        if x1 - x0 <= tolerance:
-            continue
-        x = (x0 + x1) / 2
-        ys = sorted(
-            float(p[1] + (x - p[0]) * (q[1] - p[1]) / (q[0] - p[0]))
-            for p, q in edges
-            if min(p[0], q[0]) < x < max(p[0], q[0])
-        )
-        for y0, y1 in zip(ys, ys[1:]):
-            point = origin + x * x_axis + (y0 + y1) / 2 * y_axis
-            if y1 - y0 > tolerance and _inside(point, polygon, normal):
-                if all(_point_polygon(point, np.array(s, dtype=float)) > tolerance for s in surfaces):
-                    return point
-    return None
-
-
 def off_members_report(data: dict) -> list[str]:
     """One line per curve or surface connection that lies partly off the members related to it, naming it and a
     place of it off them, in the file's length unit: a line support running past its slab's corners or past the
@@ -426,14 +267,14 @@ def off_members_report(data: dict) -> list[str]:
                     )
                 reached = max(reached, end)
         elif conn["geometry_type"] == "Face":
-            normal, origin = _plane(np.array(conn["geometry"], dtype=float))
+            normal, origin = polygon_plane(np.array(conn["geometry"], dtype=float))
             surfaces = [
                 member["geometry"]
                 for _, member in rels
                 if member["geometry_type"] == "Face"
                 and all(abs(float((np.array(p) - origin) @ normal)) <= tolerance for p in member["geometry"])
             ]
-            point = _face_point_off(conn, surfaces, tolerance) if surfaces else None
+            point = face_point_off(conn, surfaces, tolerance) if surfaces else None
             if point is not None:
                 lines.append(f"{where}: its point {place(point)} lies on none of the surfaces related to it")
     return lines
@@ -498,62 +339,6 @@ def plan_springs(data: dict) -> list[dict]:
     return springs
 
 
-def _end_points(conn: dict) -> list:
-    if conn["geometry_type"] == "Vertex":
-        return [tuple(conn["geometry"])]
-    if conn["geometry_type"] == "Edge":
-        return [tuple(conn["geometry"][0]), tuple(conn["geometry"][1])]
-    return []
-
-
-def _cluster(points: list[tuple], tolerance: float) -> list[tuple]:
-    """Distinct points among the given ones, in order of first appearance."""
-    distinct = []
-    kept = np.empty((len(points), 3))
-    for point in points:
-        if not (np.linalg.norm(kept[: len(distinct)] - point, axis=1) <= tolerance).any():
-            kept[len(distinct)] = point
-            distinct.append(point)
-    return distinct
-
-
-def _inside_edge(point, conn: dict, tolerance: float) -> bool:
-    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
-    ab = b - a
-    t = float(np.dot(np.subtract(point, a), ab) / np.dot(ab, ab))
-    if t * np.linalg.norm(ab) <= tolerance or (1 - t) * np.linalg.norm(ab) <= tolerance:
-        return False
-    return np.linalg.norm(a + t * ab - point) <= tolerance
-
-
-def _border_points(face: dict, conn: dict, tolerance: float) -> list[tuple]:
-    """The points of a surface's border that may lie on a curve connection's line: its corners, and the points of
-    the line where a side of the border crosses it."""
-    corners = [np.array(p, dtype=float) for p in face["geometry"]]
-    return [tuple(p) for p in corners] + _crossings(list(zip(corners, corners[1:] + corners[:1])), conn, tolerance)
-
-
-def _crossings(segments: list, conn: dict, tolerance: float) -> list[tuple]:
-    """The points of a curve connection's line where a segment crosses it, within the tolerance. A segment along
-    the line meets it at its ends alone, which are not counted here."""
-    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
-    u = b - a
-    points = []
-    for p, q in segments:
-        v = q - p
-        w = a - p
-        uu, uv, vv, uw, vw = u @ u, u @ v, v @ v, u @ w, v @ w
-        det = uu * vv - uv * uv
-        # A segment along the line meets it at its ends alone.
-        if det <= 1e-12 * uu * vv:
-            continue
-        s, t = (uv * vw - vv * uw) / det, (uu * vw - uv * uw) / det
-        slack = tolerance / np.sqrt(vv)
-        if 0.0 <= s <= 1.0 and -slack <= t <= 1.0 + slack and np.linalg.norm(a + s * u - p - t * v) <= tolerance:
-            points.append(tuple(a + s * u))
-    return points
-
-
 def partial_line_relations(data: dict) -> dict[str, list[str]]:
     """The members that may meet only part of a curve connection's line, by its ref_id: a member crossing the line,
     along a stretch of it, or a surface the line runs past. Such a relation pairs the member's nodes with the line's
@@ -566,23 +351,9 @@ def partial_line_relations(data: dict) -> dict[str, list[str]]:
     for member in data["members"]:
         for rel in member["connections"]:
             conn = lines.get(rel["related_connection"])
-            if conn is not None and not rel["eccentricity"] and not _meets_whole_line(member, conn, tolerance):
+            if conn is not None and not rel["eccentricity"] and not meets_whole_line(member, conn, tolerance):
                 partial.setdefault(conn["ref_id"], []).append(member["ref_id"])
     return partial
-
-
-def _meets_whole_line(member: dict, conn: dict, tolerance: float) -> bool:
-    """Whether a member reaches every point of a curve connection's line: a curve member both its ends, a surface
-    both its ends with no side of its border crossing it between them."""
-    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
-    geometry = np.array(member["geometry"], dtype=float)
-    if member["geometry_type"] == "Edge":
-        return _point_segment(a, *geometry) <= tolerance and _point_segment(b, *geometry) <= tolerance
-    if member["geometry_type"] == "Face":
-        if _point_polygon(a, geometry) > tolerance or _point_polygon(b, geometry) > tolerance:
-            return False
-        return not any(_inside_edge(p, conn, tolerance) for p in _crossings(_edges(geometry), conn, tolerance))
-    return False
 
 
 def _line_crossings(data: dict, tolerance: float) -> list[tuple]:
@@ -602,8 +373,8 @@ def _line_crossings(data: dict, tolerance: float) -> list[tuple]:
         for i, one in enumerate(refs):
             for two in refs[i + 1 :]:
                 segment = [tuple(np.array(p, dtype=float) for p in lines[two]["geometry"])]
-                for point in _crossings(segment, lines[one], tolerance):
-                    inside = _inside_edge(point, lines[one], tolerance) and _inside_edge(point, lines[two], tolerance)
+                for point in segment_crossings(segment, lines[one], tolerance):
+                    inside = inside_line(point, lines[one], tolerance) and inside_line(point, lines[two], tolerance)
                     reached = geometry_distance(point, "Vertex", member["geometry"], member["geometry_type"])
                     if inside and reached <= tolerance:
                         points.append(point)
@@ -624,7 +395,7 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
     plan_ties to tie once."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
-    ends = [p for conn in data["connections"] for p in _end_points(conn)] + _line_crossings(data, tolerance)
+    ends = [p for conn in data["connections"] for p in end_points(conn)] + _line_crossings(data, tolerance)
     ends = np.array(ends, dtype=float).reshape(-1, 3)
     # Each line's candidates are every connection's end points, then the points of the members it relates.
     candidates = {ref_id: [] for ref_id, conn in connections.items() if conn["geometry_type"] == "Edge"}
@@ -642,39 +413,26 @@ def coupling_split_points(data: dict) -> dict[str, list[list[float]]]:
             # Where the member's line, or the border of its surface, crosses the line.
             if member["geometry_type"] == "Edge":
                 member_line = [np.array(p, dtype=float) for p in geometry]
-                candidates[ref_id].extend(_crossings([member_line], connections[ref_id], tolerance))
+                candidates[ref_id].extend(segment_crossings([member_line], connections[ref_id], tolerance))
             elif member["geometry_type"] == "Face":
-                candidates[ref_id].extend(_border_points(member, connections[ref_id], tolerance))
+                candidates[ref_id].extend(border_points(member, connections[ref_id], tolerance))
             for rel in member["connections"]:
                 if rel["eccentricity"]:
                     candidates[ref_id].append(tuple(rel["eccentricity"]["point_on_member"]))
                 elif connections[rel["related_connection"]]["geometry_type"] == "Face":
                     # The member's partition splits it where a surface connection's border meets the line too.
                     face = connections[rel["related_connection"]]
-                    candidates[ref_id].extend(_border_points(face, connections[ref_id], tolerance))
+                    candidates[ref_id].extend(border_points(face, connections[ref_id], tolerance))
     split = {}
     for ref_id, points in candidates.items():
         conn = connections[ref_id]
         points = np.vstack([ends, np.array(points, dtype=float).reshape(-1, 3)])
-        inside = _cluster([tuple(p) for p in _points_inside_edge(points, conn, tolerance)], tolerance)
+        inside = distinct_points([tuple(p) for p in points_inside_line(points, conn, tolerance)], tolerance)
         if inside:
             a, b = (np.array(p, dtype=float) for p in conn["geometry"])
             inside.sort(key=lambda p: float(np.dot(np.subtract(p, a), b - a)))
             split[ref_id] = [[float(x) for x in p] for p in inside]
     return split
-
-
-def _points_inside_edge(points: np.ndarray, conn: dict, tolerance: float) -> np.ndarray:
-    """The rows of points that _inside_edge accepts for the connection, all at once."""
-    if not len(points):
-        return points
-    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
-    ab = b - a
-    length = float(np.linalg.norm(ab))
-    t = (points - a) @ ab / float(np.dot(ab, ab))
-    inside = (t * length > tolerance) & ((1 - t) * length > tolerance)
-    distance = np.linalg.norm(a + t[:, None] * ab - points, axis=1)
-    return points[inside & (distance <= tolerance)]
 
 
 def plan_ties(data: dict) -> list[dict]:
@@ -690,11 +448,11 @@ def plan_ties(data: dict) -> list[dict]:
     Requires the "liaisons" of each connection and relationship (scriptCodeAster.CommandFileConstructor)."""
     tolerance = model_tolerance(data)
     connections = data["connections"]
-    end_points = [(i, p) for i, conn in enumerate(connections) for p in _end_points(conn)]
-    points = _cluster([p for _, p in end_points] + _line_crossings(data, tolerance), tolerance)
-    # The tests of _inside_edge, for every point against every connection's end points and lines at once.
-    end_owner = np.array([i for i, _ in end_points], dtype=int)
-    ends = np.array([p for _, p in end_points], dtype=float).reshape(-1, 3)
+    owned_ends = [(i, p) for i, conn in enumerate(connections) for p in end_points(conn)]
+    points = distinct_points([p for _, p in owned_ends] + _line_crossings(data, tolerance), tolerance)
+    # The tests of inside_line, for every point against every connection's end points and lines at once.
+    end_owner = np.array([i for i, _ in owned_ends], dtype=int)
+    ends = np.array([p for _, p in owned_ends], dtype=float).reshape(-1, 3)
     edges = [i for i, conn in enumerate(connections) if conn["geometry_type"] == "Edge"]
     a = np.array([connections[i]["geometry"][0] for i in edges], dtype=float).reshape(-1, 3)
     ab = np.array([connections[i]["geometry"][1] for i in edges], dtype=float).reshape(-1, 3) - a
