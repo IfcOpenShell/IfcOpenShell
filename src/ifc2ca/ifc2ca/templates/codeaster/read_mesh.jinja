@@ -2,8 +2,15 @@
 mesh = LIRE_MAILLAGE(FORMAT="MED", UNITE=20)
 {%- if runtime %}
 
-# What depends on the mesh is worked out here, on the mesh read above, whatever its size (ifc2ca, runtime.py).
+# What depends on the mesh is worked out here, on the mesh read above, whatever its size.
+
+# ======================================================================================================================
+# Start of ifc2ca's runtime.py, copied here from its docstring on: the functions the steps after it call on the mesh.
+# ======================================================================================================================
 {{ runtime }}
+# ======================================================================================================================
+# End of runtime.py.
+# ======================================================================================================================
 
 
 coordinates = np.reshape(mesh.getCoordinates().getValues(), (mesh.getNumberOfNodes(), -1))
@@ -48,8 +55,16 @@ line_springs, cell_groups = line_spring_occurrences(
 surface_ties, surface_groups = plan_surface_ties(
     coordinates,
     nodes_of,
-    {{ surface.holders }},
-    {{ surface.supports }},
+    [
+        {%- for holder in surface.holders %}
+        {{ holder }},
+        {%- endfor %}
+    ],
+    [
+        {%- for support in surface.supports %}
+        {{ support }},
+        {%- endfor %}
+    ],
     {{ tolerance }},
 )
 node_groups += surface_groups
