@@ -112,12 +112,39 @@ class Ifc2CAError(Exception):
 GRAVITY = 9.81
 
 
+# The section values a curve member's profile gives Code_Aster (SECTION = 'GENERALE'), as Pset_ProfileMechanical
+# names them.
+SECTION_PROPERTIES = ("CrossSectionArea", "MomentOfInertiaY", "MomentOfInertiaZ", "TorsionalConstantX")
+
+
+def _is_rectangle(profile: dict) -> bool:
+    """A solid or hollow rectangle profile of an area, which Code_Aster takes by its dimensions (SECTION =
+    'RECTANGLE')."""
+    return profile["type"] in ("IfcRectangleProfileDef", "IfcRectangleHollowProfileDef") and (
+        profile["ProfileType"] == "AREA"
+    )
+
+
+def _shape_section(profile: ios.entity_instance) -> dict | None:
+    """The section values of a profile from its dimensions, for the shapes ifc2ca has a formula for: an I-shape,
+    without its fillets. None for another shape."""
+    if not profile.is_a("IfcIShapeProfileDef"):
+        return None
+    tf, tw, h, b = profile.FlangeThickness, profile.WebThickness, profile.OverallDepth, profile.OverallWidth
+    return {
+        "CrossSectionArea": b * h - (b - tw) * (h - 2 * tf),
+        "MomentOfInertiaY": b * (h**3) / 12 - (b - tw) * ((h - 2 * tf) ** 3) / 12,
+        "MomentOfInertiaZ": (2 * tf) * (b**3) / 12 + (h - 2 * tf) * (tw**3) / 12,
+        "TorsionalConstantX": 1 / 3 * ((h - tf) * (tw**3) + 2 * b * (tf**3)),
+    }
+
+
 def _profile_area(profile: dict) -> float | None:
-    """The area of a parsed profile as the command file writes its section: its CrossSectionArea property, or the
-    area of a solid or hollow rectangle; None for another profile without that property."""
-    properties = profile.get("properties") or {}
-    if properties.get("CrossSectionArea") is not None:
-        return float(properties["CrossSectionArea"])
+    """The area of a parsed profile as the command file writes its section: its section's CrossSectionArea, or the
+    area of a solid or hollow rectangle; None for a profile that gives neither."""
+    section = profile.get("section") or {}
+    if section.get("CrossSectionArea") is not None:
+        return float(section["CrossSectionArea"])
     if profile["type"] == "IfcRectangleProfileDef" and profile["ProfileType"] == "AREA":
         return float(profile["XDim"] * profile["YDim"])
     if profile["type"] == "IfcRectangleHollowProfileDef" and profile["ProfileType"] == "AREA":
@@ -489,31 +516,24 @@ class Ifc2CA:
         properties = dict()
         for _, pset_properties in psets.items():
             properties |= pset_properties
-        if len(properties):
-            data["properties"] = properties
-            del data["properties"]["id"]
-            data["psets"] = list(psets.keys())
+        properties.pop("id", None)
+        data["properties"] = properties or None
+        data["psets"] = list(psets.keys())
+
+        # The section values: those its properties state, and the rest from its shape where ifc2ca has a formula.
+        # A profile that states none is a rectangle (given by its dimensions) or takes its shape's values alone.
+        # A value left missing is refused before any file is written (_check_member_data).
+        stated = {key: properties[key] for key in SECTION_PROPERTIES if properties.get(key) is not None}
+        shape = _shape_section(profile)
+        if stated:
+            data["section"] = (shape or {}) | stated
+            data["section_filled"] = [key for key in SECTION_PROPERTIES if key not in stated and shape]
+        elif shape is not None:
+            data["section"] = shape
+            data["section_filled"] = []
         else:
-            if profile.is_a("IfcIShapeProfileDef"):
-                tf = profile.FlangeThickness
-                tw = profile.WebThickness
-                h = profile.OverallDepth
-                b = profile.OverallWidth
-
-                A = b * h - (b - tw) * (h - 2 * tf)
-                Iy = b * (h**3) / 12 - (b - tw) * ((h - 2 * tf) ** 3) / 12
-                Iz = (2 * tf) * (b**3) / 12 + (h - 2 * tf) * (tw**3) / 12
-                Jx = 1 / 3 * ((h - tf) * (tw**3) + 2 * b * (tf**3))
-
-                data["properties"] = {
-                    "CrossSectionArea": A,
-                    "MomentOfInertiaY": Iy,
-                    "MomentOfInertiaZ": Iz,
-                    "TorsionalConstantX": Jx,
-                }
-
-            else:
-                data["properties"] = None
+            data["section"] = None
+            data["section_filled"] = []
 
         return data
 
@@ -580,15 +600,20 @@ class Ifc2CA:
         if member.is_a("IfcStructuralSurfaceMember") and not repr_item.SameSense:
             data["orientation"] *= -1
 
+        # A member without what the analysis needs gets None here, and is refused by name (_check_member_data).
         materialset = ifcopenshell.util.element.get_material(member, should_skip_usage=True)
         if member.is_a() == "IfcStructuralCurveMember":
-            data["material"] = materialset.MaterialProfiles[0].Material
-            data["profile"] = materialset.MaterialProfiles[0].Profile
-            # data["profile"] = ifcopenshell.util.shape.get_profiles(member)[0]
-        elif member.is_a() == "IfcStructuralSurfaceMember":
-            if materialset.is_a() == "IfcMaterial":
+            data["material"] = data["profile"] = None
+            if materialset is not None and materialset.is_a("IfcMaterial"):
                 data["material"] = materialset
-            else:
+            elif materialset is not None and materialset.is_a("IfcMaterialProfileSet") and materialset.MaterialProfiles:
+                data["material"] = materialset.MaterialProfiles[0].Material
+                data["profile"] = materialset.MaterialProfiles[0].Profile
+        elif member.is_a() == "IfcStructuralSurfaceMember":
+            data["material"] = None
+            if materialset is not None and materialset.is_a("IfcMaterial"):
+                data["material"] = materialset
+            elif materialset is not None and materialset.is_a("IfcMaterialLayerSet") and materialset.MaterialLayers:
                 data["material"] = materialset.MaterialLayers[0].Material
         data["material_set"] = materialset
         data["products"] = []
@@ -942,26 +967,23 @@ class Ifc2CA:
 
     def _weight_per_unit(self, member: dict) -> float:
         """The weight of a member per length (a curve member: density times g times its section's area) or per
-        area (a surface member: density times g times its thickness), in model units. A member whose material
-        states no MassDensity, or whose profile no area ifc2ca reads, raises Ifc2CAError naming it."""
-        where = f"{member['ref_id'].replace('|', ' #')} '{member.get('Name') or ''}'"
-        material = member["material"]
-        psets = ifcopenshell.util.element.get_psets(material)
-        density = next((p["MassDensity"] for p in psets.values() if p.get("MassDensity") is not None), None)
-        if density is None:
-            raise Ifc2CAError(
-                f"{where}: its load cases state a self-weight, and its material {material.Name!r} states no "
-                "MassDensity. Give the material a MassDensity, or state no self-weight."
-            )
+        area (a surface member: density times g times its thickness), in model units; zero where its material
+        states no MassDensity."""
+        density = self._density(member["material"])
+        if density == 0.0:
+            return 0.0
         if member["geometry_type"] == "Edge":
-            area = _profile_area(self.parse_profile(member["profile"]))
-            if area is None:
-                raise Ifc2CAError(
-                    f"{where}: its load cases state a self-weight, and ifc2ca reads no area of its profile "
-                    f"{member['profile'].is_a()}. Give the profile a CrossSectionArea property."
-                )
-            return density * self._gravity() * area
+            return density * self._gravity() * _profile_area(self.parse_profile(member["profile"]))
         return density * self._gravity() * member["Thickness"]
+
+    @staticmethod
+    def _density(material: ios.entity_instance | None) -> float:
+        """The MassDensity a material states, or 0 where it states none (or the member has no material, which only
+        a LOAD_TRANSFER member may lack)."""
+        if material is None:
+            return 0.0
+        psets = ifcopenshell.util.element.get_psets(material).values()
+        return float(next((p["MassDensity"] for p in psets if p.get("MassDensity") is not None), 0.0))
 
     def _add_self_weight(self, members: list[dict], load_cases: list[ios.entity_instance]):
         """Add the self-weight each load case states (its SelfWeightCoefficients, the share of the weight along
@@ -972,6 +994,13 @@ class Ifc2CA:
         coefficients = [self._self_weight_coefficients(load_case) for load_case in load_cases]
         if not any(c is not None for c in coefficients):
             return
+        materials = dict.fromkeys(m["material"] for m in members if m["material"] is not None)
+        for material in [material for material in materials if not self._density(material)]:
+            logger.warning(
+                "Material %r states no MassDensity: its members carry no self-weight. Give it a MassDensity if they "
+                "should.",
+                material.Name,
+            )
         for member in members:
             weight = self._weight_per_unit(member)
             if member["loads"] is None:
@@ -1228,6 +1257,86 @@ class Ifc2CA:
                 )
             )
 
+    def _check_member_data(self, members: list[dict]):
+        """The analysis needs, for every member, a material that states a YoungModulus; for a curve member, a
+        profile whose section ifc2ca can write; for a surface member, a Thickness above zero. Members without them
+        raise Ifc2CAError before any file is written, naming them, their material or their profile. A LOAD_TRANSFER
+        surface member is left out, as it needs neither. A section value a profile's properties leave out and its
+        shape gives is logged as a warning."""
+        lines, materials, profiles = [], {}, {}
+        for member in members:
+            if member["ObjectType"] == "LOAD_TRANSFER":
+                continue
+            where = f"{member['ref_id'].replace('|', ' #')} '{member.get('Name') or ''}'"
+            materialset, material = member["material_set"], member["material"]
+            curve = member["geometry_type"] == "Edge"
+            if materialset is None:
+                lines.append(f"{where}: it has no material")
+            elif curve and materialset.is_a("IfcMaterial"):
+                lines.append(
+                    f"{where}: its material is an IfcMaterial, which gives no section. Give it an "
+                    "IfcMaterialProfileSet with a material and a profile"
+                )
+            elif curve and not materialset.is_a("IfcMaterialProfileSet"):
+                lines.append(
+                    f"{where}: its material is an {materialset.is_a()}. Give it an IfcMaterialProfileSet with a "
+                    "material and a profile"
+                )
+            elif not curve and not materialset.is_a("IfcMaterial") and not materialset.is_a("IfcMaterialLayerSet"):
+                lines.append(f"{where}: its material is an {materialset.is_a()}. Give it an IfcMaterial")
+            else:
+                if material is None:
+                    lines.append(f"{where}: its {materialset.is_a()} states no material")
+                else:
+                    materials.setdefault(material, []).append(where)
+                if curve and member["profile"] is None:
+                    lines.append(f"{where}: its IfcMaterialProfileSet states no profile")
+                elif curve:
+                    profiles.setdefault(member["profile"], []).append(where)
+            if not curve and member["Thickness"] is None:
+                lines.append(f"{where}: its Thickness is unset")
+            elif not curve and member["Thickness"] <= 0.0:
+                lines.append(f"{where}: its Thickness is {member['Thickness']:g}, where it must be above zero")
+
+        def used_by(names):
+            return f"used by {', '.join(names[:3])}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+        for material, names in materials.items():
+            psets = ifcopenshell.util.element.get_psets(material).values()
+            if not any(p.get("YoungModulus") is not None for p in psets):
+                lines.append(f"material {material.Name!r}, {used_by(names)}: it states no YoungModulus")
+        for profile, names in profiles.items():
+            parsed = self.parse_profile(profile)
+            name = f"profile {profile.ProfileName!r} ({profile.is_a()}), {used_by(names)}"
+            section = parsed["section"]
+            if section is None and not _is_rectangle(parsed):
+                lines.append(
+                    f"{name}: ifc2ca has no formula for its shape. Give it a Pset_ProfileMechanical with "
+                    f"{', '.join(SECTION_PROPERTIES)}"
+                )
+            elif section is not None and (missing := [key for key in SECTION_PROPERTIES if key not in section]):
+                lines.append(
+                    f"{name}: its properties state no {', '.join(missing)}, and ifc2ca has no formula for its shape "
+                    "to give them. Add them to its Pset_ProfileMechanical"
+                )
+            elif parsed["section_filled"]:
+                logger.warning(
+                    "%s: its properties state no %s, taken from its dimensions",
+                    name,
+                    ", ".join(parsed["section_filled"]),
+                )
+        if lines:
+            raise Ifc2CAError(
+                "\n".join(
+                    [
+                        f"{len(lines)} item(s) lack what the analysis needs: a material with a YoungModulus for "
+                        "every member, a section for every curve member and a thickness above zero for every "
+                        "surface member:",
+                        *lines,
+                    ]
+                )
+            )
+
     def parse_model(self, model: ios.entity_instance):
         data = {"model": model.get_info()}
 
@@ -1245,6 +1354,7 @@ class Ifc2CA:
 
         # members and connections
         members = [self.parse_member(member) for member in self.get_members(model=model)]
+        self._check_member_data(members)
         connections = [self.parse_connection(connection) for connection in self.get_connections(model=model)]
         for member in members:
             member["connections"] = self.parse_member_connections(member, connections=connections)
@@ -1596,6 +1706,8 @@ class Ifc2CA:
         return json.loads(json.dumps(data, cls=IFC2JSONEncoder))
 
     def _build_db(self, members: list[dict]) -> dict:
+        # Only a LOAD_TRANSFER member may have no material (_check_member_data), and it is left out here.
+        members = [item for item in members if item["material"] is not None]
         materials = {item["material"] for item in members}
         materialdb = dict(
             zip(

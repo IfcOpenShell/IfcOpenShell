@@ -55,6 +55,15 @@ level ``Model`` context are read as well. Every item of the analysis model uses 
 ``SharedPlacement``, as IFC asks, so that their topology shares one frame; a model with an item placed
 elsewhere is refused, naming the items.
 
+Each member needs a material that states a ``YoungModulus``. A curve member takes its material and its
+profile from an ``IfcMaterialProfileSet``, and a surface member its material from an ``IfcMaterial`` or an
+``IfcMaterialLayerSet`` and its ``Thickness``, which must be above zero. A ``LOAD_TRANSFER`` surface member
+needs neither. A profile gives its section by the ``CrossSectionArea``, ``MomentOfInertiaY``,
+``MomentOfInertiaZ`` and ``TorsionalConstantX`` of its ``Pset_ProfileMechanical``. An I-shape takes from its
+dimensions the values the pset leaves out, with a warning naming them, or all four where it has no such pset.
+A solid or hollow rectangle that states none of them is given by its dimensions. A member without these is refused before any file is written, naming it, its
+material or its profile.
+
 Each member meets the connections it is related to. A relationship that joins a member to a connection
 its topology does not reach, such as a beam drawn short of its column or below its slab, is reported with
 the free connections below, naming the member, the connection and their distance. An intended offset is
@@ -78,7 +87,7 @@ global axes: a curve member by its density times g times its section's area per 
 its density times g times its thickness per area, with g = 9.81 m/s² taken as the weight of the model's mass
 unit in its force unit, so that a model in inches, pounds and pound-force is weighed as one in metres. They are
 written as the members' other distributed loads are, so that a beam carries one distributed load, which
-Code_Aster requires. A member whose material states no ``MassDensity`` is refused by name.
+Code_Aster requires. A material that states no ``MassDensity`` weighs nothing, with a warning naming it.
 
 Source installation
 -------------------

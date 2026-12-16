@@ -3,12 +3,12 @@ element = AFFE_CARA_ELEM(
     MODELE = model,
     POUTRE = (
         {%- for _, profile in profiles.items() %}
-        {%- if profile.properties %}
+        {%- if profile.section %}
         _F(
             GROUP_MA = {{ profile.groupNames }},
             SECTION = 'GENERALE',
             CARA = ('A', 'IY', 'IZ', 'JX'),
-            VALE = ({{ profile.properties.CrossSectionArea }}, {{ profile.properties.MomentOfInertiaY }}, {{ profile.properties.MomentOfInertiaZ }}, {{ profile.properties.TorsionalConstantX }})
+            VALE = ({{ profile.section.CrossSectionArea }}, {{ profile.section.MomentOfInertiaY }}, {{ profile.section.MomentOfInertiaZ }}, {{ profile.section.TorsionalConstantX }})
         ),
         {%- elif profile.type == "IfcRectangleProfileDef" and profile.ProfileType == "AREA" %}
         _F(
@@ -23,13 +23,6 @@ element = AFFE_CARA_ELEM(
             SECTION = 'RECTANGLE',
             CARA = ('HY', 'HZ', 'EPY', 'EPZ'),
             VALE = ({{ profile.XDim }}, {{ profile.YDim }}, {{ profile.WallThickness }}, {{ profile.WallThickness }})
-        ),
-        {%- else %}
-        _F(
-            GROUP_MA = {{ profile.groupNames }},
-            SECTION = 'GENERALE',
-            CARA = ('A', 'IY', 'IZ', 'JX'),
-            VALE = ({{ profile.properties.CrossSectionArea }}, {{ profile.properties.MomentOfInertiaY }}, {{ profile.properties.MomentOfInertiaZ }}, {{ profile.properties.TorsionalConstantX }})
         ),
         {%- endif %}
         {%- endfor %}

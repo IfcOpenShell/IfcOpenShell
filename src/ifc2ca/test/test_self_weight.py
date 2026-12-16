@@ -28,7 +28,7 @@ import ifcopenshell.api.unit
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.ifc2ca import GRAVITY, Ifc2CAError
+from ifc2ca.ifc2ca import GRAVITY
 
 
 def _parse(ifc_file):
@@ -129,10 +129,12 @@ def test_a_case_without_self_weight_adds_none(shells):
     assert data["load_cases"][0]["ifc_totals"][2] == pytest.approx(-shells.L_PRESSURE * shells.L_SPAN * shells.L_WIDTH)
 
 
-def test_a_material_without_density_is_refused_by_name(shells):
+def test_a_material_without_density_weighs_nothing_with_a_warning(shells, caplog):
     ifc_file = shells.l_panels(self_weight=True)
     for prop in ifc_file.by_type("IfcPropertySingleValue"):
         if prop.Name == "MassDensity":
             prop.NominalValue = None
-    with pytest.raises(Ifc2CAError, match="MassDensity"):
-        _parse(ifc_file)
+    data = _parse(ifc_file)
+    assert _by_name(data, "Wall")["loads"]["loadsLC"] == {}
+    assert data["load_cases"][0]["ifc_totals"] == pytest.approx([0.0] * 6)
+    assert "Material 'Material' states no MassDensity" in caplog.text

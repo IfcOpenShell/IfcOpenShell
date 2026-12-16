@@ -4,7 +4,7 @@
     ELAS = _F(
         E = {{ material.properties.YoungModulus }},
         NU = {{ material.properties.PoissonRatio }},
-        RHO = {{ material.properties.MassDensity }}
+        RHO = {{ material.properties.MassDensity | default(0.0, true) }}
     )
 )
 {% endfor %}
