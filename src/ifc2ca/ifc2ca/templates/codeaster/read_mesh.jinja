@@ -45,14 +45,14 @@ line_springs, cell_groups = line_spring_occurrences(
 
 # The rows of the surface supports: where other rows hold a member's node inside a surface support already, the
 # support's rows that would repeat them are left out at that node
-surface_ties = plan_surface_ties(
+surface_ties, surface_groups = plan_surface_ties(
     coordinates,
     nodes_of,
-    group_of_nodes(nodes_of, node_groups),
     {{ surface.holders }},
     {{ surface.supports }},
     {{ tolerance }},
 )
+node_groups += surface_groups
 {%- endif %}
 {%- if line_ties %}
 
