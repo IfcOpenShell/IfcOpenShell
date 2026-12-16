@@ -22,6 +22,7 @@
 measured by the command file on the mesh it reads."""
 
 import pytest
+from fake_mesh import FakeMesh
 
 from ifc2ca import Ifc2CA
 from ifc2ca.connectivity import plan_springs
@@ -35,47 +36,36 @@ LENGTHS = (0.5, 1.5, 2.5, 1.5)
 K = (1.0e6, 2.0e6, 3.0e6, 0.0, 0.0, 4.0e5)
 
 
-class _Mesh:
+class _Mesh(FakeMesh):
     """A mesh as the command file sees it: the connection's nodes 0 to 3, a point cell at each (cells 0 to 3) and
     its segments (cells 4 to 6); then a member's nodes 4 to 7 at the same places, each joined to its connection
     node by a zero-length segment (cells 7 to 10)."""
 
     def __init__(self, xs=XS):
         n = len(xs)
-        self.points = [(x, 0.0, 0.0) for x in xs] * 2
-        self.connectivity = [[i] for i in range(n)]
-        self.connectivity += [[i, i + 1] for i in range(n - 1)]
-        self.connectivity += [[i, i + n] for i in range(n)]
-        self.groups = {
+        connectivity = [[i] for i in range(n)]
+        connectivity += [[i, i + 1] for i in range(n - 1)]
+        connectivity += [[i, i + n] for i in range(n)]
+        cell_groups = {
             "CC_1_0D": list(range(n)),
             "CC_1": list(range(n, 2 * n - 1)),
             "SM_2_1DS_CC_1": list(range(2 * n - 1, 3 * n - 1)),
         }
-
-    def make(self, groups):
-        """Make the cell groups as DEFI_GROUP does, from the occurrences in order."""
-        for group in groups:
-            if "NUME_INIT" in group:
-                cells = self.groups[group["GROUP_MA"]][group["NUME_INIT"] - 1 : group["NUME_FIN"]]
-            elif "UNION" in group:
-                cells = [cell for name in group["UNION"] for cell in self.groups[name]]
-            else:
-                first, *others = group["DIFFE"]
-                cells = [cell for cell in self.groups[first] if not any(cell in self.groups[name] for name in others)]
-            self.groups[group["NOM"]] = cells
+        super().__init__([(x, 0.0, 0.0) for x in xs] * 2, connectivity=connectivity, cell_groups=cell_groups)
 
     def occurrences(self, springs):
-        occurrences, groups = line_spring_occurrences(self.points, self.connectivity, self.groups.__getitem__, springs)
+        cells_of = self.cell_groups.__getitem__
+        occurrences, groups = line_spring_occurrences(self.points, self.connectivity, cells_of, springs)
         self.made = groups
-        self.make(groups)
+        self.make_cell_groups(groups)
         return occurrences
 
     def by_node(self, occurrences):
         """The stiffnesses each cell gets, by the x of its first node."""
         return {
-            self.points[self.connectivity[cell][0]][0]: occurrence["VALE"]
+            float(self.points[self.connectivity[cell][0]][0]): occurrence["VALE"]
             for occurrence in occurrences
-            for cell in self.groups[occurrence["GROUP_MA"][0]]
+            for cell in self.cell_groups[occurrence["GROUP_MA"][0]]
         }
 
 
@@ -175,10 +165,10 @@ def test_the_most_common_length_keeps_the_group_and_another_length_gets_the_cell
     spring's group, as the mesh lists it."""
     # Four segments of 1: the end nodes stand for 0.5 and the three inner ones for 1.
     mesh = _Mesh((0.0, 1.0, 2.0, 3.0, 4.0))
-    mesh.groups["CC_1_0D"] = order
+    mesh.cell_groups["CC_1_0D"] = order
     occurrences = mesh.occurrences([{"cells": "CC_1_0D", "line": "CC_1", "CARA": "K_TR_D_N", "VALE": K}])
     assert [occurrence["GROUP_MA"] for occurrence in occurrences] == [("TK_1",), ("TK_2",)]
-    assert sorted(mesh.groups["TK_1"]) == [0, 4] and sorted(mesh.groups["TK_2"]) == [1, 2, 3]
+    assert sorted(mesh.cell_groups["TK_1"]) == [0, 4] and sorted(mesh.cell_groups["TK_2"]) == [1, 2, 3]
     assert [occurrence["VALE"][0] for occurrence in occurrences] == pytest.approx([0.5 * K[0], K[0]])
     made = [{"NOM": name, "GROUP_MA": "CC_1_0D", "NUME_INIT": first, "NUME_FIN": last} for name, first, last in picks]
     if len(picks) > 1:

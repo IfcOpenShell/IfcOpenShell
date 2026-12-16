@@ -31,10 +31,11 @@ import h5py
 import meshlane
 import numpy as np
 import pytest
+from fake_mesh import FakeMesh
 
 from ifc2ca import Ifc2CA
 from ifc2ca.connectivity import GROUND, _redundant, coupling_split_points, model_tolerance
-from ifc2ca.runtime import line_tie_occurrences, point_groups
+from ifc2ca.runtime import group_nodes, line_tie_occurrences, point_groups
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
@@ -245,39 +246,27 @@ def test_the_command_file_makes_the_group_at_each_point_on_the_mesh_it_reads(she
     assert len(points) == 4
     hair = 1.5 * model_tolerance(data)
     nodes = [at for at in points] + [(at[0], at[1] + hair, at[2]) for at in points] + [(2.0, 2.0, level - off)]
-    mesh = type(
-        "Mesh",
-        (),
-        {
-            "getNumberOfNodes": lambda self: len(nodes),
-            "getCoordinates": lambda self: type("Values", (), {"getValues": lambda self: sum(nodes, ())})(),
-        },
-    )()
-    space = {"mesh": mesh}
-    start = comm.index('"""Work the command file does')
+    space = {"mesh": FakeMesh(nodes)}
+    start = comm.index("\n", comm.index("mesh = LIRE_MAILLAGE("))
     exec(comm[start : comm.index("\n)", comm.index("\npoint_nodes, node_groups = point_groups(")) + 2], space)
     assert space["point_nodes"] == {name: [i, i + 4] for i, name in enumerate(points.values())}
     assert [group["POINT"] for group in space["node_groups"]] == [at[:dimension] for at in points]
 
 
-class _Mesh:
+def _mesh(data, nodes, points_at, tolerance):
     """A mesh standing in for the one Code_Aster reads: every curve connection's node group holds the given number
     of nodes, evenly along its line from end to end, and the node group at each point those within the tolerance
     of it, as Code_Aster makes it."""
-
-    def __init__(self, data, nodes, points_at, tolerance):
-        points, self.groups = [], {}
-        for c in data["connections"]:
-            if c["geometry_type"] == "Edge":
-                a, b = (np.array(p, dtype=float) for p in c["geometry"])
-                start = len(points)
-                points.extend(a + k / (nodes - 1) * (b - a) for k in range(nodes))
-                self.groups[c["groupName"]] = list(range(start, len(points)))
-        for at, name in points_at.items():
-            self.groups[name] = np.flatnonzero(np.linalg.norm(np.array(points) - at, axis=1) <= tolerance).tolist()
-
-    def nodes_of(self, name):
-        return self.groups.get(name, [])
+    points, groups = [], {}
+    for c in data["connections"]:
+        if c["geometry_type"] == "Edge":
+            a, b = (np.array(p, dtype=float) for p in c["geometry"])
+            start = len(points)
+            points.extend(a + k / (nodes - 1) * (b - a) for k in range(nodes))
+            groups[c["groupName"]] = list(range(start, len(points)))
+    for at, name in points_at.items():
+        groups[name] = np.flatnonzero(np.linalg.norm(np.array(points) - at, axis=1) <= tolerance).tolist()
+    return FakeMesh(points, groups)
 
 
 def _call(comm, start):
@@ -293,13 +282,13 @@ def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(s
     One command file serves both meshes."""
     data, comm = _comm(shells.box(*shells.BOX_VARIANTS["ff"]), tmp_path)
     planned = ast.literal_eval(_call(comm, "line_ties = line_tie_occurrences(")[0])
-    mesh = _Mesh(data, nodes, _point_groups(comm), model_tolerance(data))
+    nodes_of = group_nodes(_mesh(data, nodes, _point_groups(comm), model_tolerance(data)), {})
     both_ends = [pair for tie in planned for pair in tie["pairs"] if len(pair[2]) == 2]
     assert both_ends, "the precondition: some rows are left out at both ends of their joint"
     for tie in planned:
         kept = {
             pair
-            for occurrence in line_tie_occurrences([tie], mesh.nodes_of)
+            for occurrence in line_tie_occurrences([tie], nodes_of)
             for pair in zip(occurrence["GROUP_NO_1"], occurrence["GROUP_NO_2"])
         }
         for group1, group2, sans in tie["pairs"]:

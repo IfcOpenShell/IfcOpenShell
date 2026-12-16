@@ -28,6 +28,7 @@ import logging
 
 import numpy as np
 import pytest
+from fake_mesh import FakeMesh
 
 from ifc2ca import Ifc2CA
 from ifc2ca.connectivity import coupling_split_points, held_on_face
@@ -96,35 +97,6 @@ def test_the_springs_of_a_surface_support_are_named_in_a_warning(shells, tmp_pat
     assert "plan_surface_ties(" not in comm
 
 
-class FakeMesh:
-    """The few calls the command file makes on Code_Aster's mesh, over given nodes and node groups."""
-
-    def __init__(self, points, groups):
-        self.points, self.groups = np.asarray(points, dtype=float), dict(groups)
-
-    def getNumberOfNodes(self):
-        return len(self.points)
-
-    def getCoordinates(self):
-        values = self.points.ravel().tolist()
-        return type("Coordinates", (), {"getValues": lambda self: values})()
-
-    def getNodes(self, name):
-        return list(self.groups[name])
-
-    def hasGroupOfNodes(self, name):
-        return name in self.groups
-
-    def make(self, occurrences):
-        """Make the node groups as DEFI_GROUP does, from the occurrences in order."""
-        for group in occurrences:
-            if "NUME_INIT" in group:
-                nodes = self.groups[group["GROUP_NO"]][group["NUME_INIT"] - 1 : group["NUME_FIN"]]
-            else:
-                nodes = [node for name in group["UNION"] for node in self.groups[name]]
-            self.groups[group["NOM"]] = nodes
-
-
 def test_the_nodes_a_row_is_left_out_at_get_a_group_picked_from_the_support():
     """DEFI_GROUP takes no list of nodes: the nodes are picked by their positions in the support's group, as the
     mesh lists it, a run of positions at a time. A node of another group at the same place stays out."""
@@ -138,7 +110,7 @@ def test_the_nodes_a_row_is_left_out_at_get_a_group_picked_from_the_support():
     ]
     made += group_of_nodes(mesh.getNodes, "FS_2", [2], "F1")
     assert made[-1] == {"NOM": "FS_2", "GROUP_NO": "F1", "NUME_INIT": 2, "NUME_FIN": 2}
-    mesh.make(made)
+    mesh.make_node_groups(made)
     assert sorted(mesh.groups["FS_1"]) == [1, 2, 4] and mesh.groups["FS_2"] == [2]
 
 
@@ -178,7 +150,7 @@ def _plan(points, groups, holders, supports):
     """The rows planned on a mesh of the given nodes and groups, and its groups once the plan's are made."""
     mesh = FakeMesh(points, groups)
     ties, made = plan_surface_ties(np.asarray(points, dtype=float), group_nodes(mesh, {}), holders, supports, TOL)
-    mesh.make(made)
+    mesh.make_node_groups(made)
     return ties, mesh.groups
 
 
