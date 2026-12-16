@@ -116,7 +116,7 @@ def _complement(axes: list) -> list[tuple]:
 
 
 class FreeConnectionsError(ValueError):
-    """Connections leave directions of their nodes that nothing reaches: Code_Aster cannot solve the model."""
+    """Relationships join members to connections their topology does not reach (relation_gaps)."""
 
 
 def find_free_directions(data: dict, written_springs) -> None:
@@ -163,7 +163,7 @@ def _direction_name(direction) -> str:
 
 
 def free_connections_report(data: dict) -> list[str]:
-    """One line per connection that leaves directions free, naming them and what to change. Empty if none does."""
+    """One line per connection that leaves directions free, naming them. Empty if none does."""
     lines = []
     for conn in data["connections"]:
         free = conn.get("free_directions") or []
@@ -174,10 +174,7 @@ def free_connections_report(data: dict) -> list[str]:
             names = [_direction_name(direction) for d, direction in free if tuple(d) == dofs]
             if names:
                 parts.append(f"{kind} {', '.join(names)}")
-        lines.append(
-            f"{conn['ref_id'].replace('|', ' #')} '{conn.get('Name') or ''}': {' and '.join(parts)} reach no member, restraint or "
-            "spring. Make one of its relationships rigid in these directions, or give them a spring."
-        )
+        lines.append(f"{conn['ref_id'].replace('|', ' #')} '{conn.get('Name') or ''}': {' and '.join(parts)}")
     return lines
 
 

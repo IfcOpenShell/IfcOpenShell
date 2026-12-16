@@ -436,6 +436,29 @@ def test_a_frame_hinged_at_its_knee_runs_and_shares_the_load(shells, analyse):
         assert knee["DX"] == pytest.approx(expected, rel=1e-6)
 
 
+def test_a_frame_pinned_at_its_knee_by_both_members_runs_as_with_the_column_rigid(shells, analyse, caplog):
+    """Both members release the knee's rotations, which nothing then reaches: ifc2ca restrains them, with a warning,
+    and the frame carries the load as the one above, P / (3 E I / H^3 + E A / L)."""
+    analysis = analyse(shells.hinged_frame(column="pinned"), "pinned", 0.5)
+    p, l, h, side, e = (
+        shells.HINGE_LOAD,
+        shells.HINGE_SPAN,
+        shells.HINGE_HEIGHT,
+        shells.HINGE_SIDE,
+        shells.CONCRETE["E"],
+    )
+    assert "'Knee': rotations about x, y, z" in caplog.text
+    assert_balanced(analysis, [(p, 0.0, 0.0)])
+    i, area = side**4 / 12, side**2
+    (knee,) = [
+        row
+        for row in analysis.rows
+        if row["result"] == "Displacements" and row["item"] == "Column"
+        if math.dist((row["x"], row["y"], row["z"]), (0.0, 0.0, h)) < 1e-9
+    ]
+    assert knee["DX"] == pytest.approx(p / (3 * e * i / h**3 + e * area / l), rel=1e-6)
+
+
 def test_inclined_cantilevers_carry_a_load_by_projected_length_on_their_horizontal_length(shells, analyse):
     """A vertical load W per horizontal length on a member of length L rising at an angle a: W L cos(a), at 30, 45
     and 60 degrees."""
