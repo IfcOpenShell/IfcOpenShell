@@ -111,15 +111,36 @@ def group_nodes(mesh, made):
     return nodes_of
 
 
-def group_of_nodes(nodes_of, occurrences):
-    """set_group for plan_surface_ties: adds to occurrences the CREA_GROUP_NO occurrences making a group of the
-    given nodes of the group `within`, picked by their positions in it."""
+def _node_sets(nodes_of):
+    """nodes(name) for the planners below: the nodes of a node group as a set, read once from nodes_of."""
+    found = {}
 
-    def set_group(name, nodes, within):
-        position = {int(node): k for k, node in enumerate(nodes_of(within), start=1)}
-        occurrences.extend(picked(name, "GROUP_NO", within, [position[node] for node in nodes]))
+    def nodes(name):
+        if name not in found:
+            found[name] = {int(node) for node in nodes_of(name)}
+        return found[name]
 
-    return set_group
+    return nodes
+
+
+def group_of_nodes(nodes_of, name, nodes, within):
+    """The CREA_GROUP_NO occurrences making a group of the given nodes of the group `within`, picked by their
+    positions in it (picked)."""
+    position = {int(node): k for k, node in enumerate(nodes_of(within), start=1)}
+    return picked(name, "GROUP_NO", within, [position[node] for node in nodes])
+
+
+def tie_occurrence(groups1, groups2, equation, sans=()):
+    """The LIAISON_GROUP occurrence, as a keyword dictionary, of one equation over node pairs, c1 . D(node 1) +
+    c2 . D(node 2) = 0, pairing the nodes of groups1 with those of groups2, less the nodes of the groups `sans`.
+    equation: {"DDL_1", "COEF_MULT_1", "DDL_2", "COEF_MULT_2"}, the degrees of freedom and coefficients of each
+    side."""
+    occurrence = {"GROUP_NO_1": tuple(groups1), "GROUP_NO_2": tuple(groups2)}
+    if sans:
+        occurrence["SANS_GROUP_NO"] = tuple(sans)
+    occurrence.update({key: tuple(equation[key]) for key in ("DDL_1", "DDL_2", "COEF_MULT_1", "COEF_MULT_2")})
+    occurrence["COEF_IMPO"] = 0.0
+    return occurrence
 
 
 def line_tie_occurrences(ties, nodes_of):
@@ -133,13 +154,7 @@ def line_tie_occurrences(ties, nodes_of):
     mesh lacks is written, for Code_Aster to name the group.
 
     nodes_of(name): the nodes of a node group, none when the mesh has no such group."""
-    found = {}
-
-    def nodes(name):
-        if name not in found:
-            found[name] = {int(node) for node in nodes_of(name)}
-        return found[name]
-
+    nodes = _node_sets(nodes_of)
     occurrences = []
     for tie in ties:
         groups1, groups2, sans = [], [], set()
@@ -150,14 +165,8 @@ def line_tie_occurrences(ties, nodes_of):
             groups1.append(group1)
             groups2.append(group2)
             sans.update(present)
-        if not groups1:
-            continue
-        occurrence = {"GROUP_NO_1": tuple(groups1), "GROUP_NO_2": tuple(groups2)}
-        if sans:
-            occurrence["SANS_GROUP_NO"] = tuple(sorted(sans))
-        occurrence.update({key: tuple(tie[key]) for key in ("DDL_1", "DDL_2", "COEF_MULT_1", "COEF_MULT_2")})
-        occurrence["COEF_IMPO"] = 0.0
-        occurrences.append(occurrence)
+        if groups1:
+            occurrences.append(tie_occurrence(groups1, groups2, tie, sorted(sans)))
     return occurrences
 
 
@@ -182,20 +191,7 @@ def line_spring_occurrences(points, connectivity, cells_of, springs):
     points = np.asarray(points, dtype=float)
     occurrences, groups, made = [], [], 0
     for spring in springs:
-        line_nodes, lengths = set(), {}
-        for cell in cells_of(spring["line"]):
-            nodes = [int(node) for node in connectivity[cell]]
-            if len(nodes) != 2:
-                raise ValueError(
-                    f"The connection {spring['line']} is meshed with segments of {len(nodes)} nodes; the length "
-                    "a node stands for is defined for segments of two nodes only"
-                )
-            line_nodes.update(nodes)
-            if "stretches" in spring and not _in_stretches(points[nodes].mean(axis=0), spring["stretches"]):
-                continue
-            half = float(np.linalg.norm(points[nodes[0]] - points[nodes[1]])) / 2
-            for node in nodes:
-                lengths[node] = lengths.get(node, 0.0) + half
+        line_nodes, lengths = _node_lengths(points, connectivity, cells_of, spring)
         largest = max(lengths.values(), default=0.0) or 1.0
         by_length = {}
         for position, cell in enumerate(cells_of(spring["cells"]), start=1):
@@ -225,6 +221,26 @@ def line_spring_occurrences(points, connectivity, cells_of, springs):
             groups.append({"NOM": group, "DIFFE": (spring["cells"], *apart)})
         occurrences.append(occurrence(group, by_length[common][0]))
     return occurrences, groups
+
+
+def _node_lengths(points, connectivity, cells_of, spring):
+    """The nodes of a spring's line, and the length each stands for: half the length of each segment of the line
+    that it ends, of those inside the spring's stretches where it has any (line_spring_occurrences)."""
+    line_nodes, lengths = set(), {}
+    for cell in cells_of(spring["line"]):
+        nodes = [int(node) for node in connectivity[cell]]
+        if len(nodes) != 2:
+            raise ValueError(
+                f"The connection {spring['line']} is meshed with segments of {len(nodes)} nodes; the length "
+                "a node stands for is defined for segments of two nodes only"
+            )
+        line_nodes.update(nodes)
+        if "stretches" in spring and not _in_stretches(points[nodes].mean(axis=0), spring["stretches"]):
+            continue
+        half = float(np.linalg.norm(points[nodes[0]] - points[nodes[1]])) / 2
+        for node in nodes:
+            lengths[node] = lengths.get(node, 0.0) + half
+    return line_nodes, lengths
 
 
 def _in_stretches(point, stretches):
@@ -269,8 +285,9 @@ def redundant_by_rank(edges):
     return dropped
 
 
-def plan_surface_ties(points, nodes_of, set_group, holders, supports, tolerance):
-    """The LIAISON_GROUP occurrences of the surface supports' rows, as keyword dictionaries.
+def plan_surface_ties(points, nodes_of, holders, supports, tolerance):
+    """The LIAISON_GROUP occurrences of the surface supports' rows, as keyword dictionaries, and the CREA_GROUP_NO
+    occurrences making the node groups they leave out: (ties, groups).
 
     A surface support holds the nodes of a member inside it to the ground, one row per direction. supports, in
     order: {"node": the member, "group": its nodes inside the support, "rows": [{"axis", "DDL_1", "COEF_MULT_1",
@@ -279,31 +296,51 @@ def plan_surface_ties(points, nodes_of, set_group, holders, supports, tolerance)
     member's nodes to the connection's, each row left out on the nodes of its "sans" groups. Code_Aster refuses rows
     that repeat others. So at each place where a support's node meets other nodes of these groups, a support's row
     is left out at the node when the rows there before it, the holders' and the earlier supports', imply it. The
-    nodes a row is left out at get a node group of their own, asked of set_group; a row left out at all its nodes
-    is not written.
+    nodes a row is left out at get a node group of their own, FS_1, FS_2, ..., picked from the support's group
+    (group_of_nodes); a row left out at all its nodes is not written.
 
     points: the coordinates of the mesh's nodes, numbered from 0, (x, y) taken at z = 0; nodes_of(name): the nodes of
-    a node group, none when the mesh has no such group; set_group(name, nodes, within): makes a group of the given
-    nodes of the group `within`, the support's (group_of_nodes)."""
+    a node group, in the order the mesh lists them, none when the mesh has no such group."""
     points = np.asarray(points, dtype=float)
     points = np.hstack([points, np.zeros((len(points), 3 - points.shape[1]))])
-    members = {}
+    group = _node_sets(nodes_of)
+    owners = list(holders) + [_as_holder(support) for support in supports]
+    dropped = _left_out(points, owners, len(holders), group, tolerance)
+    return _support_ties(supports, len(holders), dropped, group, nodes_of)
 
-    def group(name):
-        if name not in members:
-            members[name] = set(int(node) for node in nodes_of(name))
-        return members[name]
 
-    owners = list(holders) + [
-        {"node": support["node"], "group": support["group"], "links": [{"to": None, "axes": [], "sans": []}]}
-        for support in supports
-    ]
-    for owner, support in zip(owners[len(holders) :], supports):
-        owner["links"][0]["axes"] = [row["axis"] for row in support["rows"]]
-        owner["links"][0]["sans"] = [[] for _ in support["rows"]]
-    first = len(holders)
+def _as_holder(support):
+    """A surface support as plan_surface_ties takes the holders: its member's nodes held to the ground along the
+    axis of each of its rows."""
+    rows = support["rows"]
+    link = {"to": None, "axes": [row["axis"] for row in rows], "sans": [[] for _ in rows]}
+    return {"node": support["node"], "group": support["group"], "links": [link]}
 
-    # The nodes of every group in cells of the tolerance's size, to find the nodes at a place at once.
+
+def _left_out(points, owners, first, group, tolerance):
+    """The nodes each support's row is left out at, by (owner index, row index): at each place where a support's
+    node meets the nodes of other groups, the rows of the supports there that the rows before them imply
+    (redundant_by_rank). owners: the holders, then, from index `first`, the supports (_as_holder)."""
+    at = _nodes_at(points, owners, group, tolerance)
+    dropped, done = {}, set()
+    for k in range(first, len(owners)):
+        for node in sorted(group(owners[k]["group"])):
+            if (node, k) in done:
+                continue
+            here = at(points[node])
+            done.update((n, j) for n, j in here if j >= first)
+            if {j for _, j in here} == {k}:
+                continue
+            for _, i, j in redundant_by_rank(_rows_here(here, owners, group)):
+                if j >= first:
+                    dropped.setdefault((j, i), set()).update(n for n, owner in here if owner == j)
+    return dropped
+
+
+def _nodes_at(points, owners, group, tolerance):
+    """at(place): the (node, owner index) of the owners' nodes within the tolerance of a place. The nodes of every
+    group are kept in cells of the tolerance's size, so that a place looks in the 27 cells around it alone."""
+
     def cell(place):
         return tuple(int(v) for v in np.floor(np.asarray(place) / tolerance))
 
@@ -314,51 +351,53 @@ def plan_surface_ties(points, nodes_of, set_group, holders, supports, tolerance)
 
     def at(place):
         x, y, z = cell(place)
-        found = []
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for node, k in cells.get((x + dx, y + dy, z + dz), ()):
-                        if np.linalg.norm(points[node] - place) <= tolerance:
-                            found.append((node, k))
-        return found
+        near = [
+            found
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+            for dz in (-1, 0, 1)
+            for found in cells.get((x + dx, y + dy, z + dz), ())
+        ]
+        return [(node, k) for node, k in near if np.linalg.norm(points[node] - place) <= tolerance]
 
-    dropped, done = {}, set()
-    for k in range(first, len(owners)):
-        for node in sorted(group(owners[k]["group"])):
-            if (node, k) in done:
-                continue
-            here = at(points[node])
-            done.update((n, j) for n, j in here if j >= first)
-            present = {owners[j]["node"] for _, j in here}
-            if {j for _, j in here} == {k}:
-                continue
-            nodes_here = {n for n, _ in here}
-            edges = []
-            for j in sorted({j for _, j in here}):
-                for link in owners[j]["links"]:
-                    if link["to"] is not None and link["to"] not in present:
-                        continue
-                    for i in range(len(link["axes"])):
-                        if not any(group(name) & nodes_here for name in link["sans"][i]):
-                            edges.append((owners[j]["node"], GROUND if link["to"] is None else link["to"], link, i, j))
-            for link, i, j in redundant_by_rank(edges):
-                if j >= first:
-                    dropped.setdefault((j, i), set()).update(n for n, owner in here if owner == j)
+    return at
 
-    ties, made = [], 0
+
+def _rows_here(here, owners, group):
+    """The rows that hold the nodes at a place, as redundant_by_rank takes them, (node a, node b, link, row index,
+    owner index): each owner's rows to the ground and to a node present there, in the order of the owners, less those
+    left out on a group that holds a node there. here: the (node, owner index) of each node at the place."""
+    present = {owners[j]["node"] for _, j in here}
+    nodes_here = {n for n, _ in here}
+    edges = []
+    for j in sorted({j for _, j in here}):
+        for link in owners[j]["links"]:
+            if link["to"] is not None and link["to"] not in present:
+                continue
+            to = GROUND if link["to"] is None else link["to"]
+            edges += [
+                (owners[j]["node"], to, link, i, j)
+                for i in range(len(link["axes"]))
+                if not any(group(name) & nodes_here for name in link["sans"][i])
+            ]
+    return edges
+
+
+def _support_ties(supports, first, dropped, group, nodes_of):
+    """The LIAISON_GROUP occurrences of the supports' rows, each less the nodes it is left out at (_left_out), and
+    the CREA_GROUP_NO occurrences making the groups of those nodes: (ties, groups)."""
+    ties, groups, made = [], [], 0
     for k, support in enumerate(supports, start=first):
+        own = (support["group"],)
         whole = group(support["group"])
         for i, row in enumerate(support["rows"]):
             left_out = dropped.get((k, i), set()) & whole
             if left_out == whole:
                 continue
-            tie = {key: row[key] for key in ("DDL_1", "COEF_MULT_1", "DDL_2", "COEF_MULT_2")}
-            tie.update(GROUP_NO_1=(support["group"],), GROUP_NO_2=(support["group"],), COEF_IMPO=0.0)
+            sans = ()
             if left_out:
                 made += 1
-                name = f"FS_{made}"
-                set_group(name, sorted(left_out), support["group"])
-                tie["SANS_GROUP_NO"] = (name,)
-            ties.append(tie)
-    return ties
+                sans = (f"FS_{made}",)
+                groups += group_of_nodes(nodes_of, sans[0], sorted(left_out), support["group"])
+            ties.append(tie_occurrence(own, own, row, sans))
+    return ties, groups

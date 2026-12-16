@@ -31,7 +31,7 @@ import pytest
 
 from ifc2ca import Ifc2CA
 from ifc2ca.connectivity import coupling_split_points, held_on_face
-from ifc2ca.runtime import group_of_nodes, plan_surface_ties
+from ifc2ca.runtime import group_nodes, group_of_nodes, plan_surface_ties
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 X, Y, Z = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
@@ -67,7 +67,7 @@ def _comm(ifc_file, tmp_path):
 
 def _plan_call(comm):
     """The call of plan_surface_ties in the command file, parsed."""
-    start = comm.index("surface_ties = plan_surface_ties(")
+    start = comm.index("surface_ties, surface_groups = plan_surface_ties(")
     end = comm.index("\n)", start) + 2
     return ast.parse(comm[start:end]).body[0].value
 
@@ -82,7 +82,7 @@ def _plan_call(comm):
 )
 def test_the_rows_hold_the_members_nodes_inside_the_support(shells, tmp_path, support, relation, dofs):
     comm = _comm(shells.rooted_beam(support=support, relation=relation), tmp_path)
-    (planned,) = ast.literal_eval(_plan_call(comm).args[4])
+    (planned,) = ast.literal_eval(_plan_call(comm).args[3])
     assert planned["group"].endswith("_2DC_" + planned["group"].split("_2DC_")[1])
     assert sorted(dof for row in planned["rows"] for dof in row["DDL_1"]) == dofs
 
@@ -130,15 +130,13 @@ def test_the_nodes_a_row_is_left_out_at_get_a_group_picked_from_the_support():
     mesh lists it, a run of positions at a time. A node of another group at the same place stays out."""
     points = SLAB_POINTS + [(2.0, 0.0, 0.0)]
     mesh = FakeMesh(points, {"F1": [3, 2, 4, 0, 1], "PT_1": [5]})
-    made = []
-    set_group = group_of_nodes(mesh.getNodes, made)
-    set_group("FS_1", [2, 4, 1], "F1")
+    made = group_of_nodes(mesh.getNodes, "FS_1", [2, 4, 1], "F1")
     assert made == [
         {"NOM": "FS_1_1", "GROUP_NO": "F1", "NUME_INIT": 2, "NUME_FIN": 3},
         {"NOM": "FS_1_2", "GROUP_NO": "F1", "NUME_INIT": 5, "NUME_FIN": 5},
         {"NOM": "FS_1", "UNION": ("FS_1_1", "FS_1_2")},
     ]
-    set_group("FS_2", [2], "F1")
+    made += group_of_nodes(mesh.getNodes, "FS_2", [2], "F1")
     assert made[-1] == {"NOM": "FS_2", "GROUP_NO": "F1", "NUME_INIT": 2, "NUME_FIN": 2}
     mesh.make(made)
     assert sorted(mesh.groups["FS_1"]) == [1, 2, 4] and mesh.groups["FS_2"] == [2]
@@ -149,12 +147,13 @@ def test_the_command_file_plans_the_surface_rows_with_its_own_copy_of_the_planne
     nodes, its block writes every row of each support, whole."""
     comm = _comm(shells.grounded_slab(held=True), tmp_path)
     call = _plan_call(comm)
-    supports = ast.literal_eval(call.args[4])
-    holders = ast.literal_eval(call.args[3])
+    supports = ast.literal_eval(call.args[3])
+    holders = ast.literal_eval(call.args[2])
     groups = {support["group"]: [i] for i, support in enumerate(supports)}
     groups.update({holder["group"]: [] for holder in holders})
     points = [(10.0 * i, 0.0, 0.0) for i in range(len(supports))]
-    block = comm[comm.index('"""Work the command file does') : comm.index("\n)", comm.index("surface_ties =")) + 2]
+    start = comm.index("\n", comm.index("mesh = LIRE_MAILLAGE("))
+    block = comm[start : comm.index("\n)", comm.index("surface_ties, surface_groups = ")) + 2]
     space = {"mesh": FakeMesh(points, groups)}
     exec(block, space)
     assert len(space["surface_ties"]) == sum(len(support["rows"]) for support in supports)
@@ -176,16 +175,11 @@ def _support(group, member=SLAB):
 
 
 def _plan(points, groups, holders, supports):
-    made = {}
-    ties = plan_surface_ties(
-        np.asarray(points, dtype=float),
-        lambda name: groups.get(name, []),
-        lambda name, nodes, within: made.setdefault(name, list(nodes)),
-        holders,
-        supports,
-        TOL,
-    )
-    return ties, made
+    """The rows planned on a mesh of the given nodes and groups, and its groups once the plan's are made."""
+    mesh = FakeMesh(points, groups)
+    ties, made = plan_surface_ties(np.asarray(points, dtype=float), group_nodes(mesh, {}), holders, supports, TOL)
+    mesh.make(made)
+    return ties, mesh.groups
 
 
 def _left_out(ties, made):
