@@ -313,10 +313,10 @@ class CommandFileConstructor:
 
         A connection whose nodes have directions that no relation, restraint or spring reaches makes the model
         singular. Those directions reach nothing, so they are restrained on the connection's nodes, which changes
-        no result, and named in a warning. A relationship joining a member to a connection its topology does not
-        reach (connectivity.relation_gaps), or a connection lying partly off its members
-        (connectivity.off_members_report), raises FreeConnectionsError, naming it; with check_connections False it
-        is logged as a warning and the model is written as it is."""
+        no result, and named in a warning. A load along such a direction (connectivity.loaded_free_directions), a
+        relationship joining a member to a connection its topology does not reach (connectivity.relation_gaps), or
+        a connection lying partly off its members (connectivity.off_members_report) raises FreeConnectionsError,
+        naming it; with check_connections False it is logged as a warning and the model is written as it is."""
         data = self.data
         self._name_groups(partial_line_relations(data))
         self._warn_surface_springs()
@@ -402,8 +402,9 @@ class CommandFileConstructor:
                     [
                         f"The model leaves directions of {len(held)} connection(s) that no member, restraint or "
                         "spring reaches, which Code_Aster cannot solve. ifc2ca restrains them, which changes no "
-                        "result. Restrain them in the model instead: make one of the connection's relationships "
-                        "rigid in them, restrain the connection, or give them a spring:",
+                        "result while no load acts along them. Restrain them in the model instead: make one of "
+                        "the connection's relationships rigid in them, restrain the connection, or give them a "
+                        "spring:",
                         *held,
                     ]
                 )

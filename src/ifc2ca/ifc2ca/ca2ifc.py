@@ -120,7 +120,8 @@ def get_item_result_data(model, field_label, name, item, field_type):
 def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, data):
     """Write the results of one run's file into the IFC file, in its units (units.py), as Code_Aster's results and
     the model's data are in SI. A kind of result the file assigns no unit, such as a moment per length, is written
-    in SI and its SI unit is added to the file's units. Returns the rows written, in the same units."""
+    in the unit it is read in (units.MADE_OF), which is added to the file's units. Returns the rows written, in the
+    same units."""
     if not rmed_path.exists():
         print(f"Med file with results not found for case_instant: {global_case}")
         return []

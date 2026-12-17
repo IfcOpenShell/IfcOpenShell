@@ -133,16 +133,40 @@ def _in_millimetres(ifc_file):
     return ifc_file
 
 
-def test_a_kind_without_a_unit_is_read_in_si_with_a_note_when_other_units_are_not(shells, caplog):
-    # The file states millimetres and no unit for its moduli, densities, springs or loads: they are read in SI,
-    # and a note names them.
+def test_a_kind_without_a_unit_is_read_in_the_file_s_other_units_with_a_note(shells, caplog):
+    # The file states millimetres and newtons and no unit for its moduli, densities, springs or loads. Loads and
+    # springs are read in units made of millimetres and newtons, moduli in the pressure unit (here none, so
+    # pascals) and densities in kg/m3, and a note names each kind with its unit.
+    original = _parse(shells.every_kind())
     with caplog.at_level(logging.WARNING):
         data = _parse(_in_millimetres(shells.every_kind()))
     (note,) = [r.getMessage() for r in caplog.records if "assigns no unit" in r.getMessage()]
-    assert "MODULUSOFELASTICITYUNIT in Pa" in note and "LINEARFORCEUNIT in N/m" in note and "LENGTHUNIT mm" in note
+    for read in ("MODULUSOFELASTICITYUNIT in Pa", "MASSDENSITYUNIT in kg/m3", "LINEARFORCEUNIT in N/mm"):
+        assert read in note
+    assert "PLANARFORCEUNIT in N/mm2" in note and "TORQUEUNIT in N.mm" in note and "LENGTHUNIT mm" in note
     assert " FORCEUNIT in" not in note  # the file assigns newtons
     (material,) = data["db"]["materials"].values()
     assert material["properties"]["YoungModulus"] == pytest.approx(shells.CONCRETE["E"])
+    assert material["properties"]["MassDensity"] == pytest.approx(shells.CONCRETE["rho"])
+
+    def point(parsed):
+        return _by_name(parsed["connections"], "Point")["loads"]["loadsLC"]
+
+    def spring(parsed):
+        return _by_name(parsed["connections"], "Spring")["appliedCondition"]
+
+    # A force is in newtons as before; a moment is in N.mm, a thousandth of the N.m it was.
+    assert point(data)["FX"] == pytest.approx(point(original)["FX"])
+    assert point(data)["MY"] == pytest.approx([m * 1e-3 for m in point(original)["MY"]])
+    # A spring along a direction is in N/mm, a thousand times the N/m it was; one about an axis in N.mm/rad.
+    assert spring(data)["dx"] == pytest.approx(spring(original)["dx"] * 1e3)
+    assert spring(data)["drx"] == pytest.approx(spring(original)["drx"] * 1e-3)
+    # A surface spring is in N/mm3, along an edge in N/mm2 and N.mm/mm.rad, which is N/rad as before.
+    assert _by_name(data["connections"], "Ground")["appliedCondition"]["dz"] == pytest.approx(
+        _by_name(original["connections"], "Ground")["appliedCondition"]["dz"] * 1e9
+    )
+    edge, edge_before = (_by_name(d["connections"], "Edge")["appliedCondition"] for d in (data, original))
+    assert (edge["dx"], edge["drz"]) == pytest.approx((edge_before["dx"] * 1e6, edge_before["drz"]))
 
 
 def test_a_file_in_si_units_has_no_note(shells, caplog):
@@ -160,7 +184,7 @@ def test_an_unset_value_is_not_named_in_the_note(shells, caplog):
     with caplog.at_level(logging.WARNING):
         _parse(ifc_file)
     (note,) = [r.getMessage() for r in caplog.records if "assigns no unit" in r.getMessage()]
-    assert "LINEARFORCEUNIT in N/m" in note and "LINEARMOMENTUNIT" not in note
+    assert "LINEARFORCEUNIT in N/mm" in note and "LINEARMOMENTUNIT" not in note
 
 
 def test_unit_scales_and_symbols():
@@ -261,17 +285,21 @@ def test_a_file_that_assigns_every_kind_of_result_a_unit_gets_no_new_unit(shells
     assert len(project.file.by_type("IfcUnitAssignment")[0].Units) == len(before)
 
 
-def test_a_kind_of_result_without_a_unit_is_written_in_si_and_its_unit_assigned(shells, tmp_path, monkeypatch):
-    # The file is in mm and newtons and assigns no unit to moments, forces per length or moments per length.
+def test_a_kind_of_result_without_a_unit_is_written_in_the_unit_it_is_read_in_and_that_unit_assigned(
+    shells, tmp_path, monkeypatch
+):
+    # The file is in mm and newtons and assigns no unit to moments, forces per length or moments per length: they
+    # are written, and assigned, in units made of millimetres and newtons.
     ifc_file = _in_millimetres(shells.every_kind())
     before = _assigned(ifc_file)
     assert {"TORQUEUNIT", "LINEARFORCEUNIT", "LINEARMOMENTUNIT"}.isdisjoint(before)
     project, model, _ = _write_stand_in(ifc_file, tmp_path, monkeypatch)
     after = _assigned(project.file)
-    assert after == before | {"TORQUEUNIT": "N.m", "LINEARFORCEUNIT": "N/m", "LINEARMOMENTUNIT": "N.m/m"}
+    assert after == before | {"TORQUEUNIT": "N.mm", "LINEARFORCEUNIT": "N/mm", "LINEARMOMENTUNIT": "N.mm/mm"}
     (slab,) = [r for r in project.file.by_type("IfcStructuralSurfaceReaction") if r.Name.startswith("Internal")]
     for value in slab.AppliedLoad.Values:
-        assert (value.LinearForceX, value.LinearMomentX) == (pytest.approx(3000.0), pytest.approx(400.0))
+        # 3000 N/m and 400 N.m/m.
+        assert (value.LinearForceX, value.LinearMomentX) == (pytest.approx(3.0), pytest.approx(400.0))
     (beam,) = [r for r in project.file.by_type("IfcStructuralCurveReaction") if r.Name.startswith("Internal")]
     # Its lengths are not restated: the beam is 4 mm long.
     assert [location[0] for location in beam.AppliedLoad.Locations] == pytest.approx([0.0, 2.0, 4.0])

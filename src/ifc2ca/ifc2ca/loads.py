@@ -303,19 +303,32 @@ def add_self_weight(units: Units, members: list[dict], load_cases: list):
     global x, y and z) to the loads of every member: a force per length along a curve member and a force per
     area over a surface member, in global axes. Code_Aster takes these as the members' other distributed
     loads are taken (FORCE_POUTRE, FORCE_COQUE), where PESANTEUR would add a second distributed load to beams
-    that also carry one, which it refuses."""
+    that also carry one, which it refuses. A material that states no MassDensity raises Ifc2CAError when a case
+    includes self-weight (refuse_missing_density)."""
     coefficients = [self_weight_coefficients(load_case) for load_case in load_cases]
     if not any(c is not None for c in coefficients):
         return
-    materials = dict.fromkeys(m["material"] for m in members if m["material"] is not None)
-    for material in [material for material in materials if not density(units, material)]:
-        logger.warning(
-            "Material %r states no MassDensity: its members carry no self-weight. Give it a MassDensity if they "
-            "should.",
-            material.Name,
-        )
+    refuse_missing_density(units, members, [lc for lc, c in zip(load_cases, coefficients) if c is not None])
     for member in members:
         _add_member_weight(member, weight_per_unit(units, member), coefficients)
+
+
+def refuse_missing_density(units: Units, members: list[dict], weighed_cases: list):
+    """Raise Ifc2CAError naming each material that states no MassDensity and its members, as the load cases that
+    include self-weight (weighed_cases) cannot be worked out without their weight."""
+    missing = {}
+    for member in members:
+        if member["material"] is not None and not density(units, member["material"]):
+            missing.setdefault(member["material"], []).append(message_name(member["ref_id"], member.get("Name")))
+    if not missing:
+        return
+    cases = ", ".join(lc.Name or f"#{lc.id()}" for lc in weighed_cases)
+    lines = [
+        f"Load case(s) {cases} include self-weight, and {len(missing)} material(s) state no MassDensity, so their "
+        "members' weight cannot be worked out. Give each a MassDensity:",
+        *(f"{message_name(ref_id(m), m.Name)}: {', '.join(names)}" for m, names in missing.items()),
+    ]
+    raise Ifc2CAError("\n".join(lines))
 
 
 def _add_member_weight(member: dict, weight: float, coefficients: list):

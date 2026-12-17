@@ -40,6 +40,7 @@ import logging
 
 import numpy as np
 
+from .errors import message_name
 from .geometry import (
     border_points,
     distinct_points,
@@ -53,6 +54,7 @@ from .geometry import (
     polygon_plane,
     segment_crossings,
 )
+from .loads import FORCES, MOMENTS
 from .runtime import DEPENDENT as _DEPENDENT
 from .runtime import GROUND
 from .runtime import redundant_by_rank as _redundant_by_rank
@@ -61,6 +63,9 @@ logger = logging.getLogger(__name__)
 
 DOF_NAMES = ("dx", "dy", "dz", "drx", "dry", "drz")
 _KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
+
+# A load's component along a direction is load where it exceeds this share of the load's own size.
+_LOAD_SHARE = 1e-9
 
 # Points closer than this fraction of the model's extent are the same point.
 RELATIVE_TOLERANCE = 1e-6
@@ -195,6 +200,31 @@ def free_connections_report(data: dict) -> list[str]:
     return lines
 
 
+def loaded_free_directions(data: dict) -> list[str]:
+    """One line per direction of a connection that no relation, restraint or spring reaches (find_free_directions)
+    and that a load acts along, naming the connection, the direction and the load cases. The model gives such a
+    load no path: restrained, the direction would take it as a reaction and no member would carry it. Empty if no
+    load acts along one."""
+    names = [case.get("Name") or f"#{case['id']}" for case in data.get("load_cases", [])]
+    lines = []
+    for conn in data["connections"]:
+        loads = (conn.get("loads") or {}).get("loadsLC")
+        if not loads:
+            continue
+        for dofs, direction in conn.get("free_directions") or []:
+            translation = tuple(dofs) == ("DX", "DY", "DZ")
+            vectors = np.array([loads.get(key, np.zeros(len(names))) for key in (FORCES if translation else MOMENTS)])
+            along = np.abs(np.asarray(direction, dtype=float) @ vectors)
+            cases = [
+                name for name, a, size in zip(names, along, np.linalg.norm(vectors, axis=0)) if a > _LOAD_SHARE * size
+            ]
+            if cases:
+                kind = "translation along" if translation else "rotation about"
+                where = message_name(conn["ref_id"], conn.get("Name"))
+                lines.append(f"{where}: {kind} {_direction_name(direction)}, loaded in {', '.join(cases)}")
+    return lines
+
+
 def relation_gaps(data: dict) -> list[dict]:
     """The relationships that join a member to a connection its topology does not reach, farther apart than the
     model's tolerance: a member drawn short of its connection, or beside it. An IfcRelConnectsWithEccentricity
@@ -289,12 +319,20 @@ def off_members_report(data: dict) -> list[str]:
 
 def check_gaps(data: dict, check_connections: bool = True) -> None:
     """Raise FreeConnectionsError naming the relationships that join a member to a connection its topology does not
-    reach (gaps_report), and the connections that lie partly off their members (off_members_report); with
+    reach (gaps_report), the connections that lie partly off their members (off_members_report), and the loads
+    along directions nothing reaches, once find_free_directions has found them (loaded_free_directions); with
     check_connections False, log them as a warning."""
-    gaps, off = gaps_report(data), off_members_report(data)
-    if not gaps and not off:
+    gaps, off, loaded = gaps_report(data), off_members_report(data), loaded_free_directions(data)
+    if not gaps and not off and not loaded:
         return
     lines = []
+    if loaded:
+        lines += [
+            f"{len(loaded)} load(s) act along a direction of a connection that no member, restraint or spring "
+            "reaches, so nothing in the model can carry them. Make a relationship to the connection hold that "
+            "direction, restrain the connection or give it a spring there, or remove the load:",
+            *loaded,
+        ]
     if gaps:
         lines += [f"{len(gaps)} relationship(s) join a member to a connection it does not reach:", *gaps]
     if off:
