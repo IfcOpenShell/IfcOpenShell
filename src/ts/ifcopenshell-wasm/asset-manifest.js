@@ -1,8 +1,8 @@
 
 import initModule from './wasm/ifcopenshell_wasm.mjs';
-import { createIfcOpenshellModule } from './wasm/ifcopenshell_api.mjs';
+import { createIfcOpenShellModule } from './wasm/ifcopenshell_api.mjs';
 
-export { createIfcOpenshellModule, initModule };
+export { createIfcOpenShellModule, initModule };
 export const wasmUrl = new URL('./wasm/ifcopenshell_wasm.wasm', import.meta.url).href;
 export const pluginBaseUrl = import.meta.url;
 export const manifest = {

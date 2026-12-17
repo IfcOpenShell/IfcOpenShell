@@ -1,7 +1,7 @@
 
-import type { IfcOpenshellModule } from '@ifcopenshell/wasm/api';
+import type { IfcOpenShellModule } from '@ifcopenshell/wasm/api';
 
-export type { IfcOpenshellModule };
+export type { IfcOpenShellModule };
 
 /** Raw pointer address in WASM linear memory. */
 export type Ptr = number;
@@ -76,7 +76,7 @@ export type EmscriptenOptions = Record<string, EmscriptenOption>;
 export type EmscriptenModuleFactory = (options?: EmscriptenOptions) => Promise<object>;
 
 /** Generated API factory exported by `ifcopenshell_api.mjs`. */
-export type IfcOpenshellApiFactory = (
+export type IfcOpenShellApiFactory = (
   initModule: EmscriptenModuleFactory,
   wasmUrl?: string,
   opts?: {
@@ -84,7 +84,7 @@ export type IfcOpenshellApiFactory = (
     pluginManifest?: Record<string, Record<string, { wasm: string; depends?: string[] }>>;
     pluginLoader?: PluginLoader;
   },
-) => Promise<IfcOpenshellModule>;
+) => Promise<IfcOpenShellModule>;
 
 /**
  * Custom plugin loader function.
@@ -111,14 +111,14 @@ export interface WasmAssets {
   pluginLoader?: PluginLoader;
   /**
    * URL or module specifier for the generated `ifcopenshell_api.mjs`.
-   * Required when `createIfcOpenshellModule` is not provided.
+   * Required when `createIfcOpenShellModule` is not provided.
    */
   apiModuleUrl?: string;
   /**
    * Generated API factory. Bundler-friendly wasm packages should provide this
    * so app bundles do not need runtime string imports for `ifcopenshell_api.mjs`.
    */
-  createIfcOpenshellModule?: IfcOpenshellApiFactory;
+  createIfcOpenShellModule?: IfcOpenShellApiFactory;
 }
 
 /** Options for {@link init}. */

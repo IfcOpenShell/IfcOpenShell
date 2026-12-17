@@ -6,11 +6,15 @@ unsupported: |
   std::any {{ name }}(Args&&...) {
     throw std::logic_error({{ ("Unsupported Python in " ~ name ~ ": " ~ reason) | literal }});
   }
+# Name mappings, as in ts.yaml: the rules below look names up here.
 names:
-  pi: std::numbers::pi
-calls:
-  abs: std::abs
-  str: std::to_string
+  # Bare names (ast.Name) that are not bound in the translated code.
+  variables:
+    pi: std::numbers::pi
+  # Builtins that are called: `abs(x)` is `std::abs(x)`.
+  builtin_calls:
+    abs: std::abs
+    str: std::to_string
 operators:
   Add: +
   Sub: '-'
@@ -225,8 +229,8 @@ rules:
   - input: {node: Call, func: {node: Name, id: tuple}, args: [$value], keywords: []}
     output: '{{ value | emit }} /* TODO: materialize the annotated fixed-size array */'
   - input: {node: Call, func: {node: Name, id: $name}, args: $args, keywords: []}
-    when: name in calls
-    output: '{{ calls[name] }}({{ args | map("emit") | join(", ") }})'
+    when: name in names.builtin_calls
+    output: '{{ names.builtin_calls[name] }}({{ args | map("emit") | join(", ") }})'
   - input: {node: Call, func: {node: Name, id: $name}, args: $args, keywords: []}
     when: name in functions
     output: '{{ name }}({{ args | map("emit") | join(", ") }})'
@@ -279,7 +283,7 @@ rules:
   - input: {node: Constant, value: $value}
     output: '{{ value | literal }}'
   - input: {node: Name, id: $name}
-    output: '{{ names.get(name,name) }}'
+    output: '{{ names.variables.get(name,name) }}'
   - input: $operator
     when: operator.__class__.__name__ in operators
     output: '{{ operators[operator.__class__.__name__] }}'

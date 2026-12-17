@@ -1,6 +1,6 @@
 import { beforeAll, expect, it } from 'vitest';
 import * as ifcopenshell from 'ifcopenshell';
-import { IfcOpenshellFile, IfcOpenshellInstance } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellFile, IfcOpenShellInstance } from '@ifcopenshell/wasm/api';
 import { createInstance, describeOrSkip } from './_helper.js';
 
 describeOrSkip('file and EntityInstance', () => {
@@ -116,9 +116,9 @@ END-ISO-10303-21;`));
     expect(schema.name()).toBe('IFC4X3_ADD2');
     const declaration = schema.declarationByName('IfcWall')!;
     expect(declaration.name()).toBe('IfcWall');
-    expect(file.byId).toBe(IfcOpenshellFile.prototype.byId);
-    expect(file.byGuid).toBe(IfcOpenshellFile.prototype.byGuid);
-    expect(file.byType).toBe(IfcOpenshellFile.prototype.byType);
+    expect(file.byId).toBe(IfcOpenShellFile.prototype.byId);
+    expect(file.byGuid).toBe(IfcOpenShellFile.prototype.byGuid);
+    expect(file.byType).toBe(IfcOpenShellFile.prototype.byType);
     for (const name of ['get', 'find', 'all', 'isValid', 'headerInfo', 'text', 'traverseEntities', 'unit']) {
       expect(name in file).toBe(false);
     }
@@ -127,8 +127,8 @@ END-ISO-10303-21;`));
   it('creates and queries files using public classes', () => {
     using file = new ifcopenshell.File('IFC4');
     const wall = file.create('IfcWall', { Name: 'Wall' });
-    expect(file).toBeInstanceOf(IfcOpenshellFile);
-    expect(wall).toBeInstanceOf(IfcOpenshellInstance);
+    expect(file).toBeInstanceOf(IfcOpenShellFile);
+    expect(wall).toBeInstanceOf(IfcOpenShellInstance);
     expect(wall).toBeInstanceOf(ifcopenshell.EntityInstance);
     expect(wall.get('Name')).toBe('Wall');
     expect(wall.Name).toBe('Wall');

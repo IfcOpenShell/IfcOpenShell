@@ -1,7 +1,7 @@
 // This file was generated with the assistance of an AI coding tool.
 
 // Not from './init.js': init.ts imports this module through entity_instance.ts and file.ts.
-import { IfcOpenShellError, IfcOpenshellInstance } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellError, IfcOpenShellInstance } from '@ifcopenshell/wasm/api';
 import type { AttributeValueType, EntityInstance } from './entity_instance.js';
 import type { File } from './file.js';
 
@@ -68,7 +68,7 @@ export class UndoSystemError extends IfcOpenShellError {
 }
 
 function isEntity(value: unknown): value is EntityInstance {
-  return value instanceof IfcOpenshellInstance;
+  return value instanceof IfcOpenShellInstance;
 }
 
 function isSerialisedReference(value: unknown): value is { id?: number; type?: string; value?: unknown } {

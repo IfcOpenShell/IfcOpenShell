@@ -526,6 +526,7 @@ class Transpiler:
         self.types = types or {}
         self.annotated_numbers = set()
         self.rules = yaml.safe_load(Path(rules).read_text(encoding="utf-8"))
+        self.settings = self.rules.get("settings", {})
         # The kind of each IFC attribute name, when all its declarations in the schemas have one kind.
         self.rules["attribute_kinds"] = attribute_kinds()
         # The version of this checkout, for ifcopenshell.version.
@@ -1015,7 +1016,7 @@ class Transpiler:
 
     def emit_in(self, node, context):
         """Emit a node in a context; with method_stubs, a method that cannot be translated becomes a stub."""
-        if context != "member" or not isinstance(node, ast.FunctionDef) or not self.rules.get("method_stubs"):
+        if context != "member" or not isinstance(node, ast.FunctionDef) or not self.settings.get("method_stubs"):
             return self.emit(node, context=context)
         imports = dict(self.imports)
         try:
@@ -1162,7 +1163,7 @@ class Transpiler:
                 self.depth += 1
                 try:
                     output = self.render(rule["output"], captures)
-                    if isinstance(node, ast.FunctionDef) and self.rules.get("inline_locals"):
+                    if isinstance(node, ast.FunctionDef) and self.settings.get("inline_locals"):
                         output = self.inline_locals(output, node, captures["locals"])
                     return output
                 finally:
@@ -1182,28 +1183,28 @@ class Transpiler:
 
     def proven(self, node):
         """[kind, nullable] of an expression, from mypy_types; None if it is not proven."""
-        if not self.rules.get("proven_types") or getattr(node, "lineno", None) is None:
+        if not self.settings.get("proven_types") or getattr(node, "lineno", None) is None:
             return None
         position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}"
         return self.types.get(self.module, {}).get(position)
 
     def wrapper_class(self, node):
         """The ifcopenshell_wrapper class of an expression (triangulation, for example), from mypy_types, or None."""
-        if not self.rules.get("proven_types") or getattr(node, "lineno", None) is None:
+        if not self.settings.get("proven_types") or getattr(node, "lineno", None) is None:
             return None
         position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:class"
         return (self.types.get(self.module, {}).get(position) or [None])[0]
 
     def named_fields(self, node):
         """The fields of the named tuple that an expression is, in order, from mypy_types; None if it is not one."""
-        if not self.rules.get("proven_types") or getattr(node, "lineno", None) is None:
+        if not self.settings.get("proven_types") or getattr(node, "lineno", None) is None:
             return None
         position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:fields"
         return (self.types.get(self.module, {}).get(position) or [None])[0]
 
     def returns_kind(self, node):
         """The kind of what a call of a callable value returns, from mypy_types; "unknown" if it is not proven."""
-        if not self.rules.get("proven_types") or getattr(node, "lineno", None) is None:
+        if not self.settings.get("proven_types") or getattr(node, "lineno", None) is None:
             return "unknown"
         position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:returns"
         return (self.types.get(self.module, {}).get(position) or ["unknown"])[0]
@@ -1327,7 +1328,7 @@ class Transpiler:
                 and not isinstance(annotation.slice, ast.Tuple)
             ):
                 return self.emit(annotation.slice, "annotation_kinds")
-        if self.rules.get("proven_types") and getattr(node, "lineno", None) is not None:
+        if self.settings.get("proven_types") and getattr(node, "lineno", None) is not None:
             position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:elements"
             if proven := self.types.get(self.module, {}).get(position):
                 return proven[0]
@@ -1873,7 +1874,7 @@ class Transpiler:
                 locates_module = isinstance(node, ast.Assign) and "__file__" in ast.unparse(node.value)
                 type_alias = isinstance(node, ast.Assign) and is_type(node.value)
                 if not isinstance(node, (ast.Import, ast.ImportFrom)) and not locates_module and not type_alias:
-                    if isinstance(node, ast.ClassDef) and self.rules.get("method_stubs"):
+                    if isinstance(node, ast.ClassDef) and self.settings.get("method_stubs"):
                         # Methods are checked one by one in emit_in, so that one method does not stop its class.
                         for part in node.bases + node.keywords + node.decorator_list + node.body:
                             if not isinstance(part, ast.FunctionDef):
@@ -1888,7 +1889,11 @@ class Transpiler:
                 targets = [t for n in [node] if isinstance(n, ast.Assign) for t in n.targets] + (
                     [node.target] if isinstance(node, ast.AnnAssign) else []
                 )
-                if targets and all(isinstance(t, ast.Name) for t in targets) and self.rules.get("module_value_stubs"):
+                if (
+                    targets
+                    and all(isinstance(t, ast.Name) for t in targets)
+                    and self.settings.get("module_value_stubs")
+                ):
                     value = node.value
                     if isinstance(value, ast.Call) and ast.unparse(value.func).split(".")[-1] in ("TypeVar", "NewType"):
                         # A type variable that annotations use: any.

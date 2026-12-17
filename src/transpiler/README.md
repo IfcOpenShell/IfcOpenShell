@@ -1,52 +1,58 @@
 <!-- This file was generated with the assistance of an AI coding tool. -->
 
-# Python to TypeScript transpiler
+# Python transpiler
 
-Transpiles `ifcopenshell.util` and `ifcopenshell.api` into the `ifcopenshell` npm
-package (`src/ts/ifcopenshell-js`), as `ifcopenshell/util/<module>` and
-`ifcopenshell/api/<package>`. From the repository root (Python dependencies: `requirements.txt`):
+Translates `ifcopenshell.util` and `ifcopenshell.api` into other languages. A rule file gives the
+target language:
+
+- `ts.yaml`: TypeScript. It writes `src/util` and `src/api` of the `ifcopenshell` npm package
+  (`src/ts/ifcopenshell-js`), as `ifcopenshell/util/<module>` and `ifcopenshell/api/<package>`.
+- `cpp.yaml`: C++. An early exploration that is not validated by a compiler. It does not translate the
+  current Python yet: it stops at the first construct that it has no rule for.
+
+From the repository root (Python dependencies: `requirements.txt`):
 
 ```shell
-python src/transpiler/generate.py            # write src/ts/ifcopenshell-js/src/{util,api}
-python src/transpiler/generate.py --report   # also write TRACKING.md: per module, what remains, what is tested, what is done
-python src/transpiler/generate.py --tests    # also transpile the Python tests into src/ts/ifcopenshell-js/tests/generated
-python src/transpiler/transpile.py src/ifcopenshell-python/ifcopenshell/util/unit.py   # one module to stdout
+python src/transpiler/generate.py            # write src/ts/ifcopenshell-js/src/{util,api} with ts.yaml
+python src/transpiler/generate.py --report   # also write TRACKING.md: per module, what remains, what is tested
+python src/transpiler/generate.py --tests    # also translate the Python tests into src/ts/ifcopenshell-js/tests/generated
+python src/transpiler/transpile.py src/ifcopenshell-python/ifcopenshell/util/unit.py                  # one module, TypeScript
+python src/transpiler/transpile.py src/ifcopenshell-python/ifcopenshell/util/unit.py --rules cpp.yaml  # one module, C++
+python src/transpiler/rule_coverage.py --unused   # how often each rule of ts.yaml fires, and which rules never fire
 ```
 
-The generated code is build output and not committed. Unsupported functions become
-throwing stubs, listed with the first unsupported construct in
-`src/transpiler/transpile.json`. Unsupported module-level code makes
-the whole file a module of throwing functions rather than disappearing.
-`precomputed.json` holds the results of the functions listed under `precomputed` in
-`ts.yaml`, and `attributes.json` the attribute types of the schemas. The first run writes
-them, which needs an installed ifcopenshell close to this checkout; `generate.py --precompute`
-writes them again. All these files are build output and not committed.
-
-The generated TypeScript targets the `ifcopenshell` npm package's
-[Core API](https://docs.ifcopenshell.org/output/typescript-api/Core.html).
-The caller initializes IfcOpenShell and supplies the file.
+The generated code is build output and is not committed. A function that the rules cannot translate
+becomes a stub that throws with the reason; `transpile.json` lists each stub with the first
+unsupported construct. Module-level code that the rules cannot translate makes all functions of the
+module stubs. `precomputed.json` holds the results of the functions listed under `precomputed` in the
+rule file, and `attributes.json` the attribute types of the schemas. The first run writes them; this needs
+an installed ifcopenshell close to this checkout. `generate.py --precompute` writes them again. These
+files are also build output.
 
 ## How it works
 
-`transpile.py` parses Python, discovers bindings, matches patterns and renders
-Jinja templates. All translation rules, including types, syntax, API names,
-imports and data-shape inference, live in `ts.yaml`. There is no preamble or
-runtime compatibility library: rules emit native TypeScript operations directly. Where a function needs a Python library without a TS
-counterpart, or a type that cannot be proven, it becomes a stub.
-Pass `--rules another.yaml` to use a different rule set. Treat rule files as trusted code.
+`transpile.py` parses the Python, finds the bindings of names, matches the patterns of the rule file and
+renders the Jinja templates of the rules. The rule file contains all knowledge of the target language.
+Treat rule files as trusted code.
 
-Patterns use Python AST field names, with `node` specifying the AST class.
-`$name` captures a field; lists match exactly; omitted fields are unconstrained.
-Write a pattern in YAML flow style, `input: {node: Call, func: $callee, args: [$value]}`.
-Rules run in order, first match wins. `where` optionally restricts a captured
-receiver to a Python parameter annotation. `when` is a Jinja expression that
-can further restrict a match. Templates use `emit` for recursive translation,
-`type` for annotations, and `literal` for JSON literals. `kind` queries the
-YAML inference rules. The engine propagates those results through bindings;
-it does not choose target-language operations. YAML tables such as `methods`
-and `operators` are also available to templates and conditions.
+A rule file has these parts:
 
-For example, the comprehension rule translates this restricted expression:
+- `settings`: switches of the transpiler (for example `method_stubs`: a method that cannot be translated
+  becomes a stub, not its class).
+- `names`: name mappings, Python name to target text (`names.methods`, `names.builtin_calls`,
+  `names.math`, ...). The rules look names up in these tables.
+- Other tables that the rules read (`runtime_modules`, `supported_modules`, `operators`, ...).
+- Rule lists: `rules` (statements and expressions), `types` (annotations), `inference` and
+  `annotation_kinds` (the kind of a value, such as `array`, `entity` or `number`).
+
+A rule has an `input` pattern and an `output` template. Patterns use Python AST field names; `node` gives the
+AST class. `$name` captures a field; lists match exactly; fields that a pattern does not name can have any
+value. Write a pattern in YAML flow style, `input: {node: Call, func: $callee, args: [$value]}`. Rules run in
+order and the first match wins. `where` can restrict a captured receiver to a Python parameter annotation, and
+`when` is a Jinja expression that can restrict a match further. Templates use `emit` to translate a child
+node, `type` for annotations, `kind` for the kind of a value and `literal` for JSON literals.
+
+For example, the comprehension rule translates this expression:
 
 ```python
 [u for u in ifc_file.by_type("IfcNamedUnit") if u.UnitType == unit_type]
@@ -56,91 +62,77 @@ For example, the comprehension rule translates this restricted expression:
 ifc_file.byType("IfcNamedUnit").filter((u: any) => (u.UnitType === unit_type))
 ```
 
-Specific comparison rules select `.includes()` for strings/arrays and
-`Object.hasOwn()` for dictionaries. Tuple equality uses `.every()`. Dictionary
-iteration uses `Object.keys()`/`Object.entries()`, and `range` loops use a native
-counter. `condition` and `iterable` template filters select rules with the
-matching `context`; these handle empty arrays/dictionaries at their use sites.
-Scalar short-circuit expressions use `&&`/`||`; optional collections use `??`.
-
-The unit cache remains a property on the normal `ifcopenshell.File` object.
-No utility-specific file type or module augmentation is generated. Properties
-missing from the target API may produce TypeScript typing errors; those need
-resolution in the source/API rather than synthetic types in the transpiler.
-Loops, defaults, keyword calls to local functions, unpacking, comprehensions and
-unit conversions are supported. Unknown calls are rejected. Types (see below), inference
-and API mappings cover the patterns in the source, rather than general Python semantics.
-Where the type of a value is not known, the Python gets the type annotation it lacks.
-No Python or WASM code is executed during translation.
+The generated TypeScript uses the `ifcopenshell` npm package's
+[Core API](https://docs.ifcopenshell.org/output/typescript-api/Core.html).
+The caller initializes IfcOpenShell and supplies the file.
 
 ## Types
 
-`mypy_types.py` proves the types of expressions with mypy, and `ts.yaml` asks for them through the
-`kind` and `nullable` filters. A plugin gives IFC attributes their types from `attributes.json`,
-which `generate.py --precompute` refreshes. Results are cached in `types.json` (not committed) and
-recomputed when the Python source changes; that takes a minute or two. `requirements.txt` installs
-the pure Python build of mypy, since `mypy_types.py` subclasses its visitors.
+`mypy_types.py` finds the types of expressions with mypy, and the rules ask for them through the `kind` and
+`nullable` filters. A plugin gives IFC attributes their types from `attributes.json`. The results are cached
+in `types.json` (not committed) and calculated again when the Python source changes; that takes a few
+minutes. `requirements.txt` installs the pure Python build of mypy, because `mypy_types.py` subclasses its
+visitors.
 
-## Unsupported modules
-
-The generated code does not emulate Python libraries. Functions that use `datetime` arithmetic,
-`isodate`, `dateutil`, `lark`, `shapely`, Blender modules or native functions that the WASM build
-does not expose become stubs that throw with the reason; `transpile.json` lists them.
-
-numpy vectors and matrices are plain arrays of numbers (a matrix is an array of rows). For a value
-that mypy types as a numpy array, the rules map `np.cross(a, b)`, `a @ b`, `a + b` and stores such as
-`m[:3, 3] = v` to `src/helpers/linalg.ts`, a small module of vector and matrix functions
-(`runtime_modules` lists its names). It is not numpy: an operation takes two operands of the same
-shape, or one of them and a number. numpy functions of numbers (`np.cos(x)`) become `Math` functions.
-Reductions along an axis (`np.sum(m, axis=0)`) and boolean or index masks are also in the module.
-A function that uses another numpy name or form (reshapes, dtypes) stays a stub.
-
-A top-level function with `functools.cache` or `lru_cache` whose arguments are strings, numbers or
-booleans keeps its cache: its results are stored in a `Map` by the JSON text of its arguments.
-
-The rules write native TS for the kinds they know (`mypy_types.py` proves them): a truth
-test of a list is `.length > 0`, a set is a `Set`, a dict with entity or number keys is a `Map`,
-a pattern is a `RegExp`. An expression whose kind is not known makes its function a stub, with
-the expression in the reason; typing the Python is the way to translate it. A `File` keeps one
+The rules write native TypeScript for the kinds that they know: a truth test of a list is `.length > 0`, a set
+is a `Set`, a dict with entity or number keys is a `Map`, a pattern is a `RegExp`, and `==` of two lists of
+numbers compares their items inline. An expression whose kind is not known makes its function a stub, with the
+expression in the reason. To translate it, add the missing type annotation to the Python. A `File` keeps one
 wrapper per entity, so `===`, `Set` and `Map` compare entities by identity, as Python's `==` does.
 
-LALR grammars (`lark.Lark(grammar, parser="lalr")`) become [Lark.js](https://github.com/lark-parser/lark.js)
-parsers: `generate.py` runs lark-js on the same grammar and writes `<module>_grammar<n>.js` (an ES module), with its type
-declarations, next to the generated module. Install `requirements.txt` in its own environment, as it pins
-`lark` for lark-js.
+## Runtime helpers
 
-`generate.py` also writes `api/index.ts` and `util/index.ts`, which export every package and
-module as a namespace (`ifcopenshell/api`, `ifcopenshell/util`; the latter re-exports the
-hand-written helpers of `src/helpers`).
+Some Python has no direct TypeScript equivalent. The generated code then calls one of these hand-written
+modules in `src/ts/ifcopenshell-js/src/helpers`:
+
+- `linalg.ts`: the numpy functions that util and api use, on JS arrays.
+- `compare.ts`: Python's `==`, truth and ordering, for values whose type is not known. Mostly the
+  generated tests use it.
+- `collections.ts`: tuples as `Map` keys and frozensets.
+- `decimal.ts`: `decimal.Decimal` and `fractions.Fraction`.
+- `isodate.ts` and `temporal.ts`: the durations and dates of `util.date` (`Temporal`).
+- `lark.ts`: the base class of `lark.Transformer` subclasses.
+- `derived.ts`: the EXPRESS derived attributes (`Dim`) that the WASM build does not calculate.
+
+Functions that use other libraries (`shapely`, Blender modules) or native functions that the WASM build does
+not have become stubs.
+
+LALR grammars (`lark.Lark(grammar, parser="lalr")`) become [Lark.js](https://github.com/lark-parser/lark.js)
+parsers: `generate.py` runs lark-js on the same grammar and writes `<module>_grammar<n>.js` (an ES module),
+with its type declarations, next to the generated module. Install `requirements.txt` in its own environment,
+because it pins `lark` for lark-js.
+
+`generate.py` also writes `api/index.ts` and `util/index.ts`, which export each package and module as a
+namespace (`ifcopenshell/api`, `ifcopenshell/util`).
 
 ## Building
 
 ```shell
 cd src/ts/ifcopenshell-js
 npm ci
-npm run generate   # transpile into src/util and src/api (a few minutes: mypy)
-npm run build      # type-checks and compiles the generated code into dist/util and dist/api
+npm run generate   # translate into src/util and src/api (a few minutes: mypy)
+npm run build      # type-check and compile the generated code into dist/util and dist/api
 ```
 
-The generated code is not committed, so run `generate` and `build` after changing the rules or
-the Python source.
+The generated code is not committed. Run `generate` and `build` again after a change to the rules or to the
+Python source.
 
 ## Tests
 
-The tests of the generated code are the Python tests of `util` and `api`
-(`src/ifcopenshell-python/test`), transpiled with the same rules by `generate.py --tests`
-(`tests.py`). Each test class becomes a plain class: its base classes are inlined (the setup
-fixture of `test/bootstrap.py` and the test classes of the same file that it extends), and each
-test method becomes a vitest test (`setup_class` runs once per class, as in pytest). A test method that the rules cannot translate becomes a
-skipped test with the reason. The `test_modules` and `test_suite` entries and the pytest rules
-of `ts.yaml` cover pytest (`pytest.raises`, `pytest.approx`, `pytest.mark.parametrize`).
+The tests of the generated code are the Python tests of `util` and `api` (`src/ifcopenshell-python/test`),
+translated with the same rules by `generate.py --tests` (`tests.py`). Each test class becomes a plain class:
+its base classes are inlined (the setup fixture of `test/bootstrap.py`, and the test classes of the same file
+that it extends), and each test method becomes a vitest test (`setup_class` runs once for each class, as in
+pytest). A test method that the rules cannot translate becomes a skipped test with the reason. The
+`test_modules` and `test_suite` entries and the pytest rules of `ts.yaml` cover pytest (`pytest.raises`,
+`pytest.approx`, `pytest.mark.parametrize`).
 
 ```shell
 cd src/ts/ifcopenshell-js
 npm run generate -- --tests
 npm run build
 IFCOPENSHELL_WASM_DIR=<the WASM build> npm run test:report   # also writes src/transpiler/test-results.json
-python ../../transpiler/generate.py --report                 # TRACKING.md with the test results per module
+python ../../transpiler/generate.py --report                 # TRACKING.md with the test results for each module
 ```
 
-The generated tests import the built package (`dist`), and are not committed.
+The generated tests import the built package (`dist`) and are not committed.

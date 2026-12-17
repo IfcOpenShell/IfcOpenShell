@@ -9,8 +9,8 @@ import {
 import type {
   EmscriptenFS,
   EmscriptenOptions,
-  IfcOpenshellApiFactory,
-  IfcOpenshellModule,
+  IfcOpenShellApiFactory,
+  IfcOpenShellModule,
   InitOptions,
   PluginKind,
   WasmAssets,
@@ -18,7 +18,7 @@ import type {
 
 /** Initialized IfcOpenShell runtime and its ergonomic low-level API. */
 export interface IfcOpenShell {
-  readonly raw: IfcOpenshellModule;
+  readonly raw: IfcOpenShellModule;
   readonly fs: EmscriptenFS | null;
   loadPlugin(kind: PluginKind, id: string): Promise<void>;
   loadedPlugins(): string[];
@@ -60,7 +60,7 @@ export function init(options: InitOptions = {}): Promise<IfcOpenShell> {
 }
 
 /** Native module, available after awaiting init(). */
-export let ifcopenshell: IfcOpenshellModule;
+export let ifcopenshell: IfcOpenShellModule;
 /** The full identifier of a schema name: IFC4X3 is IFC4X3_ADD2, as in ifcopenshell.file(). */
 export function schemaIdentifier(name: string): string {
   return name === 'IFC4X3' ? 'IFC4X3_ADD2' : name;
@@ -98,7 +98,7 @@ async function initialize(options: InitOptions): Promise<IfcOpenShell> {
     });
 
   const createModule = await resolveApiFactory(assets);
-  let raw: IfcOpenshellModule;
+  let raw: IfcOpenShellModule;
   try {
     raw = await createModule(initModule, assets.wasmUrl, {
       pluginBaseUrl: assets.pluginBaseUrl,
@@ -124,16 +124,16 @@ async function resolveRuntime(): Promise<WasmAssets> {
   return await wasm.resolveWasmAssets() as WasmAssets;
 }
 
-async function resolveApiFactory(assets: WasmAssets): Promise<IfcOpenshellApiFactory> {
-  if (typeof assets.createIfcOpenshellModule === 'function') return assets.createIfcOpenshellModule;
+async function resolveApiFactory(assets: WasmAssets): Promise<IfcOpenShellApiFactory> {
+  if (typeof assets.createIfcOpenShellModule === 'function') return assets.createIfcOpenShellModule;
 
   const specifier = assets.apiModuleUrl!;
   try {
     const mod = await import(/* @vite-ignore */ /* webpackIgnore: true */ specifier);
-    if (typeof mod.createIfcOpenshellModule !== 'function') {
-      throw new IfcOpenShellError(`${specifier} does not export createIfcOpenshellModule`);
+    if (typeof mod.createIfcOpenShellModule !== 'function') {
+      throw new IfcOpenShellError(`${specifier} does not export createIfcOpenShellModule`);
     }
-    return mod.createIfcOpenshellModule as IfcOpenshellApiFactory;
+    return mod.createIfcOpenShellModule as IfcOpenShellApiFactory;
   } catch (error) {
     throw new IfcOpenShellError(
       `Failed to load IfcOpenShell API module from ${specifier}`,
@@ -156,11 +156,11 @@ function validateAssets(assets: WasmAssets | undefined): asserts assets is WasmA
     throw new IfcOpenShellError('wasmAssets.manifest must be a plugin manifest object');
   }
   if (
-    typeof assets.createIfcOpenshellModule !== 'function' &&
+    typeof assets.createIfcOpenShellModule !== 'function' &&
     (typeof assets.apiModuleUrl !== 'string' || assets.apiModuleUrl.length === 0)
   ) {
     throw new IfcOpenShellError(
-      'wasmAssets must provide createIfcOpenshellModule or apiModuleUrl',
+      'wasmAssets must provide createIfcOpenShellModule or apiModuleUrl',
     );
   }
 }
@@ -178,7 +178,7 @@ function readFs(mod: unknown): EmscriptenFS | null {
   return null;
 }
 
-async function loadPlugin(raw: IfcOpenshellModule, kind: PluginKind, id: string): Promise<void> {
+async function loadPlugin(raw: IfcOpenShellModule, kind: PluginKind, id: string): Promise<void> {
   try {
     await raw.loadPlugin(kind, id);
   } catch (error) {

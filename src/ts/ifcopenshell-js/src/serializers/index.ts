@@ -7,11 +7,11 @@
 
 
 import type {
-  IfcOpenshellGeomBrepElement,
-  IfcOpenshellGeomBuffer,
-  IfcOpenshellGeomGeometrySerializer,
-  IfcOpenshellGeomIterator,
-  IfcOpenshellGeomTriangulationElement,
+  IfcOpenShellGeomBrepElement,
+  IfcOpenShellGeomBuffer,
+  IfcOpenShellGeomGeometrySerializer,
+  IfcOpenShellGeomIterator,
+  IfcOpenShellGeomTriangulationElement,
 } from '@ifcopenshell/wasm/api';
 import type { File } from '../file.js';
 /** Serializer progress in native processing order. */
@@ -68,10 +68,10 @@ export async function exportToBuffer(
   }
   throwIfAborted(options.signal);
   const kernel = options.kernel ?? 'passthrough';
-  let obj: IfcOpenshellGeomBuffer | null = null;
-  let mtl: IfcOpenshellGeomBuffer | null = null;
-  let serializer: IfcOpenshellGeomGeometrySerializer | null = null;
-  let iterator: IfcOpenshellGeomIterator | null = null;
+  let obj: IfcOpenShellGeomBuffer | null = null;
+  let mtl: IfcOpenShellGeomBuffer | null = null;
+  let serializer: IfcOpenShellGeomGeometrySerializer | null = null;
+  let iterator: IfcOpenShellGeomIterator | null = null;
   let outputPath: string | null = null;
 
   try {
@@ -138,13 +138,13 @@ export async function exportToBuffer(
 }
 
 function writeElement(
-  iterator: IfcOpenshellGeomIterator,
-  serializer: IfcOpenshellGeomGeometrySerializer,
+  iterator: IfcOpenShellGeomIterator,
+  serializer: IfcOpenShellGeomGeometrySerializer,
   preferTriangulation: boolean,
 ): void {
   const failures: unknown[] = [];
   const tri = () => {
-    let item: IfcOpenshellGeomTriangulationElement | null = null;
+    let item: IfcOpenShellGeomTriangulationElement | null = null;
     try {
       item = iterator.getAsTriangulationElement();
       if (!item || item.ptr === 0) {
@@ -161,7 +161,7 @@ function writeElement(
     }
   };
   const brep = () => {
-    let item: IfcOpenshellGeomBrepElement | null = null;
+    let item: IfcOpenShellGeomBrepElement | null = null;
     try {
       item = iterator.getAsBrepElement();
       if (!item || item.ptr === 0) {

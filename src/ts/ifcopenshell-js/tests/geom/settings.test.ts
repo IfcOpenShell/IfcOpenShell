@@ -1,5 +1,5 @@
 import { beforeAll, expect, it } from 'vitest';
-import { IfcOpenshellGeomSettings } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellGeomSettings } from '@ifcopenshell/wasm/api';
 import { createInstance, describeOrSkip } from '../_helper.js';
 import { IfcOpenShellError, type IfcOpenShell } from 'ifcopenshell';
 import * as geom from 'ifcopenshell/geom';
@@ -13,11 +13,11 @@ describeOrSkip('GeomSettings', () => {
 
   it('lists setting names', async () => {
     const settings = new geom.Settings();
-    expect(settings).toBeInstanceOf(IfcOpenshellGeomSettings);
+    expect(settings).toBeInstanceOf(IfcOpenShellGeomSettings);
     expect('dispose' in settings).toBe(false);
     expect(Symbol.dispose in settings).toBe(false);
-    expect(settings.set).toBe(IfcOpenshellGeomSettings.prototype.set);
-    expect(settings.get).toBe(IfcOpenshellGeomSettings.prototype.get);
+    expect(settings.set).toBe(IfcOpenShellGeomSettings.prototype.set);
+    expect(settings.get).toBe(IfcOpenShellGeomSettings.prototype.get);
     const names = await settings.names();
     expect(names.length).toBeGreaterThan(0);
     expect(names.every((name) => typeof name === 'string')).toBe(true);

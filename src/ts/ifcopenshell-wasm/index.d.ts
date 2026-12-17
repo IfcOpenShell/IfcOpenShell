@@ -20,7 +20,7 @@ export type PluginLoader = (
   plugin: { kind: string; id: string; entry: PluginEntry },
 ) => Promise<Uint8Array | ArrayBuffer | ArrayBufferView> | Uint8Array | ArrayBuffer | ArrayBufferView;
 
-export type IfcOpenshellApiFactory = (
+export type IfcOpenShellApiFactory = (
   initModule: EmscriptenModuleFactory,
   wasmUrl?: string,
   opts?: {
@@ -36,7 +36,7 @@ export interface ResolvedWasmAssets {
   pluginBaseUrl: string;
   manifest: PluginManifest;
   apiModuleUrl?: string;
-  createIfcOpenshellModule?: IfcOpenshellApiFactory;
+  createIfcOpenShellModule?: IfcOpenShellApiFactory;
   pluginLoader?: PluginLoader;
 }
 

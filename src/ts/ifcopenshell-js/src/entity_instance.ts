@@ -1,6 +1,6 @@
 // This file was generated with the assistance of an AI coding tool.
 
-import { IfcOpenshellInstance } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellInstance } from '@ifcopenshell/wasm/api';
 import type { AttributeValueType as NativeAttributeValueType } from '@ifcopenshell/wasm/api';
 import { IfcOpenShellError } from './init.js';
 import { File } from './file.js';
@@ -32,7 +32,7 @@ export interface GetInfoOptions<T = EntityInstanceInfo> {
  * Unknown attributes throw instead of reading `undefined` or adding a property.
  * `get` and `set` remain for index access and computed names.
  */
-export class EntityInstance extends IfcOpenshellInstance {
+export class EntityInstance extends IfcOpenShellInstance {
   /** Schema attribute or inverse, such as `Name` or `Decomposes`. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [ifcAttribute: Capitalize<string>]: any;
@@ -41,7 +41,7 @@ export class EntityInstance extends IfcOpenshellInstance {
   declare wrappedValue: any;
 
   constructor(
-    handle: IfcOpenshellInstance,
+    handle: IfcOpenShellInstance,
   ) {
     super(handle);
   }
@@ -197,9 +197,9 @@ export class EntityInstance extends IfcOpenshellInstance {
  * Rejects names that neither EntityInstance nor the native class defines. Writes are rejected
  * like Python's AttributeError; reads are rejected only for capitalized names, because promises,
  * test matchers and serializers probe lowercase names such as `then` or `toJSON`.
- * `getPrototypeOf` exposes the native prototype so `instanceof IfcOpenshellInstance` still holds.
+ * `getPrototypeOf` exposes the native prototype so `instanceof IfcOpenShellInstance` still holds.
  */
-Object.setPrototypeOf(EntityInstance.prototype, new Proxy(IfcOpenshellInstance.prototype, {
+Object.setPrototypeOf(EntityInstance.prototype, new Proxy(IfcOpenShellInstance.prototype, {
   getPrototypeOf(target) {
     return target;
   },
@@ -259,7 +259,7 @@ const instanceClasses = new Map<string, typeof EntityInstance>();
  * Registered as the WASM instance factory. An entity of an open File has one wrapper, so that ===,
  * Set and Map compare entities by identity(), as Python's == does.
  */
-export function adoptInstance(handle: IfcOpenshellInstance): EntityInstance {
+export function adoptInstance(handle: IfcOpenShellInstance): EntityInstance {
   const file = File.byPointer(handle.filePointer());
   const identity = handle.identity();
   const known = file?.entityByIdentity(identity);
@@ -286,7 +286,7 @@ export function adoptInstance(handle: IfcOpenshellInstance): EntityInstance {
 const SUBCONTEXT_DERIVED = new Set(['WorldCoordinateSystem', 'CoordinateSpaceDimension', 'TrueNorth', 'Precision']);
 
 /** Non-enumerable, so listing an entity does not read every attribute. */
-function defineAttributeAccessors(prototype: EntityInstance, handle: IfcOpenshellInstance): void {
+function defineAttributeAccessors(prototype: EntityInstance, handle: IfcOpenShellInstance): void {
   const subcontext = handle.isA('IfcGeometricRepresentationSubContext');
   for (const name of handle.getAttributeNames()) {
     if (name in prototype) continue;

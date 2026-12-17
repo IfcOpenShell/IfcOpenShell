@@ -1,11 +1,11 @@
 
-import { IfcOpenshellGeomSettings } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellGeomSettings } from '@ifcopenshell/wasm/api';
 import { ifcopenshell } from '../init.js';
 
 /** Value accepted by a geometry setting setter. */
 export type SettingInput = boolean | number | string | number[] | string[];
 /** Owned wrapper for native geometry interpretation settings. */
-export class Settings extends IfcOpenshellGeomSettings {
+export class Settings extends IfcOpenShellGeomSettings {
   constructor() {
     super(ifcopenshell.geom.createSettings());
   }

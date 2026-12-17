@@ -1,5 +1,5 @@
 
-import { IfcOpenshellFile } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellFile } from '@ifcopenshell/wasm/api';
 import type { AttributeValueType, EntityInstance, EntityInstanceInfo } from './entity_instance.js';
 import { IfcOpenShellError, abortError, ifcopenshell, schemaIdentifier } from './init.js';
 import { Transaction, UndoSystemError } from './transaction.js';
@@ -21,7 +21,7 @@ export interface GetInverseOptions {
 const openFiles = new Map<number, File>();
 
 /** High-level wrapper for an IFC file and its entity graph. */
-export class File extends IfcOpenshellFile {
+export class File extends IfcOpenShellFile {
   /** Project units by unit type, which `util/unit` caches here. */
   units: Record<string, EntityInstance> = {};
 
@@ -77,7 +77,7 @@ export class File extends IfcOpenshellFile {
   }
 
   /** Create an empty file (IFC4X3 is IFC4X3_ADD2), or take ownership of an existing native file handle. */
-  constructor(schemaOrHandle: string | IfcOpenshellFile = 'IFC4') {
+  constructor(schemaOrHandle: string | IfcOpenShellFile = 'IFC4') {
     const handle = typeof schemaOrHandle === 'string'
       ? ifcopenshell.parse.newFile(schemaIdentifier(schemaOrHandle), 0, '')
       : schemaOrHandle;

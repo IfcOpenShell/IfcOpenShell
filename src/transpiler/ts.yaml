@@ -28,99 +28,130 @@ header: |-
 # src/helpers: util.x is util/x.ts, api.p.u is api/p/u.ts and api.p is api/p/index.ts.
 import: |-
   {% if target.startswith("!") %}import * as {{ alias }} from "./{{ target[1:] }}.js";{% else %}{% set there = target.split(".") %}{% set path = there | join("/") ~ ".js" if there[0] in ["util", "helpers", "geom"] or there | length > 2 else there | join("/") ~ "/index.js" %}import * as {{ alias }} from "{{ root }}{{ path }}";{% endif %}
-# Classes of ifcopenshell_wrapper, as exported by ifcopenshell.wrapper.
-wrapper_classes:
-  attribute: IfcOpenshellAttribute
-  inverse_attribute: IfcOpenshellInverseAttribute
-  declaration: IfcOpenshellDeclaration
-  entity: IfcOpenshellEntity
-  type_declaration: IfcOpenshellTypeDeclaration
-  select_type: IfcOpenshellSelectType
-  enumeration_type: IfcOpenshellEnumeration
-  parameter_type: IfcOpenshellParameterType
-  named_type: IfcOpenshellNamedType
-  simple_type: IfcOpenshellSimpleType
-  aggregation_type: IfcOpenshellAggregationType
-  schema_definition: IfcOpenshellSchema
-# Python builtins used as values (not called), e.g. as conversion functions in a dict.
-builtin_values:
-  list: 'Array.from'
-  tuple: 'Array.from'
-  str: String
-  float: Number
-  int: '((v: any) => Math.trunc(Number(v)))'
-  bool: Boolean
-  bytes: '((v: any) => v)'
-  dict: '((v: any = {}) => ({ ...v }))'
-  set: '(set: rendered by the rule that emits builtin_values)'
-math_functions:
-  sqrt: Math.sqrt
-  sin: Math.sin
-  cos: Math.cos
-  tan: Math.tan
-  asin: Math.asin
-  acos: Math.acos
-  atan: Math.atan
-  atan2: Math.atan2
-  floor: Math.floor
-  ceil: Math.ceil
-  fabs: Math.abs
-  hypot: Math.hypot
-  log: Math.log
-  log10: Math.log10
-  exp: Math.exp
-  isnan: Number.isNaN
-  isinf: '((v: number) => Math.abs(v) === Infinity)'
-  radians: '((v: number) => v * Math.PI / 180)'
-  degrees: '((v: number) => v * 180 / Math.PI)'
-  copysign: '((a: number, b: number) => Math.sign(b) * Math.abs(a))'
-  pow: Math.pow
-  trunc: Math.trunc
-  isclose: '((a: number, b: number, o: { relTol?: number; absTol?: number } = {}) => Math.abs(a - b) <= Math.max((o.relTol ?? 1e-9) * Math.max(Math.abs(a), Math.abs(b)), o.absTol ?? 0))'
-math_constants:
-  pi: Math.PI
-  e: Math.E
-  inf: Infinity
-  nan: NaN
-  tau: (2 * Math.PI)
+# Settings of the transpiler. These are switches, not rewrite rules.
+settings:
+  # A module value that cannot be translated is undefined; the functions that use it become stubs.
+  module_value_stubs: true
+  # Translate the methods of a class one by one: a method that cannot be translated becomes a stub, not its class.
+  method_stubs: true
+  # Declare locals where they are first bound, when their uses allow it.
+  inline_locals: true
+  # Take the kind of an expression from mypy_types when it is proven there.
+  proven_types: true
+# Name mappings: the TS text of a Python name. These are not rewrite rules: the rules below look names up here.
 names:
-  pi: Math.PI
-  self: this
-methods:
-  upper: toUpperCase
-  lower: toLowerCase
-  append: push
-  is_a: isA
-  by_type: byType
-  by_id: byId
-  by_guid: byGuid
-  replace: replaceAll
-  startswith: startsWith
-  endswith: endsWith
-  strip: trim
-  lstrip: trimStart
-  rstrip: trimEnd
-  get_info: getInfo
-  _is_referenced_only_in: isReferencedOnlyIn
-  _ids_referenced_only_within: idsReferencedOnlyWithin
-  _is: isA
-  get_inverse: getInverse
-  get_total_inverses: getTotalInverses
-  add: add
-  union: union
-  intersection: intersection
-  difference: difference
-  issubset: isSubsetOf
-  issuperset: isSupersetOf
-  id: id
-  index: indexOf
-  discard: delete
-  to_string: toString
-calls:
-  abs: Math.abs
-  str: String
-  tuple: Array.from<any>
-  list: Array.from<any>
+  # Bare names (ast.Name) that are not bound in the translated code.
+  # `self` becomes `this`. This is correct only when `self` is the first parameter of each method and is not
+  # used for other variables. The Python code follows this convention, but nothing enforces it yet. A check on
+  # the Python side (ruff's pep8-naming rules N804/N805) can enforce it.
+  variables:
+    pi: Math.PI
+    self: this
+  # Methods by name, whatever the receiver is: `x.upper()` is `x.toUpperCase()`. Methods that need more than a
+  # new name have their own rules (see python_methods).
+  methods:
+    upper: toUpperCase
+    lower: toLowerCase
+    append: push
+    is_a: isA
+    by_type: byType
+    by_id: byId
+    by_guid: byGuid
+    replace: replaceAll
+    startswith: startsWith
+    endswith: endsWith
+    strip: trim
+    lstrip: trimStart
+    rstrip: trimEnd
+    get_info: getInfo
+    _is_referenced_only_in: isReferencedOnlyIn
+    _ids_referenced_only_within: idsReferencedOnlyWithin
+    _is: isA
+    get_inverse: getInverse
+    get_total_inverses: getTotalInverses
+    add: add
+    union: union
+    intersection: intersection
+    difference: difference
+    issubset: isSubsetOf
+    issuperset: isSupersetOf
+    id: id
+    index: indexOf
+    discard: delete
+    to_string: toString
+  # Builtins that are called: `str(x)` is `String(x)`. Other calls of builtins (int(), len(), ...) have their
+  # own rules.
+  builtin_calls:
+    abs: Math.abs
+    str: String
+    tuple: Array.from<any>
+    list: Array.from<any>
+  # Builtins that are used as values, not called: `map(str, items)`, or a conversion function in a dict.
+  builtin_values:
+    list: Array.from
+    tuple: Array.from
+    str: String
+    float: Number
+    int: '((v: any) => Math.trunc(Number(v)))'
+    bool: Boolean
+    bytes: '((v: any) => v)'
+    dict: '((v: any = {}) => ({ ...v }))'
+    set: '(set: rendered by the rule that emits builtin_values)'
+  # Names of the math module, functions and constants: `math.sqrt` is `Math.sqrt`.
+  math:
+    sqrt: Math.sqrt
+    sin: Math.sin
+    cos: Math.cos
+    tan: Math.tan
+    asin: Math.asin
+    acos: Math.acos
+    atan: Math.atan
+    atan2: Math.atan2
+    floor: Math.floor
+    ceil: Math.ceil
+    fabs: Math.abs
+    hypot: Math.hypot
+    log: Math.log
+    log10: Math.log10
+    exp: Math.exp
+    isnan: Number.isNaN
+    isinf: '((v: number) => Math.abs(v) === Infinity)'
+    radians: '((v: number) => v * Math.PI / 180)'
+    degrees: '((v: number) => v * 180 / Math.PI)'
+    copysign: '((a: number, b: number) => Math.sign(b) * Math.abs(a))'
+    pow: Math.pow
+    trunc: Math.trunc
+    isclose: '((a: number, b: number, o: { relTol?: number; absTol?: number } = {}) => Math.abs(a - b) <= Math.max((o.relTol ?? 1e-9) * Math.max(Math.abs(a), Math.abs(b)), o.absTol ?? 0))'
+    pi: Math.PI
+    e: Math.E
+    inf: Infinity
+    nan: NaN
+    tau: (2 * Math.PI)
+  # Functions of ifcopenshell.geom and ifcopenshell_wrapper, as the geom module of ifcopenshell-js names them.
+  # `import ifcopenshell.geom` binds no local name, so the rules call them through this table.
+  geom:
+    ifcopenshell.geom.create_shape: createShape
+    ifcopenshell.geom.map_shape: mapShape
+    ifcopenshell_wrapper.map_shape: mapShape
+    ifcopenshell.ifcopenshell_wrapper.map_shape: mapShape
+    ifcopenshell_wrapper.function_item_evaluator: functionItemEvaluator
+    ifcopenshell.ifcopenshell_wrapper.function_item_evaluator: functionItemEvaluator
+    ifcopenshell_wrapper.helmert_curve_point: helmertCurvePoint
+    ifcopenshell.ifcopenshell_wrapper.helmert_curve_point: helmertCurvePoint
+  # Classes of ifcopenshell_wrapper, as the WASM build names them.
+  wrapper_classes:
+    attribute: IfcOpenShellAttribute
+    inverse_attribute: IfcOpenShellInverseAttribute
+    declaration: IfcOpenShellDeclaration
+    entity: IfcOpenShellEntity
+    type_declaration: IfcOpenShellTypeDeclaration
+    select_type: IfcOpenShellSelectType
+    enumeration_type: IfcOpenShellEnumeration
+    parameter_type: IfcOpenShellParameterType
+    named_type: IfcOpenShellNamedType
+    simple_type: IfcOpenShellSimpleType
+    aggregation_type: IfcOpenShellAggregationType
+    schema_definition: IfcOpenShellSchema
 hand_written: {}
 hand_written_import: |-
   import { {{ name | camel }} } from "{{ root }}{{ target | replace(".", "/") }}.js";
@@ -130,21 +161,13 @@ unsupported_functions:
   util.placement.get_grid_axis_coordinates: "the WASM build does not bind to_polygon, evaluate or the loop edges of taxonomy items"
 # Modules whose functions Python users replace at runtime; each gets an `overrides` object.
 overridable: [api.owner.settings]
-# A module value that cannot be translated is undefined; the functions that use it become stubs.
-module_value_stubs: true
-# Translate the methods of a class one by one: a method that cannot be translated becomes a stub, not its class.
-method_stubs: true
-# Declare locals where they are first bound, when their uses allow it.
-inline_locals: true
-# Take the kind of an expression from mypy_types when it is proven there.
-proven_types: true
 # Initializers Python treats as dynamic, so their locals are `any` rather than inferred: dicts and schema reflection.
 dynamic_initializers: ['\(?\{', '.*\.declaration\(\)', '.*schemaByName\(', '.*declarationByName\(', '.*\.typeOfAttribute\(', '.*\.walk\(']
 # JS reserved words that are valid Python names get a trailing underscore.
 reserved: [new, class, function, var, default, delete, this, switch, case, const, let, enum, export, import, typeof, void, with, package, interface, private, protected, public, static, arguments, eval, instanceof, do, catch, extends, super, debugger, implements]
 # Python modules with a hand-written counterpart in src/ts/ifcopenshell-js/src/helpers: `import x as y` and
 # `from x import z` refer to `alias.member` of that module, with camelCase members.
-# math has no module; its names map through math_functions and math_constants.
+# math has no module; its names map through names.math.
 runtime_modules:
   math: {module: null}
   re: {module: null}
@@ -154,8 +177,6 @@ runtime_modules:
   # isodate and dateutil.parser, as util/date uses them (helpers/isodate); a timedelta is microseconds.
   isodate: {module: helpers.isodate, alias: isodate, members: {parse_duration: parseDuration, duration_isoformat: durationIsoformat, Duration: duration}}
   dateutil: {module: helpers.isodate, alias: isodate, members: {parser.isoparse: isoparse, parser.parse: parse}}
-  # random.Random, as the tests use it: CPython's Mersenne Twister and seeding (helpers/random).
-  random: {module: helpers.random, alias: pyRandom, members: {Random: random}}
   # A subset of numpy over nested JS arrays (helpers/linalg): broadcasting and axis= as in numpy, no dtypes.
   # members: the numpy names and their helpers/linalg names; another numpy name keeps its function a stub.
   numpy: {module: helpers.linalg, alias: linalg, members: {array: array, asarray: asarray, copy: copy, add: add, subtract: subtract, multiply: multiply, divide: divide, floor_divide: floorDivide, mod: mod, power: power, negative: negative, dot: dot, matmul: matmul, cross: cross, outer: outer, tensordot: tensordot, linalg.norm: norm, linalg.inv: inverse, linalg.det: det, transpose: transpose, eye: eye, identity: identity, zeros: zeros, ones: ones, full: full, empty: empty, zeros_like: zerosLike, ones_like: onesLike, linspace: linspace, arange: arange, tile: tile, concatenate: concatenate, vstack: vstack, hstack: hstack, column_stack: columnStack, stack: stack, expand_dims: expandDims, append: append, delete: del, roll: roll, pad: pad, where: where, nonzero: nonzero, flatnonzero: flatnonzero, any: any, all: all, sum: sum, mean: mean, prod: prod, min: min, max: max, amin: amin, amax: amax, ptp: ptp, argmax: argmax, argmin: argmin, round: round, around: round, abs: abs, absolute: abs, sign: sign, sqrt: sqrt, square: square, exp: exp, log: log, sin: sin, cos: cos, tan: tan, arcsin: arcsin, arccos: arccos, arctan: arctan, arctan2: arctan2, radians: radians, degrees: degrees, deg2rad: radians, rad2deg: degrees, floor: floor, ceil: ceil, isnan: isnan, isinf: isinf, isclose: isclose, allclose: allclose, array_equal: arrayEqual, minimum: minimum, maximum: maximum, clip: clip, frombuffer: frombuffer, reshape: reshape, ravel: ravel, shape: shape, ndim: ndim, size: size, greater: greater, less: less, equal: equal, logical_and: logicalAnd, logical_or: logicalOr, logical_not: logicalNot, newaxis: newaxis, float64: float64, float32: float32, int32: int32, int64: int64, uint32: uint32, intc: intc, bool_: bool_, float_: float64, int_: int64, double: float64}}
@@ -165,29 +186,9 @@ numpy_signatures: {array: [object, dtype], asarray: [a, dtype], copy: [a], zeros
 numpy_methods: {dot: dot, copy: copy, tolist: tolist, item: item, reshape: reshape, ravel: ravel, flatten: flatten, astype: astype, sum: sum, mean: mean, min: min, max: max, any: any, all: all, argmax: argmax, argmin: argmin, round: round, clip: clip, transpose: transpose, ptp: ptp, prod: prod}
 # numpy names that are Math functions and constants when their arguments are numbers.
 numpy_math: {pi: Math.PI, e: Math.E, inf: Infinity, nan: NaN, sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan, arcsin: Math.asin, arccos: Math.acos, arctan: Math.atan, arctan2: Math.atan2, abs: Math.abs, sign: Math.sign, floor: Math.floor, ceil: Math.ceil, isnan: Number.isNaN, radians: '((v: number) => v * Math.PI / 180)', degrees: '((v: number) => v * 180 / Math.PI)'}
-# Functions of the ifcopenshell-js geom module, which rules call since `import ifcopenshell.geom` binds no local name.
-geom_functions:
-  ifcopenshell.geom.create_shape: createShape
-  ifcopenshell.geom.map_shape: mapShape
-  ifcopenshell_wrapper.map_shape: mapShape
-  ifcopenshell.ifcopenshell_wrapper.map_shape: mapShape
-  ifcopenshell_wrapper.function_item_evaluator: functionItemEvaluator
-  ifcopenshell.ifcopenshell_wrapper.function_item_evaluator: functionItemEvaluator
-  ifcopenshell_wrapper.helmert_curve_point: helmertCurvePoint
-  ifcopenshell.ifcopenshell_wrapper.helmert_curve_point: helmertCurvePoint
-# Constants of ifcopenshell_wrapper that are values of geometry settings, in the ifcopenshell-js geom module.
-geom_constants:
-  CURVES: Dimensionality.CURVES
-  SURFACES_AND_SOLIDS: Dimensionality.SURFACES_AND_SOLIDS
-  CURVES_SURFACES_AND_SOLIDS: Dimensionality.CURVES_SURFACES_AND_SOLIDS
-  TRIANGULATED: IteratorOutput.TRIANGULATED
-  NATIVE: IteratorOutput.NATIVE
-  SERIALIZED: IteratorOutput.SERIALIZED
 # In modules importing these, operators on values of unknown type go through lang (add, sub, ...), which
 # also moves dates by durations (Temporal).
 overloading_modules: [datetime, numpy]
-# Kind of values returned by runtime module functions; see `inference`.
-runtime_kinds: {}
 # numpy functions that return Python scalars or booleans rather than arrays.
 numpy_scalars: [norm, dot, allclose, isclose, any, all, sum, min, max, mean, argmax, argmin, round, isnan, isinf, cos, sin, arctan, arcsin, arccos, radians, degrees, float64, float32, int64, int32]
 # Python arithmetic operators and their runtime functions for overloaded operands.
@@ -234,15 +235,10 @@ operators:
   BitAnd: '&'
   FloorDiv: '/'  # with Math.floor around the quotient (the BinOp and AugAssign rules)
 types:
+  # re.Pattern and re.Match, with or without a type argument.
   - input: {node: Subscript, value: $value}
-    when: value | source in ["re.Pattern", "typing.Pattern", "Pattern", "re.Match", "typing.Match", "Match"]
-    output: '{{ "RegExp" if (value | source).endswith("Pattern") else "RegExpExecArray" }}'
-  - input: $value
-    when: value is not none and value.__class__.__name__ == "Attribute" and value | source in ["re.Pattern", "re.Match"]
-    output: '{{ "RegExp" if (value | source).endswith("Pattern") else "RegExpExecArray" }}'
-  # An isodate Duration where a timedelta (a number) may also be: any, as TS cannot tell them apart.
-  - input: {node: Attribute, value: {node: Name, id: isodate}, attr: Duration}
-    output: any
+    when: value | source in ["re.Pattern", "typing.Pattern", "Pattern"]
+    output: RegExp
   - input: null
     output: any
   # Dates: Temporal objects; a timedelta is a number of microseconds (Temporal, src/helpers/temporal.ts). A date hint
@@ -272,9 +268,6 @@ types:
   - input: $value
     when: value | alias_value is not none and value.__class__.__name__ == "Attribute"
     output: '{{ value | alias_value | type }}'
-  - input: $value
-    when: value | runtime_path is not none and (value | runtime_path).module == "numpy"
-    output: '{% set name = ((value | runtime_path).parts or [""])[-1] %}{{ ("helpers.linalg" | use("linalg")) ~ ".NDArray" if name in ["ndarray", "NDArray", "array"] else "boolean" if name == "bool_" else "number" }}'
   - input: {node: Attribute, value: {node: Name, id: ifcopenshell}, attr: file}
     output: ifcopenshell.File
   - input: {node: Attribute, value: {node: Name, id: ifcopenshell}, attr: entity_instance}
@@ -301,22 +294,11 @@ types:
     output: '{{ "Set" if kind == "set" else "Iterable" if kind == "Iterable" else "Array" }}<{{ element | type }}>'
   - input: {node: BinOp, op: {node: BitOr}, left: $left, right: $right}
     output: '{{ left | type }} | {{ right | type }}'
-  - input: {node: Attribute, value: {node: Name, id: $module}, attr: $name}
-    when: module in ['entity_instance'] or name == 'entity_instance'
-    output: ifcopenshell.EntityInstance
   - input: {node: Attribute}
     when: '"ifcopenshell_wrapper" in node | source or (node.value.id is defined and node.value.id | module_alias == "ifcopenshell_wrapper")'
     output: any
   - input: {node: Subscript, value: {node: Name, id: frozenset}, slice: $element}
     output: ReadonlySet<{{ element | type }}>
-  - input: {node: Subscript, value: {node: Name, id: $kind}, slice: $element}
-    when: kind in ['NotRequired', 'Required', 'ReadOnly']
-    output: '{{ element | type }}'
-  - input: {node: Name, id: entity_instance}
-    output: ifcopenshell.EntityInstance
-  - input: {node: Attribute}
-    when: node | resolve is not none
-    output: any
   - input: {node: Subscript, value: {node: Name, id: list}, slice: $element}
     output: Array<{{ element | type }}>
   - input: {node: Subscript, value: {node: Name, id: $kind}}
@@ -420,15 +402,6 @@ rules:
   - input: {node: Call, func: {node: Name, id: $name}, args: [$values], keywords: []}
     when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and name in ["all", "any"] and name not in shadowed and values | element_kind not in ["boolean", "entity"]
     output: 'Array.from<any>({{ values | iterable }}).{{ "every" if name == "all" else "some" }}({{ "helpers.compare" | use("equality") }}.truthy)'
-  - input: {node: Call, func: {node: Name, id: $name}, args: [$values], keywords: $keywords}
-    when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and name in ["min", "max"] and name not in shadowed and keywords | rejectattr("arg", "equalto", "default") | list | length == 0 and values | element_kind in ["unknown", "object", "pyobject", "sequence", "attribute"]
-    output: '{% set default = (keywords | selectattr("arg", "equalto", "default") | first) %}((items: any[]) => {% if default is defined %}items.length === 0 ? {{ default.value | emit }} : {% else %}items.length === 0 ? (() => { throw new Error("ValueError: {{ name }}() arg is an empty sequence"); })() : {% endif %}items.reduce((x: any, y: any) => {{ "helpers.compare" | use("equality") }}.order(y, x) {{ ">" if name == "max" else "<" }} 0 ? y : x))([...{{ values | iterable }}])'
-  - input: {node: Call, func: {node: Name, id: $name}, args: $args, keywords: []}
-    when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and name in ["min", "max"] and name not in shadowed and args | length > 1 and args | selectattr("__class__.__name__", "equalto", "Starred") | list | length == 0 and args | map("kind") | select("in", ["unknown", "object", "pyobject", "sequence", "attribute"]) | list
-    output: '[{% for arg in args %}{{ arg | emit }}{% if not loop.last %}, {% endif %}{% endfor %}].reduce((x: any, y: any) => {{ "helpers.compare" | use("equality") }}.order(y, x) {{ ">" if name == "max" else "<" }} 0 ? y : x)'
-  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE"] and left | kind not in ["number", "string"] and right | kind not in ["number", "string"] and (left | kind in ["unknown", "object", "pyobject", "sequence", "attribute"] or right | kind in ["unknown", "object", "pyobject", "sequence", "attribute"])
-    output: '({{ "helpers.compare" | use("equality") }}.order({{ left | emit }}, {{ right | emit }}) {{ {"Lt": "<", "LtE": "<=", "Gt": ">", "GtE": ">="}[op.__class__.__name__] }} 0)'
   # A call of a function from a dict or a list (a dispatch table): positional arguments.
   - input: {node: Call, func: {node: Subscript}, args: $args, keywords: []}
     when: args | selectattr("__class__.__name__", "equalto", "Starred") | list | length == 0
@@ -440,9 +413,6 @@ rules:
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: (left | kind == "decimal" or right | kind == "decimal") and op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE", "Eq", "NotEq"]
     output: '({% if left | kind == "decimal" %}{{ left | emit }}{% else %}{{ "helpers.decimal" | use("pyDecimal") }}.decimal({{ left | emit }}){% endif %}.compare({{ right | emit }}) {{ {"Lt": "<", "LtE": "<=", "Gt": ">", "GtE": ">=", "Eq": "===", "NotEq": "!=="}[op.__class__.__name__] }} 0)'
-  - input: {node: UnaryOp, op: {node: USub}, operand: $value}
-    when: value | kind == "decimal"
-    output: '{{ value | emit }}.neg()'
   # ~ on a boolean numpy array is the element-wise not.
   - input: {node: UnaryOp, op: {node: Invert}, operand: $value}
     when: value | kind == "ndarray"
@@ -515,7 +485,7 @@ rules:
     output: '{{ "helpers.linalg" | use("linalg") }}.get({{ ([value | emit] + (index | np_index)) | join(", ") }})'
   # The components of the matrix that map_shape gives for a placement (the rows of a 4x4 matrix).
   - input: {node: Attribute, value: $value, attr: components}
-    when: value.__class__.__name__ == "Call" and value.func | source in geom_functions and geom_functions[value.func | source] == "mapShape"
+    when: value.__class__.__name__ == "Call" and value.func | source in names.geom and names.geom[value.func | source] == "mapShape"
     output: '{{ "geom.index" | use("geom") }}.matrixComponents({{ value | emit }})'
   # Methods of numpy arrays: functions of helpers/linalg (numpy_methods), keywords placed by np_args.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: $keywords}
@@ -540,10 +510,6 @@ rules:
   - input: {node: Call, func: $callee, args: $args, keywords: $keywords}
     when: callee | source in inline_numpy
     output: '{% set name = (callee | source).split(".")[-1] %}{% set a, b = (args + [none, none])[:2] %}{% set ok = args | length == 2 and keywords | rejectattr("arg", "in", ["atol", "rtol"]) | list | length == 0 and keywords | map(attribute="value") | rejectattr("__class__.__name__", "equalto", "Constant") | list | length == 0 and (name == "isclose" and a | kind == "number" and b | kind == "number" or name == "allclose" and a.elts is defined and b.elts is defined and a.elts | length == b.elts | length and (a.elts + b.elts) | map("kind") | reject("equalto", "number") | list | length == 0) %}{% if not ok %}{{ "helpers.linalg" | use("linalg") }}.{{ name }}({{ name | np_args(args, keywords) | join(", ") }}){% else %}{% set atol = (keywords | selectattr("arg", "equalto", "atol") | first).value.value if keywords | selectattr("arg", "equalto", "atol") | list else 1e-08 %}{% set rtol = (keywords | selectattr("arg", "equalto", "rtol") | first).value.value if keywords | selectattr("arg", "equalto", "rtol") | list else 1e-05 %}{% macro close(x, y) %}Math.abs(({{ x | emit }}) - ({{ y | emit }})) <= {{ atol }} + {{ rtol }} * Math.abs({{ y | emit }}){% endmacro %}({% if a.elts is defined %}{% for x in a.elts %}{{ close(x, b.elts[loop.index0]) }}{% if not loop.last %} && {% endif %}{% endfor %}{% else %}{{ close(a, b) }}{% endif %}){% endif %}'
-  # np.float64(x), np.int32(x) and other numpy scalar types: numbers.
-  - input: {node: Call, func: $callee, args: [$value], keywords: []}
-    when: callee | runtime_path is not none and (callee | runtime_path).module == "numpy" and (callee | runtime_path).parts | join(".") in ["float64", "float32", "float_", "double", "int32", "int64", "int_", "intc", "uint32", "bool_"]
-    output: '{% set name = (callee | runtime_path).parts | join(".") %}{% if name.startswith("float") or name == "double" %}Number({{ value | emit }}){% elif name == "bool_" %}Boolean({{ value | emit }}){% else %}Math.trunc(Number({{ value | emit }})){% endif %}'
   # numpy functions of numbers that are Math functions; of arrays and with keywords, helpers/linalg.
   - input: {node: Call, func: $callee, args: $args, keywords: $keywords}
     when: callee | runtime_path is not none and (callee | runtime_path).module == "numpy" and ((callee | runtime_path).parts | join(".") not in numpy_math or keywords or args | map("kind") | reject("equalto", "number") | list) and (callee | runtime_path).parts | join(".") in runtime_modules.numpy.members
@@ -602,10 +568,6 @@ rules:
   - input: {node: Call, func: $callee, args: [{node: Starred, value: $lists}], keywords: []}
     when: callee | source in ["itertools.chain", "chain"]
     output: 'Array.from<any>({{ lists | iterable }}).flatMap((v: any) => [...v])'
-  # itertools.chain(a, b): one array with the items of a and then of b.
-  - input: {node: Call, func: $callee, args: $args, keywords: []}
-    when: callee | source in ["itertools.chain", "chain"] and args | selectattr("__class__.__name__", "equalto", "Starred") | list | length == 0
-    output: '[{% for arg in args %}...{{ arg | iterable }}{% if not loop.last %}, {% endif %}{% endfor %}]'
   # Schema declarations are not downcast: methods of one declaration class need an explicit cast.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: enumeration_items}, args: [], keywords: []}
     when: not (value.__class__.__name__ == "Call" and value.func.attr is defined and value.func.attr == "as_enumeration_type")
@@ -645,10 +607,6 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: time}, args: [], keywords: []}
     when: value | source in ["datetime.datetime.min", "datetime.min"]
     output: 'new {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainTime()'
-  # datetime.timestamp() of a naive datetime: seconds since the epoch, in the local time zone as in Python.
-  - input: {node: Call, func: {node: Attribute, value: $value, attr: timestamp}, args: [], keywords: []}
-    when: value | kind == "datetime"
-    output: '({{ value | emit }}.toZonedDateTime({{ "helpers.temporal" | use("temporal") }}.Temporal.Now.timeZoneId()).epochMilliseconds / 1000)'
   - input: {node: Call, func: $callee, args: $args, keywords: []}
     when: callee | source in ["datetime.date.fromisoformat", "date.fromisoformat"]
     output: '{{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDate.from({{ args[0] | emit }})'
@@ -662,9 +620,6 @@ rules:
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in ["Add", "Sub"] and left | kind in ['datetime', 'date']
     output: '{% set sign = "" if op.__class__.__name__ == "Add" else "-" %}{% if right | kind != "number" %}{{ "a date plus or minus a value that is not a duration" | unsupported }}{% elif left | kind == "datetime" %}{{ left | emit }}.add({ microseconds: {{ sign }}({{ right | emit }}) }){% else %}{{ left | emit }}.add({ days: Math.floor({{ sign }}({{ right | emit }}) / 86400000000) }){% endif %}'
-  - input: {node: BinOp, left: $left, op: {node: Add}, right: $right}
-    when: right | kind in ['datetime', 'date']
-    output: '{% if left | kind != "number" %}{{ "a date plus a value that is not a duration" | unsupported }}{% elif right | kind == "datetime" %}{{ right | emit }}.add({ microseconds: {{ left | emit }} }){% else %}{{ right | emit }}.add({ days: Math.floor(({{ left | emit }}) / 86400000000) }){% endif %}'
   - input: {node: AugAssign, target: $target, op: $op, value: $value}
     when: op.__class__.__name__ in ["Add", "Sub"] and target | kind in ['datetime', 'date'] and not (value.__class__.__name__ == "Call" and value.func | source in ["relativedelta", "dateutil.relativedelta.relativedelta"])
     output: '{% set sign = "" if op.__class__.__name__ == "Add" else "-" %}{% if value | kind != "number" %}{{ "a date plus or minus a value that is not a duration" | unsupported }}{% elif target | kind == "datetime" %}{{ target | emit }} = {{ target | emit }}.add({ microseconds: {{ sign }}({{ value | emit }}) });{% else %}{{ target | emit }} = {{ target | emit }}.add({ days: Math.floor({{ sign }}({{ value | emit }}) / 86400000000) });{% endif %}'
@@ -674,22 +629,12 @@ rules:
   - input: {node: Attribute, value: $value, attr: $name}
     when: name in ["days", "seconds", "microseconds"] and value | kind == "number"
     output: '{% set x = value | emit %}{% if name == "days" %}Math.floor({{ x }} / 86400000000){% elif name == "seconds" %}Math.floor(((({{ x }}) % 86400000000) + 86400000000) % 86400000000 / 1000000){% else %}((({{ x }}) % 1000000) + 1000000) % 1000000{% endif %}'
-  - input: {node: Attribute, attr: tzinfo}
-    output: 'null'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: [], keywords: []}
     when: method in ["date", "time", "weekday"] and value | kind in ["datetime", "date"]
     output: '{% if method == "date" %}{{ value | emit }}.toPlainDate(){% elif method == "time" %}{{ value | emit }}.toPlainTime(){% else %}({{ value | emit }}.dayOfWeek - 1){% endif %}'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: replace}, args: [], keywords: $keywords}
     when: value | kind in ["datetime", "date", "time"] or value.__class__.__name__ == "Call" and value.func.attr is defined and value.func.attr in ["astimezone", "now", "combine"]
     output: '{{ value | emit }}.with({{ "{" }} {% for k in keywords if k.arg != "tzinfo" %}{% if k.arg == "microsecond" %}millisecond: Math.floor({{ k.value | emit }} / 1000), microsecond: {{ k.value | emit }} % 1000, nanosecond: 0, {% else %}{{ k.arg }}: {{ k.value | emit }}, {% endif %}{% endfor %}{{ "}" }})'
-  # date += relativedelta(years=..., months=...): calendar years and months, clamped to the month end.
-  - input: {node: AugAssign, target: $target, op: {node: Add}, value: {node: Call, func: $callee, args: [],
-      keywords: $keywords}}
-    when: callee | source in ["relativedelta", "dateutil.relativedelta.relativedelta"]
-    output: '{{ target | emit }} = {{ target | emit }}.add({{ "{" }} {% for k in keywords %}{{ k.arg }}: {{ k.value | emit }}, {% endfor %}{{ "}" }});'
-  # sum(values, start)
-  - input: {node: Call, func: {node: Name, id: sum}, args: [$values, $start], keywords: []}
-    output: 'Array.from<any>({{ values | iterable }}).reduce((a: any, b: any) => a + b, {{ start | emit }})'
   # file.header.file_name.time_stamp and similar: the native STEP header API.
   - input: {node: Assign, targets: [{node: Attribute, attr: $field, value: {node: Attribute, attr: $group,
       value: {node: Attribute, attr: header, value: $file}}}], value: $value}
@@ -713,6 +658,9 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: []}
     when: method in ["all_attributes", "all_inverse_attributes", "attribute_count", "attribute_index", "attribute_by_index", "derived", "is_abstract", "supertype", "subtypes"] and value | kind != "entity" and not (value.__class__.__name__ == "Call" and value.func.attr is defined and value.func.attr == "as_entity")
     output: '{{ value | emit }}.asEntity().{{ method | camel }}({{ args | map("emit") | join(", ") }})'
+  # declared_type() of a simple type: Python gives its name ("real"), the WASM build its kind ("REAL").
+  - input: {node: Call, func: {node: Attribute, value: {node: Call, func: {node: Attribute, value: $value, attr: as_simple_type}, args: []}, attr: declared_type}, args: [], keywords: []}
+    output: '{{ value | emit }}.asSimpleType()!.kind().toLowerCase()'
   # declared_type() is a method of named, simple and type declarations: cast explicitly.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: declared_type}, args: [], keywords: []}
     output: '{% if value | is_cast_declaration %}{{ value | emit }}.declaredType(){% else %}{{ "declared_type() of a declaration that is not cast: cast it with as_named_type() or as_type_declaration()" | unsupported }}{% endif %}'
@@ -725,6 +673,18 @@ rules:
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE", "Eq", "NotEq"] and left | kind not in ["string", "datetime", "date", "time", "entity", "set", "dict", "map", "array"] and right | kind not in ["string", "datetime", "date", "time", "entity", "set", "dict", "map", "array"] and not (left.__class__.__name__ == "Constant" and left.value is none or right.__class__.__name__ == "Constant" and right.value is none) and (left | kind == "ndarray" or right | kind == "ndarray" or "numpy" in imported_modules and (left | kind in ["unknown", "object"] or right | kind in ["unknown", "object"]))
     output: '{{ "helpers.linalg" | use("linalg") }}.{{ {"Lt": "less", "LtE": "lessEqual", "Gt": "greater", "GtE": "greaterEqual", "Eq": "equal", "NotEq": "notEqual"}[op.__class__.__name__] }}({{ left | emit }}, {{ right | emit }})'
+  # x == None and x != None: a null check.
+  - input: {node: Compare, left: $left, ops: [$op], comparators: [{node: Constant, value: null}]}
+    when: op.__class__.__name__ in ["Eq", "NotEq"]
+    output: '({{ left | emit }} {{ "==" if op.__class__.__name__ == "Eq" else "!=" }} null)'
+  # == and != of two sets of numbers, strings or entities: the same size, and each item of one is in the other.
+  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
+    when: op.__class__.__name__ in ["Eq", "NotEq"] and left | kind in ["set", "set-nonempty"] and right | kind in ["set", "set-nonempty"] and left | element_kind in ["number", "string", "entity"] and right | element_kind in ["number", "string", "entity"]
+    output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}((a: Set<any>, b: Set<any>) => a.size === b.size && [...a].every(v => b.has(v)))({{ left | emit }}, {{ right | emit }})'
+  # == and != of two sequences of numbers, strings or entities: the same length and the same items in order.
+  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
+    when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["array", "sequence"] or left.__class__.__name__ in ["List", "Tuple"]) and (right | kind in ["array", "sequence"] or right.__class__.__name__ in ["List", "Tuple"]) and left | element_kind in ["number", "string", "entity", "boolean"] and right | element_kind in ["number", "string", "entity", "boolean"]
+    output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}((a: readonly any[] | null, b: readonly any[] | null) => a != null && b != null && a.length === b.length && a.every((v, i) => v === b[i]))({{ left | emit }}, {{ right | emit }})'
   # == and != of sets, dicts and lists compare items, as in Python (helpers/compare).
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or right | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or left.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"] or right.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"])
@@ -738,18 +698,9 @@ rules:
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE"] and (left | kind in ["unknown", "object"] or right | kind in ["unknown", "object"]) and left | kind not in ["number", "string"] and right | kind not in ["number", "string"] and left.__class__.__name__ != "Constant" and right.__class__.__name__ != "Constant"
     output: '{{ "ordering of values of unknown type" | unsupported }}'
-  # logging: the console. getLogger() gives the console; its methods take the same %s arguments.
-  - input: {node: Call, func: $callee}
-    when: callee | source in ["logging.getLogger", "getLogger"]
-    output: console
-  - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: []}
-    when: method in ["debug", "info", "warning", "error", "critical", "exception"] and value | source in ["logger", "log", "logging"]
-    output: 'console.{{ {"debug": "debug", "info": "info", "warning": "warn", "error": "error", "critical": "error", "exception": "error"}[method] }}({{ args | map("emit") | join(", ") }})'
   # Matrix multiplication of vectors and matrices.
   - input: {node: BinOp, left: $left, op: {node: MatMult}, right: $right}
     output: '{{ "helpers.linalg" | use("linalg") }}.matmul({{ left | emit }}, {{ right | emit }})'
-  - input: {node: AugAssign, target: $target, op: {node: MatMult}, value: $value}
-    output: '{{ target | emit }} = {{ "helpers.linalg" | use("linalg") }}.matmul({{ target | emit }}, {{ value | emit }});'
   # A misspelled file.createIfc... call in the Python source fails there too: keep it a stub.
   - input: {node: Call, func: {node: Attribute, attr: $name}}
     when: name.startswith("creatIfc")
@@ -832,11 +783,6 @@ rules:
     output: ''
   - input: {node: AnnAssign, target: $name, annotation: {node: Name, id: TypeAlias}, value: $type}
     output: export type {{ name | emit }} = {{ type | type }};
-  # Methods only entity declarations have; entity.declaration may also be a type declaration (IfcLabel values).
-  - input: {node: Call, func: {node: Attribute, value: {node: Attribute, value: $value, attr: declaration},
-      attr: $method}, args: $args, keywords: []}
-    when: method in ["all_attributes", "all_inverse_attributes", "attribute_count", "attribute_index", "attribute_by_index", "derived", "is_abstract", "supertype", "subtypes"]
-    output: '{{ value | emit }}.declaration().asEntity().{{ method | camel }}({{ args | map("emit") | join(", ") }})'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: is_entity}, args: [], keywords: []}
     output: '({{ value | emit }}.declaration().asEntity() !== null)'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: isoformat}, args: [], keywords: []}
@@ -864,9 +810,9 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $name}}
     when: name == "assign_header_from" and value | kind == "file"
     output: '{{ ("ifcopenshell.file." ~ name ~ " is not exposed") | unsupported }}'
-  - input: {node: Attribute, attr: $name}
-    when: name in geom_constants and ((node | source).startswith("ifcopenshell.ifcopenshell_wrapper.") or (node | source).startswith("ifcopenshell_wrapper."))
-    output: '{{ "geom.index" | use("geom") }}.{{ geom_constants[name] }}'
+  # The enums of ifcopenshell.geom (Dimensionality, IteratorOutput) are in the geom module of ifcopenshell-js.
+  - input: {node: Attribute, value: {node: Attribute, value: {node: Attribute, value: {node: Name, id: ifcopenshell}, attr: geom}, attr: $enum}, attr: $member}
+    output: '{{ "geom.index" | use("geom") }}.{{ enum }}.{{ member }}'
   - input: {node: Attribute, attr: $name}
     when: (name == name.upper() and name | length > 1) and ((node | source).startswith("ifcopenshell.ifcopenshell_wrapper.") or (node | source).startswith("ifcopenshell_wrapper."))
     output: '{{ ("native constant ifcopenshell_wrapper." ~ name ~ " is not exposed") | unsupported }}'
@@ -875,14 +821,14 @@ rules:
     when: callee | source == "ifcopenshell.geom.settings"
     output: 'new {{ "geom.index" | use("geom") }}.Settings()'
   - input: {node: Call, func: $callee, args: $args, keywords: []}
-    when: callee | source in geom_functions
-    output: '{{ "geom.index" | use("geom") }}.{{ geom_functions[callee | source] }}({{ args | map("emit") | join(", ") }})'
+    when: callee | source in names.geom
+    output: '{{ "geom.index" | use("geom") }}.{{ names.geom[callee | source] }}({{ args | map("emit") | join(", ") }})'
   - input: {node: Call, func: $callee, args: $args, keywords: $keywords}
     when: callee | runtime_path is not none and (callee | runtime_path).module != "re"
     output: '{{ callee | emit }}({{ args | map("emit") | join(", ") }}{% if keywords %}{% if args %}, {% endif %}{ {% for keyword in keywords %}{% if keyword.arg is none %}...{{ "helpers.collections" | use("tupleKeys") }}.keywords({{ keyword.value | emit }}){% else %}{{ keyword.arg | camel }}: {{ keyword.value | emit }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} }{% endif %})'
   - input: $value
     when: value.__class__.__name__ in ["Name", "Attribute"] and value | runtime_path is not none
-    output: '{% set path = value | runtime_path %}{% if path.module == "math" %}{{ math_functions[path.parts[0]] if path.parts[0] in math_functions else math_constants[path.parts[0]] }}{% else %}{% set spec = runtime_modules[path.module] %}{% if spec.module is none %}{{ ((value | source) ~ " (no rule for this use of the module)") | unsupported }}{% endif %}{% set name = path.parts | join(".") %}{% if path.module == "numpy" and name in numpy_math %}{{ numpy_math[name] }}{% elif spec.members is defined and path.parts %}{% if name not in spec.members %}{{ ((value | source) ~ " (not in " ~ spec.module ~ ")") | unsupported }}{% endif %}{{ spec.module | use(spec.alias) }}.{{ spec.members[name] }}{% else %}{{ spec.module | use(spec.alias) }}{% if spec.prefix is defined %}.{{ spec.prefix }}{% endif %}{% for part in path.parts %}.{{ part | camel }}{% endfor %}{% endif %}{% endif %}'
+    output: '{% set path = value | runtime_path %}{% if path.module == "math" %}{{ names.math[path.parts[0]] }}{% else %}{% set spec = runtime_modules[path.module] %}{% if spec.module is none %}{{ ((value | source) ~ " (no rule for this use of the module)") | unsupported }}{% endif %}{% set name = path.parts | join(".") %}{% if path.module == "numpy" and name in numpy_math %}{{ numpy_math[name] }}{% elif spec.members is defined and path.parts %}{% if name not in spec.members %}{{ ((value | source) ~ " (not in " ~ spec.module ~ ")") | unsupported }}{% endif %}{{ spec.module | use(spec.alias) }}.{{ spec.members[name] }}{% else %}{{ spec.module | use(spec.alias) }}{% if spec.prefix is defined %}.{{ spec.prefix }}{% endif %}{% for part in path.parts %}.{{ part | camel }}{% endfor %}{% endif %}{% endif %}'
   # Python sets an attribute of an entity by position: entity[i] = value.
   - input: {node: Assign, targets: [{node: Subscript, value: $container, slice: $index}], value: $value}
     when: container | kind == "entity" and (index | kind == "number" or index.__class__.__name__ == "Constant" and index.value is integer)
@@ -890,11 +836,6 @@ rules:
   - input: {node: AugAssign, target: {node: Subscript, value: $container, slice: $index}, op: $op, value: $value}
     when: op.__class__.__name__ in numpy_operators and (container | kind == "ndarray" or overloading and container | kind == "unknown" and not (index.__class__.__name__ == "Constant" and index.value is string)) and index.__class__.__name__ != "Tuple"
     output: '{% set item = (container | emit) ~ "[" ~ (index | emit) ~ "]" %}{{ item }} = {{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ item }}, {{ value | emit }});'
-  # m[i, j] += x on a matrix: the item of a row.
-  - input: {node: AugAssign, target: {node: Subscript, value: $container, slice: {node: Tuple, elts: $elts}}, op: $op,
-      value: $value}
-    when: container | kind == "ndarray" and elts | length == 2 and elts | selectattr("__class__.__name__", "equalto", "Slice") | list | length == 0 and op.__class__.__name__ in ["Add", "Sub", "Mult", "Div"] and value | kind == "number"
-    output: '{{ container | emit }}[{{ elts[0] | emit }}][{{ elts[1] | emit }}] {{ {"Add": "+", "Sub": "-", "Mult": "*", "Div": "/"}[op.__class__.__name__] }}= {{ value | emit }};'
   - input: {node: AugAssign, target: $target, op: $op, value: $value}
     when: op.__class__.__name__ in numpy_operators and (target | kind == "ndarray" or value | kind == "ndarray")
     output: '{{ target | emit }} = {{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ target | emit }}, {{ value | emit }});'
@@ -926,9 +867,6 @@ rules:
     output: ''
   - input: {node: Expr, value: $value}
     output: '{{ value | emit }};'
-  - input: {node: Return, value: null}
-    when: generator
-    output: return yielded;
   - input: {node: Assert, test: $test, msg: $message}
     output: 'if (!({{ test | condition }})) throw new Error({{ ("AssertionError: " ~ (test | source)[:200]) | tojson if message is none else message | emit if message | kind == "string" or message.__class__.__name__ == "JoinedStr" else "String(" ~ (message | emit) ~ ")" }});'
   - input: {node: Return, value: $value}
@@ -992,9 +930,6 @@ rules:
   - input: {node: AugAssign, target: $target, op: {node: Add}, value: $value}
     when: target | kind == "array" or value | kind == "array"
     output: '{{ target | emit }}.push(...{{ value | iterable }});'
-  - input: {node: AugAssign, target: $target, op: {node: Add}, value: $value}
-    when: target | kind not in ["number", "string"] and value | kind not in ["number", "string"] and value.__class__.__name__ not in ["Constant", "JoinedStr"]
-    output: '{% if target | kind == "array" %}{{ target | emit }}.push(...{{ value | emit }});{% else %}{{ "+= on values of unknown type" | unsupported }}{% endif %}'
   - input: {node: AugAssign, target: $target, op: $op, value: $value}
     output: '{% if op.__class__.__name__ == "FloorDiv" %}{{ target | emit }} = Math.floor({{ target | emit }} / {{ value | emit }});{% else %}{{ target | emit }} {{ op | emit }}= {{ value | emit }};{% endif %}'
   - input: {node: ClassDef, name: $name, body: $body}
@@ -1076,8 +1011,6 @@ rules:
       {% if generator %}  return yielded;
       {% elif name != "__init__" and body[-1].__class__.__name__ not in ["Return", "Raise"] and (returns is none or not (returns.value is defined and returns.value is none)) %}  return null;
       {% endif %}}
-  - input: {node: Raise, exc: null}
-    output: throw error;
   - input: {node: Raise, exc: {node: Call, func: {node: Name, id: $kind}, args: $args}}
     output: 'throw new Error({{ args[0] | emit if args else (kind | literal) }});'
   - input: {node: Raise, exc: $value}
@@ -1121,9 +1054,6 @@ rules:
   - input: {node: Call, func: $callee, args: $parts, keywords: []}
     when: callee | source == "os.path.join"
     output: '[{{ parts | map("emit") | join(", ") }}].join("/")'
-  - input: {node: Call, func: {node: Attribute, value: {node: Name, id: json}, attr: load}, args: [$file],
-      keywords: []}
-    output: '{% if file.__class__.__name__ == "Call" and file.func.id is defined and file.func.id == "open" %}{{ "file access with open()" | unsupported }}{% else %}JSON.parse({{ file | emit }}.read()){% endif %}'
   - input: {node: Global}
     output: ''
   - input: {node: Nonlocal}
@@ -1307,9 +1237,6 @@ rules:
       keywords: []}
     when: '"dict" not in shadowed and args | length in [1, 2] and args[0] | element_kind in ["entity", "number", "string"]'
     output: '{% set fill = args[1] | emit if args | length == 2 else "null" %}{% if args[0] | element_kind == "string" %}Object.fromEntries([...{{ args[0] | iterable }}].map((k: string) => [k, {{ fill }}])){% else %}new Map<any, any>([...{{ args[0] | iterable }}].map((k: any) => [k, {{ fill }}] as const)){% endif %}'
-  - input: {node: Call, func: {node: Name, id: dict}, args: [$values], keywords: []}
-    when: '"dict" not in shadowed'
-    output: '{% set k = values | kind %}{% if k == "dict" %}({ ...{{ values | emit }} }){% elif k == "map" %}new Map<any, any>({{ values | emit }}){% elif k == "array" %}Object.fromEntries({{ values | emit }}){% else %}{{ "dict() of a value of unknown type" | unsupported }}{% endif %}'
   - input: {node: Call, func: {node: Name, id: map}, args: [$function, $values], keywords: []}
     when: '"map" not in shadowed'
     output: 'Array.from<any, any>({{ values | iterable }}, (v: any) => ({{ function | emit }})(v))'
@@ -1355,9 +1282,6 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: []}
     when: value | kind == "path" and method in ["absolute", "resolve", "joinpath"]
     output: '{% if method == "joinpath" %}[{{ value | emit }}, {{ args | map("emit") | join(", ") }}].join("/"){% else %}{{ value | emit }}{% endif %}'
-  - input: {node: BinOp, left: $left, op: {node: Div}, right: $right}
-    when: left | kind == "path"
-    output: '[{{ left | emit }}, {{ right | emit }}].join("/")'
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: ifcopenshell}, attr: open}, args: [$path],
       keywords: []}
     output: 'ifcopenshell.openPath(String({{ path | emit }}))'
@@ -1371,13 +1295,11 @@ rules:
     # JS has one number type, so a float such as 85.0 arrives as 85. A float check guarding code that reads the
     # checked value (marked reads_checked) accepts any number; one that only picks between int and float
     # behaviour, such as IfcReal or IfcInteger, keeps testing for a non-integer.
-    output: '({% for kind in (kinds.elts if kinds.elts is defined else [kinds]) %}{% set name = kind.attr if kind.attr is defined else kind.id %}{% if kind | source in ["re.Pattern", "typing.Pattern"] %}{{ value | emit }} instanceof RegExp{% elif kind | runtime_path is not none %}Object({{ value | emit }}) instanceof {{ kind | emit }}{% elif name == "str" %}typeof {{ value | emit }} === "string"{% elif name == "int" %}(typeof {{ value | emit }} === "number" && Number.isInteger({{ value | emit }})){% elif name == "float" %}{% if node.reads_checked is defined or (value.attr is defined and value.attr == "wrappedValue") %}typeof {{ value | emit }} === "number"{% else %}(typeof {{ value | emit }} === "number" && !Number.isInteger({{ value | emit }})){% endif %}{% elif name == "bool" %}typeof {{ value | emit }} === "boolean"{% elif name == "Iterable" %}({{ value | emit }} != null && typeof Object({{ value | emit }})[Symbol.iterator] === "function" && !({{ value | emit }} instanceof ifcopenshell.EntityInstance)){% elif name == "Sequence" %}(Array.isArray({{ value | emit }}) || typeof {{ value | emit }} === "string"){% elif name == "bytes" %}{{ value | emit }} instanceof Uint8Array{% elif name in ["list", "tuple"] %}Array.isArray({{ value | emit }}){% elif name == "set" %}{{ value | emit }} instanceof Set{% elif name == "dict" %}({{ value | emit }} !== null && Object.getPrototypeOf({{ value | emit }}) === Object.prototype){% elif name == "entity_instance" %}{{ value | emit }} instanceof ifcopenshell.EntityInstance{% elif name == "file" %}{{ value | emit }} instanceof ifcopenshell.File{% elif name == "datetime" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime{% elif name == "date" %}({{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDate || {{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime){% elif name == "time" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainTime{% elif name == "timedelta" %}typeof {{ value | emit }} === "number"{% elif kind.__class__.__name__ == "Name" and kind.id in classes or kind | is_class %}{{ value | emit }} instanceof {{ kind | emit }}{% elif name in wrapper_classes %}{{ "helpers.schema" | use("schemaWrappers") }}.isInstance({{ value | emit }}, {{ wrapper_classes[name] | literal }}){% else %}{{ ("isinstance of " ~ (kind | source) ~ ", a type with no TS check") | unsupported }}{% endif %}{% if not loop.last %} || {% endif %}{% endfor %})'
+    output: '({% for kind in (kinds.elts if kinds.elts is defined else [kinds]) %}{% set name = kind.attr if kind.attr is defined else kind.id %}{% if kind | source in ["re.Pattern", "typing.Pattern"] %}{{ value | emit }} instanceof RegExp{% elif kind | runtime_path is not none %}Object({{ value | emit }}) instanceof {{ kind | emit }}{% elif name == "str" %}typeof {{ value | emit }} === "string"{% elif name == "int" %}(typeof {{ value | emit }} === "number" && Number.isInteger({{ value | emit }})){% elif name == "float" %}{% if node.reads_checked is defined or (value.attr is defined and value.attr == "wrappedValue") %}typeof {{ value | emit }} === "number"{% else %}(typeof {{ value | emit }} === "number" && !Number.isInteger({{ value | emit }})){% endif %}{% elif name == "bool" %}typeof {{ value | emit }} === "boolean"{% elif name == "Iterable" %}({{ value | emit }} != null && typeof Object({{ value | emit }})[Symbol.iterator] === "function" && !({{ value | emit }} instanceof ifcopenshell.EntityInstance)){% elif name == "Sequence" %}(Array.isArray({{ value | emit }}) || typeof {{ value | emit }} === "string"){% elif name == "bytes" %}{{ value | emit }} instanceof Uint8Array{% elif name in ["list", "tuple"] %}Array.isArray({{ value | emit }}){% elif name == "set" %}{{ value | emit }} instanceof Set{% elif name == "dict" %}({{ value | emit }} !== null && Object.getPrototypeOf({{ value | emit }}) === Object.prototype){% elif name == "entity_instance" %}{{ value | emit }} instanceof ifcopenshell.EntityInstance{% elif name == "file" %}{{ value | emit }} instanceof ifcopenshell.File{% elif name == "datetime" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime{% elif name == "date" %}({{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDate || {{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime){% elif name == "time" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainTime{% elif name == "timedelta" %}typeof {{ value | emit }} === "number"{% elif kind.__class__.__name__ == "Name" and kind.id in classes or kind | is_class %}{{ value | emit }} instanceof {{ kind | emit }}{% elif name in names.wrapper_classes %}{{ value | emit }} instanceof ifcopenshell.ifcopenshell.{{ names.wrapper_classes[name] }}{% else %}{{ ("isinstance of " ~ (kind | source) ~ ", a type with no TS check") | unsupported }}{% endif %}{% if not loop.last %} || {% endif %}{% endfor %})'
   - input: {node: Call, func: {node: Name, id: len}, args: [$value], keywords: []}
     output: '{% set k = value | kind %}{% if k in ["array", "string", "sequence", "ndarray"] %}{{ value | emit }}.length{% elif k in ["set", "map"] %}{{ value | emit }}.size{% elif k == "dict" %}Object.keys({{ value | emit }}).length{% elif k == "entity" %}{{ value | emit }}.attributes().length{% else %}{{ ("len() of a value of unknown type: " ~ (value | source)[:60]) | unsupported }}{% endif %}'
   - input: {node: Call, func: {node: Name, id: set}, args: $args, keywords: []}
     output: '{% if args and (args[0] | element_kind) == "array" %}new Set<any>(Array.from<any>({{ args[0] | iterable }}, {{ "helpers.collections" | use("tupleKeys") }}.key)){% else %}new Set<any>({{ args | map("iterable") | join(", ") }}){% endif %}'
-  - input: {node: Call, func: {node: Name, id: dict}, args: [], keywords: []}
-    output: '{}'
   - input: {node: Call, func: {node: Name, id: enumerate}, args: [$values], keywords: []}
     output: 'Array.from<any>({{ values | iterable }}).entries()'
   - input: {node: Call, func: {node: Name, id: enumerate}, args: [$values, $start], keywords: []}
@@ -1420,8 +1342,8 @@ rules:
       args: $args, keywords: []}
     output: 'ifcopenshell.schemaByName({{ args | map("emit") | join(", ") }})'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: $keywords}
-    when: method in methods and keywords and node.func | resolve is none
-    output: '{{ value | emit }}.{{ methods[method] }}({{ args | map("emit") | join(", ") }}{% if args %}, {% endif %}{ {% for keyword in keywords %}{% if keyword.arg is none %}...{{ "helpers.collections" | use("tupleKeys") }}.keywords({{ keyword.value | emit }}){% else %}{{ keyword.arg | camel }}: {{ keyword.value | emit }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} })'
+    when: method in names.methods and keywords and node.func | resolve is none
+    output: '{{ value | emit }}.{{ names.methods[method] }}({{ args | map("emit") | join(", ") }}{% if args %}, {% endif %}{ {% for keyword in keywords %}{% if keyword.arg is none %}...{{ "helpers.collections" | use("tupleKeys") }}.keywords({{ keyword.value | emit }}){% else %}{{ keyword.arg | camel }}: {{ keyword.value | emit }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} })'
   - input: {node: Lambda, args: $arguments, body: $body}
     output: '(({% for a in arguments.args %}{{ a.arg | ident }}: any{% if not loop.last or arguments.vararg %}, {% endif %}{% endfor %}{% if arguments.vararg %}...{{ arguments.vararg.arg | ident }}: any[]{% endif %}) => {{ body | emit }})'
   - input: {node: JoinedStr, values: $values}
@@ -1447,9 +1369,6 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: [$items], keywords: []}
     when: method in ["difference_update", "intersection_update"]
     output: '{% if method == "difference_update" %}Array.from<any>({{ items | iterable }}).forEach((v: any) => {{ value | emit }}.delete(v)){% else %}((keep: Set<any>) => [...{{ value | emit }}].forEach((v: any) => keep.has(v) || {{ value | emit }}.delete(v)))(new Set<any>({{ items | iterable }})){% endif %}'
-  - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: [$needle], keywords: []}
-    when: method in ["find", "rfind"] and node.func | resolve is none
-    output: '{{ value | emit }}.{{ "indexOf" if method == "find" else "lastIndexOf" }}({{ needle | emit }})'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: setdefault}, args: [$key, $default], keywords: []}
     output: '({{ value | emit }}[{{ key | emit }}] ??= {{ default | emit }})'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: insert}, args: [$index, $item], keywords: []}
@@ -1457,9 +1376,6 @@ rules:
   - input: {node: Call, func: $callee, args: $args, keywords: []}
     when: callee.__class__.__name__ == "Name" and callee.id in shadowed and (callee | signature is none or (node | bind(callee | signature)).error is not none)
     output: '{{ callee | emit }}({{ args | map("emit") | join(", ") }})'
-  - input: {node: Call, func: {node: Name, id: next}, args: [{node: Call, func: {node: Name, id: iter}, args: [$values],
-      keywords: []}, $default], keywords: []}
-    output: ({{ values | emit }}[0] ?? {{ default | emit }})
   - input: {node: Call, func: {node: Name, id: getattr}, args: [$value, $key, $default], keywords: []}
     output: '({{ key | emit }} in Object({{ value | emit }}) ? {{ value | emit }}[{{ key | emit }}] : {{ default | emit }})'
   - input: {node: Call, func: {node: Name, id: range}, args: [$stop], keywords: []}
@@ -1478,20 +1394,16 @@ rules:
   # set.add and set.discard of a tuple: the one array for its items (helpers/collections).
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: [$item], keywords: []}
     when: method in ["add", "discard"] and value | kind in ["set", "set-nonempty"] and (item.__class__.__name__ == "Tuple" or item | kind in ["array", "sequence"])
-    output: '{{ value | emit }}.{{ methods[method] }}({{ item | mapkey }})'
+    output: '{{ value | emit }}.{{ names.methods[method] }}({{ item | mapkey }})'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: []}
-    when: method in methods and node.func | resolve is none
-    output: '{{ value | emit }}.{{ methods[method] }}({% for arg in args %}{% if method in ["replace", "startswith", "endswith"] and arg | kind not in ["string", "pattern"] or method == "index" and (value | kind == "string" or value.__class__.__name__ == "Constant") and arg.__class__.__name__ != "Constant" %}String({{ arg | emit }}){% elif method == "index" and value.__class__.__name__ in ["Tuple", "List"] and arg.__class__.__name__ == "Name" %}({{ arg | emit }} as any){% else %}{{ arg | emit }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %})'
+    when: method in names.methods and node.func | resolve is none
+    output: '{{ value | emit }}.{{ names.methods[method] }}({% for arg in args %}{% if method in ["replace", "startswith", "endswith"] and arg | kind not in ["string", "pattern"] or method == "index" and (value | kind == "string" or value.__class__.__name__ == "Constant") and arg.__class__.__name__ != "Constant" %}String({{ arg | emit }}){% elif method == "index" and value.__class__.__name__ in ["Tuple", "List"] and arg.__class__.__name__ == "Name" %}({{ arg | emit }} as any){% else %}{{ arg | emit }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %})'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: $keywords}
-    when: method not in python_methods and method not in methods and not method.startswith("_") and node.func | resolve is none and node.func | signature is none and value | resolve is none and (value.id is not defined or value.id not in ["ifcopenshell", "self"]) and (value.__class__.__name__ == "Call" or value | source | truncate(13, True, "", 0) != "ifcopenshell.")
+    when: method not in python_methods and method not in names.methods and not method.startswith("_") and node.func | resolve is none and node.func | signature is none and value | resolve is none and (value.id is not defined or value.id not in ["ifcopenshell", "self"]) and (value.__class__.__name__ == "Call" or value | source | truncate(13, True, "", 0) != "ifcopenshell.")
     output: '{{ value | emit }}.{{ method | camel }}({{ args | map("emit") | join(", ") }}{% if keywords %}{% if args %}, {% endif %}{ {% for keyword in keywords %}{% if keyword.arg is none %}...{{ "helpers.collections" | use("tupleKeys") }}.keywords({{ keyword.value | emit }}){% else %}{{ keyword.arg | camel }}: {{ keyword.value | emit }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} }{% endif %})'
   - input: {node: Call, func: $callee, args: $args, keywords: []}
     when: callee.__class__.__name__ == "Name" and callee | resolve is not none and callee | signature is none and callee.id not in classes
     output: '{{ callee | emit }}({{ args | map("emit") | join(", ") }})'
-  # str() and repr() of a schema class of ifcopenshell_wrapper: the text of its Python __repr__ (helpers/schema).
-  - input: {node: Call, func: {node: Name, id: $name}, args: [$value], keywords: []}
-    when: name in ["str", "repr"] and name not in shadowed and value | wrapper_class in wrapper_classes
-    output: '{{ "helpers.schema" | use("schemaWrappers") }}.repr({{ value | emit }})'
   # A REAL wrapped value prints as a Python float (30.0); JS numbers do not keep the difference, the schema does.
   - input: {node: Call, func: {node: Name, id: str}, args: [{node: Attribute, value: $value, attr: wrappedValue}],
       keywords: []}
@@ -1506,12 +1418,9 @@ rules:
     when: name in ["list", "tuple"] and name not in shadowed
     output: '[]'
   - input: {node: Call, func: {node: Name, id: $name}, args: $args, keywords: []}
-    when: name in calls
+    when: name in names.builtin_calls
     # tuple(x) has the length of x, which TypeScript does not know, so it is not a fixed-length tuple type.
-    output: '{% set items = args | map("iterable") | join(", ") if name in ["list", "tuple"] else args | map("emit") | join(", ") %}{% if name == "tuple" %}({{ calls[name] }}({{ items }}) as any){% else %}{{ calls[name] }}({{ items }}){% endif %}'
-  - input: {node: Call, func: $callee, args: $args, keywords: []}
-    when: callee | signature is not none and (node | bind(callee | signature)).error == "variadic call" and not (callee | signature).args.defaults and not (callee | signature).args.kwonlyargs and (callee | signature).args.vararg is none
-    output: '{% set q = callee | resolve %}{% if q is none and callee.id is not defined %}{{ callee.value | emit }}.{{ callee.attr | camel }}{% elif q is none or q.rsplit(".", 1)[0] == this_module %}{{ (q.rsplit(".", 1)[1] if q else callee.id) | camel }}{% elif q | defining_module == this_module %}{{ q.rsplit(".", 1)[1] | camel }}{% else %}{{ q | defining_module | use }}.{{ q.rsplit(".", 1)[1] | camel }}{% endif %}({{ args | map("emit") | join(", ") }})'
+    output: '{% set items = args | map("iterable") | join(", ") if name in ["list", "tuple"] else args | map("emit") | join(", ") %}{% if name == "tuple" %}({{ names.builtin_calls[name] }}({{ items }}) as any){% else %}{{ names.builtin_calls[name] }}({{ items }}){% endif %}'
   - input: {node: Call, func: $callee}
     when: callee | signature is not none and (node | bind(callee | signature)).error is none
     output: '{% set q = callee | resolve %}{% set b = node | bind(callee | signature) %}{% if callee | is_class %}new {% endif %}{% if callee | is_static %}{{ current_class }}.{{ callee.attr | camel }}{% elif q is none and callee.id is defined and callee.id in shadowed %}{{ callee.id | ident }}{% elif q is none and callee.id is not defined %}{{ callee.value | emit }}.{{ callee.attr | camel }}{% elif q is none or q.rsplit(".", 1)[0] == this_module %}{{ (q.rsplit(".", 1)[1] if q else callee.id) | camel }}{% elif q | defining_module == this_module %}{{ q.rsplit(".", 1)[1] | camel }}{% else %}{{ q | defining_module | use }}.{{ q.rsplit(".", 1)[1] | camel }}{% endif %}({{ b.positional | map("emit") | join(", ") }}{% if b.options %}{% if b.positional %}, {% endif %}{ {% for option in b.options %}{% if option[0] is none %}...{{ option[1] | emit }}{% else %}{{ option[0] | camel }}: {{ option[1] | emit }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} }{% endif %})'
@@ -1535,14 +1444,6 @@ rules:
   - input: {node: Subscript, value: {node: Subscript, value: $matrix, slice: $row}, slice: $column}
     when: matrix | kind == "ndarray" and row.__class__.__name__ == "Constant" and row.value is integer and column.__class__.__name__ == "Constant" and column.value is integer
     output: '{{ matrix | emit }}[{{ row.value }}][{{ column.value }}]'
-  - input: {node: Subscript, value: $value, slice: {node: Slice, lower: null, upper: null, step: {node: UnaryOp,
-      op: {node: USub}, operand: {node: Constant, value: 1}}}}
-    output: '[...{{ value | emit }}].reverse()'
-  # v[start:stop:step] with a positive constant step: every step-th item.
-  - input: {node: Subscript, value: $value, slice: {node: Slice, lower: $lower, upper: $upper, step: {node: Constant,
-      value: $step}}}
-    when: step is integer and step > 0 and node.ctx.__class__.__name__ == "Load"
-    output: '{% set start = lower | emit if lower is not none else "0" %}{{ value | emit }}.slice({{ start }}{% if upper is not none %}, {{ upper | emit }}{% endif %}).filter((_: unknown, i: number) => i % {{ step }} === 0)'
   - input: {node: Subscript, value: $value, slice: {node: Slice, lower: $lower, upper: $upper, step: null}}
     output: '{{ value | emit }}.slice({{ lower | emit if lower is not none else "0" }}{% if upper is not none %}, {{ upper | emit }}{% endif %})'
   - input: {node: Subscript, value: $value, slice: $index}
@@ -1576,9 +1477,6 @@ rules:
   - input: {node: BinOp, left: $left, op: {node: Mult}, right: $right}
     when: left.__class__.__name__ == "List" and right | kind in ["number", "unknown"] and right.__class__.__name__ not in ["List", "Tuple"] or right.__class__.__name__ == "List" and left | kind in ["number", "unknown"] and left.__class__.__name__ not in ["List", "Tuple"]
     output: '{% set items, n = (left, right) if left.__class__.__name__ == "List" else (right, left) %}Array.from({ length: {{ n | emit }} }).flatMap(() => {{ items | emit }})'
-  - input: {node: BinOp, left: $left, op: {node: Mult}, right: $right}
-    when: left.__class__.__name__ == "Constant" and left.value is string and right | kind in ["number", "unknown"]
-    output: '{{ left | emit }}.repeat({{ right | emit }})'
   # Arithmetic on numpy arrays (or values of unknown type in a module that uses numpy): element-wise functions.
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in numpy_operators and (left | kind == "ndarray" or right | kind == "ndarray") and not (op.__class__.__name__ == "Mult" and (left.__class__.__name__ in ["List", "Tuple"] and right | kind != "ndarray" and not (right | kind == "unknown" and left.elts | length > 1) or right.__class__.__name__ in ["List", "Tuple"] and left | kind != "ndarray" and not (left | kind == "unknown" and right.elts | length > 1)))
@@ -1589,9 +1487,6 @@ rules:
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: left | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and right | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and (op.__class__.__name__ in ["Sub", "Div", "Pow", "FloorDiv", "Mod"] and (left | kind in ["array", "sequence"] or right | kind in ["array", "sequence"] or overloading and (left | kind in ["object", "unknown"] or right | kind in ["object", "unknown"])) or op.__class__.__name__ in ["Add", "Mult"] and overloading and (left | kind == "number" and right | kind in ["unknown", "object"] and right.__class__.__name__ not in ["List", "Tuple", "Constant"] or right | kind == "number" and left | kind in ["unknown", "object"] and left.__class__.__name__ not in ["List", "Tuple", "Constant"]))
     output: '{{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | emit }}, {{ right | emit }})'
-  - input: {node: AugAssign, target: $target, op: $op, value: $value}
-    when: target | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and value | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and (op.__class__.__name__ in ["Sub", "Div", "Pow", "FloorDiv", "Mod"] and (target | kind in ["array", "sequence"] or value | kind in ["array", "sequence"] or overloading and (target | kind in ["object", "unknown"] or value | kind in ["object", "unknown"])) or op.__class__.__name__ in ["Add", "Mult"] and overloading and (target | kind in ["unknown", "object"] and value | kind == "number" or target | kind == "number" and value | kind in ["unknown", "object"] and value.__class__.__name__ not in ["List", "Tuple", "Constant"]))
-    output: '{{ target | emit }} = {{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ target | emit }}, {{ value | emit }});'
   # Arithmetic on arrays and dates: Python's operator protocol (__add__, __radd__, ...) at runtime.
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in dunder_operators and (left | kind in ["ndarray", "pyobject"] or right | kind in ["ndarray", "pyobject"] or op.__class__.__name__ == "MatMult" or overloading and left | kind in ["unknown", "number"] and right | kind in ["unknown", "number"] and not (left | kind == "number" and right | kind == "number") or op.__class__.__name__ == "Mult" and (left.__class__.__name__ in ["List", "Tuple"] or right.__class__.__name__ in ["List", "Tuple"] or left | kind in ["string", "array"] or right | kind in ["string", "array"]))
@@ -1675,8 +1570,8 @@ rules:
   - input: {node: Constant, value: $value}
     output: '{{ value | literal }}'
   - input: {node: Name, id: $name, ctx: {node: Load}}
-    when: name in builtin_values and name not in shadowed and name not in module_globals
-    output: '{% if name == "set" %}((v: Iterable<any> = []) => new Set<any>(v)){% else %}{{ builtin_values[name] }}{% endif %}'
+    when: name in names.builtin_values and name not in shadowed and name not in module_globals
+    output: '{% if name == "set" %}((v: Iterable<any> = []) => new Set<any>(v)){% else %}{{ names.builtin_values[name] }}{% endif %}'
   - input: {node: Name, id: __file__}
     output: import.meta.url
   - input: {node: Attribute, value: {node: Name, id: re}, attr: $flag}
@@ -1690,7 +1585,7 @@ rules:
     when: node | resolve is not none
     output: '{% set q = node | resolve %}{% if q.rsplit(".", 1)[0] == this_module %}{{ name | camel }}{% else %}{{ q.rsplit(".", 1)[0] | use }}.{{ q.rsplit(".", 1)[1] | camel }}{% endif %}'
   - input: {node: Name, id: $name}
-    output: '{{ names.get(name, name | ident) }}'
+    output: '{{ names.variables.get(name, name | ident) }}'
   - input: $operator
     when: operator.__class__.__name__ in operators
     output: '{{ operators[operator.__class__.__name__] }}'
@@ -1739,9 +1634,6 @@ annotation_kinds:
   - input: $value
     output: unknown
 inference:
-  - input: {node: Call, func: {node: Attribute, attr: $method}, args: []}
-    when: method in ["isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower", "isnumeric", "isdecimal"]
-    output: boolean
   # An item of a numpy array (a number or a row): numpy types it as Any; linalg computes with both.
   - input: {node: Subscript, value: $value, slice: $index}
     when: value | kind == "ndarray" and index.__class__.__name__ not in ["Slice", "Tuple"] and index | kind not in ["array", "ndarray", "sequence"]
@@ -1752,9 +1644,6 @@ inference:
   - input: {node: Attribute, value: $value, attr: $name}
     when: name in ["days", "seconds", "microseconds"] and value | kind == "number"
     output: number
-  - input: {node: Call, func: {node: Attribute, value: $value, attr: total_seconds}, args: []}
-    when: value | kind == "number"
-    output: number
   - input: {node: Attribute, attr: Dim}
     output: number
   # next(iter(xs), None) and next(xs, None): an item of xs, or null.
@@ -1763,22 +1652,15 @@ inference:
     output: '{{ (values.args[0] if values.__class__.__name__ == "Call" and values.func.id is defined and values.func.id == "iter" and values.args else values) | element_kind }}'
   # What map_shape and function_item_evaluator give, for the rules of their methods.
   - input: {node: Call, func: $callee}
-    when: callee | source in geom_functions and geom_functions[callee | source] in ["mapShape", "functionItemEvaluator"]
-    output: '{{ "taxonomy" if geom_functions[callee | source] == "mapShape" else "evaluator" }}'
+    when: callee | source in names.geom and names.geom[callee | source] in ["mapShape", "functionItemEvaluator"]
+    output: '{{ "taxonomy" if names.geom[callee | source] == "mapShape" else "evaluator" }}'
   # file._is_referenced_only_in(element, ids): a native method that gives a boolean.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: _is_referenced_only_in}}
     when: value | kind == "file"
     output: boolean
   - input: {node: Call, func: $callee}
-    when: callee | source in inline_numpy
-    output: boolean
-  # dict.fromkeys(keys): a Dict for entity or number keys, an object for text keys.
-  - input: {node: Call, func: {node: Attribute, value: {node: Name, id: dict}, attr: fromkeys}, args: $args}
-    when: args and args[0] | element_kind in ["entity", "number", "string"]
-    output: '{{ "dict" if args[0] | element_kind == "string" else "map" }}'
-  - input: {node: Call, func: $callee}
     when: callee | runtime_path is not none
-    output: '{% set path = callee | runtime_path %}{% set name = path.parts[-1] if path.parts else "" %}{% if path.module == "math" %}number{% elif path.module == "numpy" %}{{ "boolean" if name in ["allclose", "array_equal", "isclose", "any", "all"] else ("number" if node.args | length == 2 and node.args | map("element_kind") | reject("equalto", "number") | list | length == 0 else "unknown") if name == "dot" else "number" if name in ["norm", "det", "sum", "mean", "min", "max", "argmax", "argmin", "pi"] else (node.args[0] | kind if node.args and node.args[0] | kind in ["number", "ndarray"] else "unknown") if name in numpy_scalars else "ndarray" }}{% elif path.module == "itertools" %}array{% else %}{{ runtime_kinds.get(path.module, "unknown") }}{% endif %}'
+    output: '{% set path = callee | runtime_path %}{% set name = path.parts[-1] if path.parts else "" %}{% if path.module == "math" %}number{% elif path.module == "numpy" %}{{ "boolean" if name in ["allclose", "array_equal", "isclose", "any", "all"] else ("number" if node.args | length == 2 and node.args | map("element_kind") | reject("equalto", "number") | list | length == 0 else "unknown") if name == "dot" else "number" if name in ["norm", "det", "sum", "mean", "min", "max", "argmax", "argmin", "pi"] else (node.args[0] | kind if node.args and node.args[0] | kind in ["number", "ndarray"] else "unknown") if name in numpy_scalars else "ndarray" }}{% elif path.module == "itertools" %}array{% else %}unknown{% endif %}'
   - input: $value
     when: value.__class__.__name__ in ["Name", "Attribute"] and value | runtime_path is not none
     output: '{% set path = value | runtime_path %}{{ "number" if path.module == "math" or path.module == "numpy" and (path.parts or [""])[-1] in ["pi", "e", "inf", "nan"] else "unknown" }}'
@@ -1817,8 +1699,6 @@ inference:
     output: map
   - input: {node: DictComp, key: $key}
     when: key.__class__.__name__ == "Tuple" or key | kind in ["entity", "number"]
-    output: map
-  - input: {node: Call, func: {node: Name, id: defaultdict}}
     output: map
   - input: $value
     when: value is not none and value.__class__.__name__ in ["Dict", "DictComp"]
