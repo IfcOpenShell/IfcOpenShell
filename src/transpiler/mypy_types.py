@@ -129,6 +129,34 @@ def element_type(proper):
     return None
 
 
+def dimensions(proper, types, depth=0):
+    """The number of dimensions of a numpy array type with a fixed shape, or of a sequence of numbers, or None."""
+    if depth > 4:
+        return None  # A recursive type (nested sequences of any depth).
+    if isinstance(proper, types.UnionType):
+        # A vector type (Sequence[float] | np.ndarray): the members that give a shape, when they agree. An
+        # ndarray without a shape in the union holds the same values by the contract of the type.
+        found = {
+            dimensions(types.get_proper_type(item), types, depth + 1)
+            for item in proper.items
+            if not isinstance(types.get_proper_type(item), (types.NoneType, types.AnyType))
+        } - {None}
+        return found.pop() if len(found) == 1 else None
+    if isinstance(proper, types.Instance) and proper.type.fullname in ("builtins.float", "builtins.int"):
+        return 0
+    if (elements := element_type(proper)) is not None and isinstance(proper, (types.Instance, types.TupleType)):
+        if isinstance(proper, types.Instance) and proper.type.fullname not in SEQUENCES:
+            return None
+        inner = dimensions(elements, types, depth + 1)
+        return inner + 1 if inner is not None else None
+    if not (isinstance(proper, types.Instance) and proper.type.fullname == "numpy.ndarray" and proper.args):
+        return None
+    shape = types.get_proper_type(proper.args[0])
+    if isinstance(shape, types.TupleType) and not any(isinstance(i, types.UnpackType) for i in shape.items):
+        return len(shape.items)
+    return None
+
+
 def classify(proper, types):
     """(kind, nullable) of a mypy type, or None when it does not say what the value is."""
     nullable = False
@@ -150,6 +178,9 @@ def classify(proper, types):
         kinds = {kind and kind[0] for kind in kinds}
         if len(kinds) == 1 and None not in kinds:
             return kinds.pop(), nullable
+        if kinds == {"number", "ndarray"}:
+            # A number or a numpy array (float | np.ndarray): TS tells them apart with typeof.
+            return "numeric", nullable
         if kinds == {"array", "ndarray"}:
             # A list or a numpy array (SequenceOfVectors): only len(), iteration and indexing are common.
             return "sequence", nullable
@@ -207,8 +238,8 @@ def classify(proper, types):
         return None
     if name in ("numpy.bool", "numpy.bool_"):
         return "boolean", False
-    if name in ("numpy.floating", "numpy.integer", "numpy.signedinteger", "numpy.unsignedinteger", "numpy.number"):
-        return "number", False
+    if proper.type.has_base("numpy.number"):
+        return "number", False  # numpy.float64, numpy.int32, ...
     if name.startswith("numpy."):
         return "ndarray", False
     # Dates are Temporal objects in TS; a timedelta is a number of microseconds.
@@ -321,6 +352,10 @@ def analyze():
                 ):
                     # The fields of a named tuple in order, for *value in a call (f(x, *parameters)).
                     self.kinds[position + ":fields"] = [list(fields), False]
+                if (ndim := dimensions(proper, types)) is not None:
+                    # The number of dimensions of a numpy array whose type gives its shape (np.eye(4), a
+                    # parameter typed ndarray[tuple[int, int], ...]): numpy-ts indexing depends on it.
+                    self.kinds[position + ":ndim"] = [ndim, False]
                 if (elements := element_type(proper)) is not None and (kind := classify(elements, types)):
                     # The elements of a list, tuple or set (for sorted(), min(), all() and `in`).
                     self.kinds[position + ":elements"] = kind

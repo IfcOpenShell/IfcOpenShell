@@ -65,6 +65,7 @@
   },
   "dependencies": {
     "@ifcopenshell/wasm": "^0.1.0",
+    "numpy-ts": "^1.8.0",
     "temporal-polyfill": "^1.0.8"
   },
   "devDependencies": {

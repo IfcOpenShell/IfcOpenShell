@@ -80,15 +80,36 @@ numbers compares their items inline. An expression whose kind is not known makes
 expression in the reason. To translate it, add the missing type annotation to the Python. A `File` keeps one
 wrapper per entity, so `===`, `Set` and `Map` compare entities by identity, as Python's `==` does.
 
+### numpy
+
+numpy becomes [numpy-ts](https://numpyts.dev): its functions have numpy's names and keep the values in typed
+arrays (`Float64Array`), not in arrays of arrays. numpy-ts takes NDArrays only, where numpy also takes lists
+and numbers, so the rules must know, for each value, whether it is a number, a vector or a matrix:
+
+- `v[i]` of a vector is a number (`v.get([i])`); `m[i]` of a matrix is a row (`m.slice(i)`), a view.
+- `m[:3, 3] = v` writes into a view (`np.copyto`).
+- a list given to numpy becomes an NDArray (`np.asarray`, or `np.stack` for a list of arrays). numpy-ts
+  reads nested lists of numbers only: a list that may hold arrays goes through `helpers/ndarray.ts`.
+
+The `ndim` filter gives the number of dimensions: from a shape in the mypy type
+(`np.ndarray[tuple[int, int], np.dtype[np.float64]]`, `Sequence[float]`), or from the `dimensions` rules
+(`np.eye(4)` is a matrix, `np.linalg.norm(v)` a number, `m @ v` a vector). A numpy value of unknown dimensions
+that is indexed or stored into makes its function a stub. To translate it, give the Python annotation a shape,
+as `util.placement.MatrixType` and `util.shape_builder.VectorArray` do. A value typed `float | np.ndarray` is
+told apart with `typeof`.
+
+numpy-ts 1.8 reads a view as if it were contiguous in `linalg.det`, `linalg.inv` and `linalg.solve`: their
+arguments go through `np.ascontiguousarray`.
+
 ## Runtime helpers
 
 Some Python has no direct TypeScript equivalent. The generated code then calls one of these hand-written
 modules in `src/ts/ifcopenshell-js/src/helpers`:
 
-- `linalg.ts`: the numpy functions that util and api use, on JS arrays.
 - `compare.ts`: Python's `==`, truth and ordering, for values whose type is not known. Mostly the
   generated tests use it.
 - `collections.ts`: tuples as `Map` keys and frozensets.
+- `ndarray.ts`: `np.array` and `np.asarray` of a list that may hold arrays.
 - `decimal.ts`: `decimal.Decimal` and `fractions.Fraction`.
 - `isodate.ts` and `temporal.ts`: the durations and dates of `util.date` (`Temporal`).
 - `lark.ts`: the base class of `lark.Transformer` subclasses.

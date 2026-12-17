@@ -27,7 +27,7 @@ header: |-
 # Generated modules live in src/util and src/api of the ifcopenshell package; the runtime is in
 # src/helpers: util.x is util/x.ts, api.p.u is api/p/u.ts and api.p is api/p/index.ts.
 import: |-
-  {% if target.startswith("!") %}import * as {{ alias }} from "./{{ target[1:] }}.js";{% else %}{% set there = target.split(".") %}{% set path = there | join("/") ~ ".js" if there[0] in ["util", "helpers", "geom"] or there | length > 2 else there | join("/") ~ "/index.js" %}import * as {{ alias }} from "{{ root }}{{ path }}";{% endif %}
+  {% if target.startswith("npm:") %}import * as {{ alias }} from "{{ target[4:] }}";{% elif target.startswith("!") %}import * as {{ alias }} from "./{{ target[1:] }}.js";{% else %}{% set there = target.split(".") %}{% set path = there | join("/") ~ ".js" if there[0] in ["util", "helpers", "geom"] or there | length > 2 else there | join("/") ~ "/index.js" %}import * as {{ alias }} from "{{ root }}{{ path }}";{% endif %}
 # Settings of the transpiler. These are switches, not rewrite rules.
 settings:
   # A module value that cannot be translated is undefined; the functions that use it become stubs.
@@ -177,20 +177,20 @@ runtime_modules:
   # isodate and dateutil.parser, as util/date uses them (helpers/isodate); a timedelta is microseconds.
   isodate: {module: helpers.isodate, alias: isodate, members: {parse_duration: parseDuration, duration_isoformat: durationIsoformat, Duration: duration}}
   dateutil: {module: helpers.isodate, alias: isodate, members: {parser.isoparse: isoparse, parser.parse: parse}}
-  # A subset of numpy over nested JS arrays (helpers/linalg): broadcasting and axis= as in numpy, no dtypes.
-  # members: the numpy names and their helpers/linalg names; another numpy name keeps its function a stub.
-  numpy: {module: helpers.linalg, alias: linalg, members: {array: array, asarray: asarray, copy: copy, add: add, subtract: subtract, multiply: multiply, divide: divide, floor_divide: floorDivide, mod: mod, power: power, negative: negative, dot: dot, matmul: matmul, cross: cross, outer: outer, tensordot: tensordot, linalg.norm: norm, linalg.inv: inverse, linalg.det: det, transpose: transpose, eye: eye, identity: identity, zeros: zeros, ones: ones, full: full, empty: empty, zeros_like: zerosLike, ones_like: onesLike, linspace: linspace, arange: arange, tile: tile, concatenate: concatenate, vstack: vstack, hstack: hstack, column_stack: columnStack, stack: stack, expand_dims: expandDims, append: append, delete: del, roll: roll, pad: pad, where: where, nonzero: nonzero, flatnonzero: flatnonzero, any: any, all: all, sum: sum, mean: mean, prod: prod, min: min, max: max, amin: amin, amax: amax, ptp: ptp, argmax: argmax, argmin: argmin, round: round, around: round, abs: abs, absolute: abs, sign: sign, sqrt: sqrt, square: square, exp: exp, log: log, sin: sin, cos: cos, tan: tan, arcsin: arcsin, arccos: arccos, arctan: arctan, arctan2: arctan2, radians: radians, degrees: degrees, deg2rad: radians, rad2deg: degrees, floor: floor, ceil: ceil, isnan: isnan, isinf: isinf, isclose: isclose, allclose: allclose, array_equal: arrayEqual, minimum: minimum, maximum: maximum, clip: clip, frombuffer: frombuffer, reshape: reshape, ravel: ravel, shape: shape, ndim: ndim, size: size, greater: greater, less: less, equal: equal, logical_and: logicalAnd, logical_or: logicalOr, logical_not: logicalNot, newaxis: newaxis, float64: float64, float32: float32, int32: int32, int64: int64, uint32: uint32, intc: intc, bool_: bool_, float_: float64, int_: int64, double: float64}}
-# The numpy parameters of the helpers/linalg functions, in order, for keyword arguments (np_args filter).
-numpy_signatures: {array: [object, dtype], asarray: [a, dtype], copy: [a], zeros: [shape, dtype], ones: [shape, dtype], empty: [shape, dtype], full: [shape, fill_value], eye: [N, M], identity: [n], linspace: [start, stop, num, endpoint], arange: [start, stop, step], tile: [A, reps], concatenate: [arrays, axis], stack: [arrays, axis], expand_dims: [a, axis], append: [arr, values, axis], delete: [arr, obj, axis], roll: [a, shift, axis], pad: [array, pad_width, mode, constant_values], where: [condition, x, y], sum: [a, axis, keepdims], mean: [a, axis, keepdims], min: [a, axis, keepdims], max: [a, axis, keepdims], amin: [a, axis, keepdims], amax: [a, axis, keepdims], prod: [a, axis], ptp: [a, axis], any: [a, axis], all: [a, axis], argmax: [a, axis], argmin: [a, axis], round: [a, decimals], around: [a, decimals], clip: [a, a_min, a_max], isclose: [a, b, rtol, atol], allclose: [a, b, rtol, atol], linalg.norm: [x, ord, axis], transpose: [a, axes], reshape: [a, '*shape'], tensordot: [a, b, axes], frombuffer: [buffer, dtype], astype: [a, dtype], item: [a, index], cross: [a, b], dot: [a, b]}
-# Methods of numpy arrays: helpers/linalg functions of the array (np_args skips the first parameter).
-numpy_methods: {dot: dot, copy: copy, tolist: tolist, item: item, reshape: reshape, ravel: ravel, flatten: flatten, astype: astype, sum: sum, mean: mean, min: min, max: max, any: any, all: all, argmax: argmax, argmin: argmin, round: round, clip: clip, transpose: transpose, ptp: ptp, prod: prod}
+  # numpy-ts (https://numpyts.dev): numpy's functions on NDArrays of typed arrays, under numpy's names.
+  # members: the numpy names that numpy-ts has; another numpy name keeps its function a stub.
+  numpy: {module: "npm:numpy-ts", alias: np, members: {array: array, asarray: asarray, copy: copy, add: add, subtract: subtract, multiply: multiply, divide: divide, floor_divide: floor_divide, mod: mod, power: power, negative: negative, dot: dot, matmul: matmul, cross: cross, outer: outer, tensordot: tensordot, linalg.norm: linalg.norm, linalg.inv: linalg.inv, linalg.det: linalg.det, transpose: transpose, eye: eye, identity: identity, zeros: zeros, ones: ones, full: full, empty: empty, zeros_like: zeros_like, ones_like: ones_like, linspace: linspace, arange: arange, tile: tile, concatenate: concatenate, vstack: vstack, hstack: hstack, column_stack: column_stack, stack: stack, expand_dims: expand_dims, append: append, delete: delete, roll: roll, pad: pad, where: where, nonzero: nonzero, flatnonzero: flatnonzero, any: any, all: all, sum: sum, mean: mean, prod: prod, min: min, max: max, amin: amin, amax: amax, ptp: ptp, argmax: argmax, argmin: argmin, round: round, around: around, abs: abs, absolute: absolute, sign: sign, sqrt: sqrt, square: square, exp: exp, log: log, sin: sin, cos: cos, tan: tan, arcsin: arcsin, arccos: arccos, arctan: arctan, arctan2: arctan2, radians: radians, degrees: degrees, deg2rad: deg2rad, rad2deg: rad2deg, floor: floor, ceil: ceil, isnan: isnan, isinf: isinf, isclose: isclose, allclose: allclose, array_equal: array_equal, minimum: minimum, maximum: maximum, clip: clip, frombuffer: frombuffer, reshape: reshape, ravel: ravel, greater: greater, greater_equal: greater_equal, less: less, less_equal: less_equal, equal: equal, not_equal: not_equal, logical_and: logical_and, logical_or: logical_or, logical_not: logical_not, ndarray: NDArray}}
+# The numpy parameters of numpy functions and array methods, in order, for keyword arguments (np_args filter).
+numpy_signatures: {zeros: [shape, dtype], ones: [shape, dtype], empty: [shape, dtype], full: [shape, fill_value], eye: [N, M], identity: [n], linspace: [start, stop, num, endpoint], arange: [start, stop, step], tile: [A, reps], concatenate: [arrays, axis], stack: [arrays, axis], vstack: [tup], hstack: [tup], column_stack: [tup], expand_dims: [a, axis], append: [arr, values, axis], delete: [arr, obj, axis], roll: [a, shift, axis], pad: [array, pad_width, mode, constant_values], where: [condition, x, y], sum: [a, axis, keepdims], mean: [a, axis, keepdims], min: [a, axis, keepdims], max: [a, axis, keepdims], amin: [a, axis, keepdims], amax: [a, axis, keepdims], prod: [a, axis], ptp: [a, axis], any: [a, axis], all: [a, axis], argmax: [a, axis], argmin: [a, axis], round: [a, decimals], around: [a, decimals], clip: [a, a_min, a_max], isclose: [a, b, rtol, atol], allclose: [a, b, rtol, atol], linalg.norm: [x, ord, axis], transpose: [a, axes], reshape: [a, "*shape"], tensordot: [a, b, axes], frombuffer: [buffer, dtype], astype: [a, dtype], item: [a, index], cross: [a, b], dot: [a, b], matmul: [a, b], outer: [a, b], copy: [a], ravel: [a], flatten: [a], tolist: [a]}
+# Parameters that numpy-ts takes as NDArrays only (numpy also takes lists): the nd filter makes them one.
+numpy_array_parameters: [a, b, x, y, A, arr, values, array, condition, buffer_array]
+# Methods of numpy arrays that NDArray has under the same name (np_args skips the first parameter).
+numpy_methods: [dot, copy, tolist, item, reshape, ravel, flatten, astype, sum, mean, min, max, any, all, argmax, argmin, round, clip, transpose, ptp, prod]
 # numpy names that are Math functions and constants when their arguments are numbers.
 numpy_math: {pi: Math.PI, e: Math.E, inf: Infinity, nan: NaN, sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan, arcsin: Math.asin, arccos: Math.acos, arctan: Math.atan, arctan2: Math.atan2, abs: Math.abs, sign: Math.sign, floor: Math.floor, ceil: Math.ceil, isnan: Number.isNaN, radians: '((v: number) => v * Math.PI / 180)', degrees: '((v: number) => v * 180 / Math.PI)'}
 # In modules importing these, operators on values of unknown type go through lang (add, sub, ...), which
 # also moves dates by durations (Temporal).
 overloading_modules: [datetime, numpy]
-# numpy functions that return Python scalars or booleans rather than arrays.
-numpy_scalars: [norm, dot, allclose, isclose, any, all, sum, min, max, mean, argmax, argmin, round, isnan, isinf, cos, sin, arctan, arcsin, arccos, radians, degrees, float64, float32, int64, int32]
 # Python arithmetic operators and their runtime functions for overloaded operands.
 dunder_operators:
   Add: add
@@ -249,12 +249,13 @@ types:
   - input: $value
     when: value | source in ["datetime.timedelta", "timedelta"]
     output: number
+  # numpy arrays: NDArrays of numpy-ts.
   - input: {node: Subscript, value: $array}
-    when: array | source in ["npt.NDArray", "NDArray"]
-    output: any
+    when: array | source in ["npt.NDArray", "NDArray", "np.ndarray", "numpy.ndarray"]
+    output: '{{ "npm:numpy-ts" | use("np") }}.NDArray'
   - input: $value
     when: value | source in ["npt.NDArray", "NDArray", "np.ndarray", "numpy.ndarray", "np.array"]
-    output: any
+    output: '{{ "npm:numpy-ts" | use("np") }}.NDArray'
   # Lark trees and tokens (Lark.js has the same attributes).
   - input: $value
     when: value | source in ["lark.Tree", "lark.Token"]
@@ -289,6 +290,10 @@ types:
     output: '{% if kind == "dict" %}{% if elements[0].id is defined and elements[0].id == "str" %}{ [key: string]: {{ elements[1] | type }} }{% elif elements[0] | emit("annotation_kinds") == "string" %}Partial<Record<{{ elements[0] | type }}, {{ elements[1] | type }}>>{% else %}Map<{{ elements[0] | type }}, {{ elements[1] | type }}>{% endif %}{% elif kind == "tuple" %}{% if elements[-1].value is defined and elements[-1].value.__class__.__name__ == "ellipsis" %}Array<{{ elements[0] | type }}>{% else %}[{{ elements | map("type") | join(", ") }}]{% endif %}{% else %}{% for element in elements %}{{ element | emit if kind == "Literal" else element | type }}{% if not loop.last %} | {% endif %}{% endfor %}{% endif %}'
   - input: {node: Subscript, value: {node: Name, id: Literal}, slice: {node: Constant, value: $value}}
     output: '{{ value | literal }}'
+  # In a module that uses numpy, a numpy vector is also an Iterable[float], as in Python.
+  - input: {node: Subscript, value: {node: Name, id: Iterable}, slice: {node: Name, id: float}}
+    when: '"numpy" in imported_modules'
+    output: 'Iterable<number> | {{ "npm:numpy-ts" | use("np") }}.NDArray'
   - input: {node: Subscript, value: {node: Name, id: $kind}, slice: $element}
     when: kind in ['set', 'Iterable', 'Sequence']
     output: '{{ "Set" if kind == "set" else "Iterable" if kind == "Iterable" else "Array" }}<{{ element | type }}>'
@@ -304,8 +309,8 @@ types:
   - input: {node: Subscript, value: {node: Name, id: $kind}}
     when: kind in ['Any', 'Iterator', 'Generator', 'Callable']
     output: any
-# Operators on numpy arrays, as functions of helpers/linalg.
-numpy_operators: {Add: add, Sub: subtract, Mult: multiply, Div: divide, MatMult: matmul, Pow: power, FloorDiv: floorDivide, Mod: mod}
+# Operators on numpy arrays, as numpy-ts functions.
+numpy_operators: {Add: add, Sub: subtract, Mult: multiply, Div: divide, MatMult: matmul, Pow: power, FloorDiv: floor_divide, Mod: mod}
 # numpy calls that a rule writes inline for numbers (see the np.isclose rule).
 inline_numpy: [np.isclose, np.allclose, numpy.isclose, numpy.allclose]
 # Generated tests (tests.py): the modules that the Python tests use besides those above, and the
@@ -362,11 +367,11 @@ rules:
   - input: {node: Compare, left: $left, ops: [{node: Eq}], comparators: [{node: Call, func: $callee, args: [$expected],
       keywords: $keywords}]}
     when: callee | source == "pytest.approx" and keywords | rejectattr("arg", "in", ["rel", "abs"]) | list | length == 0
-    output: '{% set k = {} %}{% for kw in keywords %}{% set _ = k.update({kw.arg: kw.value | emit}) %}{% endfor %}{% if expected | source == "None" %}({{ left | emit }} == null){% else %}{{ "helpers.linalg" | use("linalg") }}.allclose({{ left | emit }}, {{ expected | emit }}, {{ k.rel | default("1e-6") }}, {{ k.abs | default("1e-12") }}){% endif %}'
+    output: '{% set k = {} %}{% for kw in keywords %}{% set _ = k.update({kw.arg: kw.value | emit}) %}{% endfor %}{% if expected | source == "None" %}({{ left | emit }} == null){% elif left | kind == "number" and expected | kind == "number" %}(Math.abs(({{ left | emit }}) - ({{ expected | emit }})) <= Math.max({{ k.rel | default("1e-6") }} * Math.abs({{ expected | emit }}), {{ k.abs | default("1e-12") }})){% else %}{{ "npm:numpy-ts" | use("np") }}.allclose({{ left | nda }}, {{ expected | nda }}, {{ k.rel | default("1e-6") }}, {{ k.abs | default("1e-12") }}){% endif %}'
   - input: {node: Compare, left: {node: Call, func: $callee, args: [$expected], keywords: $keywords}, ops: [{node: Eq}],
       comparators: [$actual]}
     when: callee | source == "pytest.approx" and keywords | rejectattr("arg", "in", ["rel", "abs"]) | list | length == 0
-    output: '{% set k = {} %}{% for kw in keywords %}{% set _ = k.update({kw.arg: kw.value | emit}) %}{% endfor %}{% if expected | source == "None" %}({{ actual | emit }} == null){% else %}{{ "helpers.linalg" | use("linalg") }}.allclose({{ actual | emit }}, {{ expected | emit }}, {{ k.rel | default("1e-6") }}, {{ k.abs | default("1e-12") }}){% endif %}'
+    output: '{% set k = {} %}{% for kw in keywords %}{% set _ = k.update({kw.arg: kw.value | emit}) %}{% endfor %}{% if expected | source == "None" %}({{ actual | emit }} == null){% elif actual | kind == "number" and expected | kind == "number" %}(Math.abs(({{ actual | emit }}) - ({{ expected | emit }})) <= Math.max({{ k.rel | default("1e-6") }} * Math.abs({{ expected | emit }}), {{ k.abs | default("1e-12") }})){% else %}{{ "npm:numpy-ts" | use("np") }}.allclose({{ actual | nda }}, {{ expected | nda }}, {{ k.rel | default("1e-6") }}, {{ k.abs | default("1e-12") }}){% endif %}'
   # In the generated tests, values that the Python tests leave untyped: Python's truth, len, in, == and copy
   # (helpers/compare). util and api do not reach these rules (their values get types instead).
   - input: $value
@@ -386,10 +391,10 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: $owner}, attr: $method}, args: [{node: Name, id: self}], keywords: []}
     when: this_module is not none and this_module.startswith("test.") and owner.startswith("Test")
     output: '{{ owner }}.prototype.{{ method | camel }}.call(this)'
-  # Arithmetic on untyped values in a test that uses numpy: numpy arrays and numbers (linalg).
+  # Arithmetic on untyped values in a test that uses numpy: numpy-ts, which makes numbers 0-d arrays.
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: this_module is not none and this_module.startswith("test.") and "numpy" in imported_modules and op.__class__.__name__ in numpy_operators and left | kind not in ["string", "datetime", "date", "time", "set"] and right | kind not in ["string", "datetime", "date", "time", "set"] and (left | kind in ["unknown", "object", "ndarray"] or right | kind in ["unknown", "object", "ndarray"]) and not (left | kind == "number" and right | kind == "number")
-    output: '{{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | emit }}, {{ right | emit }})'
+    output: '{{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | nda }}, {{ right | nd }})'
   # A dict literal in a test with keys that are not text: a Map (equals() compares it with a dict of text keys).
   - input: {node: Dict, keys: $keys, values: $values}
     when: this_module is not none and this_module.startswith("test.") and keys and None not in keys and keys | rejectattr("__class__.__name__", "equalto", "Constant") | list and keys | map("kind") | reject("equalto", "string") | list
@@ -416,7 +421,7 @@ rules:
   # ~ on a boolean numpy array is the element-wise not.
   - input: {node: UnaryOp, op: {node: Invert}, operand: $value}
     when: value | kind == "ndarray"
-    output: '{{ "helpers.linalg" | use("linalg") }}.logicalNot({{ value | emit }})'
+    output: '{{ "npm:numpy-ts" | use("np") }}.logical_not({{ value | emit }})'
   - input: {node: Call, func: {node: Name, id: $name}, args: [$value], keywords: []}
     when: name in ["int", "float", "str", "round"] and name not in shadowed and value | kind == "decimal"
     output: '{{ value | emit }}.{{ {"int": "toInt", "float": "toNumber", "str": "toString", "round": "round"}[name] }}()'
@@ -431,9 +436,9 @@ rules:
       expect(() => {
       {{ body | emit | indent(2, true) }}
       }).toThrow(/^(?!Unsupported Python|Not transpiled)/);
-  # numpy's a.item(): the one number of a scalar or a one-item array (numbers are scalars in JS).
+  # numpy's a.item(): the number of a one-item array; a number is its own item.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: item}, args: [], keywords: []}
-    output: '((v: any): any => Array.isArray(v) ? v.flat(Infinity)[0] : v)({{ value | emit }})'
+    output: '{% if value | kind == "ndarray" %}{{ value | emit }}.item(){% elif value | kind == "number" %}{{ value | emit }}{% else %}{{ "item() of a value of unknown type" | unsupported }}{% endif %}'
   # Other uses of pytest have no rule.
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: pytest}, attr: $attr}}
     output: '{{ ("pytest." ~ attr) | unsupported }}'
@@ -466,11 +471,11 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: evaluate}, args: [$u]}
     when: value | kind == "evaluator"
     output: '{{ "geom.index" | use("geom") }}.evaluateAt({{ value | emit }}, {{ u | emit }})'
-  # .shape, .ndim, .size and .T of a numpy array (helpers/linalg); of a value that the types do not show as an
+  # .shape, .ndim, .size and .T of a numpy array are NDArray properties; of a value that the types do not show
   # array, in a module that uses numpy, they stay stubs.
   - input: {node: Attribute, value: $value, attr: $attr}
     when: attr in ["shape", "ndim", "size", "T"] and value | kind == "ndarray" and node.ctx.__class__.__name__ == "Load"
-    output: '{{ "helpers.linalg" | use("linalg") }}.{{ "transpose" if attr == "T" else attr }}({{ value | emit }})'
+    output: '{{ value | emit }}.{{ attr }}'
   - input: {node: Attribute, value: $value, attr: $attr}
     when: attr in ["shape", "ndim", "size", "T"] and overloading and value | kind in ["unknown", "object", "array", "sequence"]
     output: '{{ ("the numpy attribute ." ~ attr ~ " of a value of unknown type") | unsupported }}'
@@ -478,29 +483,26 @@ rules:
   - input: {node: Subscript, value: $value, slice: {node: Slice, lower: null, upper: null, step: $step}}
     when: node.ctx.__class__.__name__ == "Load" and step is not none and (value.__class__.__name__ in ["Tuple", "List"] or value | kind in ["array", "string"])
     output: '((items: any, step: number): any => { const list = Array.from<any>(items); const ordered = step > 0 ? list : list.reverse(); const kept = ordered.filter((_: any, i: number) => i % Math.abs(step) === 0); return typeof items === "string" ? kept.join("") : kept; })({{ value | emit }}, {{ step | emit }})'
-  # numpy indexing: tuples of indices, slices with steps, np.newaxis, lists of indices or booleans,
-  # and a slice object (np_XY = slice(2)) on any sequence (linalg.get).
+  # numpy indexing (np_index): .get() for a number, .slice() for a view, .iindex() and .bindex() for lists of
+  # indices and masks. A tuple index is numpy indexing whatever the types say: lists have none.
   - input: {node: Subscript, value: $value, slice: $index}
-    when: node.ctx.__class__.__name__ == "Load" and value | kind not in ["dict", "map", "string"] and (index.__class__.__name__ != "Slice" and index | kind == "slice" or index.__class__.__name__ in ["Tuple", "List"] or index.__class__.__name__ == "Slice" and (index.step is not none or value | kind == "ndarray") or index.__class__.__name__ not in ["Constant", "Slice", "UnaryOp", "BinOp"] and (index | kind in ["array", "ndarray", "sequence"] or value | kind == "ndarray" and index | kind not in ["number", "boolean"]))
-    output: '{{ "helpers.linalg" | use("linalg") }}.get({{ ([value | emit] + (index | np_index)) | join(", ") }})'
+    when: node.ctx.__class__.__name__ == "Load" and (value | kind == "ndarray" or value | kind == "sequence" and value | ndim is not none or index.__class__.__name__ == "Tuple" and value | kind not in ["dict", "map", "string", "entity"])
+    output: '{{ index | np_index(value) }}'
   # The components of the matrix that map_shape gives for a placement (the rows of a 4x4 matrix).
   - input: {node: Attribute, value: $value, attr: components}
     when: value.__class__.__name__ == "Call" and value.func | source in names.geom and names.geom[value.func | source] == "mapShape"
     output: '{{ "geom.index" | use("geom") }}.matrixComponents({{ value | emit }})'
-  # Methods of numpy arrays: functions of helpers/linalg (numpy_methods), keywords placed by np_args.
+  # Methods of numpy arrays (numpy_methods): the NDArray methods, keywords placed by np_args.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: $keywords}
     when: method in numpy_methods and value | kind == "ndarray"
-    output: '{{ "helpers.linalg" | use("linalg") }}.{{ numpy_methods[method] }}({{ ([value | emit] + method | np_args(args, keywords, true)) | join(", ") }})'
-  # m[:, j][rows] = v writes through the column view of numpy: m[rows, j] = v.
-  - input: {node: Assign, targets: [{node: Subscript, value: {node: Subscript, value: $array, slice: {node: Tuple, elts: [{node: Slice, lower: null, upper: null, step: null}, $column]}}, slice: $rows}], value: $value}
-    output: '{{ "helpers.linalg" | use("linalg") }}.set({{ ([array | emit] + (rows | np_index) + [column | emit, value | emit]) | join(", ") }});'
-  # Stores into a part of a numpy array (m[:3, 3] = v, m[mask] = 0, v[1:] = w): linalg.set.
+    output: '{% set r = (node | ndim == 0) %}{{ "(" if r }}{{ value | emit }}.{{ method }}({{ method | np_args(args, keywords, true) | join(", ") }}){{ (" as boolean)" if method in ["any", "all"] else " as number)") if r }}'
+  # Stores into a numpy array (m[:3, 3] = v, m[mask] = 0, v[1:] = w): np_store. A slice of a list: splice.
   - input: {node: Assign, targets: [{node: Subscript, value: $container, slice: $index}], value: $value}
-    when: container | kind not in ["dict", "map", "entity"] and (index.__class__.__name__ in ["Tuple", "List"] or index.__class__.__name__ == "Slice" and container | kind in ["ndarray", "unknown", "array", "sequence"] or container | kind == "ndarray" and index.__class__.__name__ not in ["Constant", "UnaryOp", "BinOp"] and index | kind in ["array", "ndarray", "sequence"])
-    output: '{{ "helpers.linalg" | use("linalg") }}.set({{ ([container | emit] + (index | np_index) + [value | emit]) | join(", ") }});'
+    when: container | kind not in ["dict", "map", "entity"] and (container | kind == "ndarray" or index.__class__.__name__ in ["Tuple", "List"] or index.__class__.__name__ == "Slice")
+    output: '{% if container | kind in ["array"] and index.__class__.__name__ == "Slice" and index.step is none %}{% set start = index.lower | emit if index.lower is not none else "0" %}{{ container | emit }}.splice({{ start }}, {% if index.upper is not none %}({{ index.upper | emit }}) - ({{ start }}){% else %}Infinity{% endif %}, ...{{ value | iterable }});{% else %}{{ node.targets[0] | np_store(value) }};{% endif %}'
   - input: {node: AugAssign, target: {node: Subscript, value: $container, slice: $index}, op: $op, value: $value}
-    when: op.__class__.__name__ in numpy_operators and container | kind not in ["dict", "map", "entity"] and (index.__class__.__name__ in ["Tuple", "List"] or index.__class__.__name__ == "Slice" and container | kind in ["ndarray", "unknown", "array", "sequence"] or container | kind == "ndarray" and index.__class__.__name__ not in ["Constant", "UnaryOp", "BinOp"] and index | kind in ["array", "ndarray", "sequence"])
-    output: '{% set items = ([container | emit] + (index | np_index)) | join(", ") %}{{ "helpers.linalg" | use("linalg") }}.set({{ items }}, {{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ "helpers.linalg" | use("linalg") }}.get({{ items }}), {{ value | emit }}));'
+    when: op.__class__.__name__ in numpy_operators and container | kind not in ["dict", "map", "entity"] and (container | kind == "ndarray" or index.__class__.__name__ in ["Tuple", "List"] or index.__class__.__name__ == "Slice")
+    output: '{{ node.target | np_store(node) }};'
   # super().__init__() in a constructor.
   - input: {node: Call, func: {node: Attribute, value: {node: Call, func: {node: Name, id: super}, args: []},
       attr: __init__}, args: $args, keywords: []}
@@ -509,11 +511,18 @@ rules:
   # Other calls of them stay stubs (check_foreign lets the inline_numpy calls reach this rule).
   - input: {node: Call, func: $callee, args: $args, keywords: $keywords}
     when: callee | source in inline_numpy
-    output: '{% set name = (callee | source).split(".")[-1] %}{% set a, b = (args + [none, none])[:2] %}{% set ok = args | length == 2 and keywords | rejectattr("arg", "in", ["atol", "rtol"]) | list | length == 0 and keywords | map(attribute="value") | rejectattr("__class__.__name__", "equalto", "Constant") | list | length == 0 and (name == "isclose" and a | kind == "number" and b | kind == "number" or name == "allclose" and a.elts is defined and b.elts is defined and a.elts | length == b.elts | length and (a.elts + b.elts) | map("kind") | reject("equalto", "number") | list | length == 0) %}{% if not ok %}{{ "helpers.linalg" | use("linalg") }}.{{ name }}({{ name | np_args(args, keywords) | join(", ") }}){% else %}{% set atol = (keywords | selectattr("arg", "equalto", "atol") | first).value.value if keywords | selectattr("arg", "equalto", "atol") | list else 1e-08 %}{% set rtol = (keywords | selectattr("arg", "equalto", "rtol") | first).value.value if keywords | selectattr("arg", "equalto", "rtol") | list else 1e-05 %}{% macro close(x, y) %}Math.abs(({{ x | emit }}) - ({{ y | emit }})) <= {{ atol }} + {{ rtol }} * Math.abs({{ y | emit }}){% endmacro %}({% if a.elts is defined %}{% for x in a.elts %}{{ close(x, b.elts[loop.index0]) }}{% if not loop.last %} && {% endif %}{% endfor %}{% else %}{{ close(a, b) }}{% endif %}){% endif %}'
-  # numpy functions of numbers that are Math functions; of arrays and with keywords, helpers/linalg.
+    output: '{% set name = (callee | source).split(".")[-1] %}{% set a, b = (args + [none, none])[:2] %}{% set ok = args | length == 2 and keywords | rejectattr("arg", "in", ["atol", "rtol"]) | list | length == 0 and keywords | map(attribute="value") | rejectattr("__class__.__name__", "equalto", "Constant") | list | length == 0 and (name == "isclose" and a | kind == "number" and b | kind == "number" or name == "allclose" and a.elts is defined and b.elts is defined and a.elts | length == b.elts | length and (a.elts + b.elts) | map("kind") | reject("equalto", "number") | list | length == 0) %}{% if not ok %}{{ "npm:numpy-ts" | use("np") }}.{{ name }}({{ name | np_args(args, keywords) | join(", ") }}){% else %}{% set atol = (keywords | selectattr("arg", "equalto", "atol") | first).value.value if keywords | selectattr("arg", "equalto", "atol") | list else 1e-08 %}{% set rtol = (keywords | selectattr("arg", "equalto", "rtol") | first).value.value if keywords | selectattr("arg", "equalto", "rtol") | list else 1e-05 %}{% macro close(x, y) %}Math.abs(({{ x | emit }}) - ({{ y | emit }})) <= {{ atol }} + {{ rtol }} * Math.abs({{ y | emit }}){% endmacro %}({% if a.elts is defined %}{% for x in a.elts %}{{ close(x, b.elts[loop.index0]) }}{% if not loop.last %} && {% endif %}{% endfor %}{% else %}{{ close(a, b) }}{% endif %}){% endif %}'
+  # np.linspace(a, b, n, endpoint=False): numpy-ts has no endpoint parameter; the points stop one step before b.
+  - input: {node: Call, func: $callee, args: [$start, $stop, $num], keywords: [{node: keyword, arg: endpoint, value: {node: Constant, value: false}}]}
+    when: callee | runtime_path is not none and (callee | runtime_path).module == "numpy" and (callee | runtime_path).parts | join(".") == "linspace"
+    output: '((a: number, b: number, n: number) => {{ "npm:numpy-ts" | use("np") }}.linspace(a, b - (b - a) / n, n))({{ start | emit }}, {{ stop | emit }}, {{ num | emit }})'
+  # numpy functions of numbers that are Math functions; of arrays and with keywords, numpy-ts. np.array copies an
+  # NDArray, np.asarray keeps it; both make an NDArray of a list (nd, np_new: helpers/ndarray when the list may
+  # hold arrays, which numpy-ts does not read). numpy-ts types a reduction as a number or
+  # an array, and a new array by its dtype: "as number" and "as np.NDArray" give the type that the dimensions tell.
   - input: {node: Call, func: $callee, args: $args, keywords: $keywords}
     when: callee | runtime_path is not none and (callee | runtime_path).module == "numpy" and ((callee | runtime_path).parts | join(".") not in numpy_math or keywords or args | map("kind") | reject("equalto", "number") | list) and (callee | runtime_path).parts | join(".") in runtime_modules.numpy.members
-    output: '{% set name = (callee | runtime_path).parts | join(".") %}{{ "helpers.linalg" | use("linalg") }}.{{ runtime_modules.numpy.members[name] }}({{ name | np_args(args, keywords) | join(", ") }})'
+    output: '{% set name = (callee | runtime_path).parts | join(".") %}{% if name in ["array", "asarray", "copy"] and args | length == 1 and not keywords %}{% if args[0] | kind == "ndarray" and name != "asarray" %}{{ args[0] | emit }}.copy(){% else %}{{ args[0] | nda }}{% endif %}{% elif name in ["array", "asarray"] %}{{ args[0] | np_new(((keywords | selectattr("arg", "equalto", "dtype") | map(attribute="value") | list) + args[1:2]) | first | np_dtype) }}{% else %}{% set n = node | ndim %}{% set r = n == 0 %}{% set m = (name in numpy_dimensions.reduce + ["dot"] and n is not none and n > 0) or name in ["zeros", "ones", "empty", "full", "zeros_like", "ones_like", "eye", "identity"] %}{{ "(" if r or m }}{{ "npm:numpy-ts" | use("np") }}.{{ runtime_modules.numpy.members[name] }}({{ name | np_args(args, keywords) | join(", ") }}){{ (" as boolean)" if name in ["any", "all", "allclose", "array_equal"] else " as number)") if r }}{{ " as " ~ ("npm:numpy-ts" | use("np")) ~ ".NDArray)" if m }}{% endif %}'
   # Other methods of numpy arrays stay stubs.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: $keywords}
     when: value | kind == "ndarray" and method not in numpy_methods
@@ -668,11 +677,11 @@ rules:
   - input: {node: Assign, targets: [{node: Subscript, value: $entity, slice: $index}], value: $value}
     when: entity | kind == "entity" and index.__class__.__name__ == "Constant" and index.value is integer and index.value >= 0
     output: '{{ entity | emit }}.set({{ index.value }}, {{ value | emit }});'
-  # Comparisons of numpy values (an item of an array is an array in the numpy types): linalg, element by
-  # element, which gives a boolean for two numbers. So do values of unknown type in a module that uses numpy.
+  # Comparisons of numpy arrays: numpy-ts, element by element. Items of arrays of known dimensions are numbers
+  # (see `dimensions`), compared with JS operators.
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE", "Eq", "NotEq"] and left | kind not in ["string", "datetime", "date", "time", "entity", "set", "dict", "map", "array"] and right | kind not in ["string", "datetime", "date", "time", "entity", "set", "dict", "map", "array"] and not (left.__class__.__name__ == "Constant" and left.value is none or right.__class__.__name__ == "Constant" and right.value is none) and (left | kind == "ndarray" or right | kind == "ndarray" or "numpy" in imported_modules and (left | kind in ["unknown", "object"] or right | kind in ["unknown", "object"]))
-    output: '{{ "helpers.linalg" | use("linalg") }}.{{ {"Lt": "less", "LtE": "lessEqual", "Gt": "greater", "GtE": "greaterEqual", "Eq": "equal", "NotEq": "notEqual"}[op.__class__.__name__] }}({{ left | emit }}, {{ right | emit }})'
+    when: op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE", "Eq", "NotEq"] and (left | kind == "ndarray" or right | kind == "ndarray") and not (left.__class__.__name__ == "Constant" and left.value is none or right.__class__.__name__ == "Constant" and right.value is none)
+    output: '{{ "npm:numpy-ts" | use("np") }}.{{ {"Lt": "less", "LtE": "less_equal", "Gt": "greater", "GtE": "greater_equal", "Eq": "equal", "NotEq": "not_equal"}[op.__class__.__name__] }}({{ left | nda }}, {{ right | nd }})'
   # x == None and x != None: a null check.
   - input: {node: Compare, left: $left, ops: [$op], comparators: [{node: Constant, value: null}]}
     when: op.__class__.__name__ in ["Eq", "NotEq"]
@@ -690,17 +699,17 @@ rules:
     when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or right | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or left.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"] or right.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"])
     output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}{{ "helpers.compare" | use("equality") }}.equals({{ left | emit }}, {{ right | emit }})'
   # Entity equality: two handles of one entity are equal (same identity() in the same file). Two values
-  # of unknown type: the generated code cannot choose between identity and ===.
+  # of unknown type: Python's == (helpers/compare), which compares entities, typed values and containers.
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind == "entity" or right | kind == "entity" or left | kind in ["unknown", "object"] and right | kind in ["unknown", "object"]) and not (left.__class__.__name__ == "Constant" or right.__class__.__name__ == "Constant")
-    output: '{% if left | kind in ["unknown", "object"] and right | kind in ["unknown", "object"] %}{{ ("== between values of unknown type: " ~ (node | source)[:60]) | unsupported }}{% else %}({{ left | emit }} {{ "!==" if op.__class__.__name__ == "NotEq" else "===" }} {{ right | emit }}){% endif %}'
+    output: '{% if left | kind in ["unknown", "object"] and right | kind in ["unknown", "object"] %}{{ "!" if op.__class__.__name__ == "NotEq" else "" }}{{ "helpers.compare" | use("equality") }}.equals({{ left | emit }}, {{ right | emit }}){% else %}({{ left | emit }} {{ "!==" if op.__class__.__name__ == "NotEq" else "===" }} {{ right | emit }}){% endif %}'
   # Ordering of values of unknown type (dates from ifc2datetime, for example).
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE"] and (left | kind in ["unknown", "object"] or right | kind in ["unknown", "object"]) and left | kind not in ["number", "string"] and right | kind not in ["number", "string"] and left.__class__.__name__ != "Constant" and right.__class__.__name__ != "Constant"
     output: '{{ "ordering of values of unknown type" | unsupported }}'
   # Matrix multiplication of vectors and matrices.
   - input: {node: BinOp, left: $left, op: {node: MatMult}, right: $right}
-    output: '{{ "helpers.linalg" | use("linalg") }}.matmul({{ left | emit }}, {{ right | emit }})'
+    output: '{{ "npm:numpy-ts" | use("np") }}.matmul({{ left | nda }}, {{ right | nda }})'
   # A misspelled file.createIfc... call in the Python source fails there too: keep it a stub.
   - input: {node: Call, func: {node: Attribute, attr: $name}}
     when: name.startswith("creatIfc")
@@ -751,6 +760,11 @@ rules:
     context: iterable
     when: value | kind == "map"
     output: '[...{{ value | emit }}.keys()]'
+  # A numpy array iterates over its rows (views), or over the numbers of a vector.
+  - input: $value
+    context: iterable
+    when: value | kind == "ndarray" and value | ndim is not none
+    output: '({{ value | emit }} as Iterable<{{ "number" if value | ndim == 1 else ("npm:numpy-ts" | use("np")) ~ ".NDArray" }}>)'
   # A list of tuples keeps the type of each tuple position, for destructuring.
   - input: $value
     context: iterable
@@ -833,14 +847,11 @@ rules:
   - input: {node: Assign, targets: [{node: Subscript, value: $container, slice: $index}], value: $value}
     when: container | kind == "entity" and (index | kind == "number" or index.__class__.__name__ == "Constant" and index.value is integer)
     output: '{{ container | emit }}.set({{ index | emit }}, {{ value | emit }});'
-  - input: {node: AugAssign, target: {node: Subscript, value: $container, slice: $index}, op: $op, value: $value}
-    when: op.__class__.__name__ in numpy_operators and (container | kind == "ndarray" or overloading and container | kind == "unknown" and not (index.__class__.__name__ == "Constant" and index.value is string)) and index.__class__.__name__ != "Tuple"
-    output: '{% set item = (container | emit) ~ "[" ~ (index | emit) ~ "]" %}{{ item }} = {{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ item }}, {{ value | emit }});'
   - input: {node: AugAssign, target: $target, op: $op, value: $value}
     when: op.__class__.__name__ in numpy_operators and (target | kind == "ndarray" or value | kind == "ndarray")
-    output: '{{ target | emit }} = {{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ target | emit }}, {{ value | emit }});'
+    output: '{{ target | emit }} = {{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ target | nda }}, {{ value | nd }});'
   - input: {node: AugAssign, target: $target, op: $op, value: $value}
-    when: op.__class__.__name__ in dunder_operators and (target | kind in ["ndarray", "pyobject"] or value | kind in ["ndarray", "pyobject"] or op.__class__.__name__ == "MatMult" or overloading and target | kind in ["unknown", "number"] and value | kind not in ["string", "array"] and not (target | kind == "number" and value | kind == "number"))
+    when: op.__class__.__name__ in dunder_operators and (target | kind in ["ndarray", "pyobject"] or value | kind in ["ndarray", "pyobject"] or op.__class__.__name__ == "MatMult" or "numpy" in imported_modules and target | kind in ["unknown", "number"] and value | kind not in ["string", "array"] and not (target | kind == "number" and value | kind == "number"))
     output: '{{ "an augmented operator on a numpy array or a value of unknown type" | unsupported }}'
   - input: {node: Assign, targets: [$name], value: {node: Subscript, value: {node: Name, id: $kind}, slice: $slice}}
     when: kind in ['Literal', 'Union']
@@ -904,6 +915,10 @@ rules:
   - input: {node: Assign, targets: [{node: Name, id: $name}], value: $value}
     when: this_module in overridable and name in functions
     output: 'overrides.{{ name | camel }} = {{ value | emit }};'
+  # x, y, z = v of a numpy array: its numbers (a vector) or its rows.
+  - input: {node: Assign, targets: [{node: Tuple}], value: $value}
+    when: not top_level and value | kind == "ndarray" and value | ndim is not none
+    output: '{{ node.targets[0] | emit }} = [...{{ value | iterable }}];'
   - input: {node: Assign, targets: [$target], value: $value}
     output: '{% set declare = top_level and target.__class__.__name__ == "Name" %}{% if declare %}export {{ "let" if target.id in reassigned else "const" }} {% endif %}{{ target | emit }}{% if declare %}: any{% endif %} = {{ value | emit }};'
   - input: {node: AnnAssign, target: $target, annotation: $annotation, value: {node: Dict, keys: []}}
@@ -1178,8 +1193,8 @@ rules:
     output: '((...lists: any[][]) => Array.from({ length: Math.min(...lists.map((list) => list.length)) }, (_, i) => lists.map((list) => list[i])))({% for arg in args %}Array.from<any>({{ arg | iterable }}){% if not loop.last %}, {% endif %}{% endfor %})'
   - input: {node: Call, func: {node: Name, id: slice}, args: $args, keywords: []}
     when: '"slice" not in shadowed'
-    # A slice object is plain data, in the form that linalg.get and linalg.set read.
-    output: '({ slice: true, start: {{ args[0] | emit if args | length > 1 else "null" }}, stop: {{ args[1] | emit if args | length > 1 else args[0] | emit }}, step: {{ args[2] | emit if args | length > 2 else "null" }} })'
+    # A slice object indexes numpy arrays (np_XY = slice(2)): the slice text of numpy-ts (":2").
+    output: '`{{ "${" ~ (args[0] | emit) ~ "}" if args | length > 1 and args[0] | source != "None" else "" }}:{{ "${" ~ (args[1] if args | length > 1 else args[0]) | emit ~ "}" if (args[1] if args | length > 1 else args[0]) | source != "None" else "" }}{{ ":${" ~ (args[2] | emit) ~ "}" if args | length > 2 else "" }}`'
   - input: {node: Call, func: {node: Name, id: range}, args: [$start, $stop, $step], keywords: []}
     when: '"range" not in shadowed'
     output: '((start: number, stop: number, step: number) => Array.from({ length: Math.max(0, Math.ceil((stop - start) / step)) }, (_, i) => start + i * step))({{ start | emit }}, {{ stop | emit }}, {{ step | emit }})'
@@ -1297,7 +1312,7 @@ rules:
     # behaviour, such as IfcReal or IfcInteger, keeps testing for a non-integer.
     output: '({% for kind in (kinds.elts if kinds.elts is defined else [kinds]) %}{% set name = kind.attr if kind.attr is defined else kind.id %}{% if kind | source in ["re.Pattern", "typing.Pattern"] %}{{ value | emit }} instanceof RegExp{% elif kind | runtime_path is not none %}Object({{ value | emit }}) instanceof {{ kind | emit }}{% elif name == "str" %}typeof {{ value | emit }} === "string"{% elif name == "int" %}(typeof {{ value | emit }} === "number" && Number.isInteger({{ value | emit }})){% elif name == "float" %}{% if node.reads_checked is defined or (value.attr is defined and value.attr == "wrappedValue") %}typeof {{ value | emit }} === "number"{% else %}(typeof {{ value | emit }} === "number" && !Number.isInteger({{ value | emit }})){% endif %}{% elif name == "bool" %}typeof {{ value | emit }} === "boolean"{% elif name == "Iterable" %}({{ value | emit }} != null && typeof Object({{ value | emit }})[Symbol.iterator] === "function" && !({{ value | emit }} instanceof ifcopenshell.EntityInstance)){% elif name == "Sequence" %}(Array.isArray({{ value | emit }}) || typeof {{ value | emit }} === "string"){% elif name == "bytes" %}{{ value | emit }} instanceof Uint8Array{% elif name in ["list", "tuple"] %}Array.isArray({{ value | emit }}){% elif name == "set" %}{{ value | emit }} instanceof Set{% elif name == "dict" %}({{ value | emit }} !== null && Object.getPrototypeOf({{ value | emit }}) === Object.prototype){% elif name == "entity_instance" %}{{ value | emit }} instanceof ifcopenshell.EntityInstance{% elif name == "file" %}{{ value | emit }} instanceof ifcopenshell.File{% elif name == "datetime" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime{% elif name == "date" %}({{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDate || {{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime){% elif name == "time" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainTime{% elif name == "timedelta" %}typeof {{ value | emit }} === "number"{% elif kind.__class__.__name__ == "Name" and kind.id in classes or kind | is_class %}{{ value | emit }} instanceof {{ kind | emit }}{% elif name in names.wrapper_classes %}{{ value | emit }} instanceof ifcopenshell.ifcopenshell.{{ names.wrapper_classes[name] }}{% else %}{{ ("isinstance of " ~ (kind | source) ~ ", a type with no TS check") | unsupported }}{% endif %}{% if not loop.last %} || {% endif %}{% endfor %})'
   - input: {node: Call, func: {node: Name, id: len}, args: [$value], keywords: []}
-    output: '{% set k = value | kind %}{% if k in ["array", "string", "sequence", "ndarray"] %}{{ value | emit }}.length{% elif k in ["set", "map"] %}{{ value | emit }}.size{% elif k == "dict" %}Object.keys({{ value | emit }}).length{% elif k == "entity" %}{{ value | emit }}.attributes().length{% else %}{{ ("len() of a value of unknown type: " ~ (value | source)[:60]) | unsupported }}{% endif %}'
+    output: '{% set k = value | kind %}{% if k == "ndarray" %}{{ value | emit }}.shape[0]{% elif k == "sequence" %}{{ value | nda }}.shape[0]{% elif k in ["array", "string"] %}{{ value | emit }}.length{% elif k in ["set", "map"] %}{{ value | emit }}.size{% elif k == "dict" %}Object.keys({{ value | emit }}).length{% elif k == "entity" %}{{ value | emit }}.attributes().length{% else %}{{ ("len() of a value of unknown type: " ~ (value | source)[:60]) | unsupported }}{% endif %}'
   - input: {node: Call, func: {node: Name, id: set}, args: $args, keywords: []}
     output: '{% if args and (args[0] | element_kind) == "array" %}new Set<any>(Array.from<any>({{ args[0] | iterable }}, {{ "helpers.collections" | use("tupleKeys") }}.key)){% else %}new Set<any>({{ args | map("iterable") | join(", ") }}){% endif %}'
   - input: {node: Call, func: {node: Name, id: enumerate}, args: [$values], keywords: []}
@@ -1324,7 +1339,7 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: update}, args: [$values], keywords: []}
     output: '{% if value | kind == "set" %}{{ values | iterable }}.forEach((v: any) => {{ value | emit }}.add(v)){% else %}Object.assign({{ value | emit }}, {{ values | emit }}){% endif %}'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: copy}, args: [], keywords: []}
-    output: '{% set k = value | kind %}{% if k == "set" %}new Set<any>({{ value | emit }}){% elif k == "dict" %}({ ...{{ value | emit }} }){% elif k == "array" %}[...{{ value | emit }}]{% elif k == "ndarray" %}{{ "helpers.linalg" | use("linalg") }}.copy({{ value | emit }}){% else %}{{ "copy() of a value of unknown type" | unsupported }}{% endif %}'
+    output: '{% set k = value | kind %}{% if k == "set" %}new Set<any>({{ value | emit }}){% elif k == "dict" %}({ ...{{ value | emit }} }){% elif k == "array" %}[...{{ value | emit }}]{% elif k == "ndarray" %}{{ value | emit }}.copy(){% else %}{{ "copy() of a value of unknown type" | unsupported }}{% endif %}'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: split}, args: [], keywords: []}
     output: '{{ value | emit }}.trim().split(/\s+/)'
   # str.rsplit(sep, 1): the text before and after the last separator.
@@ -1417,6 +1432,10 @@ rules:
   - input: {node: Call, func: {node: Name, id: $name}, args: [], keywords: []}
     when: name in ["list", "tuple"] and name not in shadowed
     output: '[]'
+  # abs() of a numpy array is element-wise.
+  - input: {node: Call, func: {node: Name, id: abs}, args: [$value], keywords: []}
+    when: '"abs" not in shadowed and value | kind == "ndarray"'
+    output: '{{ "npm:numpy-ts" | use("np") }}.abs({{ value | emit }})'
   - input: {node: Call, func: {node: Name, id: $name}, args: $args, keywords: []}
     when: name in names.builtin_calls
     # tuple(x) has the length of x, which TypeScript does not know, so it is not a fixed-length tuple type.
@@ -1440,10 +1459,6 @@ rules:
     output: '{{ ((node | source) ~ " (no Temporal rule)") | unsupported }}'
   - input: {node: Attribute, value: $value, attr: $attr}
     output: '{{ value | emit }}.{{ attr }}'
-  # m[i][j] on a matrix, with literal indices: the item of a row (numpy types the row as Any).
-  - input: {node: Subscript, value: {node: Subscript, value: $matrix, slice: $row}, slice: $column}
-    when: matrix | kind == "ndarray" and row.__class__.__name__ == "Constant" and row.value is integer and column.__class__.__name__ == "Constant" and column.value is integer
-    output: '{{ matrix | emit }}[{{ row.value }}][{{ column.value }}]'
   - input: {node: Subscript, value: $value, slice: {node: Slice, lower: $lower, upper: $upper, step: null}}
     output: '{{ value | emit }}.slice({{ lower | emit if lower is not none else "0" }}{% if upper is not none %}, {{ upper | emit }}{% endif %})'
   - input: {node: Subscript, value: $value, slice: $index}
@@ -1467,29 +1482,35 @@ rules:
     output: '{% set negate = "!" if op.__class__.__name__ == "And" else "" %}{% macro truth(k, x) %}{% if k == "array" %}({{ x }}?.length ?? 0) > 0{% elif k in ["set", "map"] %}({{ x }}?.size ?? 0) > 0{% elif k == "dict" %}Object.keys({{ x }} ?? {}).length > 0{% else %}{{ x }}{% endif %}{% endmacro %}{% macro chain(items) %}{% if items | length == 1 %}{{ items[0] | emit }}{% elif items[0].__class__.__name__ in ["Name", "Attribute"] %}({{ negate }}({{ items[0] | condition }}) ? {{ items[0] | emit }} : {{ chain(items[1:]) }}){% elif negate == "" and items | length == 2 and items[1].__class__.__name__ == "Constant" and items[1].value is not none and items[0] | kind in ["unknown", "scalar", "attribute", "object"] %}({{ items[0] | emit }} || {{ items[1] | emit }}){% elif items[0] | kind in ["array", "set", "map", "dict", "string", "number", "boolean", "entity", "scalar", "attribute", "object"] %}((t: any) => {{ negate }}({{ truth(items[0] | kind, "t") }}) ? t : {{ chain(items[1:]) }})({{ items[0] | emit }}){% else %}{{ ("and/or on a value of unknown type: " ~ (items[0] | source)[:60]) | unsupported }}{% endif %}{% endmacro %}{{ chain(values) }}'
   - input: {node: UnaryOp, op: {node: Not}, operand: $value}
     output: '!({{ value | condition }})'
-  # -x of an array, or of a value of unknown type in a module that uses numpy: linalg.negative, for numbers too.
+  # -x of a numpy array (or of a list, which numpy-ts makes an array of).
   - input: {node: UnaryOp, op: {node: USub}, operand: $value}
-    when: value | kind in ["ndarray", "array", "sequence"] or overloading and value | kind == "unknown"
-    output: '{{ "helpers.linalg" | use("linalg") }}.negative({{ value | emit }})'
+    when: value | kind in ["ndarray", "array", "sequence"]
+    output: '{{ "npm:numpy-ts" | use("np") }}.negative({{ value | nda }})'
   - input: {node: UnaryOp, op: {node: USub}, operand: $value}
     output: (-{{ value | emit }})
   # [x, y] * n repeats a list; ' ' * n repeats a text.
   - input: {node: BinOp, left: $left, op: {node: Mult}, right: $right}
     when: left.__class__.__name__ == "List" and right | kind in ["number", "unknown"] and right.__class__.__name__ not in ["List", "Tuple"] or right.__class__.__name__ == "List" and left | kind in ["number", "unknown"] and left.__class__.__name__ not in ["List", "Tuple"]
     output: '{% set items, n = (left, right) if left.__class__.__name__ == "List" else (right, left) %}Array.from({ length: {{ n | emit }} }).flatMap(() => {{ items | emit }})'
-  # Arithmetic on numpy arrays (or values of unknown type in a module that uses numpy): element-wise functions.
+  # Arithmetic on numpy arrays: numpy-ts element-wise functions (the first argument an NDArray).
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in numpy_operators and (left | kind == "ndarray" or right | kind == "ndarray") and not (op.__class__.__name__ == "Mult" and (left.__class__.__name__ in ["List", "Tuple"] and right | kind != "ndarray" and not (right | kind == "unknown" and left.elts | length > 1) or right.__class__.__name__ in ["List", "Tuple"] and left | kind != "ndarray" and not (left | kind == "unknown" and right.elts | length > 1)))
-    output: '{{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | emit }}, {{ right | emit }})'
-  # A Python list has no - / ** // %: a list with one of them is a numpy array that the types do not show, and
-  # so is a value of unknown type in a module that uses numpy. linalg computes them as numpy, for numbers too.
-  # + and * of a number and such a value: a list or a text plus or times a number is no Python either.
+    output: '{{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | nda }}, {{ right | nd }})'
+  # A Python list has no - / ** // %: a list with one of them is a numpy array that the types do not show.
+  # Values of unknown type with these operators reach the rule below, which keeps them stubs
+  # (numpy-ts makes numbers 0-d arrays, so the types must tell numbers from arrays).
   - input: {node: BinOp, left: $left, op: $op, right: $right}
-    when: left | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and right | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and (op.__class__.__name__ in ["Sub", "Div", "Pow", "FloorDiv", "Mod"] and (left | kind in ["array", "sequence"] or right | kind in ["array", "sequence"] or overloading and (left | kind in ["object", "unknown"] or right | kind in ["object", "unknown"])) or op.__class__.__name__ in ["Add", "Mult"] and overloading and (left | kind == "number" and right | kind in ["unknown", "object"] and right.__class__.__name__ not in ["List", "Tuple", "Constant"] or right | kind == "number" and left | kind in ["unknown", "object"] and left.__class__.__name__ not in ["List", "Tuple", "Constant"]))
-    output: '{{ "helpers.linalg" | use("linalg") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | emit }}, {{ right | emit }})'
+    when: left | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and right | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and op.__class__.__name__ in ["Sub", "Div", "Pow", "FloorDiv", "Mod"] and (left | kind in ["array", "sequence"] or right | kind in ["array", "sequence"])
+    output: '{{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | nda }}, {{ right | nd }})'
+  # Arithmetic on a value typed float | np.ndarray: JS arithmetic for two numbers, numpy-ts otherwise. In a
+  # module that uses numpy, a number +, -, / or ** a value of unknown type: Python allows only a number or an
+  # array there.
+  - input: {node: BinOp, left: $left, op: $op, right: $right}
+    when: op.__class__.__name__ in ["Add", "Sub", "Mult", "Div", "Pow"] and (left | kind == "numeric" or right | kind == "numeric") and left | kind in ["numeric", "number", "ndarray"] and right | kind in ["numeric", "number", "ndarray"] or op.__class__.__name__ in ["Add", "Sub", "Div", "Pow"] and "numpy" in imported_modules and [left | kind, right | kind] | sort == ["number", "unknown"]
+    output: '((a: any, b: any): any => typeof a === "number" && typeof b === "number" ? a {{ {"Add": "+", "Sub": "-", "Mult": "*", "Div": "/", "Pow": "**"}[op.__class__.__name__] }} b : {{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ "npm:numpy-ts" | use("np") }}.asarray(a), b))({{ left | emit }}, {{ right | emit }})'
   # Arithmetic on arrays and dates: Python's operator protocol (__add__, __radd__, ...) at runtime.
   - input: {node: BinOp, left: $left, op: $op, right: $right}
-    when: op.__class__.__name__ in dunder_operators and (left | kind in ["ndarray", "pyobject"] or right | kind in ["ndarray", "pyobject"] or op.__class__.__name__ == "MatMult" or overloading and left | kind in ["unknown", "number"] and right | kind in ["unknown", "number"] and not (left | kind == "number" and right | kind == "number") or op.__class__.__name__ == "Mult" and (left.__class__.__name__ in ["List", "Tuple"] or right.__class__.__name__ in ["List", "Tuple"] or left | kind in ["string", "array"] or right | kind in ["string", "array"]))
+    when: op.__class__.__name__ in dunder_operators and (left | kind in ["ndarray", "pyobject"] or right | kind in ["ndarray", "pyobject"] or op.__class__.__name__ == "MatMult" or "numpy" in imported_modules and left | kind in ["unknown", "number"] and right | kind in ["unknown", "number"] and not (left | kind == "number" and right | kind == "number") or op.__class__.__name__ == "Mult" and (left.__class__.__name__ in ["List", "Tuple"] or right.__class__.__name__ in ["List", "Tuple"] or left | kind in ["string", "array"] or right | kind in ["string", "array"]))
     output: '{{ ("an operator on a numpy array or a value of unknown type: " ~ (node | source)[:60]) | unsupported }}'
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in ["BitOr", "Sub", "BitAnd"] and (left | kind == "set" or right | kind == "set")
@@ -1497,7 +1518,7 @@ rules:
   # mask | mask and mask & mask on numpy arrays, such as (a > 0) | (b < 0), are element-wise.
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in ["BitOr", "BitAnd"] and (left | kind == "ndarray" or right | kind == "ndarray" or (left.__class__.__name__ == "Compare" and left.left | kind == "ndarray") or (right.__class__.__name__ == "Compare" and right.left | kind == "ndarray"))
-    output: '{{ "helpers.linalg" | use("linalg") }}.{{ "logicalOr" if op.__class__.__name__ == "BitOr" else "logicalAnd" }}({{ left | emit }}, {{ right | emit }})'
+    output: '{{ "npm:numpy-ts" | use("np") }}.{{ "logical_or" if op.__class__.__name__ == "BitOr" else "logical_and" }}({{ left | nda }}, {{ right | nda }})'
   # d1 | d2: a new dict with the items of both; d2 wins.
   - input: {node: BinOp, left: $left, op: {node: BitOr}, right: $right}
     when: left | kind in ["dict", "map"] and right | kind in ["dict", "map"]
@@ -1633,11 +1654,110 @@ annotation_kinds:
     output: '{{ left | emit("annotation_kinds") }}'
   - input: $value
     output: unknown
-inference:
-  # An item of a numpy array (a number or a row): numpy types it as Any; linalg computes with both.
+# The number of dimensions of numpy values (the ndim filter, when mypy gives no shape): numpy-ts indexes a
+# vector with one integer and a matrix with two, and returns a view for fewer. "unknown" when not known.
+numpy_dimensions:
+  matrix: [eye, identity, vstack, outer, column_stack]
+  vector: [linspace, arange, frombuffer, flatnonzero, ravel]
+  boolean: [allclose, array_equal]
+  # Reductions: a number without an axis, one dimension less with one.
+  reduce: [linalg.norm, linalg.det, sum, mean, min, max, amin, amax, ptp, argmax, argmin, any, all, prod]
+  # Functions that keep the dimensions of their first argument.
+  same: [abs, absolute, sign, sqrt, square, exp, log, sin, cos, tan, arcsin, arccos, arctan, radians, degrees, deg2rad, rad2deg, floor, ceil, isnan, isinf, negative, round, around, copy, array, asarray, clip, roll, transpose, zeros_like, ones_like, logical_not, linalg.inv, pad]
+  # Element-wise functions of several arrays: the dimensions of the largest.
+  elementwise: [add, subtract, multiply, divide, power, minimum, maximum, arctan2, isclose, greater, less, equal, not_equal, greater_equal, less_equal, logical_and, logical_or, where]
+dimensions:
+  # np.nonzero(x)[i] and np.where(x)[i]: the indices of the items on one axis, a vector.
+  - input: {node: Subscript, value: {node: Call, func: $callee, args: [$value], keywords: []}, slice: {node: Constant}}
+    when: callee | runtime_path is not none and (callee | runtime_path).module == "numpy" and (callee | runtime_path).parts | join(".") in ["nonzero", "where"]
+    output: '1'
+  # Functions of numpy (numpy_dimensions): the rule of each group below.
+  - input: {node: Call, func: $callee, args: $args, keywords: $keywords}
+    when: callee | runtime_path is not none and (callee | runtime_path).module == "numpy"
+    output: >-
+      {%- set name = (callee | runtime_path).parts | join(".") -%}
+      {%- set d = args | map("ndim") | list -%}
+      {%- set axis = keywords | selectattr("arg", "equalto", "axis") | list -%}
+      {%- if name in numpy_dimensions.matrix -%}2
+      {%- elif name in numpy_dimensions.vector -%}1
+      {%- elif name in numpy_dimensions.boolean -%}0
+      {%- elif name in numpy_dimensions.reduce and not axis and args | length < (3 if name == "linalg.norm" else 2) -%}0
+      {%- elif name in numpy_dimensions.reduce and d and d[0] is not none -%}{{ d[0] - 1 }}
+      {%- elif name in numpy_dimensions.same and d and d[0] is not none -%}{{ d[0] }}
+      {%- elif name in numpy_dimensions.elementwise and d and none not in d and not (name == "where" and args | length == 1) -%}{{ d | max }}
+      {%- elif name in ["dot", "matmul"] and d | length == 2 and none not in d -%}{{ [d[0] + d[1] - 2, 0] | max }}
+      {%- elif name == "cross" and d | length == 2 and none not in d -%}{{ 0 if args[0].elts is defined and args[0].elts | length == 2 else d | max }}
+      {%- elif name in ["zeros", "ones", "empty", "full"] and args -%}{{ args[0].elts | length if args[0].elts is defined else 1 if args[0] | kind == "number" else "unknown" }}
+      {%- elif name in ["array", "asarray"] and args and args[0].elts is defined and args[0].elts -%}{% set inner = args[0].elts[0] | ndim %}{{ inner + 1 if inner is not none else "unknown" }}
+      {%- elif name in ["array", "asarray"] and args and args[0].__class__.__name__ in ["ListComp", "GeneratorExp"] -%}{% set inner = args[0].elt | ndim %}{{ inner + 1 if inner is not none else "unknown" }}
+      {%- elif name in ["array", "asarray"] and args and args[0] | kind in ["array", "sequence"] and args[0] | element_kind == "number" -%}1
+      {%- elif name in ["array", "asarray", "copy"] and args and args[0] | ndim is not none -%}{{ args[0] | ndim }}
+      {%- elif name in ["concatenate", "hstack"] and args and args[0].elts is defined and args[0].elts and args[0].elts | map("ndim") | reject("none") | list -%}{{ args[0].elts | map("ndim") | reject("none") | max }}
+      {%- elif name in ["append", "delete"] and not axis and args | length == 2 -%}1
+      {%- elif name in ["stack", "expand_dims"] and args and args[0].elts is defined and args[0].elts and args[0].elts[0] | ndim is not none -%}{{ args[0].elts[0] | ndim + 1 }}
+      {%- elif name == "reshape" and args | length > 1 -%}{{ args[1].elts | length if args[1].elts is defined else args | length - 1 }}
+      {%- else -%}unknown{%- endif -%}
+  # Methods of arrays.
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: $args, keywords: $keywords}
+    when: value | kind == "ndarray"
+    output: >-
+      {%- set d = value | ndim -%}
+      {%- if method in ["flatten", "ravel"] -%}1
+      {%- elif method == "item" -%}0
+      {%- elif method in ["copy", "astype", "round", "clip"] or method == "transpose" and not args -%}{{ d if d is not none else "unknown" }}
+      {%- elif method in ["sum", "mean", "min", "max", "any", "all", "argmax", "argmin", "ptp", "prod"] -%}{{ 0 if not args and not keywords else d - 1 if d is not none else "unknown" }}
+      {%- elif method == "reshape" and args -%}{{ args[0].elts | length if args[0].elts is defined else args | length }}
+      {%- elif method == "dot" and args and d is not none and args[0] | ndim is not none -%}{{ [d + (args[0] | ndim) - 2, 0] | max }}
+      {%- else -%}unknown{%- endif -%}
+  # Operators: element-wise operators broadcast to the larger array; @ as numpy's matmul.
+  - input: {node: BinOp, left: $left, op: {node: MatMult}, right: $right}
+    when: left | ndim is not none and right | ndim is not none
+    output: '{{ [(left | ndim) + (right | ndim) - 2, 0] | max }}'
+  - input: {node: BinOp, left: $left, op: $op, right: $right}
+    when: op.__class__.__name__ in numpy_operators and (left | kind == "ndarray" or right | kind == "ndarray") and left | ndim is not none and right | ndim is not none
+    output: '{{ [left | ndim, right | ndim] | max }}'
+  # A comparison of arrays is element-wise: an array of booleans.
+  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
+    when: (left | kind == "ndarray" or right | kind == "ndarray") and left | ndim is not none and right | ndim is not none
+    output: '{{ [left | ndim, right | ndim] | max }}'
+  # Indexing: each integer removes an axis, np.newaxis adds one, a slice keeps it; a mask gives a vector.
   - input: {node: Subscript, value: $value, slice: $index}
-    when: value | kind == "ndarray" and index.__class__.__name__ not in ["Slice", "Tuple"] and index | kind not in ["array", "ndarray", "sequence"]
+    when: value | kind in ["ndarray", "sequence"] and value | ndim is not none
+    output: >-
+      {%- set items = index | np_items -%}
+      {%- set slices = (items | selectattr("__class__.__name__", "equalto", "Slice") | list | length) + (items | rejectattr("__class__.__name__", "equalto", "Slice") | map("kind") | select("equalto", "slice") | list | length) -%}
+      {%- set added = items | select("newaxis") | list | length -%}
+      {%- set integers = items | rejectattr("__class__.__name__", "equalto", "Slice") | reject("newaxis") | map("kind") | select("equalto", "number") | list | length -%}
+      {%- if slices + added + integers == items | length -%}{{ (value | ndim) - integers + added }}
+      {#- One array of indices or a mask: its dimensions replace the first axis (a mask's, all of them). -#}
+      {%- elif items | length == 1 and items[0] | kind in ["ndarray", "array"] and items[0] | ndim is not none -%}{{ (value | ndim) - (items[0] | ndim) + 1 if index | is_mask else (value | ndim) - 1 + (items[0] | ndim) }}
+      {%- else -%}unknown{%- endif -%}
+  # A list or tuple literal given to numpy (np.array((x, y, 1)), np.concatenate((v, (0, 1)))): one dimension
+  # more than its items; *v adds the items of a vector.
+  - input: {elts: $items}
+    when: node.__class__.__name__ in ["List", "Tuple"] and items and items | map("ndim") | reject("none") | list | length == items | length and items | map("ndim") | unique | list | length == 1
+    output: '{{ (items[0] | ndim) + 1 }}'
+  # [np.array(p) for p in points]: one dimension more than its items.
+  - input: {node: ListComp, elt: $item}
+    when: item | ndim is not none
+    output: '{{ (item | ndim) + 1 }}'
+  - input: {node: Starred, value: $value}
+    when: value | ndim == 1 or value | kind in ["array", "sequence"] and value | element_kind == "number"
+    output: '0'
+  - input: {node: IfExp, body: $body, orelse: $orelse}
+    when: body | ndim is not none and body | ndim == orelse | ndim
+    output: '{{ body | ndim }}'
+  - input: $value
+    output: unknown
+inference:
+  # np.nonzero(x)[i] and np.where(x)[i]: an array of indices.
+  - input: {node: Subscript, value: {node: Call, func: $callee, args: [$value], keywords: []}, slice: {node: Constant}}
+    when: callee | runtime_path is not none and (callee | runtime_path).module == "numpy" and (callee | runtime_path).parts | join(".") in ["nonzero", "where"]
     output: ndarray
+  # An item of a numpy array: a number when it has an integer for every axis (see `dimensions`), else an array.
+  - input: {node: Subscript, value: $value, slice: $index}
+    when: value | kind == "ndarray"
+    output: '{{ "number" if node | ndim == 0 else "ndarray" }}'
   - input: {node: Call, func: {node: Name, id: iter}, args: [$values], keywords: []}
     output: iterator
   # timedelta (microseconds in TS): .days, .seconds, .microseconds and .total_seconds() are numbers.
@@ -1660,7 +1780,7 @@ inference:
     output: boolean
   - input: {node: Call, func: $callee}
     when: callee | runtime_path is not none
-    output: '{% set path = callee | runtime_path %}{% set name = path.parts[-1] if path.parts else "" %}{% if path.module == "math" %}number{% elif path.module == "numpy" %}{{ "boolean" if name in ["allclose", "array_equal", "isclose", "any", "all"] else ("number" if node.args | length == 2 and node.args | map("element_kind") | reject("equalto", "number") | list | length == 0 else "unknown") if name == "dot" else "number" if name in ["norm", "det", "sum", "mean", "min", "max", "argmax", "argmin", "pi"] else (node.args[0] | kind if node.args and node.args[0] | kind in ["number", "ndarray"] else "unknown") if name in numpy_scalars else "ndarray" }}{% elif path.module == "itertools" %}array{% else %}unknown{% endif %}'
+    output: '{% set path = callee | runtime_path %}{% set name = path.parts[-1] if path.parts else "" %}{% if path.module == "math" %}number{% elif path.module == "numpy" %}{% set d = node | ndim %}{{ "number" if name in ["float64", "float32", "int64", "int32"] else "boolean" if name in numpy_dimensions.boolean or d == 0 and name in ["any", "all", "isclose", "isnan", "isinf", "greater", "less", "equal", "not_equal", "greater_equal", "less_equal"] else "number" if d == 0 else "ndarray" }}{% elif path.module == "itertools" %}array{% else %}unknown{% endif %}'
   - input: $value
     when: value.__class__.__name__ in ["Name", "Attribute"] and value | runtime_path is not none
     output: '{% set path = value | runtime_path %}{{ "number" if path.module == "math" or path.module == "numpy" and (path.parts or [""])[-1] in ["pi", "e", "inf", "nan"] else "unknown" }}'
@@ -1675,6 +1795,10 @@ inference:
     output: '{{ symbols[value | path] }}'
   - input: {node: Constant, value: $value}
     output: '{{ "string" if value is string else "boolean" if value is boolean else "number" if value is number else "unknown" }}'
+  # a if c else b of two values of one kind (mypy gives Any for numpy calls of numbers).
+  - input: {node: IfExp, body: $body, orelse: $orelse}
+    when: body | kind == orelse | kind and body | kind in ["number", "string", "boolean", "ndarray"]
+    output: '{{ body | kind }}'
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in dunder_operators and (left | kind in ["ndarray", "pyobject"] or right | kind in ["ndarray", "pyobject"])
     output: '{{ "ndarray" if "ndarray" in [left | kind, right | kind] else "pyobject" }}'
@@ -1685,12 +1809,9 @@ inference:
   - input: {node: UnaryOp, op: {node: USub}, operand: $value}
     when: value | kind in ["ndarray", "pyobject", "number"]
     output: '{{ value | kind }}'
-  - input: {node: Subscript, value: $value, slice: $index}
-    when: value | kind == "ndarray" and (index.__class__.__name__ == "Slice" or index.__class__.__name__ == "Tuple" and index.elts | selectattr("__class__.__name__", "equalto", "Slice") | list)
-    output: ndarray
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}}
     when: value | kind in ["ndarray", "pyobject"]
-    output: '{% if value | kind == "ndarray" %}{{ "array" if method == "tolist" else "ndarray" if method in ["copy", "reshape", "flatten", "ravel", "transpose", "astype", "round", "cross", "clip"] else "unknown" }}{% else %}{{ "string" if method in ["isoformat", "strftime", "isoformat", "ctime"] else "number" if method in ["timestamp", "total_seconds", "weekday", "isoweekday", "toordinal"] else "pyobject" if method in ["date", "time", "replace", "combine", "astimezone", "now", "today"] else "unknown" }}{% endif %}'
+    output: '{% if value | kind == "ndarray" %}{% set d = node | ndim %}{{ "array" if method == "tolist" else "number" if d == 0 and method not in ["any", "all"] else "boolean" if d == 0 else "ndarray" if method in ["copy", "reshape", "flatten", "ravel", "transpose", "astype", "round", "cross", "clip", "dot"] or d is not none else "unknown" }}{% else %}{{ "string" if method in ["isoformat", "strftime", "isoformat", "ctime"] else "number" if method in ["timestamp", "total_seconds", "weekday", "isoweekday", "toordinal"] else "pyobject" if method in ["date", "time", "replace", "combine", "astimezone", "now", "today"] else "unknown" }}{% endif %}'
   - input: $value
     when: value is not none and value.__class__.__name__ in ["List", "Tuple", "ListComp", "GeneratorExp"]
     output: array
@@ -1748,6 +1869,10 @@ inference:
   - input: {node: Call, func: $callee}
     when: callee | signature is not none and (callee | signature).returns is not none
     output: '{{ (callee | signature).returns | emit("annotation_kinds") }}'
+  # abs() keeps the kind of a number or of a numpy array.
+  - input: {node: Call, func: {node: Name, id: abs}, args: [$value], keywords: []}
+    when: '"abs" not in shadowed and value | kind in ["number", "ndarray"]'
+    output: '{{ value | kind }}'
   - input: {node: Call, func: {node: Name, id: $name}}
     when: name in ["tuple", "list", "range", "str"]
     output: '{{ "array" if name in ["tuple", "list", "range"] else "string" }}'

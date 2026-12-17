@@ -109,7 +109,7 @@ def is_type(node):
         return (
             isinstance(node.value, ast.Name)
             and node.value.id in TYPE_NAMES
-            or ast.unparse(node.value) in ("npt.NDArray", "NDArray")
+            or ast.unparse(node.value) in ("npt.NDArray", "NDArray", "np.ndarray", "numpy.ndarray")
         )
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
         return all(
@@ -546,6 +546,9 @@ class Transpiler:
         self.classes = {}
         self.current_class = None
         self.current_top = None  # The top-level function or class being translated.
+        self.current_function = None  # The function or method being emitted (nested functions are part of it).
+        self.function_stack = []  # The functions being emitted, innermost last.
+        self.measuring = set()  # ids of the nodes whose kind ndim() is asking for.
         self.assigning = set()  # Locals whose assigned kinds are being computed.
         self.symbols = {}
         self.aliases = {}
@@ -570,6 +573,7 @@ class Transpiler:
         self.cache = {}
         self.env.tests["startswith"] = lambda value, prefix: str(value).startswith(prefix)
         self.env.tests["ellipsis"] = lambda value: isinstance(value, ast.Constant) and value.value is Ellipsis
+        self.env.tests["newaxis"] = self.is_newaxis
         self.env.filters.update(
             emit=self.emit,
             wrapper_class=self.wrapper_class,
@@ -593,6 +597,14 @@ class Transpiler:
             mapkey=self.mapkey,
             np_args=self.np_args,
             np_index=self.np_index,
+            ndim=self.ndim,
+            nd=self.nd,
+            nda=lambda node: self.nd(node, scalars=True),
+            np_new=self.np_new,
+            np_store=self.np_store,
+            is_mask=self.is_mask,
+            np_items=self.np_items,
+            np_dtype=self.np_dtype,
             iterable=lambda n: self.emit(n, context="iterable"),
             literal=json.dumps,
             unsupported=unsupported,
@@ -1145,6 +1157,11 @@ class Transpiler:
                         **{n.name: n for n in ast.walk(node) if isinstance(n, ast.FunctionDef) and n is not node},
                     }
                 outer_class = self.current_class
+                outer_function = self.current_function
+                if isinstance(node, ast.FunctionDef) and outer_function is None:
+                    self.current_function = node
+                if isinstance(node, ast.FunctionDef):
+                    self.function_stack.append(node)
                 outer_generator = self.generator
                 outer_return = self.return_annotation
                 loop = isinstance(node, (ast.For, ast.While))
@@ -1169,6 +1186,9 @@ class Transpiler:
                 finally:
                     self.depth -= 1
                     self.current_class = outer_class
+                    self.current_function = outer_function
+                    if isinstance(node, ast.FunctionDef):
+                        self.function_stack.pop()
                     self.generator = outer_generator
                     self.return_annotation = outer_return
                     if loop:
@@ -1209,6 +1229,236 @@ class Transpiler:
         position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:returns"
         return (self.types.get(self.module, {}).get(position) or ["unknown"])[0]
 
+    def ndim(self, node):
+        """The number of dimensions of a numpy value (0 for a number), or None when it is not known: from a
+        shape in its mypy type, from the `dimensions` rules, or from the values assigned to a local."""
+        if self.settings.get("proven_types") and getattr(node, "lineno", None) is not None:
+            position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:ndim"
+            if proven := self.types.get(self.module, {}).get(position):
+                return proven[0]
+        proven = self.proven(node)
+        if proven and proven[0] in ("number", "boolean") or isinstance(node, ast.Constant):
+            return 0
+        # A number by inference (scale * factor). kind() of an item (v[i]) asks ndim() of the item: `measuring`
+        # stops that loop.
+        # A comparison is a boolean for mypy also when it compares arrays: the dimensions rules decide.
+        if id(node) not in self.measuring and not isinstance(node, ast.Compare):
+            self.measuring.add(id(node))
+            try:
+                if self.kind(node) in ("number", "boolean"):
+                    return 0
+            finally:
+                self.measuring.discard(id(node))
+        found = self.emit(node, "dimensions")
+        if found != "unknown":
+            return int(found)
+        if isinstance(node, ast.Name):
+            if generator := self.comprehension_binding(node):
+                row = self.iterated_ndim(generator.target, generator.iter, node.id)
+                return row - 1 if row else None
+            return self.assigned_ndim(node.id)
+        return None
+
+    def comprehension_binding(self, node):
+        """The generator of the innermost comprehension that binds a name read inside it: a comprehension
+        variable is local to its comprehension in Python 3."""
+        found = None
+        for n in ast.walk(self.local_scope()) if self.local_scope() is not None else ():
+            if isinstance(n, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)) and any(
+                m is node for m in ast.walk(n)
+            ):
+                for generator in n.generators:
+                    if any(isinstance(t, ast.Name) and t.id == node.id for t in ast.walk(generator.target)):
+                        found = generator  # ast.walk visits outer comprehensions first.
+        return found
+
+    def local_scope(self, name=None):
+        """The function whose locals a name is looked up in: the innermost function being emitted that binds
+        it (a nested function reads the others from its enclosing one), the function or method being emitted
+        (not the other methods of its class), or the top-level statement."""
+        if name is not None:
+            for function in reversed(self.function_stack):
+                if self.parameter(name, function) or any(
+                    isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
+                    for n in ast.walk(function)
+                ):
+                    return function
+        return self.current_function or self.current_top
+
+    def parameter(self, name, function=None):
+        """Whether a name is a parameter of a function (by default, of the one whose locals it is in)."""
+        function = function or (self.local_scope(name) if self.function_stack else None)
+        if function is None or not isinstance(function, (ast.FunctionDef, ast.Lambda)):
+            return name in self.scope
+        arguments = function.args
+        return name in {a.arg for a in arguments.posonlyargs + arguments.args + arguments.kwonlyargs}
+
+    def assigned_ndim(self, name):
+        """The dimensions of a local bound only by plain assignments whose values agree on them."""
+        if self.parameter(name) or name in self.assigning or self.local_scope(name) is None:
+            return None
+        values, rows = [], []
+        for n in ast.walk(self.local_scope(name)):
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+                if len(n.targets) != 1:
+                    return None
+                values.append(n.value)
+            elif isinstance(n, ast.NamedExpr) and n.target.id == name:
+                values.append(n.value)
+            elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == name:
+                if n.op.__class__.__name__ == "MatMult":
+                    return None  # Element-wise operators keep the dimensions of the array; @ may not.
+            elif isinstance(n, ast.For) and (row := self.iterated_ndim(n.target, n.iter, name)):
+                rows.append(row)
+            elif (
+                isinstance(n, ast.Assign)
+                and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Tuple)
+                and isinstance(n.value, ast.Tuple)
+                and len(n.targets[0].elts) == len(n.value.elts)
+                and any(isinstance(t, ast.Name) and t.id == name for t in n.targets[0].elts)
+            ):
+                # v0, v1 = m[i], m[j]: each name takes its value.
+                for t, v in zip(n.targets[0].elts, n.value.elts):
+                    if isinstance(t, ast.Name) and t.id == name:
+                        values.append(v)
+                    elif any(isinstance(m, ast.Name) and m.id == name for m in ast.walk(t)):
+                        return None
+            elif (
+                isinstance(n, ast.Assign)
+                and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Tuple)
+                and any(isinstance(t, ast.Name) and t.id == name for t in n.targets[0].elts)
+            ):
+                # v0, v1, v2 = vertices[:3]: rows of an array.
+                if self.kind(n.value) != "ndarray" or not (row := self.ndim(n.value)):
+                    return None
+                rows.append(row)
+            elif isinstance(n, (ast.AnnAssign, ast.For, ast.withitem)):
+                target = getattr(n, "target", None) or getattr(n, "optional_vars", None)
+                if any(isinstance(t, ast.Name) and t.id == name for t in ast.walk(target or ast.Pass())):
+                    return None
+            elif isinstance(n, ast.arg) and n.arg == name:
+                return None
+        if not values and not rows:
+            return None
+
+        # x = np.abs(x), x = x / n, x = x[::-1]: an update of the array keeps its dimensions (an index of it,
+        # other than slices, does not).
+        def update(v):
+            if isinstance(v, ast.Subscript):
+                items = v.slice.elts if isinstance(v.slice, ast.Tuple) else [v.slice]
+                return (
+                    isinstance(v.value, ast.Name)
+                    and v.value.id == name
+                    and all(isinstance(i, ast.Slice) for i in items)
+                )
+            return any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(v))
+
+        updates = [v for v in values if update(v)]
+        # x = None: an Optional array keeps the dimensions of its arrays.
+        values = [v for v in values if not (isinstance(v, ast.Constant) and v.value is None)]
+        values = [v for v in values if v not in updates] or ([] if rows else values)
+        self.assigning.add(name)
+        try:
+            found = {self.ndim(v) for v in values} | {row - 1 for row in rows}
+        finally:
+            self.assigning.discard(name)
+        return found.pop() if len(found) == 1 else None
+
+    def numpy_rows(self, node):
+        """Whether a name is only bound to numpy arrays by unpacking (rows of an array, or a tuple of arrays) or
+        by iterating the rows of an array."""
+        name = node.id
+        if generator := self.comprehension_binding(node):
+            return (self.iterated_ndim(generator.target, generator.iter, name) or 0) >= 2
+        if self.parameter(name) or self.local_scope(name) is None:
+            return False
+        found = False
+        for n in ast.walk(self.local_scope(name)):
+            if isinstance(n, ast.For) and any(isinstance(t, ast.Name) and t.id == name for t in ast.walk(n.target)):
+                if not self.iterated_ndim(n.target, n.iter, name) or self.iterated_ndim(n.target, n.iter, name) < 2:
+                    return False
+                found = True
+            elif isinstance(n, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == name for target in n.targets for t in ast.walk(target)
+            ):
+                unpacked = len(n.targets) == 1 and isinstance(n.targets[0], ast.Tuple)
+                paired = (
+                    unpacked
+                    and isinstance(n.value, ast.Tuple)
+                    and len(n.value.elts) == len(n.targets[0].elts)
+                    and all(
+                        self.kind(v) == "ndarray"
+                        for t, v in zip(n.targets[0].elts, n.value.elts)
+                        if isinstance(t, ast.Name) and t.id == name
+                    )
+                )  # v0, v1 = m[i], m[j]
+                if not paired and not (unpacked and self.kind(n.value) == "ndarray" and (self.ndim(n.value) or 0) >= 2):
+                    return False
+                found = True
+        return found
+
+    def iterated_ndim(self, target, iterable, name):
+        """The dimensions of the array whose rows a loop gives to `name` (for row in m, for a, b in zip(m, n)),
+        or None: a row has one dimension less."""
+        if isinstance(target, ast.Name) and target.id == name:
+            pairs = [(target, iterable)]
+        elif (
+            isinstance(target, ast.Tuple)
+            and isinstance(iterable, ast.Call)
+            and isinstance(iterable.func, ast.Name)
+            and iterable.func.id == "zip"
+            and len(target.elts) == len(iterable.args)
+        ):
+            pairs = list(zip(target.elts, iterable.args))
+        else:
+            return None
+        for item, values in pairs:
+            # The rows of an array, or the items of a list of arrays or of a nested sequence.
+            if isinstance(item, ast.Name) and item.id == name and self.kind(values) in ("ndarray", "array", "sequence"):
+                ndim = self.ndim(values)
+                return ndim if ndim else None
+        return None
+
+    def nd(self, node, scalars=False):
+        """An argument of a numpy-ts function: numpy-ts takes NDArrays only, where numpy also takes lists, so
+        a value that is not an array becomes one with np.asarray (which keeps an NDArray as it is). Numbers
+        stay numbers where numpy-ts takes them (the second operand), unless `scalars`. A list of arrays is
+        stacked: np.asarray reads numbers only."""
+        code = self.emit(node)
+        kind = self.kind(node)
+        if kind == "ndarray" or not scalars and kind in ("number", "boolean"):
+            return code
+        np_ = self.use("npm:numpy-ts", "np")
+        items = node.elts if isinstance(node, (ast.List, ast.Tuple)) else None
+        if items and any(self.kind(i) == "ndarray" for i in items):
+            return f"{np_}.stack([{', '.join(self.nd(i) for i in items)}])"
+        if items is None and (self.element_kind(node) == "ndarray" or (self.ndim(node) or 0) >= 2):
+            # Rows that may be NDArrays (np.asarray reads nested lists of numbers only).
+            return f"{np_}.stack(Array.from<any, any>({code}, (row: any) => {np_}.asarray(row)))"
+        if self.numbers_only(node):
+            return f"{np_}.asarray({code})"
+        return f"{self.use('helpers.ndarray', 'ndarray')}.asarray({code})"
+
+    def numbers_only(self, node):
+        """Whether a value is a number or a list of numbers (of any depth), which numpy-ts reads as numpy does.
+        Other values may hold arrays in a list: helpers/ndarray reads those."""
+        if self.kind(node) in ("number", "boolean"):
+            return True
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return all(self.numbers_only(i) for i in node.elts)
+        return self.ndim(node) == 1 and self.element_kind(node) == "number"
+
+    def np_new(self, node, dtype):
+        """np.array(value, dtype) and np.asarray(value, dtype): a new array with that dtype."""
+        np_ = self.use("npm:numpy-ts", "np")
+        if self.kind(node) == "ndarray":
+            return f"{self.emit(node)}.astype({dtype})"
+        if self.numbers_only(node):
+            return f"({np_}.array({self.emit(node)}, {dtype}) as {np_}.NDArray)"
+        return f"{self.use('helpers.ndarray', 'ndarray')}.array({self.emit(node)}, {dtype})"
+
     def kind(self, node):
         proven = self.proven(node)
         if proven and proven[0] != "object":
@@ -1217,8 +1467,16 @@ class Transpiler:
         inferred = self.emit(node, "inference")
         if inferred == "unknown" and isinstance(node, ast.Name):
             inferred = self.assigned_kind(node.id)
+        if inferred == "unknown" and isinstance(node, ast.Name) and self.numpy_rows(node):
+            inferred = "ndarray"  # v0, v1 = m[:2] or for row in m: rows of a numpy array.
         if inferred == "unknown" and id(node) in self.annotated_numbers:
             return "number"
+        if inferred == "unknown" and self.settings.get("proven_types") and getattr(node, "lineno", None) is not None:
+            # An item of a declared Sequence[Sequence[float]] that mypy narrowed to list[Any]: the shape of the
+            # declared type says that it is a number.
+            position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:ndim"
+            if (self.types.get(self.module, {}).get(position) or [None])[0] == 0:
+                return "number"
         return "object" if proven and inferred == "unknown" else inferred
 
     CASTS = ("as_named_type", "as_type_declaration", "as_simple_type")
@@ -1234,11 +1492,11 @@ class Transpiler:
 
         if cast(node):
             return True
-        if not isinstance(node, ast.Name) or self.current_top is None:
+        if not isinstance(node, ast.Name) or self.local_scope(node.id) is None:
             return False
         values = [
             n.value
-            for n in ast.walk(self.current_top)
+            for n in ast.walk(self.local_scope(node.id))
             if isinstance(n, (ast.Assign, ast.NamedExpr))
             and any(
                 isinstance(t, ast.Name) and t.id == node.id
@@ -1249,10 +1507,10 @@ class Transpiler:
 
     def assigned_kind(self, name):
         """The kind of a local that is only bound by plain assignments, when all their values have one kind."""
-        if name in self.scope or name in self.assigning or self.current_top is None:
+        if self.parameter(name) or name in self.assigning or self.local_scope(name) is None:
             return "unknown"
         values = []
-        for n in ast.walk(self.current_top):
+        for n in ast.walk(self.local_scope(name)):
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
                 if len(n.targets) != 1:
                     return "unknown"
@@ -1335,18 +1593,51 @@ class Transpiler:
         return "unknown"
 
     def np_args(self, name, args, keywords, method=False):
-        """The arguments of a numpy function or array method in the order of helpers/linalg, from the
+        """The arguments of a numpy function or array method in the order of numpy-ts, from the
         numpy parameter names of `numpy_signatures`: keywords go to their position, dtype= is dropped
         where the function has no dtype parameter, and missing parameters before a given one are undefined."""
         signature = self.rules["numpy_signatures"].get(name)
+        if name in ("linalg.det", "linalg.inv", "linalg.solve"):
+            # numpy-ts 1.8 reads a view (m[:3, :3]) of these as if it were contiguous: a contiguous copy.
+            if keywords:
+                unsupported(f"numpy {name} with keyword arguments")
+            return [f"{self.use('npm:numpy-ts', 'np')}.ascontiguousarray({self.nd(a)})" for a in args]
         if signature is None:
             if keywords:
                 unsupported(f"numpy {name} with keyword arguments")
-            return [self.emit(a) for a in args]
+            return [self.nd(a) for a in args]
         parameters = signature[1:] if method else signature
         if any(isinstance(a, ast.Starred) for a in args) or any(k.arg is None for k in keywords):
             unsupported(f"numpy {name} with *values or **values")
-        values = [self.emit(a) for a in args]
+        arrays = self.rules["numpy_array_parameters"]
+
+        def value(parameter, node):
+            if parameter in arrays:
+                return self.nd(node)
+            if parameter in ("arrays", "tup"):  # A list of arrays (concatenate, stack).
+                items = node.elts if isinstance(node, (ast.List, ast.Tuple)) else None
+                if items is not None:
+                    np_ = self.use("npm:numpy-ts", "np")
+                    return (
+                        "["
+                        + ", ".join(
+                            f"...Array.from<any, any>({self.emit(i.value)}, (v: any) => {np_}.asarray(v))"
+                            if isinstance(i, ast.Starred)
+                            else self.nd(i)
+                            for i in items
+                        )
+                        + "]"
+                    )
+                return (
+                    f"Array.from<any, any>({self.emit(node)}, (v: any) => {self.use('npm:numpy-ts', 'np')}.asarray(v))"
+                )
+            if parameter == "dtype":
+                return self.np_dtype(node)
+            if parameter == "shape" and self.kind(node) == "number":  # numpy-ts takes a shape as a list.
+                return f"[{self.emit(node)}]"
+            return self.emit(node)
+
+        values = [value(parameters[i] if i < len(parameters) else None, a) for i, a in enumerate(args)]
         if parameters and parameters[-1].startswith("*"):  # reshape(*shape): the given numbers as one list.
             return values if not keywords else unsupported(f"numpy {name} with keyword arguments")
         values += ["undefined"] * (len(parameters) - len(values))
@@ -1355,7 +1646,7 @@ class Transpiler:
                 if keyword.arg == "dtype":
                     continue
                 unsupported(f"numpy {name} with the keyword {keyword.arg}")
-            values[parameters.index(keyword.arg)] = self.emit(keyword.value)
+            values[parameters.index(keyword.arg)] = value(keyword.arg, keyword.value)
         while values and values[-1] == "undefined":
             values.pop()
         return values
@@ -1386,29 +1677,181 @@ class Transpiler:
             node.name, node.decorator_list = name, decorators
         return inner + "\n" + self.render(self.rules["cached_function"], {"name": name})
 
-    def np_index(self, node):
-        """The items of a numpy index for get() and set() of helpers/linalg: numbers, slices, np.newaxis
-        (null) and arrays of integers or booleans."""
-        linalg = self.use("helpers.linalg", "linalg")
-        items = node.elts if isinstance(node, ast.Tuple) else [node]
-        out = []
-        for item in items:
-            if isinstance(item, ast.Slice):
-                bounds = [self.emit(b) if b is not None else "null" for b in (item.lower, item.upper, item.step)]
-                while bounds and bounds[-1] == "null":
-                    bounds.pop()
-                out.append(f"{linalg}.slice({', '.join(bounds)})")
-            elif (
-                isinstance(item, ast.Constant)
-                and item.value is None
-                or ast.unparse(item) in ("np.newaxis", "numpy.newaxis")
+    def np_dtype(self, node):
+        """A numpy dtype (np.float64, float, "int32") as the dtype name of numpy-ts."""
+        text = ast.unparse(node).split(".")[-1]
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value
+        names = {
+            "d": "float64",
+            "f": "float32",
+            "i": "int32",
+            "l": "int64",
+            "float": "float64",
+            "float_": "float64",
+            "double": "float64",
+            "int": "int64",
+            "int_": "int64",
+            "intc": "int32",
+            "bool": "bool",
+            "bool_": "bool",
+        }
+        text = names.get(text, text)
+        if text not in ("float64", "float32", "int64", "int32", "uint32", "uint8", "bool"):
+            unsupported(f"the numpy dtype {ast.unparse(node)}")
+        return f'"{text}"'
+
+    def np_items(self, index):
+        """The axes of a numpy index: a tuple's items, also of a local bound once to a tuple
+        (M_TRANSLATION = (slice(0, 3), 3); m[M_TRANSLATION])."""
+        if isinstance(index, ast.Tuple):
+            return index.elts
+        if isinstance(index, ast.Name) and self.local_scope(index.id) is not None:
+            bound = [
+                n
+                for n in ast.walk(self.local_scope(index.id))
+                if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.For, ast.NamedExpr))
+                and any(
+                    isinstance(t, ast.Name) and t.id == index.id and isinstance(t.ctx, ast.Store)
+                    for t in ast.walk(getattr(n, "target", None) or n.targets[0])
+                )
+            ]
+            if (
+                len(bound) == 1
+                and isinstance(bound[0], ast.Assign)
+                and len(bound[0].targets) == 1
+                and isinstance(bound[0].targets[0], ast.Name)
+                and isinstance(bound[0].value, ast.Tuple)
             ):
-                out.append("null")
-            elif isinstance(item, ast.Constant) and item.value is Ellipsis:
+                return bound[0].value.elts
+        return [index]
+
+    def np_index(self, node, value):
+        """A numpy index as a numpy-ts call on the array: .get([i, j]) when every axis has an integer (a
+        number), .slice(...) with numpy's slice text for views, .iindex and .bindex for lists of indices
+        and boolean masks. It needs the dimensions of the array to tell a number from a view."""
+        items = self.np_items(node)
+        # A list or an array (a vector type): np.asarray gives one NDArray for both.
+        target = self.emit(value) if self.kind(value) == "ndarray" else self.nd(value, scalars=True)
+        ndim = self.ndim(value)
+        for item in items:
+            if isinstance(item, ast.Constant) and item.value is Ellipsis:
                 unsupported("numpy indexing with ...")
+        integers = [
+            i for i in items if not isinstance(i, ast.Slice) and not self.is_newaxis(i) and self.kind(i) != "slice"
+        ]
+        if (
+            len(items) == 1
+            and integers
+            and self.kind(items[0]) not in ("number", "boolean")
+            and not (isinstance(items[0], ast.UnaryOp) or isinstance(items[0], ast.Constant))
+        ):
+            mask = self.ndim(items[0]) is not None and self.kind(items[0]) == "ndarray" and self.is_mask(items[0])
+            return f"{target}.{'bindex' if mask else 'iindex'}({self.nd(items[0])})"
+        if ndim is None and integers:
+            unsupported(f"indexing a numpy array of unknown dimensions: {ast.unparse(value)[:60]}")
+        if len(integers) == len(items) == ndim:
+            # numpy-ts types an item as number | bigint | Complex: the arrays here hold floats or ints.
+            return f"({target}.get([{', '.join(self.emit(i) for i in items)}]) as number)"
+        # A view; with slices only (m[:3]), whatever the dimensions of the array.
+        return f"{target}.slice({', '.join(self.np_slice(i) for i in items)})"
+
+    def np_store(self, target, node):
+        """A store into a numpy array, target[index] = value or target[index] op= value (node is the value or
+        the AugAssign): .set() of one item, np.copyto() into a view, np.putmask() and np.put() for masks and
+        lists of indices."""
+        np_ = self.use("npm:numpy-ts", "np")
+        augmented = isinstance(node, ast.AugAssign)
+        value = node.value if augmented else node
+        operator = self.rules["numpy_operators"].get(node.op.__class__.__name__) if augmented else None
+        if augmented and operator is None:
+            unsupported(f"the operator {node.op.__class__.__name__} on an item of a numpy array")
+        container, index = target.value, target.slice
+        items = self.np_items(index)
+        array = self.emit(container)
+        ndim = self.ndim(container)
+        single = (
+            len(items) == 1
+            and not isinstance(items[0], ast.Slice)
+            and self.kind(items[0]) not in ("number", "boolean", "slice")
+            and not isinstance(items[0], (ast.Constant, ast.UnaryOp))
+        )
+        if single:
+            if augmented:
+                unsupported("an augmented operator on items of a numpy array chosen by a list or a mask")
+            if self.is_mask(items[0]):
+                return f"{np_}.putmask({array}, {self.nd(items[0])}, {self.nd(value)})"
+            # np.put takes the flat indices as a list of numbers.
+            indices = (
+                self.emit(items[0])
+                if self.kind(items[0]) in ("array", "sequence")
+                else f"({self.nd(items[0])}.tolist() as number[])"
+            )
+            return f"{np_}.put({array}, {indices}, {self.nd(value)})"
+        if ndim is None:
+            unsupported(f"a store into a numpy array of unknown dimensions: {ast.unparse(container)[:60]}")
+        integers = [
+            i for i in items if not isinstance(i, ast.Slice) and not self.is_newaxis(i) and self.kind(i) != "slice"
+        ]
+        if len(integers) == len(items) == ndim:
+            position = f"[{', '.join(self.emit(i) for i in items)}]"
+            if augmented:
+                symbol = {"Add": "+", "Sub": "-", "Mult": "*", "Div": "/", "Pow": "**", "Mod": "%"}.get(
+                    node.op.__class__.__name__
+                )
+                if symbol is None or self.kind(value) != "number":
+                    unsupported("an augmented operator on an item of a numpy array with a value that is not a number")
+                return f"{array}.set({position}, ({array}.get({position}) as number) {symbol} {self.emit(value)})"
+            return f"{array}.set({position}, {self.emit(value)})"
+        view = f"{array}.slice({', '.join(self.np_slice(i) for i in items)})"
+        if augmented:
+            return f"((view: any) => {np_}.copyto(view, {np_}.{operator}(view, {self.nd(value)})))({view})"
+        return f"{np_}.copyto({view}, {self.nd(value)})"
+
+    def is_newaxis(self, node):
+        return (
+            isinstance(node, ast.Constant)
+            and node.value is None
+            or ast.unparse(node) in ("np.newaxis", "numpy.newaxis")
+        )
+
+    def is_mask(self, node):
+        """Whether an index is a boolean array: a comparison or a boolean operation of arrays."""
+        if isinstance(node, ast.Compare) or isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
+            return True
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.BitAnd, ast.BitOr)):
+            return True
+        proven = self.proven(node)
+        return bool(proven) and proven[0] == "boolean"
+
+    def np_slice(self, item):
+        """One axis of a numpy-ts slice: numpy's text ("1:3", "::-1", "newaxis") or an integer."""
+        if self.is_newaxis(item):
+            return '"newaxis"'
+        if not isinstance(item, ast.Slice):
+            # An integer, as text: the numpy-ts typings take strings ("1" is the same as 1), or a slice object
+            # (its slice text).
+            if isinstance(item, ast.Constant) or (
+                isinstance(item, ast.UnaryOp) and isinstance(item.operand, ast.Constant)
+            ):
+                return f'"{ast.unparse(item).replace(" ", "")}"'
+            if self.kind(item) == "number":
+                return "`${" + self.emit(item) + "}`"
+            return self.emit(item)
+        parts = []
+        for bound in (item.lower, item.upper, item.step):
+            if bound is None:
+                parts.append("")
+            elif isinstance(bound, ast.Constant) or (
+                isinstance(bound, ast.UnaryOp) and isinstance(bound.operand, ast.Constant)
+            ):
+                parts.append(ast.unparse(bound).replace(" ", ""))
             else:
-                out.append(self.emit(item))
-        return out
+                parts.append("${" + self.emit(bound) + "}")
+        while len(parts) > 2 and parts[-1] == "":
+            parts.pop()
+        text = ":".join(parts)
+        return f"`{text}`" if "${" in text else f'"{text}"'
 
     def mapkey(self, node):
         """A key of a Map or an item of a Set: a tuple goes through helpers/collections key(), which gives
