@@ -22,7 +22,7 @@ import collections.abc
 from collections.abc import Sequence
 from itertools import chain
 from math import atan, atan2, cos, degrees, hypot, isclose, pi, radians, sin, sqrt, tan
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Literal, Optional, Union, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -59,7 +59,16 @@ else:
 
 SequenceOfVectors = Union[Sequence[VectorType], np.ndarray]
 
+VectorArray = np.ndarray[tuple[int], np.dtype[np.float64]]
+"""A point or a vector as a numpy array."""
+MatrixArray = np.ndarray[tuple[int, int], np.dtype[np.float64]]
+"""A matrix (2x2 to 4x4), or rows of coordinates (n x 2, n x 3)."""
 
+
+@overload
+def V(*args: float) -> VectorArray: ...
+@overload
+def V(arg: Union[VectorType, SequenceOfVectors], /) -> npt.NDArray[np.float64]: ...
 def V(*args: Union[float, int, VectorType, SequenceOfVectors]) -> npt.NDArray[np.float64]:
     """Convert floats / vector / sequence of vectors to numpy array.
 
@@ -93,15 +102,15 @@ def round_to_precision(x: float, si_conversion: float) -> float:
     return round(x * si_conversion, 5) / si_conversion
 
 
-def np_round_to_precision(v: np.ndarray, si_conversion: float) -> np.ndarray:
+def np_round_to_precision(v: VectorArray, si_conversion: float) -> VectorArray:
     return np.round(v * si_conversion, 5) / si_conversion
 
 
-def np_normalized(v: VectorType) -> np.ndarray:
+def np_normalized(v: VectorType) -> VectorArray:
     return np.divide(v, np.linalg.norm(v))
 
 
-def np_matrix_normalized(matrix: np.ndarray) -> np.ndarray:
+def np_matrix_normalized(matrix: MatrixArray) -> MatrixArray:
     # Ensure translation is not affected.
     scale_factors = np.linalg.norm(matrix[:3, :3], axis=0)
     rotation_matrix = matrix.copy()
@@ -109,11 +118,11 @@ def np_matrix_normalized(matrix: np.ndarray) -> np.ndarray:
     return rotation_matrix
 
 
-def np_lerp(a: VectorType, b: VectorType, t: float) -> np.ndarray:
+def np_lerp(a: VectorType, b: VectorType, t: float) -> VectorArray:
     return a + np.subtract(b, a) * t
 
 
-def np_to_3d(v: VectorType, z: float = 0.0) -> np.ndarray:
+def np_to_3d(v: VectorType, z: float = 0.0) -> VectorArray:
     """Convert 2D/4D vector to 3D."""
     l = len(v)
     if l == 2:
@@ -123,7 +132,7 @@ def np_to_3d(v: VectorType, z: float = 0.0) -> np.ndarray:
     assert False, f"Unexpected vector length: {l} ({v})."
 
 
-def np_to_4d(v: VectorType, z: float = 0.0, w: float = 1.0) -> np.ndarray:
+def np_to_4d(v: VectorType, z: float = 0.0, w: float = 1.0) -> VectorArray:
     """Convert 2D/3D vector to 4D (e.g. for multiplying with 4x4 matrix)."""
     l = len(v)
     if l == 2:
@@ -133,21 +142,21 @@ def np_to_4d(v: VectorType, z: float = 0.0, w: float = 1.0) -> np.ndarray:
     assert False, f"Unexpected vector length: {l} ({v})."
 
 
-def np_to_4x4(matrix_3x3: np.ndarray) -> np.ndarray:
+def np_to_4x4(matrix_3x3: MatrixArray) -> MatrixArray:
     """Convert 3x3 matrix to 4x4."""
     matrix_4x4 = np.pad(matrix_3x3, ((0, 1), (0, 1)))
     matrix_4x4[3, 3] = 1
     return matrix_4x4
 
 
-def np_apply_matrix(vectors: SequenceOfVectors, matrix: npt.NDArray) -> npt.NDArray:
+def np_apply_matrix(vectors: SequenceOfVectors, matrix: MatrixArray) -> MatrixArray:
     """
     :param vectors: Nx3 array of vectors.
     :param matrix: 4x4 transformation matrix.
     """
     m3x3 = matrix[:3, :3]
     translation = matrix[:3, 3]
-    return vectors @ m3x3.T + translation
+    return np.asarray(vectors) @ m3x3.T + translation
 
 
 def np_angle(a: VectorType, b: VectorType) -> float:
@@ -167,7 +176,7 @@ def np_angle_signed(a: VectorType, b: VectorType) -> float:
     return np.arctan2(det, dot)
 
 
-def np_translation_matrix(vector: VectorType) -> npt.NDArray[np.float64]:
+def np_translation_matrix(vector: VectorType) -> MatrixArray:
     """Get translation matrix.
 
     Designed to be similar to mathutils Matrix.Rotation but to use numpy.
@@ -183,7 +192,7 @@ def np_translation_matrix(vector: VectorType) -> npt.NDArray[np.float64]:
 
 def np_rotation_matrix(
     angle: float, size: int, axis: Optional[Union[Literal["X", "Y", "Z"], VectorType]] = None
-) -> np.ndarray:
+) -> MatrixArray:
     """Get rotation matrix. Designed to be similar to mathutils Matrix.Rotation but to use numpy.
 
     :param float: Rotation angle, in radians.
@@ -223,7 +232,7 @@ def np_rotation_matrix(
     return matrix
 
 
-def np_matrix_to_euler(matrix: np.ndarray) -> tuple[float, float, float]:
+def np_matrix_to_euler(matrix: MatrixArray) -> tuple[float, float, float]:
     """Convert a rotation matrix to Euler angles.
 
     Designed to work similar to `mathutils.Matrix.to_euler`.
@@ -240,7 +249,7 @@ def np_matrix_to_euler(matrix: np.ndarray) -> tuple[float, float, float]:
     return (x, y, z)
 
 
-def np_normal(vectors: SequenceOfVectors) -> np.ndarray:
+def np_normal(vectors: SequenceOfVectors) -> VectorArray:
     """Normal of 3D Polygon.
 
     Designed to work similar to `mathutils.geometry.normal`.
@@ -478,7 +487,7 @@ class ShapeBuilder:
         if arc_points and self.file.schema == "IFC2X3":
             raise Exception("Arcs are not supported for IFC2X3.")
 
-        coords: np.ndarray = np.array(points)
+        coords: MatrixArray = np.array(points)
         if position_offset is not None:
             coords = coords + position_offset
 
@@ -544,7 +553,7 @@ class ShapeBuilder:
         return ifc_curve
 
     @staticmethod
-    def get_rectangle_coords(size: VectorType = (1.0, 1.0), position: Optional[VectorType] = None) -> np.ndarray:
+    def get_rectangle_coords(size: VectorType = (1.0, 1.0), position: Optional[VectorType] = None) -> MatrixArray:
         """
         Get rectangle coords arranged as below:
 
@@ -628,7 +637,7 @@ class ShapeBuilder:
         :param points: tuple of 2 points.
         :return: IfcIndexePolyCurve
         """
-        diff = np.subtract(points[1], points[0])
+        diff: VectorArray = np.subtract(points[1], points[0])
         max_diff_i = np.argmax(np.abs(diff))
         diff_sign = np.zeros_like(diff)
         diff_sign[max_diff_i] = np.sign(diff[max_diff_i])
@@ -636,7 +645,7 @@ class ShapeBuilder:
         # diff should be applied only to one axis
         # if it's applied to two (like in a case of circle) it will create
         # a straight line instead of a curve
-        diff = (0.01, 0.01) * diff_sign
+        diff = np.multiply((0.01, 0.01), diff_sign)
         middle_point = points[0] + diff
 
         points = [points[0], middle_point, points[1]]
@@ -952,7 +961,7 @@ class ShapeBuilder:
 
     def create_axis2_placement_3d_from_matrix(
         self,
-        matrix: Union[npt.NDArray[np.float64], None] = None,
+        matrix: Optional[MatrixArray] = None,
     ) -> ifcopenshell.entity_instance:
         """
         Create IfcAxis2Placement3D from numpy matrix.
@@ -1110,7 +1119,7 @@ class ShapeBuilder:
         return self.file.createIfcEdgeLoop(edges)
 
     @staticmethod
-    def get_polygon_normal(points: SequenceOfVectors) -> npt.NDArray[np.float64]:
+    def get_polygon_normal(points: SequenceOfVectors) -> VectorArray:
         """The unit normal of a planar polygon, by the right hand rule
 
         Newell's method, which is exact for a planar polygon and does not
@@ -1233,17 +1242,18 @@ class ShapeBuilder:
 
                 if c.is_a() in ("IfcIndexedPolyCurve", "IfcPolyline"):
                     original_coords = self.get_polyline_coords(c)
-                    inverted_placement_matrix = (
+                    inverted_placement_matrix: Optional[MatrixArray] = (
                         np.linalg.inv(placement_matrix) if placement_matrix is not None else None
                     )
                     coords = []
                     for co in original_coords:
-                        co_base = np.array(co)
+                        co_base: VectorArray = np.array(co)
                         if placement_matrix is not None:
                             # TODO: add support for Z-axis too
                             co_base = placement_matrix @ np_to_3d(co_base)
                             co = self.mirror_2d_point(co_base[np_XY], mirror_axes, mirror_point)
                             co = np_to_3d(co, z=co_base[2])
+                            assert inverted_placement_matrix is not None
                             co = (inverted_placement_matrix @ co)[np_XY]
                         else:
                             co = self.mirror_2d_point(co_base, mirror_axes, mirror_point)
@@ -1950,7 +1960,7 @@ class ShapeBuilder:
             return dim * offsets
 
         # TODO: support more profiles
-        def get_dim(profile: ifcopenshell.entity_instance, depth: float) -> Union[np.ndarray, None]:
+        def get_dim(profile: ifcopenshell.entity_instance, depth: float) -> Union[VectorArray, None]:
             if profile.is_a("IfcRectangleProfileDef"):
                 return np.array([profile.XDim / 2, profile.YDim / 2, depth])
             elif profile.is_a("IfcCircleProfileDef"):
@@ -2130,8 +2140,8 @@ class ShapeBuilder:
     # so we could check transition length without creating representation
     def mep_transition_length(
         self,
-        start_half_dim: np.ndarray,
-        end_half_dim: np.ndarray,
+        start_half_dim: VectorArray,
+        end_half_dim: VectorArray,
         angle: float,
         profile_offset: VectorType = (0.0, 0.0),
         verbose: bool = False,
@@ -2165,7 +2175,7 @@ class ShapeBuilder:
         print(f"offset = {profile_offset} / {offset}")
         print(f"diff = {diff}")
 
-        calculation_arguments = {
+        calculation_arguments: dict[str, Any] = {
             "start_half_dim": start_half_dim,
             "end_half_dim": end_half_dim,
             "diff": diff,
@@ -2202,10 +2212,10 @@ class ShapeBuilder:
 
     def mep_transition_calculate(
         self,
-        start_half_dim: np.ndarray,
-        end_half_dim: np.ndarray,
-        offset: np.ndarray,
-        diff: Optional[np.ndarray] = None,
+        start_half_dim: VectorArray,
+        end_half_dim: VectorArray,
+        offset: VectorArray,
+        diff: Optional[VectorArray] = None,
         end_profile: bool = False,
         length: Optional[float] = None,
         angle: Optional[float] = None,
@@ -2361,7 +2371,7 @@ class ShapeBuilder:
             if material and material.is_a("IfcMaterialProfileSet") and len(material.MaterialProfiles) == 1:
                 return material.MaterialProfiles[0].Profile
 
-        def get_dim(profile: ifcopenshell.entity_instance, depth: float) -> Union[np.ndarray, None]:
+        def get_dim(profile: ifcopenshell.entity_instance, depth: float) -> Union[VectorArray, None]:
             if profile.is_a("IfcRectangleProfileDef"):
                 return np.array([profile.XDim / 2, profile.YDim / 2, depth])
             elif profile.is_a("IfcCircleProfileDef"):
@@ -2390,7 +2400,7 @@ class ShapeBuilder:
         O[lateral_axis] = (radius + profile_dim[lateral_axis]) * lateral_sign
         theta = angle
 
-        def get_circle_points(angles: np.ndarray, radius: float) -> np.ndarray:
+        def get_circle_points(angles: VectorArray, radius: float) -> MatrixArray:
             """
             :param angles: Angles, in radians.
             """
@@ -2402,7 +2412,7 @@ class ShapeBuilder:
             # fmt: on
             return points
 
-        def get_circle_tangent(angle: float) -> np.ndarray:
+        def get_circle_tangent(angle: float) -> VectorArray:
             """
             :param angle: Angle, in radians.
             :return: Tangent vector.
@@ -2414,8 +2424,8 @@ class ShapeBuilder:
 
         def get_bend_representation_item() -> ifcopenshell.entity_instance:
             r: float = radius
-            theta_segments = np.array([0.0, theta / 2, theta])
-            points: np.ndarray
+            theta_segments: VectorArray = np.array([0.0, theta / 2, theta])
+            points: MatrixArray
             if is_circular_profile:
                 r += profile_dim[lateral_axis]
                 points = get_circle_points(theta_segments, r)

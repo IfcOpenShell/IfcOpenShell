@@ -28,6 +28,7 @@ import test.bootstrap
 from ifcopenshell.util.shape_builder import (
     ShapeBuilder,
     V,
+    VectorArray,
     arc_to_polyline_points,
     is_x,
     np_angle,
@@ -397,9 +398,9 @@ class TestCalculateTransitions(test.bootstrap.IFC4):
         np_YX = [1, 0]
 
         end_profile = params["end_profile"]
-        start_half_dim: np.ndarray = params["start_half_dim"]
-        end_half_dim: np.ndarray = params["end_half_dim"]
-        offset: np.ndarray = params["offset"]
+        start_half_dim: VectorArray = params["start_half_dim"]
+        end_half_dim: VectorArray = params["end_half_dim"]
+        offset: VectorArray = params["offset"]
         offset = offset if not end_profile else offset[np_YX]
         angle = params["angle"]
 
