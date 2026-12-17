@@ -299,28 +299,33 @@ class FormatTransformer(lark.Transformer):
     def NUMBER(self, args: str):
         return str(args)
 
+    @staticmethod
+    def text(value: Any) -> str:
+        """The text of a value in the text functions: a missing value is "None"."""
+        return "None" if value is None else str(value)
+
     def lower(self, args: list[Any]):
-        return str(args[0]).lower()
+        return self.text(args[0]).lower()
 
     def upper(self, args: list[Any]):
-        return str(args[0]).upper()
+        return self.text(args[0]).upper()
 
     def title(self, args: list[Any]):
-        return str(args[0]).title()
+        return self.text(args[0]).title()
 
     def concat(self, args: list[Any]):
-        return "".join(str(arg) for arg in args)
+        return "".join(self.text(arg) for arg in args)
 
     def substr(self, args: list[Any]):
         if len(args) == 3:
             if args[2] is None:
-                return str(args[0])[int(args[1]) :]
-            return str(args[0])[int(args[1]) : int(args[2])]
+                return self.text(args[0])[int(args[1]) :]
+            return self.text(args[0])[int(args[1]) : int(args[2])]
         elif len(args) == 2:
-            return str(args[0])[int(args[1]) :]
+            return self.text(args[0])[int(args[1]) :]
 
     def replace(self, args: list[Any]):
-        return str(args[0]).replace(str(args[1]), str(args[2]))
+        return self.text(args[0]).replace(self.text(args[1]), self.text(args[2]))
 
     def sort(self, args: list[list[str]]) -> list[str]:
         return sorted(args[0])
