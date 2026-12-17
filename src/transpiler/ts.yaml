@@ -410,8 +410,6 @@ rules:
   # Other uses of pytest have no rule.
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: pytest}, attr: $attr}}
     output: '{{ ("pytest." ~ attr) | unsupported }}'
-  - input: {node: Attribute, value: {node: Name, id: pytest}, attr: $attr}
-    output: '{{ ("pytest." ~ attr) | unsupported }}'
   # date.strftime(format) of a constant format: a template literal on the fields of the Temporal date (the C
   # locale). strptime and other formats stay a stub.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: strftime}, args: [{node: Constant, value: $format}], keywords: []}
@@ -526,10 +524,6 @@ rules:
   - input: {node: BinOp, left: $left, op: {node: Mult}, right: $right}
     when: left | kind == "string" and right | kind == "number" or left | kind == "number" and right | kind == "string"
     output: '{% if left | kind == "string" %}{{ left | emit }}.repeat({{ right | emit }}){% else %}{{ right | emit }}.repeat({{ left | emit }}){% endif %}'
-  # A tuple key of a dict that is a JS object (str keys) has no counterpart; a Map takes it (mapkey).
-  - input: {node: Subscript, value: $value, slice: {node: Tuple}}
-    when: value | kind != "map"
-    output: '{{ "a tuple key of a dict with text keys" | unsupported }}'
   # Python indexes an entity by attribute position: entity[0] is its first attribute.
   - input: {node: Subscript, value: $value, slice: $index}
     when: node.ctx.__class__.__name__ == "Load" and value | kind == "entity" and index.__class__.__name__ == "Constant" and index.value is integer and index.value >= 0
@@ -708,10 +702,6 @@ rules:
   # Matrix multiplication of vectors and matrices.
   - input: {node: BinOp, left: $left, op: {node: MatMult}, right: $right}
     output: '{{ "npm:numpy-ts" | use("np") }}.matmul({{ left | nda }}, {{ right | nda }})'
-  # A misspelled file.createIfc... call in the Python source fails there too: keep it a stub.
-  - input: {node: Call, func: {node: Attribute, attr: $name}}
-    when: name.startswith("creatIfc")
-    output: '{{ ("misspelled create method " ~ name ~ " in the Python source") | unsupported }}'
   # str.count, list.count and tuple.count, through the runtime as JS has none of them.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: count}, args: [$item], keywords: []}
     when: value | runtime_path is none and value | resolve is none
@@ -738,9 +728,6 @@ rules:
     context: condition
     when: value | kind in ["set", "map"]
     output: '({{ value | emit }}?.size ?? 0) > 0'
-  - input: $value
-    context: condition
-    output: '{{ ("truthiness of a value of unknown type: " ~ (value | source)[:60]) | unsupported }}'
   - input: $value
     context: iterable
     when: value | kind == "dict"
@@ -1066,9 +1053,6 @@ rules:
       } finally {
       {{ final | emit | indent(2, true) }}
       }
-  - input: {node: With, items: [{node: withitem, context_expr: {node: Call, func: {node: Name, id: open}, args: $args},
-      optional_vars: {node: Name, id: $name}}], body: $body}
-    output: '{{ "file access with open()" | unsupported }}'
   - input: {node: With, items: [{node: withitem, context_expr: $manager, optional_vars: $target}], body: $body}
     when: not (manager.__class__.__name__ == "Call" and manager.func.id is defined and manager.func.id == "open")
     output: |-
@@ -1264,8 +1248,6 @@ rules:
     output: '({{ values | emit }} as [{% for _ in range(count) %}any{% if not loop.last %}, {% endif %}{% endfor %}])'
   - input: {node: Call, func: {node: Name, id: __kwargs__}, args: [$values, $consumed]}
     output: '{% set consumed_names = consumed.elts | map(attribute="value") | list %}{% if values.__class__.__name__ == "Dict" and values.keys | reject("none") | list | length == values.keys | length and values.keys | rejectattr("value", "string") | list | length == 0 %}{ {% for key in values.keys %}{% if key.value not in consumed_names %}{{ key.value | camel }}: {{ values.values[loop.index0] | emit }}, {% endif %}{% endfor %}}{% else %}{ ...{{ "helpers.collections" | use("tupleKeys") }}.keywords({{ values | emit }}, {{ consumed_names | tojson }}) }{% endif %}'
-  - input: {node: Call, func: {node: Name, id: __positional_options__}, args: [$names, $values]}
-    output: '{{ "*values for parameters with defaults (pass them by name)" | unsupported }}'
   # dict.fromkeys(keys[, value]): a Dict (insertion order, entity keys by identity), or an object for text keys.
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: dict}, attr: fromkeys}, args: $args,
       keywords: []}
@@ -1301,8 +1283,6 @@ rules:
       keywords: $keywords}
     when: args | length + keywords | length <= 1 and keywords | rejectattr("arg", "equalto", "schema") | list | length == 0
     output: 'new ifcopenshell.File({{ (args + keywords | map(attribute="value") | list) | map("emit") | join(", ") }})'
-  - input: {node: Call, func: {node: Name, id: defaultdict}, args: [$factory], keywords: []}
-    output: '{{ "defaultdict (a JS Map has no default values): use dict.setdefault" | unsupported }}'
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: re}, attr: $method}, args: $args,
       keywords: $keywords}
     output: '{% set flag_nodes = (args[2:] if method in ["match", "search", "fullmatch", "split", "findall"] else args[1:] if method == "compile" else []) + (keywords | selectattr("arg", "equalto", "flags") | map(attribute="value") | list) %}{% set ns = namespace(flags="") %}{% for node in flag_nodes %}{% for part in node | flag_names %}{% set ns.flags = ns.flags ~ {"I": "i", "IGNORECASE": "i", "M": "m", "MULTILINE": "m", "S": "s", "DOTALL": "s"}[part] %}{% endfor %}{% endfor %}{% set literal = args and args[0].__class__.__name__ == "Constant" and args[0].value is string %}{% set others = keywords | rejectattr("arg", "equalto", "flags") | list %}{% if others %}{{ ("re." ~ method ~ "() with keyword arguments") | unsupported }}{% endif %}{% macro regex(prefix, suffix, extra) %}{% if literal %}/{{ args[0].value | js_regex(prefix, suffix) }}/{{ ns.flags ~ extra }}{% else %}new RegExp({{ (prefix | literal ~ " + ") if prefix }}{{ args[0] | emit }}{{ (" + " ~ suffix | literal) if suffix }}, {{ (ns.flags ~ extra) | literal }}){% endif %}{% endmacro %}{% if method == "match" %}{{ regex("^", "", "") }}.exec({{ args[1] | emit }}){% elif method == "fullmatch" %}{{ regex("^", "$", "") }}.exec({{ args[1] | emit }}){% elif method == "search" %}{{ regex("", "", "") }}.exec({{ args[1] | emit }}){% elif method == "compile" %}{{ regex("", "", "") }}{% elif method == "split" and args | length == 2 %}{{ args[1] | emit }}.split({{ regex("", "", "") }}){% elif method == "sub" and args | length == 3 and args[1].__class__.__name__ == "Constant" and args[1].value is string %}{{ args[2] | emit }}.replace({{ regex("", "", "g") }}, {{ args[1].value | js_replacement | literal }}){% elif method == "findall" and literal and args | length == 2 %}{% set groups = args[0].value | regex_groups %}[...{{ args[1] | emit }}.matchAll({{ regex("", "", "g") }})].map((m: RegExpExecArray) => {{ "m[0]" if groups == 0 else "m[1] ?? \"\"" if groups == 1 else "m.slice(1).map((g: string | undefined) => g ?? \"\")" }}){% elif method == "escape" and args | length == 1 %}{{ args[0] | emit }}.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&"){% else %}{{ ("re." ~ method ~ "() in this form") | unsupported }}{% endif %}'
@@ -1578,9 +1558,6 @@ rules:
     when: op.__class__.__name__ in ["Is", "IsNot", "Eq", "NotEq"] and right.value is defined and right.value is none and right.__class__.__name__ == "Constant"
     output: ({{ left | emit }} {{ "==" if op.__class__.__name__ in ["Is", "Eq"] else "!=" }} null)
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: op.__class__.__name__ in ["Eq", "NotEq"] and left.__class__.__name__ != "Constant" and right.__class__.__name__ != "Constant" and (left | kind == "ndarray" or right | kind == "ndarray" or unknown_operands and left | kind == "unknown" and right | kind == "unknown")
-    output: '{{ "== on a numpy array or a value of unknown type" | unsupported }}'
-  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq", "Is", "IsNot", "Gt", "Lt", "GtE", "LtE"]
     output: ({{ left | emit }} {{ {"Eq":"===", "NotEq":"!==", "Is":"===", "IsNot":"!==", "Gt":">", "Lt":"<", "GtE":">=", "LtE":"<="}[op.__class__.__name__] }} {{ right | emit }})
   - input: {node: Compare, left: $left, ops: $ops, comparators: $comparators}
@@ -1612,9 +1589,6 @@ rules:
     output: '{% if name == "set" %}((v: Iterable<any> = []) => new Set<any>(v)){% else %}{{ names.builtin_values[name] }}{% endif %}'
   - input: {node: Name, id: __file__}
     output: import.meta.url
-  - input: {node: Attribute, value: {node: Name, id: re}, attr: $flag}
-    when: flag in ["I", "IGNORECASE", "M", "MULTILINE", "S", "DOTALL"]
-    output: '{{ ("re." ~ flag ~ " as a value (flags are written into a regex)") | unsupported }}'
   # In overridable modules, a function read as a value is its override, if one is set.
   - input: {node: Name, id: $name, ctx: {node: Load}}
     when: this_module in overridable and name in functions and name not in shadowed
