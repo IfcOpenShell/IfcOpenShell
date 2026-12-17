@@ -17,6 +17,8 @@ Positions along the alignment are expressed as **stations**, set by stationing r
 Alignments need an IFC4X3 project. The alignment tools are in the **Alignments** tab of the Bonsai
 properties panel.
 
+New to alignments? :doc:`alignment_tutorial` walks through building one from start to finish.
+
 Adding an alignment
 -------------------
 
