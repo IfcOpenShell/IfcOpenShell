@@ -73,22 +73,26 @@ static const char* const argument_type_string[] = {
     "ENUMERATION",
     "ENTITY INSTANCE",
 
-    "EMPTY AGGREGATE",
+    "UNKNOWN", // Reserved type tag 10.
     "AGGREGATE OF INT",
     "AGGREGATE OF DOUBLE",
     "AGGREGATE OF STRING",
     "AGGREGATE OF BINARY",
     "AGGREGATE OF ENTITY INSTANCE",
 
-    "AGGREGATE OF EMPTY AGGREGATE",
+    "UNKNOWN", // Reserved type tag 16.
     "AGGREGATE OF AGGREGATE OF INT",
     "AGGREGATE OF AGGREGATE OF DOUBLE",
     "AGGREGATE OF AGGREGATE OF ENTITY INSTANCE",
 
+    "UNRESOLVED REFERENCE",
+    "UNRESOLVED REFERENCE AGGREGATE",
+    "UNRESOLVED REFERENCE AGGREGATE OF AGGREGATE",
     "UNKNOWN"};
 
 const char* ifcopenshell::argument_type_to_string(argument_type argument_type) {
-    return argument_type_string[static_cast<int>(argument_type)];
+    auto index = static_cast<unsigned>(argument_type);
+    return index <= ifcopenshell::Argument_UNKNOWN ? argument_type_string[index] : "UNKNOWN";
 }
 
 bool ifcopenshell::valid_binary_string(const std::string& str) {
@@ -194,8 +198,6 @@ ifcopenshell::argument_type ifcopenshell::make_aggregate(ifcopenshell::argument_
         return ifcopenshell::Argument_AGGREGATE_OF_AGGREGATE_OF_DOUBLE;
     case ifcopenshell::Argument_AGGREGATE_OF_ENTITY_INSTANCE:
         return ifcopenshell::Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE;
-    case ifcopenshell::Argument_EMPTY_AGGREGATE:
-        return ifcopenshell::Argument_AGGREGATE_OF_EMPTY_AGGREGATE;
     default:
         return ifcopenshell::Argument_UNKNOWN;
     }

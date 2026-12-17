@@ -85,8 +85,6 @@ static const std::set<std::pair<std::string, std::string>> allow = {
 };
 template <typename T> struct is_vector : std::false_type {};
 template <typename T> struct is_vector<std::vector<T>> : std::true_type {};
-template <typename T>
-constexpr bool empty = std::is_same_v<T, empty_aggregate> || std::is_same_v<T, empty_aggregate_of_aggregate>;
 using Ordinals = std::unordered_map<uint32_t, uint64_t>;
 template <typename T> int order(const T &a, const T &b) {
     return std::less<T>{}(a, b) ? -1 : (std::less<T>{}(b, a) ? 1 : 0);
@@ -119,7 +117,7 @@ template <typename T> int kind(const T &v) {
     else if constexpr (std::is_same_v<T, boost::dynamic_bitset<>>) return 10;
     else if constexpr (std::is_same_v<T, express::base>)
         return !v ? 2 : (v.id() && v.declaration().as_entity() ? 12 : 13);
-    else if constexpr (is_vector<T>::value || empty<T>) return 16;
+    else if constexpr (is_vector<T>::value) return 16;
     else throw std::runtime_error("Unresolved reference in loaded model");
 }
 // Forward-tree identity uses traversal ordinals, not STEP IDs. Inverse edges are
@@ -160,10 +158,6 @@ struct Compare {
                 return c == 0;
             });
             return c ? c : order(a.size(), b.size());
-        } else if constexpr (empty<A> || empty<B>) {
-            if constexpr (is_vector<A>::value) return a.empty() ? 0 : 1;
-            else if constexpr (is_vector<B>::value) return b.empty() ? 0 : -1;
-            else return 0;
         } else if constexpr (!std::is_same_v<A, B>) {
             if constexpr ((std::is_same_v<A, bool> || std::is_same_v<A, boost::logic::tribool>) &&
                           (std::is_same_v<B, bool> || std::is_same_v<B, boost::logic::tribool>))
@@ -266,9 +260,6 @@ struct Digest {
         } else if constexpr (is_vector<T>::value) {
             number(v.size());
             for (const auto &x : v) value(x, ref);
-            byte(0);
-        } else if constexpr (empty<T>) {
-            number(0);
             byte(0);
         }
         check();

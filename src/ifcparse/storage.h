@@ -9,6 +9,7 @@
 
 namespace rocksdb {
     class DB {};
+    class Transaction {};
     class Options {};
     class WriteOptions {};
     class ReadOptions {};
@@ -16,6 +17,12 @@ namespace rocksdb {
     class status {};
 }
 
+#endif
+
+#ifdef IFOPSH_WITH_ROCKSDB
+namespace rocksdb {
+class Transaction;
+}
 #endif
 
 #include "rocksdb_map_adapter.h"
@@ -777,6 +784,7 @@ namespace ifcopenshell {
         class IFC_PARSE_API rocks_db_file_storage {
         public:
             std::unique_ptr<rocksdb::DB> db;
+            std::unique_ptr<rocksdb::Transaction> transaction;
             rocksdb::WriteOptions wopts;
             rocksdb::ReadOptions ropts;
             ifcopenshell::file* file;
@@ -786,9 +794,8 @@ namespace ifcopenshell {
                 entityinstance_ref
             };
 
-            // to make sure that instance pointer are constant during file lifetime
-            // cache instances because we want stable pointers
-            // @todo this is silly, but we cannot have the same type, this should be just a pointer then on the file side?
+            // Own canonical handles until cache reset or file destruction. Database
+            // existence is checked on access, independently of handle lifetime.
             typedef std::map<uint32_t, shared_pointer_type> entity_by_iden_cache;
             entity_by_iden_cache instance_cache_, type_instance_cache_;
             std::mutex instance_cache_mutex_;
@@ -796,8 +803,22 @@ namespace ifcopenshell {
             // id counter is recalculated on the first create().
             bool id_counter_recalculated_ = false;
 
-            // Deletes every key of the given instances and drops their cached
-            // handles, in one write and under one lock.
+#ifdef IFOPSH_WITH_ROCKSDB
+            // Use the active native transaction, or the database when inactive.
+            rocksdb::Status get(const rocksdb::Slice& key, std::string* value) const;
+            void require_existence(const declaration* decl, size_t key) const;
+            rocksdb::Status get_attribute(const declaration* decl, size_t key, size_t index, std::string* value) const;
+            rocksdb::Status put(const rocksdb::Slice& key, const rocksdb::Slice& value);
+            rocksdb::Status merge(const rocksdb::Slice& key, const rocksdb::Slice& value);
+            rocksdb::Status erase(const rocksdb::Slice& key);
+            rocksdb::Iterator* new_iterator() const;
+            void erase_range(const rocksdb::Slice& begin, const rocksdb::Slice& end, rocksdb::WriteBatch* batch = nullptr);
+#endif
+            void begin_transaction();
+            void commit_transaction();
+            void rollback_transaction();
+
+            // Delete database keys; cached handles remain owned by the file.
             void erase_instances(const std::vector<uint32_t>& ids);
 
             // @todo all these size_ts should probably be uint32_t for consistency with in-mem storage
@@ -885,7 +906,7 @@ namespace ifcopenshell {
                     : storage_(storage)
                 {
 #ifdef IFOPSH_WITH_ROCKSDB
-                    state_ = storage->db->NewIterator(rocksdb::ReadOptions());
+                    state_ = storage->new_iterator();
                     state_->Seek(prefix_);
                     if (!state_->Valid() || !state_->key().starts_with(prefix_)) {
                         delete state_;
@@ -958,7 +979,7 @@ namespace ifcopenshell {
             template <typename T>
             T create(int instance_id = -1);
 
-            express::base create(const ifcopenshell::declaration* declaration, int instance_id = -1);
+            express::base create(const ifcopenshell::declaration* declaration);
         };
     }
 }

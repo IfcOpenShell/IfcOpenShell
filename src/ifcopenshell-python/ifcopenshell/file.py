@@ -588,6 +588,8 @@ class file_mixin:
         is not as accurate as for `create_entity` due to a dynamic nature
         of those methods.
 
+        An explicit ``id`` keyword is supported only for in-memory storage.
+
         :param type: Case insensitive name of the IFC class
         :param args: The positional arguments of the IFC class
         :param kwargs: The keyword arguments of the IFC class
@@ -874,13 +876,15 @@ class file_mixin:
         batch mode a referencing entity that is itself marked is left alone,
         so removing a face set and its thousands of faces does not rewrite the
         face set's list once per face.
+
+        For RocksDB storage, this method is a no-op and removal is immediate.
         """
         if self.transaction:
             self.transaction.batch()
         self._batch()
 
     def unbatch(self) -> None:
-        """Exit batch mode, deleting everything marked since ``batch()``."""
+        """Exit batch mode, deleting marked entities. This is a no-op for RocksDB storage."""
         if self.transaction:
             self.transaction.unbatch()
         self._unbatch()
