@@ -62,6 +62,7 @@ and data-rich OpenBIM with Blender :)
       guides/structural_analysis/index
       guides/troubleshooting
       guides/alignment
+      guides/alignment_tutorial
       guides/development/index
       tutorials/index
    .. toctree::
