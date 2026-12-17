@@ -348,6 +348,20 @@ class TestLocalAxesTurnWithTheItem(NewFile):
         assert np.allclose(values[:3], (0.0, 5.0, 0.0), atol=1e-5)
 
 
+class TestPointConnectionInIFC2X3(NewFile):
+    # IFC2X3 has no ConditionCoordinateSystem: the connection's axes are its object's.
+    def test_its_rotation_is_its_objects(self):
+        ifc = ifcopenshell.file(schema="IFC2X3")
+        tool.Ifc.set(ifc)
+        point = ifc.createIfcStructuralPointConnection(ifcopenshell.guid.new())
+        obj = bpy.data.objects.new("Item", None)
+        bpy.context.scene.collection.objects.link(obj)
+        obj.matrix_world = Matrix.Rotation(math.radians(90), 4, "Z")
+        tool.Ifc.link(point, obj)
+        rotation = ShaderInfo().get_point_connection_rotation(point)
+        assert np.allclose(rotation[:, 0], (0, 1, 0), atol=1e-5)
+
+
 class TestLoadsPerProjectedLength(NewFile):
     """Snow on a rafter is given per horizontal length: per length of the member projected across the load"""
 
