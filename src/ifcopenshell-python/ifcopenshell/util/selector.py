@@ -860,7 +860,7 @@ def set_element_value(
 
                     if isinstance(current_value, list):
                         # Value won't change, safe to skip editing IFC.
-                        enum_values = value.split(concat)
+                        enum_values: list[str] = value.split(concat)
                         if len(enum_values) == len(current_value) and set(enum_values) == set(current_value):
                             return False, value
 
