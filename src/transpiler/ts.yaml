@@ -684,6 +684,11 @@ rules:
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["array", "sequence"] or left.__class__.__name__ in ["List", "Tuple"]) and (right | kind in ["array", "sequence"] or right.__class__.__name__ in ["List", "Tuple"]) and left | element_kind in ["number", "string", "entity", "boolean"] and right | element_kind in ["number", "string", "entity", "boolean"]
     output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}((a: readonly any[] | null, b: readonly any[] | null) => a != null && b != null && a.length === b.length && a.every((v, i) => v === b[i]))({{ left | emit }}, {{ right | emit }})'
+  # == and != of two sets, one of strings or entities: those equal only their own kind in Python, so the same
+  # size and every item of one in the other is Python's set equality.
+  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
+    when: op.__class__.__name__ in ["Eq", "NotEq"] and left | kind in ["set", "set-nonempty"] and right | kind in ["set", "set-nonempty"] and (left | element_kind in ["string", "entity"] or right | element_kind in ["string", "entity"])
+    output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}((a: ReadonlySet<any>, b: ReadonlySet<any>) => a.size === b.size && [...a].every((v) => b.has(v)))({{ left | emit }}, {{ right | emit }})'
   # == and != of sets, dicts and lists compare items, as in Python (helpers/compare).
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or right | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or left.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"] or right.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"])
@@ -1416,7 +1421,7 @@ rules:
   # str() of a value that may be None or a boolean: Python's text of it ("None", "True"), helpers/compare.
   - input: {node: Call, func: {node: Name, id: str}, args: [$value], keywords: []}
     # In a lark.Transformer an item of args is the result of a rule, which may be None.
-    when: '"str" not in shadowed and (value | kind not in ["string", "number", "datetime", "date", "time", "entity", "array", "sequence", "dict", "map", "set", "decimal", "ndarray", "iterator"] or "lark" in imported_modules and value.__class__.__name__ == "Subscript" and value.value.id is defined and value.value.id == "args")'
+    when: '"str" not in shadowed and (value | kind not in ["string", "number", "datetime", "date", "time", "entity", "array", "sequence", "dict", "map", "set", "decimal", "ndarray", "iterator", "path"] or "lark" in imported_modules and value.__class__.__name__ == "Subscript" and value.value.id is defined and value.value.id == "args")'
     output: '{{ "helpers.compare" | use("equality") }}.str({{ value | emit }})'
   # list() and tuple(): an empty array.
   - input: {node: Call, func: {node: Name, id: $name}, args: [], keywords: []}

@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from math import cos, radians
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
@@ -917,13 +917,13 @@ def dissolve_faces(
 
     parent = list(range(len(faces)))
 
-    def find(x):
+    def find(x: int) -> int:
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
 
-    def union(x, y):
+    def union(x: int, y: int) -> None:
         px, py = find(x), find(y)
         if px != py:
             parent[px] = py
@@ -997,8 +997,8 @@ def _merge_coplanar_ngons(
     verts: CoordinatesArray,
     tri_edges: list,
     parent: list[int],
-    find,
-    union,
+    find: Callable[[int], int],
+    union: Callable[[int, int], None],
     angle_tolerance: float,
 ) -> None:
     """Merge adjacent ngons whose face normals are parallel within tolerance.

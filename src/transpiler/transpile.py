@@ -1573,6 +1573,16 @@ class Transpiler:
             and self.kind(node.func.value) == "file"
         ):
             return "entity"
+        # set(x), list(x), tuple(x) and sorted(x) keep the elements of x.
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("set", "list", "tuple", "sorted")
+            and node.func.id not in self.shadowed
+            and len(node.args) == 1
+            and (kind := self.element_kind(node.args[0])) != "unknown"
+        ):
+            return kind
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)) and node.elts:
             kinds = {self.kind(e) for e in node.elts}
             return kinds.pop() if len(kinds) == 1 else "unknown"
