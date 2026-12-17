@@ -1062,9 +1062,6 @@ class Transpiler:
             return self.emit(node, context=context)
         imports = dict(self.imports)
         try:
-            qualified = f"{self.module}.{self.current_class}.{node.name}"
-            if qualified in self.rules.get("unsupported_functions", {}):
-                raise ValueError(self.rules["unsupported_functions"][qualified])
             self.check_foreign(node, self.foreign)
             return self.emit(node, context=context)
         except Exception as error:
@@ -2336,8 +2333,6 @@ class Transpiler:
                         self.symbols[a.arg] = "unknown"  # Its truthiness, length and items are checked at runtime.
             qualified = f"{module}.{getattr(node, 'name', '')}"
             try:
-                if qualified in self.rules.get("unsupported_functions", {}):
-                    raise ValueError(self.rules["unsupported_functions"][qualified])
                 if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and qualified in self.rules.get(
                     "hand_written", {}
                 ):

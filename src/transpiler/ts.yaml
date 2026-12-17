@@ -139,6 +139,14 @@ names:
     ifcopenshell.ifcopenshell_wrapper.function_item_evaluator: functionItemEvaluator
     ifcopenshell_wrapper.helmert_curve_point: helmertCurvePoint
     ifcopenshell.ifcopenshell_wrapper.helmert_curve_point: helmertCurvePoint
+  # Classes of the taxonomy items that map_shape gives, as the kinds that item.kind() gives in the WASM build. An
+  # edge is the only trimmed curve that map_shape gives.
+  taxonomy_kinds:
+    loop: '["LOOP"]'
+    trimmed_curve: '["EDGE"]'
+    circle: '["CIRCLE"]'
+    ellipse: '["ELLIPSE"]'
+    function_item: '["FUNCTION_ITEM", "FUNCTOR_ITEM", "PIECEWISE_FUNCTION", "GRADIENT_FUNCTION", "CANT_FUNCTION", "OFFSET_FUNCTION"]'
   # Classes of ifcopenshell_wrapper, as the WASM build names them.
   wrapper_classes:
     attribute: IfcOpenShellAttribute
@@ -157,9 +165,6 @@ hand_written: {}
 hand_written_import: |-
   import { {{ name | camel }} } from "{{ root }}{{ target | replace(".", "/") }}.js";
   export { {{ name | camel }} };
-# Functions whose types the rules cannot prove, so they stay stubs, with the reason.
-unsupported_functions:
-  util.placement.get_grid_axis_coordinates: "the WASM build does not bind to_polygon, evaluate or the loop edges of taxonomy items"
 # Modules whose functions Python users replace at runtime; each gets an `overrides` object.
 overridable: [api.owner.settings]
 # Initializers Python treats as dynamic, so their locals are `any` rather than inferred: dicts and schema reflection.
@@ -439,6 +444,17 @@ rules:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: evaluate}, args: [$u]}
     when: value | kind == "evaluator"
     output: '{{ "geom.index" | use("geom") }}.evaluateAt({{ value | emit }}, {{ u | emit }})'
+  # The loops, trimmed curves and curves that map_shape gives: their polygon, a point on them, and the edges of a
+  # loop.
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: to_polygon}, args: [$settings], keywords: []}
+    when: value | kind == "taxonomy"
+    output: '{{ "geom.index" | use("geom") }}.curvePolygon({{ settings | emit }}, {{ value | emit }})'
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: evaluate}, args: [$derivative, $u], keywords: []}
+    when: value | kind == "taxonomy"
+    output: '{{ "geom.index" | use("geom") }}.curveEvaluate({{ value | emit }}, {{ derivative | emit }}, {{ u | emit }})'
+  - input: {node: Attribute, value: $value, attr: $attr}
+    when: attr in ["children", "closed"] and value | kind == "taxonomy" and node.ctx.__class__.__name__ == "Load"
+    output: '{{ "geom.index" | use("geom") }}.{{ "loopEdges" if attr == "children" else "loopClosed" }}({{ value | emit }})'
   # .shape, .ndim, .size and .T of a numpy array are NDArray properties; of a value that the types do not show
   # array, in a module that uses numpy, they stay stubs.
   - input: {node: Attribute, value: $value, attr: $attr}
@@ -1309,7 +1325,7 @@ rules:
     # JS has one number type, so a float such as 85.0 arrives as 85. A float check guarding code that reads the
     # checked value (marked reads_checked) accepts any number; one that only picks between int and float
     # behaviour, such as IfcReal or IfcInteger, keeps testing for a non-integer.
-    output: '({% for kind in (kinds.elts if kinds.elts is defined else [kinds]) %}{% set name = kind.attr if kind.attr is defined else kind.id %}{% if kind | source in ["re.Pattern", "typing.Pattern"] %}{{ value | emit }} instanceof RegExp{% elif kind | runtime_path is not none %}Object({{ value | emit }}) instanceof {{ kind | emit }}{% elif name == "str" %}typeof {{ value | emit }} === "string"{% elif name == "int" %}(typeof {{ value | emit }} === "number" && Number.isInteger({{ value | emit }})){% elif name == "float" %}{% if node.reads_checked is defined or (value.attr is defined and value.attr == "wrappedValue") %}typeof {{ value | emit }} === "number"{% else %}(typeof {{ value | emit }} === "number" && !Number.isInteger({{ value | emit }})){% endif %}{% elif name == "bool" %}typeof {{ value | emit }} === "boolean"{% elif name == "Iterable" %}({{ value | emit }} != null && typeof Object({{ value | emit }})[Symbol.iterator] === "function" && !({{ value | emit }} instanceof ifcopenshell.EntityInstance)){% elif name == "Sequence" %}(Array.isArray({{ value | emit }}) || typeof {{ value | emit }} === "string"){% elif name == "bytes" %}{{ value | emit }} instanceof Uint8Array{% elif name in ["list", "tuple"] %}Array.isArray({{ value | emit }}){% elif name == "set" %}{{ value | emit }} instanceof Set{% elif name == "dict" %}({{ value | emit }} !== null && Object.getPrototypeOf({{ value | emit }}) === Object.prototype){% elif name == "entity_instance" %}{{ value | emit }} instanceof ifcopenshell.EntityInstance{% elif name == "file" %}{{ value | emit }} instanceof ifcopenshell.File{% elif name == "datetime" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime{% elif name == "date" %}({{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDate || {{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime){% elif name == "time" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainTime{% elif name == "timedelta" %}typeof {{ value | emit }} === "number"{% elif kind.__class__.__name__ == "Name" and kind.id in classes or kind | is_class %}{{ value | emit }} instanceof {{ kind | emit }}{% elif name in names.wrapper_classes %}{{ value | emit }} instanceof ifcopenshell.ifcopenshell.{{ names.wrapper_classes[name] }}{% else %}{{ ("isinstance of " ~ (kind | source) ~ ", a type with no TS check") | unsupported }}{% endif %}{% if not loop.last %} || {% endif %}{% endfor %})'
+    output: '({% for kind in (kinds.elts if kinds.elts is defined else [kinds]) %}{% set name = kind.attr if kind.attr is defined else kind.id %}{% if kind | source in ["re.Pattern", "typing.Pattern"] %}{{ value | emit }} instanceof RegExp{% elif kind | runtime_path is not none %}Object({{ value | emit }}) instanceof {{ kind | emit }}{% elif name == "str" %}typeof {{ value | emit }} === "string"{% elif name == "int" %}(typeof {{ value | emit }} === "number" && Number.isInteger({{ value | emit }})){% elif name == "float" %}{% if node.reads_checked is defined or (value.attr is defined and value.attr == "wrappedValue") %}typeof {{ value | emit }} === "number"{% else %}(typeof {{ value | emit }} === "number" && !Number.isInteger({{ value | emit }})){% endif %}{% elif name == "bool" %}typeof {{ value | emit }} === "boolean"{% elif name == "Iterable" %}({{ value | emit }} != null && typeof Object({{ value | emit }})[Symbol.iterator] === "function" && !({{ value | emit }} instanceof ifcopenshell.EntityInstance)){% elif name == "Sequence" %}(Array.isArray({{ value | emit }}) || typeof {{ value | emit }} === "string"){% elif name == "bytes" %}{{ value | emit }} instanceof Uint8Array{% elif name in ["list", "tuple"] %}Array.isArray({{ value | emit }}){% elif name == "set" %}{{ value | emit }} instanceof Set{% elif name == "dict" %}({{ value | emit }} !== null && Object.getPrototypeOf({{ value | emit }}) === Object.prototype){% elif name == "entity_instance" %}{{ value | emit }} instanceof ifcopenshell.EntityInstance{% elif name == "file" %}{{ value | emit }} instanceof ifcopenshell.File{% elif name == "datetime" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime{% elif name == "date" %}({{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDate || {{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime){% elif name == "time" %}{{ value | emit }} instanceof {{ "helpers.temporal" | use("temporal") }}.Temporal.PlainTime{% elif name == "timedelta" %}typeof {{ value | emit }} === "number"{% elif kind.__class__.__name__ == "Name" and kind.id in classes or kind | is_class %}{{ value | emit }} instanceof {{ kind | emit }}{% elif name in names.wrapper_classes %}{{ value | emit }} instanceof ifcopenshell.ifcopenshell.{{ names.wrapper_classes[name] }}{% elif name in names.taxonomy_kinds and (kind | source).endswith("ifcopenshell_wrapper." ~ name) %}{{ names.taxonomy_kinds[name] }}.includes({{ value | emit }}.kind()){% else %}{{ ("isinstance of " ~ (kind | source) ~ ", a type with no TS check") | unsupported }}{% endif %}{% if not loop.last %} || {% endif %}{% endfor %})'
   - input: {node: Call, func: {node: Name, id: len}, args: [$value], keywords: []}
     output: '{% set k = value | kind %}{% if k == "ndarray" %}{{ value | emit }}.shape[0]{% elif k == "sequence" %}{{ value | nda }}.shape[0]{% elif k in ["array", "string"] %}{{ value | emit }}.length{% elif k in ["set", "map"] %}{{ value | emit }}.size{% elif k == "dict" %}Object.keys({{ value | emit }}).length{% elif k == "entity" %}{{ value | emit }}.attributes().length{% else %}{{ ("len() of a value of unknown type: " ~ (value | source)[:60]) | unsupported }}{% endif %}'
   - input: {node: Call, func: {node: Name, id: set}, args: $args, keywords: []}
@@ -1396,6 +1412,10 @@ rules:
     output: 'Array.from({length: {{ stop | emit }}}, (_, i) => i)'
   - input: {node: Call, func: {node: Name, id: any}, args: [$values], keywords: []}
     output: '{{ values | emit }}.some(Boolean)'
+  # settings.get(name) of geometry settings: the method of Settings, not dict.get.
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: get}, args: [$name], keywords: []}
+    when: value | kind == "settings"
+    output: '{{ value | emit }}.get({{ name | emit }})'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: get}, args: $args, keywords: []}
     output: '{% if args | length > 1 %}((d: any, k: any) => (k in Object(d) ? d[k] : {{ args[1] | emit }}))({{ value | emit }}, {{ args[0] | emit }}){% else %}({{ value | emit }}[{{ args[0] | emit }}] ?? null){% endif %}'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}, args: [], keywords: []}
@@ -1639,6 +1659,10 @@ annotation_kinds:
     output: string
   - input: {node: Subscript, value: {node: Name, id: $name}}
     output: '{{ {"list":"array", "tuple":"array", "dict":"dict", "set":"set", "Sequence":"array"}.get(name,"unknown") }}'
+  # A taxonomy item of ifcopenshell_wrapper, such as what map_shape gives.
+  - input: $value
+    when: value is not none and value | source in ["ifcopenshell_wrapper.item", "ifcopenshell.ifcopenshell_wrapper.item"]
+    output: taxonomy
   - input: {node: Attribute, attr: $name}
     output: '{{ {"entity_instance": "entity", "file": "file"}.get(name, "unknown") }}'
   - input: {node: BinOp, left: $left, right: {node: Constant, value: null}}
@@ -1738,6 +1762,10 @@ dimensions:
   - input: {node: IfExp, body: $body, orelse: $orelse}
     when: body | ndim is not none and body | ndim == orelse | ndim
     output: '{{ body | ndim }}'
+  # evaluate() of the geometry wrapper: the 4x4 matrix of a function item evaluator, a point of a curve.
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: evaluate}}
+    when: value | kind in ["evaluator", "taxonomy"]
+    output: '{{ 2 if value | kind == "evaluator" else 1 }}'
   - input: $value
     output: unknown
 inference:
@@ -1761,10 +1789,22 @@ inference:
   - input: {node: Call, func: {node: Name, id: next}, args: [$values, $default]}
     when: '"next" not in shadowed and default.__class__.__name__ == "Constant" and default.value is none'
     output: '{{ (values.args[0] if values.__class__.__name__ == "Call" and values.func.id is defined and values.func.id == "iter" and values.args else values) | element_kind }}'
+  # Geometry settings, for the rule of their get method.
+  - input: {node: Call, func: $callee, args: [], keywords: []}
+    when: callee | source == "ifcopenshell.geom.settings"
+    output: settings
   # What map_shape and function_item_evaluator give, for the rules of their methods.
   - input: {node: Call, func: $callee}
     when: callee | source in names.geom and names.geom[callee | source] in ["mapShape", "functionItemEvaluator"]
     output: '{{ "taxonomy" if names.geom[callee | source] == "mapShape" else "evaluator" }}'
+  # What the loops, trimmed curves and curves that map_shape gives return: the edges of a loop, whether it is
+  # closed, the points of the polygon, and a point (a numpy array, as in the Python wrapper).
+  - input: {node: Attribute, value: $value, attr: $attr}
+    when: attr in ["children", "closed"] and value | kind == "taxonomy"
+    output: '{{ "array" if attr == "children" else "boolean" }}'
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}}
+    when: method in ["to_polygon", "evaluate"] and value | kind == "taxonomy"
+    output: '{{ "array" if method == "to_polygon" else "ndarray" }}'
   # file._is_referenced_only_in(element, ids): a native method that gives a boolean.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: _is_referenced_only_in}}
     when: value | kind == "file"
