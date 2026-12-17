@@ -509,7 +509,10 @@ class MODEL:
 
     def add_line_springs(self, el, rel, conn):
         """Adds the springs of a curve connection to a member: a zero-length segment from each connection node to the
-        member node at the same place."""
+        member node at the same place. The line and the member are meshed apart, so a node of each inside a stretch
+        can lie a rounding error apart, as at 0.43 m along a beam meshed in segments of 0.43 m; such a member node is
+        moved onto the connection node, as Code_Aster refuses the spring's orientation on a segment of any length
+        (MODELISA_90)."""
         import SMESH
 
         name = self.relation_name(el, rel, "_1DS_")
@@ -521,6 +524,8 @@ class MODEL:
             distance, nearest = min((sum((a - b) ** 2 for a, b in zip(places[n], xyz)) ** 0.5, n) for n in places)
             if distance > tolerance:
                 print(f"NOTE: node {node} of {name} is {distance} from the nearest connection node")
+            elif distance > 0.0:
+                self.mesh.MoveNode(node, *places[nearest])
             segments.append(self.mesh.AddEdge([nearest, node]))
         group.Add(segments)
 

@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 17/12/26
+
+- A member's node on a curve connection with springs is moved onto the connection's node where the two lie a rounding error apart, as at 0.43 m along a beam meshed in segments of 0.43 m. The line and the member are meshed apart, and Code_Aster refused the spring between two such nodes as a segment of non-zero length (`MODELISA_90`), so two 2.15 m beams on a sprung line did not run at a mesh size of 0.5 m
+
 ## 16/12/26
 
 - A failed `ExportMED` in the Salome script raises with its cause, where it printed a line and went on
