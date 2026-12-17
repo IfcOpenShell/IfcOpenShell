@@ -330,8 +330,7 @@ class iterator(ifcopenshell_wrapper.iterator):
         self.use_python_opencascade = getattr(settings, "use_python_opencascade", False)
         logger = ifcopenshell.logger_or_root(logger)
         if isinstance(file_or_filename, file):
-            self.file = file
-            file_or_filename = file_or_filename
+            self.file = file_or_filename
         else:
             file_or_filename = self.file = open(file_or_filename, logger=logger)
 
@@ -395,9 +394,6 @@ class iterator(ifcopenshell_wrapper.iterator):
                 yield self.get()
                 if not self.next():
                     break
-
-    def get_task_products(self):
-        return entity_instance.wrap_value(ifcopenshell_wrapper.iterator.get_task_products(self), self.file)
 
 
 ClashType = Literal["protrusion", "pierce", "collision", "clearance"]
