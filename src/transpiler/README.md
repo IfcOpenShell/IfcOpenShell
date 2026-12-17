@@ -146,7 +146,10 @@ its base classes are inlined (the setup fixture of `test/bootstrap.py`, and the 
 that it extends), and each test method becomes a vitest test (`setup_class` runs once for each class, as in
 pytest). A test method that the rules cannot translate becomes a skipped test with the reason. The
 `test_modules` and `test_suite` entries and the pytest rules of `ts.yaml` cover pytest (`pytest.raises`,
-`pytest.approx`, `pytest.mark.parametrize`).
+`pytest.approx`, `pytest.mark.parametrize`). An `assert` on values that are untyped or that hold items is
+vitest's `expect()`: `toEqual`, `toContain` and `toHaveLength` compare lists, sets, maps and objects by
+content. `tests/_helper.ts` adds the IFC cases: entities are equal by identity, typed values by class and
+value, and a dict that is a `Map` equals an object with the same entries.
 
 ```shell
 cd src/ts/ifcopenshell-js

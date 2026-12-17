@@ -360,21 +360,18 @@ rules:
       comparators: [$actual]}
     when: callee | source == "pytest.approx" and keywords | rejectattr("arg", "in", ["rel", "abs"]) | list | length == 0
     output: '{% set k = {} %}{% for kw in keywords %}{% set _ = k.update({kw.arg: kw.value | emit}) %}{% endfor %}{% if expected | source == "None" %}({{ actual | emit }} == null){% elif actual | kind == "number" and expected | kind == "number" %}(Math.abs(({{ actual | emit }}) - ({{ expected | emit }})) <= Math.max({{ k.rel | default("1e-6") }} * Math.abs({{ expected | emit }}), {{ k.abs | default("1e-12") }})){% else %}{{ "npm:numpy-ts" | use("np") }}.allclose({{ actual | nda }}, {{ expected | nda }}, {{ k.rel | default("1e-6") }}, {{ k.abs | default("1e-12") }}){% endif %}'
-  # In the generated tests, values that the Python tests leave untyped: Python's truth, len, in, == and copy
-  # (helpers/compare). util and api do not reach these rules (their values get types instead).
+  # In the generated tests, values that the Python tests leave untyped: JS truth, includes() and ===. The
+  # asserts on them use vitest's expect() (below), which compares lists, sets, maps and objects by content.
   - input: $value
     context: condition
     when: this_module is not none and this_module.startswith("test.") and value is not none and value.__class__.__name__ not in ["Compare", "BoolOp", "UnaryOp", "Constant"] and value | kind in ["unknown", "object", "sequence", "attribute"]
-    output: '{{ "helpers.compare" | use("equality") }}.truthy({{ value | emit }})'
-  - input: {node: Call, func: {node: Name, id: len}, args: [$value], keywords: []}
-    when: this_module is not none and this_module.startswith("test.") and value | kind not in ["array", "string", "set", "map", "dict", "ndarray"]
-    output: '{{ "helpers.compare" | use("equality") }}.len({{ value | emit }})'
+    output: '{{ value | emit }}'
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["In", "NotIn"] and (right | kind not in ["array", "string", "set", "map", "dict", "set-nonempty"] or left | kind not in ["number", "string", "boolean", "entity"])
-    output: '{{ "!" if op.__class__.__name__ == "NotIn" else "" }}{{ "helpers.compare" | use("equality") }}.contains({{ right | emit }}, {{ left | emit }})'
+    when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["In", "NotIn"] and right | kind not in ["array", "string", "set", "map", "dict", "set-nonempty"]
+    output: '{{ "!" if op.__class__.__name__ == "NotIn" else "" }}{{ right | emit }}.includes({{ left | emit }})'
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["unknown", "object", "sequence", "attribute"] or right | kind in ["unknown", "object", "sequence", "attribute"]) and not (left.__class__.__name__ == "Constant" and left.value is none or right.__class__.__name__ == "Constant" and right.value is none)
-    output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}{{ "helpers.compare" | use("equality") }}.equals({{ left | emit }}, {{ right | emit }})'
+    output: '({{ left | emit }} {{ "!==" if op.__class__.__name__ == "NotEq" else "===" }} {{ right | emit }})'
   # TestOther.test_x(self) in a test: the method of another test class, called on this instance.
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: $owner}, attr: $method}, args: [{node: Name, id: self}], keywords: []}
     when: this_module is not none and this_module.startswith("test.") and owner.startswith("Test")
@@ -387,14 +384,10 @@ rules:
   - input: {node: Dict, keys: $keys, values: $values}
     when: this_module is not none and this_module.startswith("test.") and keys and None not in keys and keys | rejectattr("__class__.__name__", "equalto", "Constant") | list and keys | map("kind") | reject("equalto", "string") | list
     output: 'new Map<any, any>([{% for key in keys %}[{{ key | mapkey }}, {{ values[loop.index0] | emit }}]{% if not loop.last %}, {% endif %}{% endfor %}])'
-  - input: {node: Call, func: {node: Attribute, value: $value, attr: copy}, args: [], keywords: []}
-    when: this_module is not none and this_module.startswith("test.") and value | kind in ["unknown", "object", "sequence"]
-    output: '{{ "helpers.compare" | use("equality") }}.copy({{ value | emit }})'
-  # all() and any() of untyped values, min() and max() of them, and their ordering: Python's truth and
-  # Python's ordering (helpers/compare), as for == above. Only in the generated tests.
+  # all() and any() of untyped values in the generated tests: JS truth.
   - input: {node: Call, func: {node: Name, id: $name}, args: [$values], keywords: []}
     when: this_module is not none and this_module.startswith("test.") and "numpy" not in imported_modules and name in ["all", "any"] and name not in shadowed and values | element_kind not in ["boolean", "entity"]
-    output: 'Array.from<any>({{ values | iterable }}).{{ "every" if name == "all" else "some" }}({{ "helpers.compare" | use("equality") }}.truthy)'
+    output: 'Array.from<any>({{ values | iterable }}).{{ "every" if name == "all" else "some" }}(Boolean)'
   # A call of a function from a dict or a list (a dispatch table): positional arguments.
   - input: {node: Call, func: {node: Subscript}, args: $args, keywords: []}
     when: args | selectattr("__class__.__name__", "equalto", "Starred") | list | length == 0
@@ -883,6 +876,17 @@ rules:
     output: ''
   - input: {node: Expr, value: $value}
     output: '{{ value | emit }};'
+  # assert in the generated tests, on values that are untyped or that hold items: vitest's expect(). It compares
+  # lists, sets, maps and objects by content, entities by identity (tests/_helper.ts).
+  - input: {node: Assert, test: {node: Compare, left: {node: Call, func: {node: Name, id: len}, args: [$value], keywords: []}, ops: [$op], comparators: [$length]}, msg: $message}
+    when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ == "Eq" and value | kind not in ["string", "set", "map", "dict", "set-nonempty"]
+    output: '{{ "npm:vitest" | use("vitest") }}.expect({{ value | emit }}{% if message is not none %}, String({{ message | emit }}){% endif %}).toHaveLength({{ length | emit }});'
+  - input: {node: Assert, test: {node: Compare, left: $left, ops: [$op], comparators: [$right]}, msg: $message}
+    when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["In", "NotIn"] and right | kind not in ["set", "map", "dict", "set-nonempty"]
+    output: '{% if left | kind == "string" %}{{ "npm:vitest" | use("vitest") }}.expect({{ right | emit }}{% if message is not none %}, String({{ message | emit }}){% endif %}).{{ "not." if op.__class__.__name__ == "NotIn" else "" }}toContain({{ left | emit }});{% else %}{{ "npm:vitest" | use("vitest") }}.expect(Array.from<any>({{ right | emit }}){% if message is not none %}, String({{ message | emit }}){% endif %}).{{ "not." if op.__class__.__name__ == "NotIn" else "" }}toContainEqual({{ left | emit }});{% endif %}'
+  - input: {node: Assert, test: {node: Compare, left: $left, ops: [$op], comparators: [$right]}, msg: $message}
+    when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["Eq", "NotEq"] and not (left.__class__.__name__ == "Constant" and left.value is none or right.__class__.__name__ == "Constant" and right.value is none) and not (left | kind in ["number", "string", "boolean"] and right | kind in ["number", "string", "boolean"]) and not (right.__class__.__name__ == "Call" and right.func | source == "pytest.approx")
+    output: '{{ "npm:vitest" | use("vitest") }}.expect({{ left | emit }}{% if message is not none %}, String({{ message | emit }}){% endif %}).{{ "not." if op.__class__.__name__ == "NotEq" else "" }}toEqual({{ right | emit }});'
   - input: {node: Assert, test: $test, msg: $message}
     output: 'if (!({{ test | condition }})) throw new Error({{ ("AssertionError: " ~ (test | source)[:200]) | tojson if message is none else message | emit if message | kind == "string" or message.__class__.__name__ == "JoinedStr" else "String(" ~ (message | emit) ~ ")" }});'
   - input: {node: Return, value: $value}
@@ -1132,7 +1136,7 @@ rules:
     output: continue;
   - input: {elt: $clause, generators: $generators}
     when: node.__class__.__name__ in ["ListComp", "GeneratorExp", "SetComp"] and generators | length > 1 and generators | selectattr("is_async") | list | length == 0
-    output: '{% set kind = node.__class__.__name__ %}{% macro chain(items) %}{% set g = items[0] %}Array.from<any>({{ g.iter | iterable }}){% for filter in g.ifs %}.filter(({{ g.target | emit }}: any) => {{ filter | condition }}){% endfor %}{% if items | length > 1 %}.flatMap(({{ g.target | emit }}: any) => {{ chain(items[1:]) }}){% else %}.map(({{ g.target | emit }}: any) => ({{ clause | emit }})){% endif %}{% endmacro %}{% if kind == "SetComp" %}new Set<any>({{ chain(generators) }}){% else %}{{ chain(generators) }}{% endif %}'
+    output: '{% set kind = node.__class__.__name__ %}{% macro chain(items) %}{% set g = items[0] %}Array.from<any>({{ g.iter | iterable }}){% for filter in g.ifs %}.filter(({{ g.target | emit }}: any) => {{ filter | condition }}){% endfor %}{% if items | length > 1 %}.flatMap(({{ g.target | emit }}: any) => {{ chain(items[1:]) }}){% else %}.map(({{ g.target | emit }}: any) => ({{ clause | mapkey if kind == "SetComp" else clause | emit }})){% endif %}{% endmacro %}{% if kind == "SetComp" %}new Set<any>({{ chain(generators) }}){% else %}{{ chain(generators) }}{% endif %}'
   - input: {node: ListComp, elt: $clause, generators: [{node: comprehension, target: $target, iter: $iterable,
       ifs: $filters, is_async: 0}]}
     output: '{% if iterable | kind == "array" %}{{ iterable | iterable }}{% else %}Array.from<any>({{ iterable | iterable }}){% endif %}{% for filter in filters %}.filter(({{ target | emit }}: any) => {{ filter | condition }}){% endfor %}{% if clause | emit != target | emit %}.map(({{ target | emit }}: any) => ({{ clause | emit }})){% endif %}'
