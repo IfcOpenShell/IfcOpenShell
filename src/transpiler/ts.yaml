@@ -188,19 +188,9 @@ numpy_array_parameters: [a, b, x, y, A, arr, values, array, condition, buffer_ar
 numpy_methods: [dot, copy, tolist, item, reshape, ravel, flatten, astype, sum, mean, min, max, any, all, argmax, argmin, round, clip, transpose, ptp, prod]
 # numpy names that are Math functions and constants when their arguments are numbers.
 numpy_math: {pi: Math.PI, e: Math.E, inf: Infinity, nan: NaN, sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan, arcsin: Math.asin, arccos: Math.acos, arctan: Math.atan, arctan2: Math.atan2, abs: Math.abs, sign: Math.sign, floor: Math.floor, ceil: Math.ceil, isnan: Number.isNaN, radians: '((v: number) => v * Math.PI / 180)', degrees: '((v: number) => v * 180 / Math.PI)'}
-# In modules importing these, operators on values of unknown type go through lang (add, sub, ...), which
-# also moves dates by durations (Temporal).
-overloading_modules: [datetime, numpy]
-# Python arithmetic operators and their runtime functions for overloaded operands.
-dunder_operators:
-  Add: add
-  Sub: sub
-  Mult: mul
-  Div: truediv
-  FloorDiv: floordiv
-  Mod: mod
-  Pow: pow
-  MatMult: matmul
+# In modules importing these, an operator on a value of unknown type may act on a numpy array or a date, which
+# a JS operator does not do: the rules make its function a stub (`unknown_operands` in the rules).
+unknown_operand_modules: [datetime, numpy]
 # Imported modules that rules translate (others are dropped and their users stubbed).
 supported_modules: [os, math, json, time, functools, typing, collections, namedtuple, defaultdict, re, pathlib, assert_never, typing_extensions, dataclasses, dataclass, field, itertools, chain, logging, lark, datetime, relativedelta]
 # Functions of the geometry library that older builds do not have. Python keeps code for those builds
@@ -376,7 +366,7 @@ rules:
   # (helpers/compare). util and api do not reach these rules (their values get types instead).
   - input: $value
     context: condition
-    when: this_module is not none and this_module.startswith("test.") and value is not none and value.__class__.__name__ not in ["Compare", "BoolOp", "UnaryOp", "Constant"] and value | kind in ["unknown", "object", "pyobject", "sequence", "attribute"]
+    when: this_module is not none and this_module.startswith("test.") and value is not none and value.__class__.__name__ not in ["Compare", "BoolOp", "UnaryOp", "Constant"] and value | kind in ["unknown", "object", "sequence", "attribute"]
     output: '{{ "helpers.compare" | use("equality") }}.truthy({{ value | emit }})'
   - input: {node: Call, func: {node: Name, id: len}, args: [$value], keywords: []}
     when: this_module is not none and this_module.startswith("test.") and value | kind not in ["array", "string", "set", "map", "dict", "ndarray"]
@@ -385,7 +375,7 @@ rules:
     when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["In", "NotIn"] and (right | kind not in ["array", "string", "set", "map", "dict", "set-nonempty"] or left | kind not in ["number", "string", "boolean", "entity"])
     output: '{{ "!" if op.__class__.__name__ == "NotIn" else "" }}{{ "helpers.compare" | use("equality") }}.contains({{ right | emit }}, {{ left | emit }})'
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["unknown", "object", "pyobject", "sequence", "attribute"] or right | kind in ["unknown", "object", "pyobject", "sequence", "attribute"]) and not (left.__class__.__name__ == "Constant" and left.value is none or right.__class__.__name__ == "Constant" and right.value is none)
+    when: this_module is not none and this_module.startswith("test.") and op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["unknown", "object", "sequence", "attribute"] or right | kind in ["unknown", "object", "sequence", "attribute"]) and not (left.__class__.__name__ == "Constant" and left.value is none or right.__class__.__name__ == "Constant" and right.value is none)
     output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}{{ "helpers.compare" | use("equality") }}.equals({{ left | emit }}, {{ right | emit }})'
   # TestOther.test_x(self) in a test: the method of another test class, called on this instance.
   - input: {node: Call, func: {node: Attribute, value: {node: Name, id: $owner}, attr: $method}, args: [{node: Name, id: self}], keywords: []}
@@ -400,7 +390,7 @@ rules:
     when: this_module is not none and this_module.startswith("test.") and keys and None not in keys and keys | rejectattr("__class__.__name__", "equalto", "Constant") | list and keys | map("kind") | reject("equalto", "string") | list
     output: 'new Map<any, any>([{% for key in keys %}[{{ key | mapkey }}, {{ values[loop.index0] | emit }}]{% if not loop.last %}, {% endif %}{% endfor %}])'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: copy}, args: [], keywords: []}
-    when: this_module is not none and this_module.startswith("test.") and value | kind in ["unknown", "object", "pyobject", "sequence"]
+    when: this_module is not none and this_module.startswith("test.") and value | kind in ["unknown", "object", "sequence"]
     output: '{{ "helpers.compare" | use("equality") }}.copy({{ value | emit }})'
   # all() and any() of untyped values, min() and max() of them, and their ordering: Python's truth and
   # Python's ordering (helpers/compare), as for == above. Only in the generated tests.
@@ -477,7 +467,7 @@ rules:
     when: attr in ["shape", "ndim", "size", "T"] and value | kind == "ndarray" and node.ctx.__class__.__name__ == "Load"
     output: '{{ value | emit }}.{{ attr }}'
   - input: {node: Attribute, value: $value, attr: $attr}
-    when: attr in ["shape", "ndim", "size", "T"] and overloading and value | kind in ["unknown", "object", "array", "sequence"]
+    when: attr in ["shape", "ndim", "size", "T"] and unknown_operands and value | kind in ["unknown", "object", "array", "sequence"]
     output: '{{ ("the numpy attribute ." ~ attr ~ " of a value of unknown type") | unsupported }}'
   # items[::step] of a list or tuple: every step-th item, from the end for a negative step.
   - input: {node: Subscript, value: $value, slice: {node: Slice, lower: null, upper: null, step: $step}}
@@ -851,7 +841,7 @@ rules:
     when: op.__class__.__name__ in numpy_operators and (target | kind == "ndarray" or value | kind == "ndarray")
     output: '{{ target | emit }} = {{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ target | nda }}, {{ value | nd }});'
   - input: {node: AugAssign, target: $target, op: $op, value: $value}
-    when: op.__class__.__name__ in dunder_operators and (target | kind in ["ndarray", "pyobject"] or value | kind in ["ndarray", "pyobject"] or op.__class__.__name__ == "MatMult" or "numpy" in imported_modules and target | kind in ["unknown", "number"] and value | kind not in ["string", "array"] and not (target | kind == "number" and value | kind == "number"))
+    when: op.__class__.__name__ in numpy_operators and (target | kind == "ndarray" or value | kind == "ndarray" or op.__class__.__name__ == "MatMult" or "numpy" in imported_modules and target | kind in ["unknown", "number"] and value | kind not in ["string", "array"] and not (target | kind == "number" and value | kind == "number"))
     output: '{{ "an augmented operator on a numpy array or a value of unknown type" | unsupported }}'
   - input: {node: Assign, targets: [$name], value: {node: Subscript, value: {node: Name, id: $kind}, slice: $slice}}
     when: kind in ['Literal', 'Union']
@@ -1127,7 +1117,7 @@ rules:
   # A dict comprehension in a test with keys of unknown type (entities, mostly): a Map, as subscripts of it read it.
   - input: {node: DictComp, key: $key, value: $value, generators: [{node: comprehension, target: $target,
       iter: $iterable, ifs: $filters, is_async: 0}]}
-    when: this_module is not none and this_module.startswith("test.") and key | kind in ["unknown", "object", "pyobject", "attribute"]
+    when: this_module is not none and this_module.startswith("test.") and key | kind in ["unknown", "object", "attribute"]
     output: 'new Map<any, any>(Array.from<any>({{ iterable | iterable }}){% for filter in filters %}.filter(({{ target | emit }}: any) => {{ filter | condition }}){% endfor %}.map(({{ target | emit }}: any) => [{{ key | emit }}, {{ value | emit }}] as const))'
   - input: {node: DictComp, key: $key, value: $value, generators: [{node: comprehension, target: $target,
       iter: $iterable, ifs: $filters, is_async: 0}]}
@@ -1500,7 +1490,7 @@ rules:
   # Values of unknown type with these operators reach the rule below, which keeps them stubs
   # (numpy-ts makes numbers 0-d arrays, so the types must tell numbers from arrays).
   - input: {node: BinOp, left: $left, op: $op, right: $right}
-    when: left | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and right | kind not in ["set", "string", "pyobject", "datetime", "date", "time"] and op.__class__.__name__ in ["Sub", "Div", "Pow", "FloorDiv", "Mod"] and (left | kind in ["array", "sequence"] or right | kind in ["array", "sequence"])
+    when: left | kind not in ["set", "string", "datetime", "date", "time"] and right | kind not in ["set", "string", "datetime", "date", "time"] and op.__class__.__name__ in ["Sub", "Div", "Pow", "FloorDiv", "Mod"] and (left | kind in ["array", "sequence"] or right | kind in ["array", "sequence"])
     output: '{{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ left | nda }}, {{ right | nd }})'
   # Arithmetic on a value typed float | np.ndarray: JS arithmetic for two numbers, numpy-ts otherwise. In a
   # module that uses numpy, a number +, -, / or ** a value of unknown type: Python allows only a number or an
@@ -1508,9 +1498,10 @@ rules:
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in ["Add", "Sub", "Mult", "Div", "Pow"] and (left | kind == "numeric" or right | kind == "numeric") and left | kind in ["numeric", "number", "ndarray"] and right | kind in ["numeric", "number", "ndarray"] or op.__class__.__name__ in ["Add", "Sub", "Div", "Pow"] and "numpy" in imported_modules and [left | kind, right | kind] | sort == ["number", "unknown"]
     output: '((a: any, b: any): any => typeof a === "number" && typeof b === "number" ? a {{ {"Add": "+", "Sub": "-", "Mult": "*", "Div": "/", "Pow": "**"}[op.__class__.__name__] }} b : {{ "npm:numpy-ts" | use("np") }}.{{ numpy_operators[op.__class__.__name__] }}({{ "npm:numpy-ts" | use("np") }}.asarray(a), b))({{ left | emit }}, {{ right | emit }})'
-  # Arithmetic on arrays and dates: Python's operator protocol (__add__, __radd__, ...) at runtime.
+  # Arithmetic on a numpy array, or on a value of unknown type in a numpy module, that no rule above
+  # translates: a stub.
   - input: {node: BinOp, left: $left, op: $op, right: $right}
-    when: op.__class__.__name__ in dunder_operators and (left | kind in ["ndarray", "pyobject"] or right | kind in ["ndarray", "pyobject"] or op.__class__.__name__ == "MatMult" or "numpy" in imported_modules and left | kind in ["unknown", "number"] and right | kind in ["unknown", "number"] and not (left | kind == "number" and right | kind == "number") or op.__class__.__name__ == "Mult" and (left.__class__.__name__ in ["List", "Tuple"] or right.__class__.__name__ in ["List", "Tuple"] or left | kind in ["string", "array"] or right | kind in ["string", "array"]))
+    when: op.__class__.__name__ in numpy_operators and (left | kind == "ndarray" or right | kind == "ndarray" or op.__class__.__name__ == "MatMult" or "numpy" in imported_modules and left | kind in ["unknown", "number"] and right | kind in ["unknown", "number"] and not (left | kind == "number" and right | kind == "number") or op.__class__.__name__ == "Mult" and (left.__class__.__name__ in ["List", "Tuple"] or right.__class__.__name__ in ["List", "Tuple"] or left | kind in ["string", "array"] or right | kind in ["string", "array"]))
     output: '{{ ("an operator on a numpy array or a value of unknown type: " ~ (node | source)[:60]) | unsupported }}'
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in ["BitOr", "Sub", "BitAnd"] and (left | kind == "set" or right | kind == "set")
@@ -1525,7 +1516,7 @@ rules:
     output: '{% macro items(x) %}{% if x | kind == "map" %}...{{ x | emit }}{% else %}...Object.entries<any>({{ x | emit }}){% endif %}{% endmacro %}{% if left | kind == "map" or right | kind == "map" %}new Map<any, any>([{{ items(left) }}, {{ items(right) }}]){% else %}({ ...{{ left | emit }}, ...{{ right | emit }} }){% endif %}'
   - input: {node: BinOp, left: $left, op: {node: Add}, right: $right}
     # A list plus a value that may be a numpy array (an unknown subscript in a numpy module) adds at runtime.
-    when: (left | kind == "array" or right | kind == "array") and not (left | kind == "ndarray" or right | kind == "ndarray" or overloading and (left | kind == "unknown" or right | kind == "unknown"))
+    when: (left | kind == "array" or right | kind == "array") and not (left | kind == "ndarray" or right | kind == "ndarray" or unknown_operands and (left | kind == "unknown" or right | kind == "unknown"))
     output: '[...{{ left | emit }}, ...{{ right | emit }}]'
   - input: {node: BinOp, left: $left, op: {node: Add}, right: $right}
     when: left | kind not in ["number", "string"] and right | kind not in ["number", "string"] and left.__class__.__name__ != "Constant" and right.__class__.__name__ != "Constant" and (left.__class__.__name__ not in ["JoinedStr", "BinOp"] or left | kind in ["array", "ndarray"]) and right.__class__.__name__ != "JoinedStr"
@@ -1558,10 +1549,7 @@ rules:
     when: op.__class__.__name__ in ["Is", "IsNot", "Eq", "NotEq"] and right.value is defined and right.value is none and right.__class__.__name__ == "Constant"
     output: ({{ left | emit }} {{ "==" if op.__class__.__name__ in ["Is", "Eq"] else "!=" }} null)
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE"] and (left | kind == "pyobject" or right | kind == "pyobject")
-    output: '{{ "ordering of values of unknown type" | unsupported }}'
-  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: op.__class__.__name__ in ["Eq", "NotEq"] and left.__class__.__name__ != "Constant" and right.__class__.__name__ != "Constant" and (left | kind in ["ndarray", "pyobject"] or right | kind in ["ndarray", "pyobject"] or overloading and left | kind == "unknown" and right | kind == "unknown")
+    when: op.__class__.__name__ in ["Eq", "NotEq"] and left.__class__.__name__ != "Constant" and right.__class__.__name__ != "Constant" and (left | kind == "ndarray" or right | kind == "ndarray" or unknown_operands and left | kind == "unknown" and right | kind == "unknown")
     output: '{{ "== on a numpy array or a value of unknown type" | unsupported }}'
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq", "Is", "IsNot", "Gt", "Lt", "GtE", "LtE"]
@@ -1800,18 +1788,18 @@ inference:
     when: body | kind == orelse | kind and body | kind in ["number", "string", "boolean", "ndarray"]
     output: '{{ body | kind }}'
   - input: {node: BinOp, left: $left, op: $op, right: $right}
-    when: op.__class__.__name__ in dunder_operators and (left | kind in ["ndarray", "pyobject"] or right | kind in ["ndarray", "pyobject"])
-    output: '{{ "ndarray" if "ndarray" in [left | kind, right | kind] else "pyobject" }}'
+    when: op.__class__.__name__ in numpy_operators and (left | kind == "ndarray" or right | kind == "ndarray")
+    output: ndarray
   # Arithmetic of two numbers (mypy gives no type at the position of an operand in parentheses).
   - input: {node: BinOp, left: $left, op: $op, right: $right}
     when: op.__class__.__name__ in ["Add", "Sub", "Mult", "Div", "Pow", "Mod", "FloorDiv"] and left | kind == "number" and right | kind == "number"
     output: number
   - input: {node: UnaryOp, op: {node: USub}, operand: $value}
-    when: value | kind in ["ndarray", "pyobject", "number"]
+    when: value | kind in ["ndarray", "number"]
     output: '{{ value | kind }}'
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}}
-    when: value | kind in ["ndarray", "pyobject"]
-    output: '{% if value | kind == "ndarray" %}{% set d = node | ndim %}{{ "array" if method == "tolist" else "number" if d == 0 and method not in ["any", "all"] else "boolean" if d == 0 else "ndarray" if method in ["copy", "reshape", "flatten", "ravel", "transpose", "astype", "round", "cross", "clip", "dot"] or d is not none else "unknown" }}{% else %}{{ "string" if method in ["isoformat", "strftime", "isoformat", "ctime"] else "number" if method in ["timestamp", "total_seconds", "weekday", "isoweekday", "toordinal"] else "pyobject" if method in ["date", "time", "replace", "combine", "astimezone", "now", "today"] else "unknown" }}{% endif %}'
+    when: value | kind == "ndarray"
+    output: '{% set d = node | ndim %}{{ "array" if method == "tolist" else "number" if d == 0 and method not in ["any", "all"] else "boolean" if d == 0 else "ndarray" if method in ["copy", "reshape", "flatten", "ravel", "transpose", "astype", "round", "cross", "clip", "dot"] or d is not none else "unknown" }}'
   - input: $value
     when: value is not none and value.__class__.__name__ in ["List", "Tuple", "ListComp", "GeneratorExp"]
     output: array

@@ -664,8 +664,8 @@ class Transpiler:
             typed_dicts=self.typed_dicts,
             list_names=self.list_names,
             list_constants=self.list_constants,
-            # Python operators may dispatch to runtime objects (arrays, dates) in this module.
-            overloading=bool(self.imported_modules & set(self.rules.get("overloading_modules", ()))),
+            # An operator on a value of unknown type may act on an array or a date in this module.
+            unknown_operands=bool(self.imported_modules & set(self.rules.get("unknown_operand_modules", ()))),
             imported_modules=self.module_imports,
             **captures,
         )
@@ -1910,7 +1910,7 @@ class Transpiler:
         """Local names bound by imports of other ifcopenshell modules."""
         self.import_aliases = {}
         self.runtime_names = {}
-        # Top-level names of all imported modules, for overloading_modules.
+        # Top-level names of all imported modules, for unknown_operand_modules.
         self.imported_modules = {
             alias.name.split(".")[0]
             for node in ast.walk(module)
