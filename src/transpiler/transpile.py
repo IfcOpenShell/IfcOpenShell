@@ -494,6 +494,35 @@ def flag_names(node):
 PYTHON_ONLY_REGEX = re.compile(r"\\[AZ]|\(\?[aiLmsux]|\(\?>|\(\?\(|\\[0-7]{3}")
 
 
+STRFTIME_FIELDS = {
+    "d": 'String(d.day).padStart(2, "0")',
+    "m": 'String(d.month).padStart(2, "0")',
+    "y": 'String(d.year % 100).padStart(2, "0")',
+    "Y": 'String(d.year).padStart(4, "0")',
+    "H": 'String(d.hour).padStart(2, "0")',
+    "M": 'String(d.minute).padStart(2, "0")',
+    "S": 'String(d.second).padStart(2, "0")',
+    "j": 'String(d.dayOfYear).padStart(3, "0")',
+}
+
+
+def strftime_template(text):
+    """A template literal of a strftime format on a Temporal value `d`; None for a format with other codes."""
+    parts = re.split(r"(%.)", text)
+    out = ""
+    for part in parts:
+        if part.startswith("%") and len(part) == 2:
+            if part == "%%":
+                out += "%"
+            elif part[1] in STRFTIME_FIELDS:
+                out += "${" + STRFTIME_FIELDS[part[1]] + "}"
+            else:
+                return None
+        else:
+            out += part.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
+    return "`" + out + "`"
+
+
 def js_regex(pattern, prefix="", suffix=""):
     """The body of a JS regex literal for a Python pattern, with named groups in JS syntax."""
     if PYTHON_ONLY_REGEX.search(pattern):
@@ -587,6 +616,7 @@ class Transpiler:
             # Characters of a regex character class, escaped where they have a meaning there.
             regex_class=lambda text: "".join("\\" + c if c in "\\]^-/" else c for c in text),
             format_text=self.format_text,
+            strftime=strftime_template,
             type=lambda n: self.emit(n, "types"),
             kind=self.kind,
             element_kind=self.element_kind,

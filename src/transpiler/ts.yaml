@@ -121,6 +121,7 @@ names:
     copysign: '((a: number, b: number) => Math.sign(b) * Math.abs(a))'
     pow: Math.pow
     trunc: Math.trunc
+    gcd: '((a: number, b: number): number => { while (b) [a, b] = [b, a % b]; return Math.abs(a); })'
     isclose: '((a: number, b: number, o: { relTol?: number; absTol?: number } = {}) => Math.abs(a - b) <= Math.max((o.relTol ?? 1e-9) * Math.max(Math.abs(a), Math.abs(b)), o.absTol ?? 0))'
     pi: Math.PI
     e: Math.E
@@ -171,12 +172,9 @@ reserved: [new, class, function, var, default, delete, this, switch, case, const
 runtime_modules:
   math: {module: null}
   re: {module: null}
-  # decimal.Decimal and fractions.Fraction: exact numbers on BigInt (helpers/decimal).
-  decimal: {module: helpers.decimal, alias: pyDecimal, members: {Decimal: decimal, InvalidOperation: InvalidOperation, ROUND_HALF_UP: ROUND_HALF_UP, ROUND_HALF_EVEN: ROUND_HALF_EVEN}}
-  fractions: {module: helpers.decimal, alias: pyDecimal, members: {Fraction: fraction}}
-  # isodate and dateutil.parser, as util/date uses them (helpers/isodate); a timedelta is microseconds.
-  isodate: {module: helpers.isodate, alias: isodate, members: {parse_duration: parseDuration, duration_isoformat: durationIsoformat, Duration: duration}}
-  dateutil: {module: helpers.isodate, alias: isodate, members: {parser.isoparse: isoparse, parser.parse: parse}}
+  # isodate and dateutil.parser: util/date uses them through Temporal (the rules on "isodate." and "parser.").
+  isodate: {module: null}
+  dateutil: {module: null}
   # numpy-ts (https://numpyts.dev): numpy's functions on NDArrays of typed arrays, under numpy's names.
   # members: the numpy names that numpy-ts has; another numpy name keeps its function a stub.
   numpy: {module: "npm:numpy-ts", alias: np, members: {array: array, asarray: asarray, copy: copy, add: add, subtract: subtract, multiply: multiply, divide: divide, floor_divide: floor_divide, mod: mod, power: power, negative: negative, dot: dot, matmul: matmul, cross: cross, outer: outer, tensordot: tensordot, linalg.norm: linalg.norm, linalg.inv: linalg.inv, linalg.det: linalg.det, transpose: transpose, eye: eye, identity: identity, zeros: zeros, ones: ones, full: full, empty: empty, zeros_like: zeros_like, ones_like: ones_like, linspace: linspace, arange: arange, tile: tile, concatenate: concatenate, vstack: vstack, hstack: hstack, column_stack: column_stack, stack: stack, expand_dims: expand_dims, append: append, delete: delete, roll: roll, pad: pad, where: where, nonzero: nonzero, flatnonzero: flatnonzero, any: any, all: all, sum: sum, mean: mean, prod: prod, min: min, max: max, amin: amin, amax: amax, ptp: ptp, argmax: argmax, argmin: argmin, round: round, around: around, abs: abs, absolute: absolute, sign: sign, sqrt: sqrt, square: square, exp: exp, log: log, sin: sin, cos: cos, tan: tan, arcsin: arcsin, arccos: arccos, arctan: arctan, arctan2: arctan2, radians: radians, degrees: degrees, deg2rad: deg2rad, rad2deg: rad2deg, floor: floor, ceil: ceil, isnan: isnan, isinf: isinf, isclose: isclose, allclose: allclose, array_equal: array_equal, minimum: minimum, maximum: maximum, clip: clip, frombuffer: frombuffer, reshape: reshape, ravel: ravel, greater: greater, greater_equal: greater_equal, less: less, less_equal: less_equal, equal: equal, not_equal: not_equal, logical_and: logical_and, logical_or: logical_or, logical_not: logical_not, ndarray: NDArray}}
@@ -401,23 +399,10 @@ rules:
   - input: {node: Call, func: {node: Subscript}, args: $args, keywords: []}
     when: args | selectattr("__class__.__name__", "equalto", "Starred") | list | length == 0
     output: '{{ node.func | emit }}({{ args | map("emit") | join(", ") }})'
-  # Arithmetic and comparisons of decimal.Decimal values (helpers/decimal): methods of the Decimal.
-  - input: {node: BinOp, left: $left, op: $op, right: $right}
-    when: (left | kind == "decimal" or right | kind == "decimal") and op.__class__.__name__ in ["Add", "Sub", "Mult", "Div", "Mod"]
-    output: '{% if left | kind == "decimal" %}{{ left | emit }}{% else %}{{ "helpers.decimal" | use("pyDecimal") }}.decimal({{ left | emit }}){% endif %}.{{ {"Add": "add", "Sub": "sub", "Mult": "mul", "Div": "div", "Mod": "mod"}[op.__class__.__name__] }}({{ right | emit }})'
-  - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
-    when: (left | kind == "decimal" or right | kind == "decimal") and op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE", "Eq", "NotEq"]
-    output: '({% if left | kind == "decimal" %}{{ left | emit }}{% else %}{{ "helpers.decimal" | use("pyDecimal") }}.decimal({{ left | emit }}){% endif %}.compare({{ right | emit }}) {{ {"Lt": "<", "LtE": "<=", "Gt": ">", "GtE": ">=", "Eq": "===", "NotEq": "!=="}[op.__class__.__name__] }} 0)'
   # ~ on a boolean numpy array is the element-wise not.
   - input: {node: UnaryOp, op: {node: Invert}, operand: $value}
     when: value | kind == "ndarray"
     output: '{{ "npm:numpy-ts" | use("np") }}.logical_not({{ value | emit }})'
-  - input: {node: Call, func: {node: Name, id: $name}, args: [$value], keywords: []}
-    when: name in ["int", "float", "str", "round"] and name not in shadowed and value | kind == "decimal"
-    output: '{{ value | emit }}.{{ {"int": "toInt", "float": "toNumber", "str": "toString", "round": "round"}[name] }}()'
-  - input: {node: Call, func: {node: Attribute, value: $value, attr: quantize}, args: [$exp], keywords: $keywords}
-    when: value | kind == "decimal"
-    output: '{{ value | emit }}.quantize({{ exp | emit }}{% for k in keywords %}{% if k.arg == "rounding" %}, {{ k.value | emit }}{% endif %}{% endfor %})'
   # pytest in the generated tests (tests.py). pytest.raises: the code throws, and not because it is a stub.
   - input: {node: With, items: [{node: withitem, context_expr: {node: Call, func: $callee}, optional_vars: null}],
       body: $body}
@@ -434,9 +419,11 @@ rules:
     output: '{{ ("pytest." ~ attr) | unsupported }}'
   - input: {node: Attribute, value: {node: Name, id: pytest}, attr: $attr}
     output: '{{ ("pytest." ~ attr) | unsupported }}'
-  # date.strftime(format): helpers/isodate writes the C locale formats; strptime stays a stub.
-  - input: {node: Call, func: {node: Attribute, value: $value, attr: strftime}, args: [$format], keywords: []}
-    output: '{{ "helpers.isodate" | use("isodate") }}.strftime({{ value | emit }}, {{ format | emit }})'
+  # date.strftime(format) of a constant format: a template literal on the fields of the Temporal date (the C
+  # locale). strptime and other formats stay a stub.
+  - input: {node: Call, func: {node: Attribute, value: $value, attr: strftime}, args: [{node: Constant, value: $format}], keywords: []}
+    when: format | strftime is not none
+    output: '((d: any) => {{ format | strftime }})({{ value | emit }})'
   - input: {node: Call, func: {node: Attribute, attr: $method}}
     when: method in ["strftime", "strptime"]
     output: '{{ (method ~ " (no Temporal rule)") | unsupported }}'
@@ -586,6 +573,29 @@ rules:
   - input: {node: Call, func: $callee, args: $args, keywords: $keywords}
     when: callee | source in ["datetime.timedelta", "timedelta"]
     output: '{% set units = {"weeks": "604800000000", "days": "86400000000", "hours": "3600000000", "minutes": "60000000", "seconds": "1000000", "milliseconds": "1000", "microseconds": "1"} %}{% set names = ["days", "seconds", "microseconds", "milliseconds", "minutes", "hours", "weeks"] %}Math.round({% for a in args %}({{ a | emit }}) * {{ units[names[loop.index0]] }} + {% endfor %}{% for k in keywords %}({{ k.value | emit }}) * {{ units[k.arg] }} + {% endfor %}0)'
+  # isodate.Duration of days, hours, minutes and seconds is a timedelta too; months and years have no length.
+  - input: {node: Call, func: $callee, args: [], keywords: $keywords}
+    when: callee | source == "isodate.Duration" and keywords | map(attribute="arg") | reject("in", ["weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds"]) | list | length == 0
+    output: '{% set units = {"weeks": "604800000000", "days": "86400000000", "hours": "3600000000", "minutes": "60000000", "seconds": "1000000", "milliseconds": "1000", "microseconds": "1"} %}Math.round({% for k in keywords %}({{ k.value | emit }}) * {{ units[k.arg] }} + {% endfor %}0)'
+  # isodate.parse_duration: the microseconds of an ISO 8601 duration. Weeks are exact from any date; a duration
+  # in months or years has no fixed length, so Temporal throws for it (no relativeTo). Temporal reads a
+  # fraction only on hours, minutes and seconds: a last component in days (P3.5D) becomes seconds.
+  - input: {node: Call, func: $callee, args: [$text], keywords: []}
+    when: callee | source == "isodate.parse_duration"
+    output: '((d: {{ "helpers.temporal" | use("temporal") }}.Temporal.Duration) => d.total({ unit: "microsecond", relativeTo: d.years || d.months ? undefined : "2000-01-01" }))({{ "helpers.temporal" | use("temporal") }}.Temporal.Duration.from({{ text | emit }}.replace(/(\d+(?:[.,]\d+)?)D$/, (_m: string, days: string) => `T${Math.round(Number(days.replace(",", ".")) * 86400e6) / 1e6}S`)))'
+  # isodate.duration_isoformat of a timedelta: its ISO 8601 text, in days and smaller units (P0D for zero, as
+  # isodate writes it).
+  - input: {node: Call, func: $callee, args: [$value], keywords: []}
+    when: callee | source == "isodate.duration_isoformat"
+    output: '((us: number): string => (us === 0 ? "P0D" : {{ "helpers.temporal" | use("temporal") }}.Temporal.Duration.from({ microseconds: us }).round({ largestUnit: "day" }).toString()))(Math.round({{ value | emit }}))'
+  # dateutil's parser: ISO 8601 text is a PlainDateTime (a date alone is at midnight). Other text has no
+  # Temporal parser: parser.parse throws, as dateutil does for text that it cannot read.
+  - input: {node: Call, func: $callee, args: [$text], keywords: []}
+    when: callee | source == "parser.isoparse"
+    output: '{{ "helpers.temporal" | use("temporal") }}.Temporal.PlainDateTime.from({{ text | emit }})'
+  - input: {node: Call, func: $callee, args: [$text], keywords: $keywords}
+    when: callee | source == "parser.parse"
+    output: '((text: string): never => { throw new RangeError(`Not an ISO 8601 date: ${text}`); })({{ text | emit }})'
   - input: {node: Call, func: $callee, args: [], keywords: []}
     when: callee | source in ["datetime.datetime.now", "datetime.now"]
     output: '{{ "helpers.temporal" | use("temporal") }}.Temporal.Now.plainDateTimeISO()'
@@ -1025,6 +1035,16 @@ rules:
     output: 'throw new Error({{ args[0] | emit if args else (kind | literal) }});'
   - input: {node: Raise, exc: $value}
     output: 'throw {{ value | emit }};'
+  # try: x = float(text) except ValueError: where float() raises, Number() gives NaN (and 0 for blank text).
+  - input: {node: Try, body: [{node: Assign, targets: [$target], value: {node: Call, func: {node: Name, id: float},
+      args: [$text], keywords: []}}], handlers: [{node: ExceptHandler, type: {node: Name, id: ValueError}, name: $name,
+      body: $handler}], orelse: [], finalbody: []}
+    when: '"float" not in shadowed and name is none'
+    output: |-
+      {{ target | emit }} = ((v: any): number => (typeof v === "string" && v.trim() === "" ? NaN : Number(v)))({{ text | emit }});
+      if (Number.isNaN({{ target | emit }})) {
+      {{ handler | emit | indent(2, true) }}
+      }
   - input: {node: Try, body: $body, handlers: [{node: ExceptHandler, type: $kind, name: $name, body: $handler}],
       orelse: [], finalbody: $final}
     output: |-
@@ -1421,7 +1441,7 @@ rules:
   # str() of a value that may be None or a boolean: Python's text of it ("None", "True"), helpers/compare.
   - input: {node: Call, func: {node: Name, id: str}, args: [$value], keywords: []}
     # In a lark.Transformer an item of args is the result of a rule, which may be None.
-    when: '"str" not in shadowed and (value | kind not in ["string", "number", "datetime", "date", "time", "entity", "array", "sequence", "dict", "map", "set", "decimal", "ndarray", "iterator", "path"] or "lark" in imported_modules and value.__class__.__name__ == "Subscript" and value.value.id is defined and value.value.id == "args")'
+    when: '"str" not in shadowed and (value | kind not in ["string", "number", "datetime", "date", "time", "entity", "array", "sequence", "dict", "map", "set", "ndarray", "iterator", "path"] or "lark" in imported_modules and value.__class__.__name__ == "Subscript" and value.value.id is defined and value.value.id == "args")'
     output: '{{ "helpers.compare" | use("equality") }}.str({{ value | emit }})'
   # list() and tuple(): an empty array.
   - input: {node: Call, func: {node: Name, id: $name}, args: [], keywords: []}

@@ -110,8 +110,7 @@ modules in `src/ts/ifcopenshell-js/src/helpers`:
   generated tests use it.
 - `collections.ts`: tuples as `Map` keys and frozensets.
 - `ndarray.ts`: `np.array` and `np.asarray` of a list that may hold arrays.
-- `decimal.ts`: `decimal.Decimal` and `fractions.Fraction`.
-- `isodate.ts` and `temporal.ts`: the durations and dates of `util.date` (`Temporal`).
+- `temporal.ts`: the `Temporal` API of the dates, from its polyfill until runtimes have it.
 - `lark.ts`: the base class of `lark.Transformer` subclasses.
 - `derived.ts`: the EXPRESS derived attributes (`Dim`) that the WASM build does not calculate.
 

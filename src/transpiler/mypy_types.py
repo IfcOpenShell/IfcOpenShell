@@ -253,8 +253,6 @@ def classify(proper, types):
         return "number", False
     if name.endswith((".entity_instance", ".entity_instance_mixin")):
         return "entity", False
-    if name == "decimal.Decimal":
-        return "decimal", False  # A Decimal of helpers/decimal: always true, as an object (Python: unless 0).
     if name == "re.Match":
         return "match", False  # A RegExpExecArray in TS.
     if name == "re.Pattern":

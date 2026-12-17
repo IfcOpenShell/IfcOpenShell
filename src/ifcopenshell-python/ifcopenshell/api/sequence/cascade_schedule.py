@@ -313,7 +313,8 @@ class Usecase:
         return predecessor_duration.days * lag_time.LagValue.wrappedValue
 
     def get_lag_time_days(self, lag_time: ifcopenshell.entity_instance) -> int:
-        return ifcopenshell.util.date.ifc2datetime(lag_time.LagValue.wrappedValue).days
+        lag: datetime.timedelta = ifcopenshell.util.date.ifc2datetime(lag_time.LagValue.wrappedValue)
+        return lag.days
 
     def get_calendar(self, task: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
         if task.id() not in self.calendar_cache:
