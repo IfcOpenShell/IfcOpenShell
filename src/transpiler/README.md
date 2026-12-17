@@ -106,8 +106,6 @@ arguments go through `np.ascontiguousarray`.
 Some Python has no direct TypeScript equivalent. The generated code then calls one of these hand-written
 modules in `src/ts/ifcopenshell-js/src/helpers`:
 
-- `compare.ts`: Python's `==`, truth and ordering, for values whose type is not known. Mostly the
-  generated tests use it.
 - `collections.ts`: tuples as `Map` keys and frozensets.
 - `ndarray.ts`: `np.array` and `np.asarray` of a list that may hold arrays.
 - `temporal.ts`: the `Temporal` API of the dates, from its polyfill until runtimes have it.

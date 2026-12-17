@@ -692,15 +692,15 @@ rules:
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq"] and left | kind in ["set", "set-nonempty"] and right | kind in ["set", "set-nonempty"] and (left | element_kind in ["string", "entity"] or right | element_kind in ["string", "entity"])
     output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}((a: ReadonlySet<any>, b: ReadonlySet<any>) => a.size === b.size && [...a].every((v) => b.has(v)))({{ left | emit }}, {{ right | emit }})'
-  # == and != of sets, dicts and lists compare items, as in Python (helpers/compare).
+  # == and != of other sets, dicts and lists: JS has no comparison of their items, so the function stays a stub.
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or right | kind in ["set", "set-nonempty", "dict", "map", "array", "sequence"] or left.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"] or right.__class__.__name__ in ["Set", "SetComp", "Dict", "DictComp", "List", "ListComp", "Tuple"])
-    output: '{{ "!" if op.__class__.__name__ == "NotEq" else "" }}{{ "helpers.compare" | use("equality") }}.equals({{ left | emit }}, {{ right | emit }})'
-  # Entity equality: two handles of one entity are equal (same identity() in the same file). Two values
-  # of unknown type: Python's == (helpers/compare), which compares entities, typed values and containers.
+    output: '{{ "== of lists, sets or dicts whose items have no known kind" | unsupported }}'
+  # == of entities (an open file keeps one wrapper per entity) and of values of unknown type: ===. The function
+  # wanted is the same value, not Python's == of containers.
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Eq", "NotEq"] and (left | kind == "entity" or right | kind == "entity" or left | kind in ["unknown", "object"] and right | kind in ["unknown", "object"]) and not (left.__class__.__name__ == "Constant" or right.__class__.__name__ == "Constant")
-    output: '{% if left | kind in ["unknown", "object"] and right | kind in ["unknown", "object"] %}{{ "!" if op.__class__.__name__ == "NotEq" else "" }}{{ "helpers.compare" | use("equality") }}.equals({{ left | emit }}, {{ right | emit }}){% else %}({{ left | emit }} {{ "!==" if op.__class__.__name__ == "NotEq" else "===" }} {{ right | emit }}){% endif %}'
+    output: '({{ left | emit }} {{ "!==" if op.__class__.__name__ == "NotEq" else "===" }} {{ right | emit }})'
   # Ordering of values of unknown type (dates from ifc2datetime, for example).
   - input: {node: Compare, left: $left, ops: [$op], comparators: [$right]}
     when: op.__class__.__name__ in ["Lt", "LtE", "Gt", "GtE"] and (left | kind in ["unknown", "object"] or right | kind in ["unknown", "object"]) and left | kind not in ["number", "string"] and right | kind not in ["number", "string"] and left.__class__.__name__ != "Constant" and right.__class__.__name__ != "Constant"
@@ -1442,11 +1442,11 @@ rules:
   - input: {node: Call, func: {node: Name, id: str}, args: [{node: Attribute, value: $value, attr: wrappedValue}],
       keywords: []}
     output: 'String({{ value | emit }})'
-  # str() of a value that may be None or a boolean: Python's text of it ("None", "True"), helpers/compare.
+  # str() of a value of unknown type: its JS text (String()), not Python's text ("None", "True", "1.0").
   - input: {node: Call, func: {node: Name, id: str}, args: [$value], keywords: []}
     # In a lark.Transformer an item of args is the result of a rule, which may be None.
     when: '"str" not in shadowed and (value | kind not in ["string", "number", "datetime", "date", "time", "entity", "array", "sequence", "dict", "map", "set", "ndarray", "iterator", "path"] or "lark" in imported_modules and value.__class__.__name__ == "Subscript" and value.value.id is defined and value.value.id == "args")'
-    output: '{{ "helpers.compare" | use("equality") }}.str({{ value | emit }})'
+    output: 'String({{ value | emit }})'
   # list() and tuple(): an empty array.
   - input: {node: Call, func: {node: Name, id: $name}, args: [], keywords: []}
     when: name in ["list", "tuple"] and name not in shadowed
