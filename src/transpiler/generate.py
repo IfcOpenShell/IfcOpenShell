@@ -17,9 +17,6 @@ import collections
 import json
 import re
 import shutil
-import subprocess
-import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -100,22 +97,51 @@ def scoped_dotall(code):
     return re.sub(r'("value": ")((?:[^"\\]|\\.)*)(")', lambda m: m[1] + rewrite(m[2]) + m[3], code)
 
 
+def canonical_parse_table(table):
+    """Number the states of a LALR parse table in a fixed order, in place. lark 1.1.2 keeps its LR(0) states in
+    sets of objects hashed by identity, so their numbers, and the token numbers that follow them, change from
+    one run to the next. Here a state's number is its order in a walk from the start states (sorted by name)
+    that follows the tokens of each state in name order; the actions of each state are in token name order."""
+    order = []
+    pending = [table.start_states[name] for name in sorted(table.start_states)]
+    while pending:
+        state = pending.pop(0)
+        if state in order:
+            continue
+        order.append(state)
+        for token in sorted(table.states[state]):
+            action, target = table.states[state][token]
+            if action.name == "Shift" and target not in order:
+                pending.append(target)
+    order += sorted(set(table.states) - set(order))  # States that no start state reaches (none in practice).
+    number = {state: i for i, state in enumerate(order)}
+
+    def renumber(action, target):
+        return (action, number[target]) if action.name == "Shift" else (action, target)
+
+    table.states = {
+        number[state]: {token: renumber(*table.states[state][token]) for token in sorted(table.states[state])}
+        for state in order
+    }
+    table.start_states = {name: number[state] for name, state in sorted(table.start_states.items())}
+    table.end_states = {name: number[state] for name, state in sorted(table.end_states.items())}
+
+
 def write_parsers(grammars, folder, source_path):
     """Write a Lark.js parser and its type declarations for each LALR grammar of a module."""
+    from lark import Lark
+    from larkjs.__main__ import generate_js_standalone
+
     for name, grammar in grammars.items():
-        with tempfile.TemporaryDirectory() as temporary:
-            grammar_file = Path(temporary) / f"{name}.lark"
-            grammar_file.write_text(grammar, encoding="utf-8")
-            # Python's Lark gives a None for each missing [optional] item; so does this parser.
-            output = Path(temporary) / f"{name}.cjs"
-            command = [sys.executable, "-m", "larkjs", str(grammar_file), "-o", str(output)]
-            subprocess.run(command + ["--maybe_placeholders"], check=True)
-            # lark-js writes CommonJS; an ES module works in browsers, Node and bundlers alike.
-            code = output.read_text(encoding="utf-8")
-            if code.count("module.exports = {") != 1:
-                raise ValueError(f"Unexpected lark-js output for {name}")
-            code = scoped_dotall(code.replace("module.exports = {", "export {"))
-            (folder / f"{name}.js").write_text(code, encoding="utf-8")
+        # Python's Lark gives a None for each missing [optional] item; so does this parser.
+        parser = Lark(grammar, parser="lalr", lexer="contextual", maybe_placeholders=True)
+        canonical_parse_table(parser.parser.parser._parse_table)
+        # lark-js writes CommonJS; an ES module works in browsers, Node and bundlers alike.
+        code = generate_js_standalone(parser)
+        if code.count("module.exports = {") != 1:
+            raise ValueError(f"Unexpected lark-js output for {name}")
+        code = scoped_dotall(code.replace("module.exports = {", "export {"))
+        (folder / f"{name}.js").write_text(code, encoding="utf-8")
         (folder / f"{name}.d.ts").write_text(
             f"// Lark.js parser of a grammar in ifcopenshell/{source_path.relative_to(PACKAGE).as_posix()}; written by generate.py.\n"
             "export function get_parser(options?: object): { parse(text: string): any };\n",

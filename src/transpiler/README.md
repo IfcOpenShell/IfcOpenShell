@@ -120,8 +120,9 @@ not have become stubs.
 
 LALR grammars (`lark.Lark(grammar, parser="lalr")`) become [Lark.js](https://github.com/lark-parser/lark.js)
 parsers: `generate.py` runs lark-js on the same grammar and writes `<module>_grammar<n>.js` (an ES module),
-with its type declarations, next to the generated module. Install `requirements.txt` in its own environment,
-because it pins `lark` for lark-js.
+with its type declarations, next to the generated module. The states of the parse table get their numbers in
+a fixed order, so the same grammar gives the same file at each run. Install `requirements.txt` in its own
+environment, because it pins `lark` for lark-js.
 
 `generate.py` also writes `api/index.ts` and `util/index.ts`, which export each package and module as a
 namespace (`ifcopenshell/api`, `ifcopenshell/util`).
