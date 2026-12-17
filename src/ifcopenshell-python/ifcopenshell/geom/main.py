@@ -703,7 +703,7 @@ def iterate(
     logger=None,
 ) -> Generator[IteratorOutput | tuple[int, IteratorOutput]]:
     """Get a geometry iterator for the provided file."""
-    it = iterator(settings, file_or_filename, num_threads, include, exclude, geometry_library)
+    it = iterator(settings, file_or_filename, num_threads, include, exclude, geometry_library, logger)
     yield from consume_iterator(it, with_progress=with_progress)
 
 
