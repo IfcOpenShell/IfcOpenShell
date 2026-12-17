@@ -190,7 +190,7 @@ class Usecase:
             return (self.profile.FlangeWidth * 2) - self.profile.WebThickness
         else:
             settings = ifcopenshell.geom.settings()
-            settings.set("dimensionality", ifcopenshell.ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS)
+            settings.set("dimensionality", ifcopenshell.geom.Dimensionality.CURVES_SURFACES_AND_SOLIDS)
             # The geometry of a profile (it is not a product) is a triangulation.
             shape = cast(
                 ifcopenshell.ifcopenshell_wrapper.triangulation,
@@ -222,7 +222,7 @@ class Usecase:
             return self.profile.Depth
         else:
             settings = ifcopenshell.geom.settings()
-            settings.set("dimensionality", ifcopenshell.ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS)
+            settings.set("dimensionality", ifcopenshell.geom.Dimensionality.CURVES_SURFACES_AND_SOLIDS)
             # The geometry of a profile (it is not a product) is a triangulation.
             shape = cast(
                 ifcopenshell.ifcopenshell_wrapper.triangulation,

@@ -147,7 +147,7 @@ class Usecase:
             },
         )
         self.settings_2d = ifcopenshell.geom.settings()
-        self.settings_2d.set("dimensionality", ifcopenshell.ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS)
+        self.settings_2d.set("dimensionality", ifcopenshell.geom.Dimensionality.CURVES_SURFACES_AND_SOLIDS)
         shape = ifcopenshell.geom.create_shape(self.settings_2d, dummy_solid)
 
         # NOTE: points do not need unit conversion

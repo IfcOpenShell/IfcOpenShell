@@ -786,7 +786,7 @@ class Usecase:
             return tuple_
 
         def is_length_measure(attribute: W.attribute) -> bool:
-            return "<type IfcLengthMeasure: <real>>" in str(attribute.type_of_attribute())
+            return ifcopenshell.util.unit.is_attr_type(attribute.type_of_attribute(), "IfcLengthMeasure") is not None
 
         def apply_to_array(arr: Any, func: Callable[[Any], Any]) -> Any:
             if isinstance(arr, tuple):
