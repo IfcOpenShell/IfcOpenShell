@@ -19,10 +19,9 @@
 from typing import Optional
 
 import numpy as np
-import numpy.typing as npt
 
 import ifcopenshell.util.unit
-from ifcopenshell.util.shape_builder import SequenceOfVectors, V, ifc_safe_vector_type
+from ifcopenshell.util.shape_builder import MatrixArray, SequenceOfVectors, V, VectorArray, ifc_safe_vector_type
 
 
 def assign_connection_geometry(
@@ -92,11 +91,11 @@ def assign_connection_geometry(
 class Usecase:
     file: ifcopenshell.file
     rel_space_boundary: ifcopenshell.entity_instance
-    outer_boundary: npt.NDArray
-    inner_boundaries: npt.NDArray
-    location: npt.NDArray
-    axis: npt.NDArray
-    ref_direction: npt.NDArray
+    outer_boundary: MatrixArray
+    inner_boundaries: np.ndarray[tuple[int, int, int], np.dtype[np.float64]]
+    location: VectorArray
+    axis: VectorArray
+    ref_direction: VectorArray
     unit_scale: float
 
     def execute(self):
@@ -107,7 +106,7 @@ class Usecase:
         connection_geometry = self.file.createIfcConnectionSurfaceGeometry(curve_bounded_plane)
         self.rel_space_boundary.ConnectionGeometry = connection_geometry
 
-    def create_point(self, point: npt.NDArray) -> ifcopenshell.entity_instance:
+    def create_point(self, point: VectorArray) -> ifcopenshell.entity_instance:
         return self.file.create_entity("IfcCartesianPoint", ifc_safe_vector_type(point / self.unit_scale))
 
     def close_polyline(
@@ -115,14 +114,14 @@ class Usecase:
     ) -> tuple[ifcopenshell.entity_instance, ...]:
         return points + (points[0],)
 
-    def create_polyline(self, points: npt.NDArray) -> ifcopenshell.entity_instance:
+    def create_polyline(self, points: MatrixArray) -> ifcopenshell.entity_instance:
         if np.allclose(points[0], points[-1]):
             points = points[0 : len(points) - 1]
         ifc_points = tuple(self.create_point(point) for point in points)
         return self.file.createIfcPolyline(self.close_polyline(ifc_points))
 
     def create_plane(
-        self, location: npt.NDArray, axis: npt.NDArray, ref_direction: npt.NDArray
+        self, location: VectorArray, axis: VectorArray, ref_direction: VectorArray
     ) -> ifcopenshell.entity_instance:
         return self.file.createIfcPlane(
             self.file.createIfcAxis2Placement3D(

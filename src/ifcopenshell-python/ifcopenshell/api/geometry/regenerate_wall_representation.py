@@ -31,6 +31,7 @@ import ifcopenshell.util.placement
 import ifcopenshell.util.representation
 import ifcopenshell.util.shape_builder
 import ifcopenshell.util.unit
+from ifcopenshell.util.shape_builder import VectorArray
 
 # https://stackoverflow.com/a/9184560/9627415
 # Possible optimisation to linalg.norm?
@@ -42,8 +43,8 @@ class PrioritisedLayer(NamedTuple):
 
 
 class WallVectors(TypedDict):
-    z: np.ndarray
-    y: np.ndarray
+    z: VectorArray
+    y: VectorArray
     a: float
     d: float
     h: float
@@ -142,22 +143,22 @@ class Regenerator:
         if not layers:
             return
         reference = ifcopenshell.util.representation.get_reference_line(wall, self.fallback_length)
-        self.reference_p1: np.ndarray = reference[0]
-        self.reference_p2: np.ndarray = reference[1]
+        self.reference_p1: VectorArray = reference[0]
+        self.reference_p2: VectorArray = reference[1]
         self.wall_vectors = self.get_wall_vectors(wall)
         axes = self.get_axes(wall, reference, layers, self.wall_vectors["a"])
         self.miny: float = axes[0][0][1]
         self.maxy: float = axes[-1][0][1]
-        self.end_point: Optional[np.ndarray] = None
-        self.start_points: list[np.ndarray] = []
-        self.start_vector: np.ndarray = np.array((0.0, 0.0, 1.0))
+        self.end_point: Optional[VectorArray] = None
+        self.start_points: list[VectorArray] = []
+        self.start_vector: VectorArray = np.array((0.0, 0.0, 1.0))
         self.start_offset: float = 0.0
-        self.atpath_points: list[tuple[np.ndarray, list[np.ndarray]]] = []
-        self.split_points: list[list[np.ndarray]] = []
-        self.maxpath_points: list[list[np.ndarray]] = []
-        self.minpath_points: list[list[np.ndarray]] = []
-        self.end_points: list[np.ndarray] = []
-        self.end_vector: np.ndarray = np.array((0.0, 0.0, 1.0))
+        self.atpath_points: list[tuple[VectorArray, list[VectorArray]]] = []
+        self.split_points: list[list[VectorArray]] = []
+        self.maxpath_points: list[list[VectorArray]] = []
+        self.minpath_points: list[list[VectorArray]] = []
+        self.end_points: list[VectorArray] = []
+        self.end_vector: VectorArray = np.array((0.0, 0.0, 1.0))
         self.end_offset: float = 0.0
         manual_booleans = self.get_manual_booleans(wall)
 
@@ -213,7 +214,7 @@ class Regenerator:
             if self.start_offset < 0:
                 for point in start_points:
                     point[0] += self.start_offset
-            points: list[np.ndarray] = []
+            points: list[VectorArray] = []
             points.extend(start_points)
             end_points.reverse()
             points.extend(end_points)
@@ -286,7 +287,7 @@ class Regenerator:
             profiles: list[ifcopenshell.entity_instance] = []
             minx: float = max([p[0] for p in self.start_points])
             maxx: float = min([p[0] for p in self.end_points])
-            split_points: list[list[np.ndarray]] = []
+            split_points: list[list[VectorArray]] = []
             for points in sorted(self.split_points, key=lambda x: x[0][0]):  # Sort islands in the +X direction
                 if any([p[0] > maxx or p[0] < minx for p in points]):  # Can't have anything outside our start/end
                     continue
@@ -295,7 +296,7 @@ class Regenerator:
             end_points = [p.copy() for p in self.end_points]
             split_points.insert(0, start_points)
             split_points.append(end_points)
-            splits: Iterator[list[np.ndarray]] = iter(split_points)
+            splits: Iterator[list[VectorArray]] = iter(split_points)
 
             if maxy < miny:
                 self.maxpath_points, self.minpath_points = self.minpath_points, self.maxpath_points
@@ -319,7 +320,7 @@ class Regenerator:
                 # Do more defensive checks here?
                 points = start_split
 
-                remaining_path_points: list[list[np.ndarray]] = []
+                remaining_path_points: list[list[VectorArray]] = []
                 for maxpath_points in self.maxpath_points:
                     if maxpath_points[0][0] > maxy_minx and maxpath_points[-1][0] < maxy_maxx:
                         points.extend(maxpath_points)
@@ -368,7 +369,7 @@ class Regenerator:
             ifcopenshell.api.geometry.assign_representation(self.file, product=wall, representation=axis_rep)
 
         if not np.allclose(self.reference_p1, np.array((0.0, 0.0))) and not manual_booleans:
-            children: list[tuple[np.ndarray, tuple[ifcopenshell.entity_instance, ...]]] = []
+            children: list[tuple[ifcopenshell.util.placement.MatrixType, tuple[ifcopenshell.entity_instance, ...]]] = []
             for referenced_placement in wall.ObjectPlacement.ReferencedByPlacements:
                 matrix = ifcopenshell.util.placement.get_placement(referenced_placement)
                 children.append((matrix, referenced_placement.PlacesObject))
@@ -454,8 +455,8 @@ class Regenerator:
             pN = np.array((ifcopenshell.util.shape_builder.intersect_x_axis_2d(*last_axis2, y=first_y), first_y))
 
             # Generate CurveOnRelating/RelatedElement
-            points: list[np.ndarray] = [p0]
-            axes2_iter: Iterator[list[np.ndarray]] = iter(axes2)
+            points: list[VectorArray] = [p0]
+            axes2_iter: Iterator[list[VectorArray]] = iter(axes2)
             axis2 = next(axes2_iter)
             for layer2 in layers2:
                 ys: Iterator[float] = iter([a[0][1] for a in axes1])
@@ -478,7 +479,7 @@ class Regenerator:
 
             # Categorise our points into a segment that either splits or cuts the wall
             split_ys = {first_y, last_y}
-            segment: list[np.ndarray] = []
+            segment: list[VectorArray] = []
             atpath_vector = self.get_join_vector(self.wall_vectors["y"], wall_vectors2["y"])
             self.atpath_points.append((atpath_vector, points))
             for point in points:
@@ -647,7 +648,7 @@ class Regenerator:
             "h": self.fallback_height,
         }
 
-    def get_join_vector(self, y1: np.ndarray, y2: np.ndarray) -> np.ndarray:
+    def get_join_vector(self, y1: VectorArray, y2: VectorArray) -> VectorArray:
         result = np.cross(y1, y2)
         if result[2] < 0:
             return result * -1
@@ -656,11 +657,11 @@ class Regenerator:
     def get_axes(
         self,
         wall: ifcopenshell.entity_instance,
-        reference: Sequence[np.ndarray],
+        reference: Sequence[VectorArray],
         layers: list[PrioritisedLayer],
         angle: float,
-    ) -> list[list[np.ndarray]]:
-        axes: list[list[np.ndarray]] = [[p.copy() for p in reference]]
+    ) -> list[list[VectorArray]]:
+        axes: list[list[VectorArray]] = [[p.copy() for p in reference]]
         # Apply usage to convert the Reference line into MlsBase
         sense_factor = 1
         if (usage := ifcopenshell.util.element.get_material(wall)) and usage.is_a("IfcMaterialLayerSetUsage"):

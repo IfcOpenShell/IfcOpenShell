@@ -22,9 +22,10 @@ import numpy as np
 import ifcopenshell
 import ifcopenshell.geom
 from ifcopenshell import entity_instance, ifcopenshell_wrapper
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
-def evaluate_representation(shape_rep: entity_instance, dist_along: float) -> np.ndarray:
+def evaluate_representation(shape_rep: entity_instance, dist_along: float) -> MatrixArray:
     """
     Calculate the 4x4 geometric transform at a point on an alignment segment
 
@@ -49,7 +50,7 @@ def evaluate_representation(shape_rep: entity_instance, dist_along: float) -> np
     return np.array(trans_matrix, dtype=np.float64).T
 
 
-def evaluate_segment(segment: entity_instance, dist_along: float) -> np.ndarray:
+def evaluate_segment(segment: entity_instance, dist_along: float) -> MatrixArray:
     """
     Calculate the 4x4 geometric transform at a point on an alignment segment
 
@@ -72,7 +73,7 @@ def evaluate_segment(segment: entity_instance, dist_along: float) -> np.ndarray:
     return np.array(trans_matrix, dtype=np.float64).T
 
 
-def generate_vertices(rep_curve: entity_instance, distance_interval: float = 5.0) -> np.ndarray:
+def generate_vertices(rep_curve: entity_instance, distance_interval: float = 5.0) -> MatrixArray:
     """
     Generate vertices along an alignment
 

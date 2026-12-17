@@ -26,8 +26,8 @@ import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.unit
 
-MatrixType = npt.NDArray[np.float64]
-"""`npt.NDArray[np.float64]`"""
+MatrixType = np.ndarray[tuple[int, int], np.dtype[np.float64]]
+"""A 4x4 (or 3x3) matrix: `np.ndarray[tuple[int, int], np.dtype[np.float64]]`."""
 
 
 def a2p(o: Iterable[float], z: Iterable[float], x: Iterable[float]) -> MatrixType:
@@ -83,7 +83,7 @@ def get_placement(
     """
     if placement is None:
         return np.eye(4)
-    mat4 = np.array(ifcopenshell.geom.map_shape(ifcopenshell.geom.settings(), placement).components)
+    mat4: MatrixType = np.array(ifcopenshell.geom.map_shape(ifcopenshell.geom.settings(), placement).components)
     if not should_return_si:
         # map_shape does not respect the "convert-back-units" setting, so we need to apply the unit scale ourselves
         factor = ifcopenshell.util.unit.calculate_unit_scale(placement.file)
@@ -150,7 +150,7 @@ def get_storey_elevation(storey: ifcopenshell.entity_instance) -> float:
     return getattr(storey, "Elevation", 0.0) or 0.0
 
 
-def get_grid_axis_coordinates(axis: ifcopenshell.entity_instance) -> npt.NDArray[np.float64]:
+def get_grid_axis_coordinates(axis: ifcopenshell.entity_instance) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
     """Get the points a grid axis runs through, in world coordinates
 
     A grid axis curve is defined in the object coordinate system of the IfcGrid
