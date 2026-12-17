@@ -255,6 +255,27 @@ class TestApplyStructuralLoadIFC2X3(NewFile):
         assert model.LoadedBy == (case,)
 
 
+class TestStructuralAnalysisModelsIFC2X3(NewFile):
+    def test_adding_editing_and_assigning_a_model(self):
+        tool.Project.get_project_props().export_schema = "IFC2X3"
+        bpy.ops.bim.create_project()
+        assert ui.BIM_PT_structural_analysis_models.poll(bpy.context)
+        bpy.ops.bim.load_structural_analysis_models()
+        bpy.ops.bim.add_structural_analysis_model()
+        (model,) = tool.Ifc.get().by_type("IfcStructuralAnalysisModel")
+        bpy.ops.bim.set_current_structural_analysis_model(structural_analysis_model=model.id())
+        bpy.ops.bim.select_structural_analysis_model_items(structural_analysis_model=model.id())
+        (building,) = tool.Ifc.get().by_type("IfcBuilding")
+        props = tool.Structural.get_structural_props()
+        props.building = str(building.id())
+        bpy.ops.bim.assign_structural_analysis_model_to_building(structural_analysis_model=model.id())
+        assert model.ServicesBuildings[0].RelatedBuildings == (building,)
+        bpy.ops.bim.enable_editing_structural_analysis_model(structural_analysis_model=model.id())
+        props.structural_analysis_model_attributes["Name"].string_value = "Frame"
+        bpy.ops.bim.edit_structural_analysis_model()
+        assert model.Name == "Frame"
+
+
 class TestToggleStructuralItems(NewFile):
     def add_member(self) -> bpy.types.Object:
         bpy.ops.bim.create_project()
