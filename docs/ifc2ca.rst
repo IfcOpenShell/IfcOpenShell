@@ -100,7 +100,8 @@ example, at a hinge between a column and a beam, make the column's relationship 
 and release the rotations of the beam's only. If every relationship releases a rotation, nothing holds
 the connection's own rotation and Code_Aster cannot solve the model as it is. ifc2ca then restrains the
 connection in those directions, which changes no result, and names each such connection and the directions
-in a warning, so that the model can be corrected.
+in a warning, so that the model can be corrected. A load along such a direction has no path through the
+model, and the model is refused, naming the connection, the direction and the load cases.
 
 Point loads are read on point connections, and line and planar loads over the whole of the member or
 connection they act on. A point load on a member, or a load with geometry of its own, is refused by name
@@ -108,18 +109,21 @@ before any file is written: put a point load on a point connection joined to the
 member where a load acts on part of it.
 
 Every value is read in SI units, whatever units the file uses: in the unit its property states, if it states
-one, else in the unit the project's ``IfcUnitAssignment`` gives its kind, else in SI. The mesh, the command
-file and Code_Aster work in SI, and ``parse`` writes the model in SI, with the file's length unit under
-``length_unit``. Where the file assigns no unit to a kind of value it uses, while its unit of length, force,
-mass or angle is not SI, a warning names those kinds, as their values may have been meant in the file's other
-units: a planar load in a file in millimetres and kilonewtons that assigns no ``PLANARFORCEUNIT`` is read in
-N/m². Messages give lengths in the file's length unit.
+one, else in the unit the project's ``IfcUnitAssignment`` gives its kind. IFC does not say what a value whose
+kind has no unit there means. ifc2ca reads it as ifc_structural_mechanics does: a load, a stiffness or an
+area in units made of the file's length and force units, a modulus in its pressure unit, and a density, an
+inertia or a pressure in SI. A planar load in a file in millimetres and kilonewtons that assigns no
+``PLANARFORCEUNIT`` is read in kN/mm². Where the file's unit of length, force, mass, angle or pressure is not
+SI, a warning names each such kind and the unit it is read in. The mesh, the command file and Code_Aster work
+in SI, and ``parse`` writes the model in SI, with the file's length unit under ``length_unit``. Messages give
+lengths in the file's length unit.
 
 A load case's ``SelfWeightCoefficients`` load every member with its own weight, along the coefficients in
 global axes: a curve member by its density times g times its section's area per length, a surface member by
 its density times g times its thickness per area, with g = 9.81 m/s². They are
 written as the members' other distributed loads are, so that a beam carries one distributed load, which
-Code_Aster requires. A material that states no ``MassDensity`` weighs nothing, with a warning naming it.
+Code_Aster requires. A material that states no ``MassDensity`` is refused when a load case includes
+self-weight, naming it and its members.
 
 Source installation
 -------------------
@@ -236,9 +240,9 @@ Results are given in the file's units, in CSV, JSON and IFC and by ``read_result
 displacements in its length unit, rotations in its angle unit, forces in its force unit and moments in its
 torque unit. A surface member's forces and moments are per length, in its ``LINEARFORCEUNIT`` and
 ``LINEARMOMENTUNIT``, and are written into the IFC file as ``IfcStructuralLoadLinearForce`` values. A CSV
-header names each column's unit, as ``DX [mm]``. A kind of result the file assigns no unit is given in SI,
-and writing into the IFC file adds that SI unit to its ``IfcUnitAssignment``, so that the file states the
-units of the results it holds.
+header names each column's unit, as ``DX [mm]``. A kind of result the file assigns no unit is given in the
+unit such a value is read in, and writing into the IFC file adds that unit to its ``IfcUnitAssignment``, so
+that the file states the units of the results it holds.
 
 The JSON document holds the same values, nested by field, then case, then item, after the unit of each
 column under ``units``. An item is keyed by its

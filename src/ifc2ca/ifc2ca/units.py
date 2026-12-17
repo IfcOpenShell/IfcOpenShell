@@ -23,8 +23,8 @@ units made of them, such as the pascal), so that the mesh, the command file and 
 the file uses. Results go back in the file's own units: into the IFC file, and into CSV and JSON.
 
 A value is in the unit its property states, if it states one; otherwise in the unit the project assigns to its kind
-of quantity (its measure type, such as IfcForceMeasure for a force) in its IfcUnitAssignment; otherwise in SI, as
-IfcOpenShell reads it (ifcopenshell.util.unit.calculate_unit_scale)."""
+of quantity (its measure type, such as IfcForceMeasure for a force) in its IfcUnitAssignment; otherwise in the unit
+MADE_OF builds from the file's units of other kinds, or in SI for a kind it leaves out."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ import ifcopenshell
 import ifcopenshell.util.element
 import ifcopenshell.util.unit
 
-# The SI unit of each kind of quantity ifc2ca reads or writes: the unit of a value whose kind the file assigns no unit.
+# The SI unit of each kind of quantity ifc2ca reads or writes.
 SI_SYMBOLS = {
     "LENGTHUNIT": "m",
     "AREAUNIT": "m2",
@@ -61,9 +61,30 @@ SI_SYMBOLS = {
     "MODULUSOFSUBGRADEREACTIONUNIT": "N/m3",
 }
 
-# The kinds of quantity whose unit decides whether a value read in SI, as the file assigns its kind no unit, may have
-# been meant in the file's other units (Units.unassigned_note).
-BASE_UNITS = ("LENGTHUNIT", "FORCEUNIT", "MASSUNIT", "PLANEANGLEUNIT")
+# The unit of a value whose kind the file assigns no unit, made of the file's units of other kinds, each to a power;
+# "rad" is the radian itself. IFC does not say what such a value means: this is how ifc_structural_mechanics reads
+# it, so that both read a file alike. A kind left out, such as MASSDENSITYUNIT, MOMENTOFINERTIAUNIT or PRESSUREUNIT,
+# is read in SI.
+MADE_OF = {
+    "AREAUNIT": (("LENGTHUNIT", 2),),
+    "VOLUMEUNIT": (("LENGTHUNIT", 3),),
+    "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
+    "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
+    "MODULUSOFELASTICITYUNIT": (("PRESSUREUNIT", 1),),
+    "SHEARMODULUSUNIT": (("PRESSUREUNIT", 1),),
+    "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
+    "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("rad", -1)),
+    "MODULUSOFLINEARSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1), ("rad", -1)),
+    "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
+}
+
+# The kinds of quantity whose unit decides whether a value of a kind the file assigns no unit may have been meant in
+# another unit than it is read in (Units.unassigned_note).
+BASE_UNITS = ("LENGTHUNIT", "FORCEUNIT", "MASSUNIT", "PLANEANGLEUNIT", "PRESSUREUNIT")
 
 # The kind of quantity of each result column (results.py), by its name after any prefix such as "applied_".
 COLUMN_UNITS = {
@@ -75,16 +96,10 @@ COLUMN_UNITS = {
     **dict.fromkeys(("MXX", "MYY", "MXY"), "LINEARMOMENTUNIT"),
 }
 
-# The SI unit of each kind of result, as Units.assign_written adds it to a file that assigns its kind no unit: the
-# name of an SI unit, or the elements of a derived unit made of the units of other kinds.
-_SI_RESULT_UNITS = {
-    "LENGTHUNIT": "METRE",
-    "PLANEANGLEUNIT": "RADIAN",
-    "FORCEUNIT": "NEWTON",
-    "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
-    "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
-    "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
-}
+# The kinds of result, as Units.assign_written adds a unit to a file that assigns them none: the SI unit of a kind
+# of its own, by name; the others are made of these (MADE_OF).
+_RESULT_KINDS = ("LENGTHUNIT", "PLANEANGLEUNIT", "FORCEUNIT", "TORQUEUNIT", "LINEARFORCEUNIT", "LINEARMOMENTUNIT")
+_SI_UNIT_NAMES = {"LENGTHUNIT": "METRE", "PLANEANGLEUNIT": "RADIAN", "FORCEUNIT": "NEWTON"}
 
 _SI_NAMES = {
     "METRE": "m",
@@ -210,23 +225,35 @@ class Units:
         self._measures: dict[str, dict[str, str]] = {}
 
     def scale(self, kind: str) -> float:
-        """The factor that takes a value of this kind of quantity, such as LENGTHUNIT, in the file's unit to SI."""
+        """The factor that takes a value of this kind of quantity, such as LENGTHUNIT, in the file's unit to SI: the
+        unit it assigns the kind, else the unit MADE_OF builds from its other units, else SI."""
         unit = self.assigned.get(kind)
-        return 1.0 if unit is None else unit_scale(unit)
+        if unit is not None:
+            return unit_scale(unit)
+        return math.prod(self.scale(part) ** power for part, power in MADE_OF.get(kind, ()) if part != "rad")
 
     def symbol(self, kind: str) -> str:
-        """The symbol of the file's unit of this kind of quantity, or of the SI unit where it assigns none."""
+        """The symbol of the file's unit of this kind of quantity: the unit it assigns the kind, else the unit
+        MADE_OF builds from its other units, else the SI unit."""
         unit = self.assigned.get(kind)
-        return SI_SYMBOLS.get(kind, "") if unit is None else unit_symbol(unit)
+        if unit is not None:
+            return unit_symbol(unit)
+        if kind not in MADE_OF:
+            return SI_SYMBOLS.get(kind, "")
+        numerator, denominator = [], []
+        for part, power in MADE_OF[kind]:
+            symbol = (part if part == "rad" else self.symbol(part)) + (str(abs(power)) if abs(power) != 1 else "")
+            (numerator if power > 0 else denominator).append(symbol)
+        return ".".join(numerator) + ("/" + ".".join(denominator) if denominator else "")
 
     def read(self, value, kind: str, unit: ifcopenshell.entity_instance | None = None):
-        """A value of this kind of quantity in SI: from the unit given, else the file's unit of its kind, else as it
-        is. Lists and tuples are read item by item, and what is not a float is left as it is."""
-        if unit is None:
-            unit = self.assigned.get(kind)
-            if unit is None and kind in SI_SYMBOLS and value is not None:
-                self.unassigned.add(kind)
-        return _scaled(value, 1.0 if unit is None else unit_scale(unit))
+        """A value of this kind of quantity in SI: from the unit given, else the file's unit of its kind (scale).
+        Lists and tuples are read item by item, and what is not a float is left as it is."""
+        if unit is not None:
+            return _scaled(value, unit_scale(unit))
+        if kind not in self.assigned and kind in SI_SYMBOLS and value is not None:
+            self.unassigned.add(kind)
+        return _scaled(value, self.scale(kind))
 
     def measure(self, value, measure: str, unit: ifcopenshell.entity_instance | None = None):
         """A value of a measure type, such as IfcForceMeasure, in SI."""
@@ -238,26 +265,30 @@ class Units:
         return _scaled(value, 1.0 / self.scale(kind))
 
     def assign_written(self) -> list[str]:
-        """Assign the SI unit of each kind of result written in SI, as the file assigns its kind no unit, in the
-        project's IfcUnitAssignment, so that the file states the units of the results it holds. A file that assigns
-        its kind no unit is read in that SI unit too, so its other values keep their meaning. Returns the kinds
+        """Assign each kind of result written whose kind the file assigns no unit the unit it was written in, in the
+        project's IfcUnitAssignment, so that the file states the units of the results it holds: the SI unit of a
+        length, angle or force, and a unit made of the file's units of those (MADE_OF) for the others. Values of
+        those kinds the file held before are read in the same unit, so they keep their meaning. Returns the kinds
         assigned."""
-        kinds = [kind for kind in _SI_RESULT_UNITS if kind in self.written and kind not in self.assigned]
+        kinds = [kind for kind in _RESULT_KINDS if kind in self.written and kind not in self.assigned]
         projects = self.file.by_type("IfcProject")
         if not kinds or not projects:
             return []
         f = self.file
 
-        def si(kind):
-            return f.create_entity("IfcSIUnit", UnitType=kind, Name=_SI_RESULT_UNITS[kind])
+        def named(kind):
+            unit = self.assigned.get(kind)
+            return unit or f.create_entity("IfcSIUnit", UnitType=kind, Name=_SI_UNIT_NAMES[kind])
 
         for kind in kinds:
-            unit = _SI_RESULT_UNITS[kind]
-            if not isinstance(unit, str):
-                elements = [f.create_entity("IfcDerivedUnitElement", Unit=si(k), Exponent=e) for k, e in unit]
+            if kind in MADE_OF:
+                elements = [
+                    f.create_entity("IfcDerivedUnitElement", Unit=named(part), Exponent=power)
+                    for part, power in MADE_OF[kind]
+                ]
                 unit = f.create_entity("IfcDerivedUnit", Elements=elements, UnitType=kind)
             else:
-                unit = si(kind)
+                unit = named(kind)
             self.assigned[kind] = unit
         if projects[0].UnitsInContext is None:
             projects[0].UnitsInContext = f.create_entity("IfcUnitAssignment", Units=[])
@@ -344,16 +375,17 @@ class Units:
         return {column: self.symbol(kind) for column in columns if (kind := column_unit(column))}
 
     def unassigned_note(self) -> str | None:
-        """A note naming the kinds of quantity read in SI because the file assigns them no unit, where the file's unit
-        of length, force, mass or angle is not SI, so that their values may have been meant in those units; None
-        otherwise."""
+        """A note naming the kinds of quantity the file assigns no unit and the unit each is read in, where the file's
+        unit of length, force, mass, angle or pressure is not SI, so that their values may have been meant in
+        another unit; None otherwise."""
         other = [kind for kind in BASE_UNITS if not math.isclose(self.scale(kind), 1.0)]
         if not other or not self.unassigned:
             return None
-        read = ", ".join(f"{kind} in {SI_SYMBOLS[kind]}" for kind in sorted(self.unassigned))
+        read = ", ".join(f"{kind} in {self.symbol(kind)}" for kind in sorted(self.unassigned))
         stated = ", ".join(f"{kind} {self.symbol(kind)}" for kind in other)
         return (
-            f"The file assigns no unit to some kinds of value, so ifc2ca reads them in SI units: {read}. Its other "
-            f"units are not all SI ({stated}). Check that these values are in SI units, or assign their units in the "
-            "project's IfcUnitAssignment."
+            "The file assigns no unit to some kinds of value, and IFC does not say what such a value means. ifc2ca "
+            "reads them in units made of the file's length, force and pressure units, and a density, an inertia or "
+            f"a pressure in SI: {read}. The file's units are not all SI ({stated}). Check these values, or assign "
+            "their units in the project's IfcUnitAssignment."
         )
