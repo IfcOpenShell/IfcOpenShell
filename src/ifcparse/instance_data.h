@@ -74,8 +74,6 @@ public:
 };
 class IFC_PARSE_API blank {};
 class IFC_PARSE_API derived {};
-class IFC_PARSE_API empty_aggregate {};
-class IFC_PARSE_API empty_aggregate_of_aggregate {};
 
 } // namespace ifcopenshell
 
@@ -150,21 +148,12 @@ namespace impl {
         static std::string get() { return "instance"; }
     };
 
-    template <>
-    struct variant_type_name<ifcopenshell::empty_aggregate> {
-        static std::string get() { return "aggregate"; }
-    };
-
     template <typename T, typename Allocator>
     struct variant_type_name<std::vector<T, Allocator>> {
         static std::string get() { return "aggregate of " + variant_type_name<T>::get(); }
     };
 
-    template <>
-    struct variant_type_name<ifcopenshell::empty_aggregate_of_aggregate> {
-        static std::string get() { return "aggregate of aggregate"; }
-    };
-}
+    } // namespace impl
 
 namespace ifcopenshell {
 
@@ -173,7 +162,7 @@ struct parameter_pack {
     static constexpr size_t size = sizeof...(Args);
 };
 
-typedef parameter_pack <
+typedef parameter_pack<
     // A null argument, it will always serialize to $
     blank,
     // @todo derived is not really necessary anymore, just serialize correctly based on schema
@@ -208,7 +197,6 @@ typedef parameter_pack <
     express::base,
 
     // AGGREGATES:
-    empty_aggregate,
     // An aggregate of integers, e.g. (1,2,3). Stored as int64_t for the
     // same reason as the scalar int64_t above.
     std::vector<int64_t>,
@@ -224,7 +212,6 @@ typedef parameter_pack <
     std::vector<express::base>,
 
     // AGGREGATES OF AGGREGATES:
-    empty_aggregate_of_aggregate,
     // An aggregate of an aggregate of ints. E.g. ((1, 2), (3))
     std::vector<std::vector<int64_t>>,
     // An aggregate of an aggregate of floats. E.g. ((1., 2.3), (4.))
@@ -234,12 +221,12 @@ typedef parameter_pack <
     // PARSE-TIME ONLY: a reference, or an aggregate mixing references and
     // inline typed values, exactly as the tokenizer produced it, held in
     // the slot until every instance has been read and then replaced by the
-    // three forms above. Never present once a file is loaded. Their indices
-    // match the Argument_UNRESOLVED_* members of argument_type.
+    // three forms above. Never present once a file is loaded. Their types
+    // map to Argument_UNRESOLVED_* through storage_argument_types.
     instance_reference,
     std::vector<reference_or_simple_type>,
     std::vector<std::vector<reference_or_simple_type>>>
-type_variant_parameter_pack;
+    type_variant_parameter_pack;
 
 template<typename Pack>
 struct pack_to_variant_array;
@@ -251,8 +238,41 @@ struct pack_to_variant_array<parameter_pack<Args...>> {
 
 using in_memory_attribute_storage = pack_to_variant_array<type_variant_parameter_pack>::type;
 
-// argument_type enumerates the members of type_variant_parameter_pack in
-// order, so a member maps back to the type stored for it.
+// Compact variant positions map to stable public/persisted argument_type values.
+inline constexpr argument_type storage_argument_types[] = {
+    Argument_NULL,
+    Argument_DERIVED,
+    Argument_INT,
+    Argument_BOOL,
+    Argument_LOGICAL,
+    Argument_DOUBLE,
+    Argument_STRING,
+    Argument_BINARY,
+    Argument_ENUMERATION,
+    Argument_ENTITY_INSTANCE,
+    Argument_AGGREGATE_OF_INT,
+    Argument_AGGREGATE_OF_DOUBLE,
+    Argument_AGGREGATE_OF_STRING,
+    Argument_AGGREGATE_OF_BINARY,
+    Argument_AGGREGATE_OF_ENTITY_INSTANCE,
+    Argument_AGGREGATE_OF_AGGREGATE_OF_INT,
+    Argument_AGGREGATE_OF_AGGREGATE_OF_DOUBLE,
+    Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE,
+    Argument_UNRESOLVED_REFERENCE,
+    Argument_UNRESOLVED_REFERENCE_AGGREGATE,
+    Argument_UNRESOLVED_REFERENCE_AGGREGATE_OF_AGGREGATE,
+};
+static_assert(sizeof(storage_argument_types) / sizeof(*storage_argument_types) == type_variant_parameter_pack::size);
+
+constexpr size_t argument_storage_index(argument_type type) {
+    for (size_t i = 0; i < type_variant_parameter_pack::size; ++i) {
+        if (storage_argument_types[i] == type) {
+            return i;
+        }
+    }
+    throw std::invalid_argument("Argument type has no storage alternative");
+}
+
 template <typename Pack>
 struct pack_element;
 
@@ -263,11 +283,11 @@ struct pack_element<parameter_pack<Args...>> {
 };
 
 template <argument_type A>
-using argument_storage_type_t = typename pack_element<type_variant_parameter_pack>::template type<A>;
+using argument_storage_type_t = typename pack_element<type_variant_parameter_pack>::template type<argument_storage_index(A)>;
 
-static_assert(std::is_same_v<argument_storage_type_t<Argument_INT>, int64_t>, "argument_type must enumerate type_variant_parameter_pack in order");
-static_assert(std::is_same_v<argument_storage_type_t<Argument_AGGREGATE_OF_INT>, std::vector<int64_t>>, "argument_type must enumerate type_variant_parameter_pack in order");
-static_assert(std::is_same_v<argument_storage_type_t<Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE>, std::vector<std::vector<express::base>>>, "argument_type must enumerate type_variant_parameter_pack in order");
+static_assert(std::is_same_v<argument_storage_type_t<Argument_INT>, int64_t>, "argument_type must map to the correct storage alternative");
+static_assert(std::is_same_v<argument_storage_type_t<Argument_AGGREGATE_OF_INT>, std::vector<int64_t>>, "argument_type must map to the correct storage alternative");
+static_assert(std::is_same_v<argument_storage_type_t<Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE>, std::vector<std::vector<express::base>>>, "argument_type must map to the correct storage alternative");
 
 template <typename Pack>
 struct type_encoder_impl;
@@ -275,8 +295,8 @@ struct type_encoder_impl;
 template <typename... Types>
 struct type_encoder_impl<parameter_pack<Types...>> {
     template <typename U>
-    static char encode_type() {
-        return 'A' + ::impl::TypeIndex_v<U, Types...>;
+    static constexpr char encode_type() {
+        return 'A' + storage_argument_types[::impl::TypeIndex_v<U, Types...>];
     }
 };
 
@@ -338,8 +358,6 @@ namespace impl {
     bool serialize(std::string& buffer, const ifcopenshell::blank& value);
 
     bool serialize(std::string& buffer, const ifcopenshell::derived& value);
-    bool serialize(std::string& buffer, const ifcopenshell::empty_aggregate& value);
-    bool serialize(std::string& buffer, const ifcopenshell::empty_aggregate_of_aggregate& value);
 
     bool serialize(std::string& buffer, const boost::logic::tribool& value);
 
@@ -528,10 +546,6 @@ public:
                 return visitor((std::vector<std::vector<double>>)*this);
             case ifcopenshell::Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE:
                 return visitor((std::vector<std::vector<express::base>>)*this);
-            case ifcopenshell::Argument_EMPTY_AGGREGATE:
-                return visitor(empty_aggregate{});
-            case ifcopenshell::Argument_AGGREGATE_OF_EMPTY_AGGREGATE:
-                return visitor(empty_aggregate_of_aggregate{});
             default:
                 return visitor(blank{});
         }
@@ -609,7 +623,6 @@ class IFC_PARSE_API instance_data {
           : file_(file), declaration_(declaration), identity_(counter_++), id_(id), storage_(std::nullopt)
       {
           static_cast<void>(storage);
-          populate_derived_();
       }
 
       /*

@@ -217,6 +217,14 @@ public:
     std::set<std::string> types_to_bypass_loading_;
 
   private:
+    struct transaction_log;
+    std::shared_ptr<transaction_log> transactions_;
+    void check_transaction_id_(int id) const;
+    void record_creation_(const express::base& instance);
+    void record_deletion_(const express::base& instance);
+    bool retain_deleted_instance_(uint32_t id);
+    void exchange_transaction_(bool redo);
+
     bool lazy_loading_ = false;
     bool paged_reading_ = false;
     file_open_status good_ = file_open_status::SUCCESS;
@@ -463,10 +471,25 @@ public:
 
     express::base create(const ifcopenshell::declaration* declaration, int instance_id = -1);
 
-    void batch() {
-        batch_mode_ = true;
-    }
+    // Deletion batching applies only to in-memory storage.
+    void batch();
     void unbatch();
+
+    // begin/commit/rollback work on both backends. Undo/redo history is in-memory only.
+    // History is disabled by default and enabled implicitly by begin_transaction().
+    void enable_transaction_log(bool enabled = true);
+    bool transaction_log_enabled() const { return bool(transactions_); }
+    void begin_transaction();
+    void commit_transaction();
+    void rollback_transaction();
+    bool undo();
+    bool redo();
+    size_t transaction_operation_count() const;
+
+#ifndef SWIG
+    // Internal mutation hook, also used for inline (id == 0) values.
+    void record_attribute_edit(const express::base& instance, size_t index);
+#endif
 
     void reset_identity_cache();
 };
