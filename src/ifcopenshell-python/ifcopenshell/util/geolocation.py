@@ -17,7 +17,6 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, NamedTuple, Optional, Union
 
 import numpy as np
@@ -67,28 +66,17 @@ def dd2dms(dd: float, use_us: bool = False) -> Union[tuple[int, int, int, int], 
         3 values: integer number of degrees, integer number of minutes, and a float number for seconds
     :note: the tuple follows the format of IfcCompoundPlaneAngleMeasure. Namely all of its components are either positive or negative.
     """
-    dd_decimal = Decimal(str(dd))
-
-    degrees = int(dd_decimal)
-    degrees_decimal = Decimal(degrees)
-
-    fractional_part = dd_decimal - degrees_decimal
-
-    minutes_decimal = fractional_part * Decimal(60)
-    minutes = int(minutes_decimal)
-    minutes_decimal_int = Decimal(minutes)
-
-    seconds_decimal = (minutes_decimal - minutes_decimal_int) * Decimal(60)
-
+    # Whole nanoseconds of arc: integer steps give the exact minutes and seconds that steps on floats can miss
+    # (0.35 * 60 is 20.999...). The angle fits in a float without loss (180 degrees is 6.5e14 ns).
+    sign = -1 if dd < 0 else 1
+    nanoseconds = round(abs(dd) * 3_600_000_000_000)
+    degrees, nanoseconds = divmod(nanoseconds, 3_600_000_000_000)
+    minutes, nanoseconds = divmod(nanoseconds, 60_000_000_000)
     if use_us:
-        seconds = int(seconds_decimal)
-        seconds_decimal_int = Decimal(seconds)
-        microseconds_decimal = (seconds_decimal - seconds_decimal_int) * Decimal(1000000)
-        microseconds = int(microseconds_decimal.quantize(Decimal(1), rounding=ROUND_HALF_UP))
-        return (degrees, minutes, seconds, microseconds)
-    else:
-        seconds_float = float(seconds_decimal)
-        return (degrees, minutes, seconds_float)
+        seconds, nanoseconds = divmod(nanoseconds, 1_000_000_000)
+        microseconds = (nanoseconds + 500) // 1000  # Half up, away from zero.
+        return (sign * degrees, sign * minutes, sign * seconds, sign * microseconds)
+    return (sign * degrees, sign * minutes, sign * nanoseconds / 1_000_000_000)
 
 
 def xyz2enh(

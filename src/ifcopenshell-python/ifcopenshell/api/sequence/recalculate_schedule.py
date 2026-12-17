@@ -17,7 +17,7 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import datetime
-from typing import Optional, TypedDict, Union
+from typing import Optional, TypedDict, Union, cast
 
 import ifcopenshell.api.sequence
 import ifcopenshell.util.date
@@ -165,7 +165,8 @@ class Usecase:
             return
 
         if task.TaskTime and task.TaskTime.ScheduleDuration:
-            duration = ifcopenshell.util.date.ifc2datetime(task.TaskTime.ScheduleDuration).days
+            schedule_duration: datetime.timedelta = ifcopenshell.util.date.ifc2datetime(task.TaskTime.ScheduleDuration)
+            duration = schedule_duration.days
             duration_type = task.TaskTime.DurationType
         else:
             duration = 0
@@ -189,7 +190,10 @@ class Usecase:
                         "lag_time": (
                             0
                             if not rel.TimeLag
-                            else ifcopenshell.util.date.ifc2datetime(rel.TimeLag.LagValue.wrappedValue).days
+                            else cast(
+                                datetime.timedelta,
+                                ifcopenshell.util.date.ifc2datetime(rel.TimeLag.LagValue.wrappedValue),
+                            ).days
                         ),
                         "type": self.sequence_type_map[rel.SequenceType],
                     },

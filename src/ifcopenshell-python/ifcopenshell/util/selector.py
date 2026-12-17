@@ -17,7 +17,6 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import re
-from decimal import Decimal, InvalidOperation
 from typing import Any, Optional, Union
 
 import lark
@@ -345,17 +344,17 @@ class FormatTransformer(lark.Transformer):
 
     def round(self, args: list[Any]):
         try:
-            value = Decimal(0.0 if args[0] == "None" else args[0] or 0.0)
-        except InvalidOperation:
+            value = float(0.0 if args[0] == "None" else args[0] or 0.0)
+        except ValueError:
             # The value is not numeric (e.g. a text property, or a value with
             # a unit suffix like "12.5 m"). Rounding is meaningless here, so
             # return it unchanged instead of crashing the whole expression.
             return args[0]
-        nearest = Decimal(args[1])
-        result = round(value / nearest) * nearest
-        if nearest % 1 == 0:
-            return str(int(result))
-        return str(result)
+        nearest = str(args[1])
+        result = round(value / float(nearest)) * float(nearest)
+        # As many decimal places as the step: a step of 0.10 gives 12.30, a step of 5 gives 15.
+        places = 0 if float(nearest) % 1 == 0 else len(nearest.partition(".")[2])
+        return f"{result:.{places}f}"
 
     def number(self, args: list[Union[str, int, float, None]]) -> str:
         arg_val = args[0]

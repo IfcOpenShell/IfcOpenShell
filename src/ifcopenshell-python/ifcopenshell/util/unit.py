@@ -18,8 +18,8 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Generator
-from fractions import Fraction
 from math import pi
 from typing import TYPE_CHECKING, Literal, Optional, TypeAlias, Union
 
@@ -972,10 +972,10 @@ def format_length(
         # Round to the nearest 1/N
         nearest = round(inches * precision)
 
-        # Create a fraction based on the rounded value and the precision
-        frac = Fraction(nearest, precision)
-        numerator: int = frac.numerator
-        denominator: int = frac.denominator
+        # The fraction nearest / precision in lowest terms
+        divisor = math.gcd(nearest, int(precision))
+        numerator: int = nearest // divisor
+        denominator: int = int(precision) // divisor
 
         # If fraction is a whole number, format it accordingly
         if denominator == 1:
