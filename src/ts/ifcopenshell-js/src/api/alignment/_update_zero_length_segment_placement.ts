@@ -36,7 +36,7 @@ export function _updateZeroLengthSegmentPlacement(file: ifcopenshell.File, zeroL
     }
   } else if (zeroLengthSegment.DesignParameters.isA("IfcAlignmentHorizontalSegment")) {
     zeroLengthSegment.DesignParameters.StartPoint.Coordinates = [x, y];
-    zeroLengthSegment.DesignParameters.StartDirection = Math.atan((Rdy / Rdx));
+    zeroLengthSegment.DesignParameters.StartDirection = Math.atan2(Rdy, Rdx);
   } else if (zeroLengthSegment.DesignParameters.isA("IfcAlignmentVerticalSegment")) {
     zeroLengthSegment.DesignParameters.StartDistAlong = x;
     zeroLengthSegment.DesignParameters.StartHeight = y;

@@ -52,25 +52,26 @@ export function getApplicableSchemaTypes(schema: any, declaration: any): Array<s
   const ancestors = util_schema.getSupertypes(declaration);
   for (ancestor of [...[declaration], ...ancestors]) {
     if (Object.hasOwn(rules as object, ancestor.name())) {
-      return [rules[ancestor.name()]];
+      typeDeclaration = schema.declarationByName(rules[ancestor.name()]);
+      return util_schema.getSubtypes(typeDeclaration).map((d: any) => (d.name()));
     }
   }
   const types = [];
   for (typeDeclaration of getSameNamedTypes(schema, occurrenceClass)) {
     types.push(...(util_schema.getSubtypes(typeDeclaration).map((d: any) => (d.name())) as any));
   }
+  for (ancestor of ancestors) {
+    const genericTypes = getSameNamedTypes(schema, ancestor.name()).filter((d: any) => !(d.asEntity().isAbstract())).map((d: any) => (d.name()));
+    if (!(genericTypes.length > 0)) {
+      continue;
+    }
+    if ((!(types.length > 0) || !["IfcObject", "IfcProduct"].includes(ancestor.name()))) {
+      types.push(...(genericTypes as any));
+    }
+    break;
+  }
   if (types.length > 0) {
     return types;
-  }
-  for (ancestor of ancestors) {
-    for (typeDeclaration of getSameNamedTypes(schema, ancestor.name())) {
-      if (!(typeDeclaration.asEntity().isAbstract())) {
-        types.push(typeDeclaration.name());
-      }
-    }
-    if (types.length > 0) {
-      return types;
-    }
   }
   if (!(false)) throw new Error(`could not find matching type for ${occurrenceClass}`);
   return null;

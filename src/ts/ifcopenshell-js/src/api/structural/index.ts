@@ -13,6 +13,7 @@ export { assignStructuralAnalysisModel } from "./assign_structural_analysis_mode
 export { assignStructuralLoadCombination } from "./assign_structural_load_combination.js";
 export { assignStructuralLoadGroup } from "./assign_structural_load_group.js";
 export { assignToBuilding } from "./assign_to_building.js";
+export { copyStructuralLoadCase } from "./copy_structural_load_case.js";
 export { editStructuralActivity } from "./edit_structural_activity.js";
 export { editStructuralAnalysisModel } from "./edit_structural_analysis_model.js";
 export { editStructuralBoundaryCondition } from "./edit_structural_boundary_condition.js";
@@ -28,6 +29,7 @@ export { removeStructuralLoad } from "./remove_structural_load.js";
 export { removeStructuralLoadCase } from "./remove_structural_load_case.js";
 export { removeStructuralLoadGroup } from "./remove_structural_load_group.js";
 export { unassignFromBuilding } from "./unassign_from_building.js";
+export { unassignProduct } from "./unassign_product.js";
 export { unassignStructuralAnalysisModel } from "./unassign_structural_analysis_model.js";
 export { unassignStructuralLoadCombination } from "./unassign_structural_load_combination.js";
 export { unassignStructuralLoadGroup } from "./unassign_structural_load_group.js";
