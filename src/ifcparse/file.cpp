@@ -469,7 +469,7 @@ void ifcopenshell::instance_data::require_existence() const {
         if (storage_->alive() || (file_ && file_->transactions_ && file_->transactions_->replaying)) {
             return;
         }
-        throw exception("Instance #" + std::to_string(id_) + " not found");
+        throw std::runtime_error("Trying to access deleted instance reference");
     }
 #ifdef IFOPSH_WITH_ROCKSDB
     if (file_) {
