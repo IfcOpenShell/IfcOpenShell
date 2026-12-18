@@ -328,6 +328,84 @@ class TestFile(test.bootstrap.IFC4):
         assert g.header.file_name.name == "test"
 
 
+@pytest.mark.parametrize("batched", [False, True])
+@pytest.mark.parametrize("entity_type", ["IfcCartesianPoint", "IfcRepresentationItem"])
+def test_removed_instance_without_transaction_raises(entity_type, batched):
+    model = ifcopenshell.file(schema="IFC4")
+    point = model.create_entity(entity_type)
+    if entity_type == "IfcCartesianPoint":
+        point.Coordinates = (1.0, 2.0, 3.0)
+    point_id = point.id()
+    if batched:
+        model.batch()
+    model.remove(point)
+    if batched:
+        model.unbatch()
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
+        repr(point)
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
+        point.id()
+    with pytest.raises(RuntimeError, match="not found"):
+        model[point_id]
+
+
+def test_native_transaction_retained_instance_liveness():
+    model = ifcopenshell.file(schema="IFC4")
+    model._native_begin_transaction()
+    point = model.create_entity("IfcCartesianPoint", Coordinates=(1.0, 2.0, 3.0))
+    model._native_commit_transaction()
+    point_id = point.id()
+    point_hash = hash(point)
+    original_repr = repr(point)
+
+    assert model._native_undo()
+    with pytest.raises(RuntimeError, match="not found"):
+        model[point_id]
+    with pytest.raises(RuntimeError, match="not found"):
+        repr(point)
+    with pytest.raises(RuntimeError, match="not found"):
+        point.Coordinates
+    with pytest.raises(RuntimeError, match="not found"):
+        point.Coordinates = (4.0, 5.0, 6.0)
+    assert point.id() == point_id
+    assert hash(point) == point_hash
+
+    assert model._native_redo()
+    assert model[point_id] == point
+    assert point.Coordinates == (1.0, 2.0, 3.0)
+    assert repr(point) == original_repr
+
+    model._native_begin_transaction()
+    model.remove(point)
+    model._native_commit_transaction()
+    with pytest.raises(RuntimeError, match="not found"):
+        repr(point)
+    assert model._native_undo()
+    assert point.Coordinates == (1.0, 2.0, 3.0)
+
+    model._native_begin_transaction()
+    model.remove(point)
+    with pytest.raises(RuntimeError, match="not found"):
+        point.Coordinates
+    model._native_rollback_transaction()
+    assert point.Coordinates == (1.0, 2.0, 3.0)
+
+
+def test_native_transaction_zero_attribute_instance_liveness():
+    model = ifcopenshell.file(schema="IFC4")
+    model._native_begin_transaction()
+    item = model.create_entity("IfcRepresentationItem")
+    model._native_commit_transaction()
+    assert len(item) == 0
+    original_repr = repr(item)
+    assert model._native_undo()
+    with pytest.raises(RuntimeError, match="not found"):
+        repr(item)
+    assert model._native_redo()
+    assert len(item) == 0
+    assert repr(item) == original_repr
+
+
 @test.bootstrap.requires_ifc4x3
 def test_schema_identifier():
     f = ifcopenshell.file(schema="IFC4X3")

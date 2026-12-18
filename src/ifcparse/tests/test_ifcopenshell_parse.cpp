@@ -15,6 +15,7 @@
 #include <ifcparse/instance_data.h>
 #include <ifcparse/parse.h>
 #include <map>
+#include <memory>
 #include <plugin/plugin.h>
 #include <random>
 #include <sstream>
@@ -23,6 +24,50 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+TEST_CASE("Packed attribute storage keeps alive metadata for empty and full-sized arrays", "[ifcparse][attribute][liveness]") {
+    using storage_type = ifcopenshell::in_memory_attribute_storage;
+    static_assert(sizeof(storage_type) == sizeof(void*));
+    for (size_t size : {0, 1, 6, 7, 8, 15, 127, 128, 255}) {
+        storage_type storage(size);
+        REQUIRE(storage.size() == size);
+        CHECK(storage.alive());
+        storage.set_alive(false);
+        CHECK_FALSE(storage.alive());
+        CHECK(storage.size() == size);
+        if (size) {
+            storage.set(size - 1, 3.5);
+            CHECK(storage.get<double>(size - 1) == 3.5);
+            CHECK(reinterpret_cast<uintptr_t>(&storage.get<double>(size - 1)) % alignof(double) == 0);
+            storage.set(0, std::string(80, 'x'));
+            CHECK_FALSE(storage.alive()); // Attribute assignment does not revive storage.
+        }
+        storage_type moved(std::move(storage));
+        CHECK_FALSE(storage.alive());
+        CHECK(storage.size() == 0);
+        CHECK_FALSE(moved.alive());
+        CHECK(moved.size() == size);
+        storage_type assigned(0);
+        assigned = std::move(moved);
+        CHECK_FALSE(assigned.alive());
+        CHECK(assigned.size() == size);
+        assigned.set_alive(true);
+        CHECK(assigned.alive());
+        if (size) {
+            CHECK(std::as_const(assigned).get<std::string>(0) == std::string(80, 'x'));
+        }
+    }
+    std::weak_ptr<int> weak;
+    {
+        variant_array<int, std::shared_ptr<int>> storage(1);
+        auto value = std::make_shared<int>(42);
+        weak = value;
+        storage.set(0, std::move(value));
+        storage.set_alive(false);
+        CHECK_FALSE(weak.expired());
+    }
+    CHECK(weak.expired()); // Dead storage must still destroy its nontrivial payload.
+}
 
 TEST_CASE("Attribute visitors borrow const in-memory values", "[ifcparse][attribute][visitor]") {
     ifcopenshell::in_memory_attribute_storage storage(1);
@@ -1113,6 +1158,185 @@ TEST_CASE("Transaction ID reservations allow repeated replay of one instance acr
         check_absent(3);
         CHECK_FALSE(file.redo());
     }
+}
+
+#ifdef IFOPSH_SAFE_INSTANCE
+TEST_CASE("Removing an instance without history expires weak handles", "[ifcparse][liveness]") {
+    for (const auto* name : {"IfcCartesianPoint", "IfcRepresentationItem"}) {
+        for (bool batched : {false, true}) {
+            ifcopenshell::file file;
+            auto instance = file.create(file.schema()->declaration_by_name(name));
+            const auto weak = instance.data_weak();
+            const auto id = instance.id();
+            if (batched) {
+                file.batch();
+            }
+            file.remove_entity(instance);
+            if (batched) {
+                file.unbatch();
+            }
+            CHECK(weak.expired());
+            CHECK_FALSE(instance);
+            CHECK_THROWS_WITH(instance.id(), "Trying to access deleted instance reference");
+            std::ostringstream stream;
+            CHECK_THROWS_WITH(instance.to_string(stream), "Trying to access deleted instance reference");
+            CHECK_THROWS(file.instance_by_id(id));
+        }
+    }
+}
+#endif
+
+TEST_CASE("Retained in-memory instances reject external access while detached", "[ifcparse][transaction][liveness]") {
+    static_assert(sizeof(express::base) == sizeof(ifcopenshell::pointer_type));
+    static_assert(sizeof(ifcopenshell::attribute_value) == 4 * sizeof(void*));
+    ifcopenshell::file file;
+    auto line = file.create(file.schema()->declaration_by_name("IfcPolyline"));
+    line.set_attribute_value(0, std::vector<express::base>{});
+
+    file.begin_transaction();
+    auto point = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+    point.set_attribute_value(0, std::vector<double>{1., 2., 3.});
+    line.set_attribute_value(0, std::vector<express::base>{point});
+    file.commit_transaction();
+    const auto id = point.id();
+    const auto identity = point.identity();
+    const auto hash = std::hash<express::base>{}(point);
+    auto attribute = point.get_attribute_value(0);
+
+    const auto check_detached = [&] {
+        CHECK(point); // Ownership and membership are independent.
+        CHECK(point.id() == id);
+        CHECK(point.identity() == identity);
+        CHECK(std::hash<express::base>{}(point) == hash);
+        CHECK_THROWS(file.instance_by_id(id));
+        CHECK_THROWS(point.get_attribute_value(0));
+        CHECK_THROWS(attribute.type());
+        CHECK_THROWS(attribute.isNull());
+        CHECK_THROWS(attribute.size());
+        CHECK_THROWS((std::vector<double>)attribute);
+        CHECK_THROWS(attribute.apply_visitor([](const auto&) { return 0; }));
+        std::ostringstream text;
+        CHECK_THROWS(point.to_string(text));
+        CHECK_THROWS(point.set_attribute_value(0, std::vector<double>{4., 5., 6.}));
+        CHECK_THROWS(point.unset_attribute_value(0));
+        CHECK_THROWS(line.set_attribute_value(0, std::vector<express::base>{point}));
+        CHECK(((std::vector<express::base>)line.get_attribute_value(0)).empty());
+    };
+    const auto check_attached = [&] {
+        CHECK(file.instance_by_id(id) == point);
+        CHECK((std::vector<double>)attribute == std::vector<double>{1., 2., 3.});
+        CHECK((std::vector<express::base>)line.get_attribute_value(0) == std::vector<express::base>{point});
+        CHECK(file.get_total_inverses(id) == 1);
+    };
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        REQUIRE(file.undo());
+        check_detached();
+        REQUIRE(file.redo()); // Failed accesses must not invalidate redo.
+        check_attached();
+    }
+
+    file.begin_transaction();
+    point.set_attribute_value(0, std::vector<double>{7., 8., 9.});
+    file.remove_entity(point);
+    file.commit_transaction();
+    check_detached();
+    REQUIRE(file.undo()); // Replay must still access the detached edited payload.
+    check_attached();
+    REQUIRE(file.redo());
+    check_detached();
+    REQUIRE(file.undo());
+    check_attached();
+
+    file.begin_transaction();
+    file.remove_entity(point);
+    check_detached();
+    file.rollback_transaction();
+    check_attached();
+
+    file.begin_transaction();
+    file.batch();
+    file.remove_entity(point);
+    check_attached(); // A queued deletion is still alive until unbatch().
+    file.unbatch();
+    check_detached();
+    file.rollback_transaction();
+    check_attached();
+
+    file.begin_transaction();
+    auto context = file.create(file.schema()->declaration_by_name("IfcGeometricRepresentationSubContext"));
+    const auto& derived = context.declaration().as_entity()->derived();
+    for (size_t i = 0; i < derived.size(); ++i) {
+        if (derived[i]) {
+            CHECK(context.get_attribute_value(i).type() == ifcopenshell::Argument_DERIVED);
+        }
+    }
+    file.rollback_transaction();
+    check_attached();
+}
+
+TEST_CASE("Zero-attribute entities retain alive state across transaction boundaries", "[ifcparse][transaction][liveness]") {
+    ifcopenshell::file file;
+    auto declaration = file.schema()->declaration_by_name("IfcRepresentationItem");
+    REQUIRE(declaration->as_entity()->attribute_count() == 0);
+    file.begin_transaction();
+    auto item = file.create(declaration);
+    file.commit_transaction();
+    const auto id = item.id();
+    std::ostringstream original;
+    item.to_string(original);
+    auto attribute = item.get_attribute_value(0);
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        REQUIRE(file.undo());
+        std::ostringstream deleted;
+        CHECK_THROWS_WITH(item.to_string(deleted), "Instance #" + std::to_string(id) + " not found");
+        CHECK_THROWS_WITH(attribute.type(), "Instance #" + std::to_string(id) + " not found");
+        REQUIRE(file.redo());
+        CHECK(file.instance_by_id(id) == item);
+        std::ostringstream restored;
+        item.to_string(restored);
+        CHECK(restored.str() == original.str());
+        CHECK_THROWS_AS(attribute.type(), std::out_of_range);
+    }
+    file.begin_transaction();
+    file.remove_entity(item);
+    file.commit_transaction();
+    std::ostringstream deleted;
+    CHECK_THROWS(item.to_string(deleted));
+    REQUIRE(file.undo());
+    file.begin_transaction();
+    file.remove_entity(item);
+    CHECK_THROWS(item.to_string(deleted));
+    file.rollback_transaction();
+    std::ostringstream restored;
+    item.to_string(restored);
+    CHECK(restored.str() == original.str());
+}
+
+TEST_CASE("Lazy instances materialize alive metadata before retained deletion", "[ifcparse][transaction][liveness]") {
+    ifcopenshell::file file(ifcopenshell::uninitialized_tag{});
+    file.lazy_loading(true);
+    REQUIRE(file.initialize(std::string(IFCOPENSHELL_TEST_FIXTURES) + "/ColumnPSetsOfSets.ifc"));
+    REQUIRE(file.lazy_loading());
+    auto points = file.instances_by_type("IfcCartesianPoint");
+    REQUIRE_FALSE(points.empty());
+    auto point = points.front();
+    const auto id = point.id();
+    auto& storage = std::get<ifcopenshell::impl::in_memory_file_storage>(file.storage_);
+    auto data = storage.byid_.at(id);
+    CHECK_FALSE(data->storage_.has_value());
+    file.begin_transaction();
+    file.remove_entity(point);
+    file.commit_transaction();
+    REQUIRE(data->storage_.has_value());
+    CHECK_FALSE(data->storage_->alive());
+    CHECK_THROWS(point.get_attribute_value(0));
+    REQUIRE(file.undo());
+    CHECK(data->storage_->alive());
+    CHECK(file.instance_by_id(id) == point);
+    CHECK_FALSE(((std::vector<double>)point.get_attribute_value(0)).empty());
+    REQUIRE(file.redo());
+    CHECK_FALSE(data->storage_->alive());
+    CHECK_THROWS(point.get_attribute_value(0));
 }
 
 TEST_CASE("Native transactions restore batched deletion and reference multiplicity", "[ifcparse][transaction]") {

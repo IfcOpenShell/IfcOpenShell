@@ -33,13 +33,24 @@ public:
     int operator()(const std::vector<std::vector<express::base>>& i) const { return (int)i.size(); }
 };
 
+const in_memory_attribute_storage* attribute_value::pointer_type::memory_storage(uint8_t model) const {
+    if (model == 0) {
+        return storage_ptr;
+    }
+    if (model == 2) {
+        instance_ptr->require_existence();
+        return &*instance_ptr->storage_;
+    }
+    return nullptr;
+}
+
 namespace {
     template<typename T>
     inline T dispatch_get_(attribute_value::pointer_type array_, uint8_t storage_model_, size_t instance_name_, const ifcopenshell::declaration* entity_or_type, uint8_t index_)
     {
-        if (storage_model_ == 0) {
+        if (const auto* storage = array_.memory_storage(storage_model_)) {
             try {
-                return array_.storage_ptr->get<T>(index_);
+                return storage->get<T>(index_);
             } catch (const ::impl::storage_type_mismatch& e) {
                 throw ifcopenshell::exception(
                     // entity_or_type not passed, but in v0.9 this is beginning to make sense
@@ -86,8 +97,8 @@ namespace {
         (void)instance_name_;
         (void)entity_or_type;
 #endif
-        if (storage_model_ == 0) {
-            return array_.storage_ptr->has<T>(index_);
+        if (const auto* storage = array_.memory_storage(storage_model_)) {
+            return storage->has<T>(index_);
         }
 #ifdef IFOPSH_WITH_ROCKSDB
         else {
@@ -110,8 +121,8 @@ namespace {
         (void)instance_name_;
         (void)entity_or_type;
 #endif
-        if (storage_model_ == 0) {
-            return storage_argument_types[array_.storage_ptr->index(index_)];
+        if (const auto* storage = array_.memory_storage(storage_model_)) {
+            return storage_argument_types[storage->index(index_)];
         }
 #ifdef IFOPSH_WITH_ROCKSDB
         else {
@@ -160,7 +171,7 @@ attribute_value::operator std::string() const
     if (dispatch_has_<enumeration_reference>(array_, storage_model_, instance_name_, entity_or_type_, index_)) {
         // @todo this is silly, but the way things currently work,
         // @todo also we don't really need to store a reference to the enumeration type, when this same type is already stored on the definition of the entity and no other value can be provided.
-        if (storage_model_ == 0) {
+        if (storage_model_ != 1) {
             return dispatch_get_<enumeration_reference>(array_, storage_model_, instance_name_, entity_or_type_, index_).value();
         }
 #ifdef IFOPSH_WITH_ROCKSDB
@@ -180,7 +191,7 @@ attribute_value::operator std::string() const
 
 attribute_value::operator enumeration_reference() const
 {
-    if (storage_model_ == 0) {
+    if (storage_model_ != 1) {
         return dispatch_get_<enumeration_reference>(array_, storage_model_, instance_name_, entity_or_type_, index_);
     }
 #ifdef IFOPSH_WITH_ROCKSDB
@@ -204,7 +215,7 @@ attribute_value::operator boost::dynamic_bitset<>() const
 
 attribute_value::operator express::base () const
 {
-    if (storage_model_ == 0) {
+    if (storage_model_ != 1) {
         return dispatch_get_<express::base>(array_, storage_model_, instance_name_, entity_or_type_, index_);
     }
 #ifdef IFOPSH_WITH_ROCKSDB
@@ -274,8 +285,8 @@ bool attribute_value::isNull() const
 
 size_t attribute_value::size() const
 {
-    if (storage_model_ == 0) {
-        return (size_t)array_.storage_ptr->apply_visitor(size_visitor{}, index_);
+    if (const auto* storage = array_.memory_storage(storage_model_)) {
+        return (size_t)storage->apply_visitor(size_visitor{}, index_);
     }
 #ifdef IFOPSH_WITH_ROCKSDB
     else {

@@ -1353,6 +1353,7 @@ namespace {
 // Note that this initializes the entity if it is not initialized
 //
 void instance_data::to_string(std::ostream& ss, bool upper) const {
+    require_existence();
     ss.imbue(std::locale::classic());
 
     ss << "(";
@@ -1584,30 +1585,33 @@ typename std::enable_if<
     (!std::is_base_of_v<express::base, T> || std::is_same_v<express::base, T>),
     void>::type
 express::base::set_attribute_value(size_t i, const T& t) {
+    data()->require_existence();
+    // Validate references before invalidating history or changing inverse indexes.
+    const auto check_reference = [this](const express::base& value) {
+        if (value) {
+            value.data()->require_existence();
 #ifdef IFOPSH_WITH_ROCKSDB
-    if (auto* storage = std::get_if<ifcopenshell::impl::rocks_db_file_storage>(&file()->storage_)) {
-        storage->require_existence(&declaration(), id() ? id() : identity());
-        // Validate references before changing attributes or inverse indexes.
-        const auto check_reference = [storage](const express::base& value) {
-            if (value) {
-                storage->require_existence(&value.declaration(), value.id() ? value.id() : value.identity());
-            }
-        };
-        if constexpr (std::is_same_v<T, express::base>) {
-            check_reference(t);
-        } else if constexpr (std::is_same_v<T, std::vector<express::base>>) {
-            for (const auto& value : t) {
-                check_reference(value);
-            }
-        } else if constexpr (std::is_same_v<T, std::vector<std::vector<express::base>>>) {
-            for (const auto& row : t) {
-                for (const auto& value : row) {
-                    check_reference(value);
+            if (value.file() != file()) {
+                if (auto* storage = std::get_if<ifcopenshell::impl::rocks_db_file_storage>(&file()->storage_)) {
+                    storage->require_existence(&value.declaration(), value.id() ? value.id() : value.identity());
                 }
+            }
+#endif
+        }
+    };
+    if constexpr (std::is_same_v<T, express::base>) {
+        check_reference(t);
+    } else if constexpr (std::is_same_v<T, std::vector<express::base>>) {
+        for (const auto& value : t) {
+            check_reference(value);
+        }
+    } else if constexpr (std::is_same_v<T, std::vector<std::vector<express::base>>>) {
+        for (const auto& row : t) {
+            for (const auto& value : row) {
+                check_reference(value);
             }
         }
     }
-#endif
     if constexpr (std::is_same_v<std::decay_t<T>, double>) {
         if (!std::isfinite(t)) {
             throw ifcopenshell::exception("Only finite values are allowed");
@@ -2807,6 +2811,7 @@ void instance_data::ensure_loaded() const {
     }
     if (auto* storage = std::get_if<ifcopenshell::impl::in_memory_file_storage>(&file_->storage_)) {
         if (storage->lazy_) {
+            require_existence();
             storage->materialize(const_cast<instance_data*>(this));
         }
     }
@@ -3540,6 +3545,11 @@ void file::erase_instances_(const std::vector<uint32_t>& ids) {
             for (auto id : ids) {
                 auto it = x.byid_.find(id);
                 if (it != x.byid_.end()) {
+                    // Lazy instances need storage to carry the alive flag.
+                    it->second->ensure_loaded();
+                    if (it->second->storage_) {
+                        it->second->storage_->set_alive(false);
+                    }
                     bool retained = transactions_ && retain_deleted_instance_(id);
 #ifndef IFOPSH_SAFE_INSTANCE
                     if (!retained) {
@@ -4260,7 +4270,8 @@ attribute_value instance_data::get_attribute_value(size_t index) const
 {
     ensure_loaded();
     if (storage_) {
-        return attribute_value(&*storage_, (uint8_t)index);
+        require_existence();
+        return attribute_value(this, (uint8_t)index);
     } else {
         auto* const storage = std::visit([](auto& m) -> ifcopenshell::impl::rocks_db_file_storage* {
             using U = std::decay_t<decltype(m)>;
