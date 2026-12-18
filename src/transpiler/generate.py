@@ -381,13 +381,6 @@ def main():
         write_parsers(compiler.grammars, output.parent, source_path)
         manifest[relative.with_suffix("").as_posix()] = entry
 
-    # Data files that generated code opens next to itself, as the Python modules do.
-    (OUTPUT / "util" / "schema").mkdir()
-    for path in sorted((PACKAGE / "util" / "schema").glob("Pset_*.ifc")):
-        shutil.copyfile(path, OUTPUT / "util" / "schema" / path.name)
-    for path in sorted((PACKAGE / "util").glob("*.json")):
-        shutil.copyfile(path, OUTPUT / "util" / path.name)
-
     # Each API package re-exports its usecases and other modules, as ifcopenshell.api.<package> does.
     for package in sorted({k.split("/")[1] for k in manifest if k.startswith("api/")}):
         usecases = sorted(

@@ -138,6 +138,10 @@ npm run build      # type-check and compile the generated code into dist/util an
 The generated code is not committed. Run `generate` and `build` again after a change to the rules or to the
 Python source.
 
+The data files that `ifcopenshell.util` opens (the Pset templates and the JSON tables) are not copied into
+`src`: `npm run build` copies them from `src/ifcopenshell-python/ifcopenshell/util` into `dist/util`. Code opens
+them with `readResource`, so they are never in a bundle; a browser gives them with `registerResource`.
+
 ## Tests
 
 The tests of the generated code are the Python tests of `util` and `api` (`src/ifcopenshell-python/test`),
