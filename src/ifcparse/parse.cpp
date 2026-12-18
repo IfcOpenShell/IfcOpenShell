@@ -1220,11 +1220,13 @@ namespace {
         }
 
         bool upper_;
+        const parameter_type* attribute_type_;
 
-    public:
-        string_builder_visitor(std::ostream& stream, bool upper = false)
+      public:
+        string_builder_visitor(std::ostream& stream, bool upper = false, const parameter_type* attribute_type = nullptr)
             : data_(stream),
-            upper_(upper) {}
+              upper_(upper),
+              attribute_type_(attribute_type) {}
         void operator()(const blank& /*i*/) { data_ << "$"; }
         void operator()(const derived& /*i*/) { data_ << "*"; }
         void operator()(const int64_t& i) { data_ << i; }
@@ -1255,9 +1257,28 @@ namespace {
             }
         }
         void operator()(const std::vector<express::base>& i) {
+            auto pt = attribute_type_;
+            while (pt && pt->as_named_type() && pt->as_named_type()->declared_type()->as_type_declaration()) {
+                pt = pt->as_named_type()->declared_type()->as_type_declaration()->declared_type();
+            }
+            const auto* aggregate = pt ? pt->as_aggregation_type() : nullptr;
+            std::vector<express::base> sorted;
+            const auto* values = &i;
+            if (aggregate && aggregate->type_of_aggregation() == aggregation_type::set_type) {
+                // Current IFC schemas have no nested SETs; nested instance aggregates are LIST OF LIST.
+                // SET members are entity references, except for SELECTs such as
+                // IfcTrimmingSelect (at most one parameter value and one point).
+                // Numeric ids suffice there; identity breaks ties for inline values
+                // in creation/parse order without depending on memory addresses.
+                sorted = i;
+                std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+                    return std::make_pair(a.id(), a.identity()) < std::make_pair(b.id(), b.identity());
+                });
+                values = &sorted;
+            }
             data_ << "(";
-            for (auto it = i.begin(); it != i.end(); ++it) {
-                if (it != i.begin()) {
+            for (auto it = values->begin(); it != values->end(); ++it) {
+                if (it != values->begin()) {
                     data_ << ",";
                 }
                 (*this)(*it);
@@ -1358,8 +1379,6 @@ void instance_data::to_string(std::ostream& ss, bool upper) const {
 
     ss << "(";
 
-    string_builder_visitor vis(ss, upper);
-
     // In almost all cases, storage is initialized with the size of the schema declaration,
     // apparently except in case of header entities and invalid in-line type declarations.
     auto size = (declaration_ && declaration_->as_entity() ? declaration_->as_entity()->attribute_count() : 1);
@@ -1378,6 +1397,13 @@ void instance_data::to_string(std::ostream& ss, bool upper) const {
                ss << "$";
 	        }
         } else {
+            const parameter_type* pt = nullptr;
+            if (declaration_ && declaration_->as_entity()) {
+                pt = declaration_->as_entity()->attribute_by_index(i)->type_of_attribute();
+            } else if (declaration_ && declaration_->as_type_declaration()) {
+                pt = declaration_->as_type_declaration()->declared_type();
+            }
+            string_builder_visitor vis(ss, upper, pt);
             get_attribute_value(i).apply_visitor(vis);
         }
     }
