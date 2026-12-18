@@ -15,6 +15,7 @@ import argparse
 import ast
 import collections
 import json
+import os
 import re
 import shutil
 from datetime import datetime
@@ -128,23 +129,61 @@ def canonical_parse_table(table):
 
 
 def write_parsers(grammars, folder, source_path):
-    """Write a Lark.js parser and its type declarations for each LALR grammar of a module."""
+    """Write the parse tables of each LALR grammar of a module, and once util/lark_runtime.js that loads them.
+
+    lark-js writes a stand-alone parser: the same Lark.js runtime followed by the tables of the grammar.
+    The runtime is written once, and each grammar module holds only its tables as compact JSON."""
     from lark import Lark
     from larkjs.__main__ import generate_js_standalone
 
+    source = f"src/ifcopenshell-python/ifcopenshell/{source_path.relative_to(PACKAGE).as_posix()}"
+    runtime_path = OUTPUT / "util" / "lark_runtime.js"
     for name, grammar in grammars.items():
         # Python's Lark gives a None for each missing [optional] item; so does this parser.
         parser = Lark(grammar, parser="lalr", lexer="contextual", maybe_placeholders=True)
         canonical_parse_table(parser.parser.parser._parse_table)
         # lark-js writes CommonJS; an ES module works in browsers, Node and bundlers alike.
-        code = generate_js_standalone(parser)
-        if code.count("module.exports = {") != 1:
+        code = scoped_dotall(generate_js_standalone(parser))
+        runtime, _, tables = code.partition("\nvar DATA=")
+        data, _, memo = tables.partition("\nvar MEMO=")
+        if not memo or runtime.count("module.exports = {") != 1:
             raise ValueError(f"Unexpected lark-js output for {name}")
-        code = scoped_dotall(code.replace("module.exports = {", "export {"))
-        (folder / f"{name}.js").write_text(code, encoding="utf-8")
+        if not runtime_path.exists():
+            load = "return Lark._load_from_dict({ data: DATA, memo: MEMO, ...options });"
+            if runtime.count("function get_parser(options = {}) {") != 1 or runtime.count(load) != 1:
+                raise ValueError(f"Unexpected lark-js runtime for {name}")
+            runtime = (
+                runtime.replace(
+                    "function get_parser(options = {}) {", "function loadParser(data, memo, options = {}) {"
+                )
+                .replace(load, "return Lark._load_from_dict({ data, memo, ...options });")
+                .replace("  get_parser,\n}", "  loadParser,\n}")
+                .replace("module.exports = {", "export {")
+            )
+            runtime_path.write_text(
+                "// The Lark.js runtime of lark-js (MIT license), written by src/transpiler/generate.py.\n"
+                + runtime.rstrip()
+                + "\n",
+                encoding="utf-8",
+            )
+            runtime_path.with_suffix(".d.ts").write_text(
+                f"{HEADER}export function loadParser(data: object, memo: object, options?: object): {{ parse(text: string): any }};\n",
+                encoding="utf-8",
+            )
+        compact = lambda text: json.dumps(
+            json.loads(text.strip().rstrip(";")), separators=(",", ":"), ensure_ascii=False
+        )
+        relative = os.path.relpath(runtime_path, folder).replace(os.sep, "/")
+        (folder / f"{name}.js").write_text(
+            f"// The parse tables of a grammar in {source}, written by src/transpiler/generate.py.\n"
+            f'import {{ loadParser }} from "./{relative}";\n\n'
+            f"const DATA = {compact(data)};\n"
+            f"const MEMO = {compact(memo)};\n\n"
+            "export function get_parser(options = {}) {\n  return loadParser(DATA, MEMO, options);\n}\n",
+            encoding="utf-8",
+        )
         (folder / f"{name}.d.ts").write_text(
-            f"// Lark.js parser of a grammar in src/ifcopenshell-python/ifcopenshell/{source_path.relative_to(PACKAGE).as_posix()}; written by src/transpiler/generate.py. Do not edit.\n"
-            "export function get_parser(options?: object): { parse(text: string): any };\n",
+            f"{HEADER}export function get_parser(options?: object): {{ parse(text: string): any }};\n",
             encoding="utf-8",
         )
 
