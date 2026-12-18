@@ -76,8 +76,8 @@
 %ignore ifcopenshell::spf_header::file_description;
 %ignore ifcopenshell::spf_header::file_name;
 %ignore ifcopenshell::spf_header::file_schema;
-// The setters take a raw shared_pointer_type (an internal instance_data*
-// storage handle), not a Python-facing type. SWIG would emit the alias
+// The setters take shared_pointer_type (an internal owning storage handle),
+// not a Python-facing type. SWIG would emit the alias
 // unqualified into the global-scope wrapper (C2065 on MSVC), and these
 // aren't a usable Python API anyway — ignore them like the getters above.
 %ignore ifcopenshell::spf_header::set_file_description;
@@ -112,6 +112,13 @@
 %rename("_unbatch") unbatch;
 %rename("_traverse") traverse;
 %rename("_traverse_breadth_first") traverse_breadth_first;
+%rename("_hash") ifcopenshell::file::hash;
+// Preserve the Python mixin's existing transaction API; native access is explicit.
+%rename("_native_begin_transaction") ifcopenshell::file::begin_transaction;
+%rename("_native_commit_transaction") ifcopenshell::file::commit_transaction;
+%rename("_native_rollback_transaction") ifcopenshell::file::rollback_transaction;
+%rename("_native_undo") ifcopenshell::file::undo;
+%rename("_native_redo") ifcopenshell::file::redo;
 
 class attribute_value_derived {};
 %{
@@ -228,7 +235,7 @@ class RocksDBPrefixIterator {
 public:
     RocksDBPrefixIterator(const ifcopenshell::impl::rocks_db_file_storage* storage,
                           const std::string& prefix)
-        : it_(storage->db->NewIterator(storage->ropts)), prefix_(prefix)
+        : it_(storage->new_iterator()), prefix_(prefix)
     {
         it_->Seek(prefix_);
     }
@@ -437,7 +444,7 @@ private:
 		}
 #ifdef IFOPSH_WITH_ROCKSDB
 		std::string value;
-		if (storage->db->Get(storage->ropts, key, &value) != rocksdb::Status::OK()) {
+		if (storage->get(key, &value) != rocksdb::Status::OK()) {
 			Py_RETURN_NONE;
 		}
 		return PyBytes_FromStringAndSize(value.data(), value.size());
@@ -1270,7 +1277,7 @@ from .entity_instance import entity_instance_mixin
 				} else {
 					return pythonize_vector(v);
 				}
-            } else if constexpr (std::is_same_v<u, ifcopenshell::empty_aggregate> || std::is_same_v<u, ifcopenshell::empty_aggregate_of_aggregate> || std::is_same_v<u, ifcopenshell::blank>) {
+            } else if constexpr (std::is_same_v<u, ifcopenshell::blank>) {
                 Py_INCREF(Py_None);
 				return static_cast<PyObject*>(Py_None);
             } else if constexpr (is_std_vector_v<u>) {
@@ -1340,7 +1347,7 @@ from .entity_instance import entity_instance_mixin
                         Py_INCREF(Py_None);
                         return static_cast<PyObject*>(Py_None);
                     }
-                } else if constexpr (std::is_same_v<u, ifcopenshell::empty_aggregate> || std::is_same_v<u, ifcopenshell::empty_aggregate_of_aggregate> || std::is_same_v<u, ifcopenshell::blank>) {
+                } else if constexpr (std::is_same_v<u, ifcopenshell::blank>) {
                     Py_INCREF(Py_None);
                     return static_cast<PyObject*>(Py_None);
                 } else {
@@ -1387,6 +1394,12 @@ from .entity_instance import entity_instance_mixin
 			Py_INCREF(Py_None);
 			return Py_None;
 		}
+#ifndef IFOPSH_SAFE_INSTANCE
+        // Header instances are borrowed; data instances are transferred by read_instance().
+        const auto* streamed_decl = std::get<1>(*inst);
+        std::unique_ptr<ifcopenshell::instance_data> owned_data(
+            streamed_decl->schema() == &Header_section_schema::get_schema() ? nullptr : std::get<2>(*inst));
+#endif
 		PyObject* d = PyDict_New();
 
 		{
@@ -1436,7 +1449,7 @@ from .entity_instance import entity_instance_mixin
                                 Py_INCREF(Py_None);
                                 attribute_val_py = static_cast<PyObject*>(Py_None);
                             }
-                        } else if constexpr (std::is_same_v<value_type, ifcopenshell::empty_aggregate> || std::is_same_v<value_type, ifcopenshell::empty_aggregate_of_aggregate> || std::is_same_v<value_type, ifcopenshell::blank>) {
+                        } else if constexpr (std::is_same_v<value_type, ifcopenshell::blank>) {
                             Py_INCREF(Py_None);
                             attribute_val_py = static_cast<PyObject*>(Py_None);
                         } else {

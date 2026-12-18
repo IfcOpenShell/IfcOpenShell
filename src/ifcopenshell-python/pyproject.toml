@@ -48,7 +48,7 @@ type-check = [
   "isodate",
   "jinja2",
   "lark",
-  "meshio",
+  "meshlane",
   "mysql-connector-python",
   "networkx",
   "numpy",

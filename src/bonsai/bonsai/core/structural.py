@@ -30,6 +30,7 @@ def add_structural_analysis_model(
     ifc: type[tool.Ifc], structural: type[tool.Structural]
 ) -> ifcopenshell.entity_instance:
     result = ifc.run("structural.add_structural_analysis_model")
+    structural.set_current_structural_analysis_model(result)
     structural.load_structural_analysis_models()
     structural.ensure_representation_contexts()
     return result
@@ -45,6 +46,44 @@ def assign_structural_analysis_model(
         products=products,
         structural_analysis_model=structural_analysis_model,
     )
+
+
+def assign_to_building(
+    ifc: type[tool.Ifc],
+    structural_analysis_model: ifcopenshell.entity_instance,
+    building: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("structural.assign_to_building", structural_analysis_model=structural_analysis_model, building=building)
+
+
+def assign_building_elements(
+    ifc: type[tool.Ifc],
+    structural: type[tool.Structural],
+    member: ifcopenshell.entity_instance,
+    elements: list[ifcopenshell.entity_instance],
+) -> None:
+    linked = structural.get_building_elements(member)
+    for element in elements:
+        if element not in linked:
+            ifc.run("structural.assign_product", relating_product=member, related_object=element)
+
+
+def unassign_building_element(
+    ifc: type[tool.Ifc],
+    member: ifcopenshell.entity_instance,
+    element: ifcopenshell.entity_instance,
+) -> None:
+    # IFC gives the link no direction, and files link them either way round: undo both.
+    ifc.run("structural.unassign_product", relating_product=member, related_object=element)
+    ifc.run("structural.unassign_product", relating_product=element, related_object=member)
+
+
+def unassign_from_building(
+    ifc: type[tool.Ifc],
+    structural_analysis_model: ifcopenshell.entity_instance,
+    building: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("structural.unassign_from_building", structural_analysis_model=structural_analysis_model, building=building)
 
 
 def disable_editing_structural_analysis_model(structural: type[tool.Structural]) -> None:

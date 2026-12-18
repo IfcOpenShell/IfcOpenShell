@@ -228,32 +228,36 @@ TupleT key_from_string(const std::string& key_string) {
 
 // rocksdb_map_adapter: a std::map-like interface on a RocksDB keyspace with a given prefix.
 // The mapped_type is templated and encoded/decoded via Codec.
-template <typename KeyT, typename MappedT, typename Codec = DefaultCodec<MappedT>>
+namespace ifcopenshell::impl {
+class rocks_db_file_storage;
+}
+
+template <typename KeyT, typename MappedT, typename Codec = DefaultCodec<MappedT>, typename Storage = ifcopenshell::impl::rocks_db_file_storage>
 class rocksdb_map_adapter {
-public:
+  public:
     using key_type = KeyT;
     using mapped_type = MappedT;
     using value_type = std::pair<key_type, mapped_type>;
 
-private:
-    rocksdb::DB* db_;
+  private:
+    Storage* storage_;
     std::string prefix_;
     Codec codec_;
 
-public:
-    rocksdb_map_adapter(rocksdb::DB* db, const std::string& prefix)
-        : db_(db), prefix_(prefix), codec_(Codec{}) {}
+  public:
+    rocksdb_map_adapter(Storage* storage, const std::string& prefix)
+        : storage_(storage), prefix_(prefix), codec_(Codec{}) {}
 
     class iterator {
-    public:
+      public:
         using value_type = std::pair<key_type, mapped_type>;
         using difference_type = std::ptrdiff_t;
         using iterator_category = std::forward_iterator_tag;
         using pointer = value_type*;
         using reference = value_type&;
 
-    private:
-        rocksdb::DB* db_;
+      private:
+        Storage* storage_;
         std::string prefix_;
         Codec codec_;
         // When it_ is nullptr, this iterator is at end.
@@ -268,26 +272,24 @@ public:
 #endif
         }
 
-    public:
-        iterator() : db_(nullptr), prefix_(), codec_(Codec{}), it_(nullptr) {}
+      public:
+        iterator() : storage_(nullptr), prefix_(), codec_(Codec{}), it_(nullptr) {}
 
-        iterator(rocksdb::DB* db, const std::string& prefix,
-            std::unique_ptr<rocksdb::Iterator> iterator, Codec codec = Codec{})
-            : db_(db), prefix_(prefix), codec_(codec), it_(std::move(iterator))
-        {
+        iterator(Storage* storage, const std::string& prefix, std::unique_ptr<rocksdb::Iterator> iterator, Codec codec = Codec{})
+            : storage_(storage), prefix_(prefix), codec_(codec), it_(std::move(iterator)) {
             check_valid();
         }
 
         iterator(const iterator& other)
-            : db_(other.db_), prefix_(other.prefix_), codec_(other.codec_)
-        {
+            : storage_(other.storage_), prefix_(other.prefix_), codec_(other.codec_) {
 #ifdef IFOPSH_WITH_ROCKSDB
             if (other.it_) {
                 std::string curr = other.it_->key().ToString();
-                it_.reset(db_->NewIterator(rocksdb::ReadOptions{}));
+                it_.reset(storage_->new_iterator());
                 it_->Seek(curr);
-                if (!it_->Valid() || it_->key().ToString() != curr)
+                if (!it_->Valid() || it_->key().ToString() != curr) {
                     it_.reset();
+                }
             }
 #endif
         }
@@ -295,15 +297,16 @@ public:
         iterator& operator=(const iterator& other) {
 #ifdef IFOPSH_WITH_ROCKSDB
             if (this != &other) {
-                db_ = other.db_;
+                storage_ = other.storage_;
                 prefix_ = other.prefix_;
                 codec_ = other.codec_;
                 if (other.it_) {
                     std::string curr = other.it_->key().ToString();
-                    it_.reset(db_->NewIterator(rocksdb::ReadOptions{}));
+                    it_.reset(storage_->new_iterator());
                     it_->Seek(curr);
-                    if (!it_->Valid() || it_->key().ToString() != curr)
+                    if (!it_->Valid() || it_->key().ToString() != curr) {
                         it_.reset();
+                    }
                 } else {
                     it_.reset();
                 }
@@ -317,7 +320,7 @@ public:
             std::string full_key = it_->key().ToString();
             std::string key_without_prefix = full_key.substr(prefix_.size());
             std::string value_str = it_->value().ToString();
-            return { key_from_string<key_type>(key_without_prefix), codec_.decode(value_str) };
+            return {key_from_string<key_type>(key_without_prefix), codec_.decode(value_str)};
 #else
             return cached_value_;
 #endif
@@ -350,9 +353,12 @@ public:
             (void)other;
 #endif
 #ifdef IFOPSH_WITH_ROCKSDB
-            if (!it_ && !other.it_) return true;
-            if (it_ && other.it_)
+            if (!it_ && !other.it_) {
+                return true;
+            }
+            if (it_ && other.it_) {
                 return it_->key().ToString() == other.it_->key().ToString();
+            }
 #endif
             return false;
         }
@@ -364,10 +370,10 @@ public:
 
     iterator begin() const {
 #ifdef IFOPSH_WITH_ROCKSDB
-        auto iter = std::unique_ptr<rocksdb::Iterator>(db_->NewIterator(rocksdb::ReadOptions{}));
+        auto iter = std::unique_ptr<rocksdb::Iterator>(storage_->new_iterator());
         iter->Seek(prefix_);
         if (iter->Valid() && iter->key().starts_with(prefix_)) {
-            return iterator(db_, prefix_, std::move(iter), codec_);
+            return iterator(storage_, prefix_, std::move(iter), codec_);
         }
 #endif
         return end();
@@ -377,29 +383,30 @@ public:
         return iterator();
     }
 
-        iterator find(const key_type& key) const {
+    iterator find(const key_type& key) const {
 #ifndef IFOPSH_WITH_ROCKSDB
-            (void)key;
+        (void)key;
 #endif
 #ifdef IFOPSH_WITH_ROCKSDB
         std::string key_str = key_to_string(key);
         std::string full_key = prefix_ + key_str;
-        auto iter = std::unique_ptr<rocksdb::Iterator>(db_->NewIterator(rocksdb::ReadOptions{}));
+        auto iter = std::unique_ptr<rocksdb::Iterator>(storage_->new_iterator());
         iter->Seek(full_key);
-        if (iter->Valid() && iter->key().ToString() == full_key)
-            return iterator(db_, prefix_, std::move(iter), codec_);
+        if (iter->Valid() && iter->key().ToString() == full_key) {
+            return iterator(storage_, prefix_, std::move(iter), codec_);
+        }
 #endif
         return end();
     }
 
-        size_t erase(const key_type& key) {
+    size_t erase(const key_type& key) {
 #ifndef IFOPSH_WITH_ROCKSDB
-            (void)key;
+        (void)key;
 #endif
 #ifdef IFOPSH_WITH_ROCKSDB
         std::string key_str = key_to_string(key);
         std::string full_key = prefix_ + key_str;
-        rocksdb::Status s = db_->Delete(rocksdb::WriteOptions{}, full_key);
+        rocksdb::Status s = storage_->erase(full_key);
         return s.ok() ? 1 : 0;
 #else
         return 0;
@@ -411,18 +418,18 @@ public:
         std::string key_str = key_to_string(value.first);
         std::string full_key = prefix_ + key_str;
         std::string existing;
-        rocksdb::Status s = db_->Get(rocksdb::ReadOptions{}, full_key, &existing);
+        rocksdb::Status s = storage_->get(full_key, &existing);
         if (s.ok()) {
             // Key already exists.
-            return { find(value.first), false };
+            return {find(value.first), false};
         }
         std::string encoded = codec_.encode(value.second);
-        s = db_->Put(rocksdb::WriteOptions{}, full_key, encoded);
+        s = storage_->put(full_key, encoded);
         if (!s.ok()) {
-            return { end(), false };
+            return {end(), false};
         }
 #endif
-        return { find(value.first), true };
+        return {find(value.first), true};
     }
 };
 

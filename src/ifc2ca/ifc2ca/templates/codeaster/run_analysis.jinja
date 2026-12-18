@@ -1,0 +1,26 @@
+# STEP: RUN ANALYSIS
+{{ res_Bld }} = MECA_STATIQUE(
+    MODELE = model,
+    CHAM_MATER = material,
+    CARA_ELEM = element,
+    LIST_INST = {{ analysis_time }},
+    EXCIT = (
+        _F(
+            CHARGE = connection
+        ),
+        _F(
+            CHARGE = {{ load }}
+        )
+    ),
+    SOLVEUR=_F(
+        METHODE='MULT_FRONT'
+    )
+)
+
+{{ res_Bld }} = CALC_CHAMP(
+    reuse = {{ res_Bld }},
+    RESULTAT = {{ res_Bld }},
+    CONTRAINTE=('EFGE_NOEU', ),
+    FORCE=('FORC_NODA', 'REAC_NODA'),
+)
+{{ "\n" }}

@@ -61,7 +61,7 @@ namespace {
 				c0->D1(u0, p, v0);
 				c1->D1(u1, p, v1);
 
-				if (1. - std::abs(v0.Normalized().Dot(v1.Normalized())) > tol) {
+				if (std::acos(std::min(1., std::abs(v0.Normalized().Dot(v1.Normalized())))) > tol) {
 					return false;
 				}
 			}
@@ -163,6 +163,9 @@ bool open_cascade_kernel::convert(const taxonomy::sweep_along_curve::ptr scs, To
 
 	gp_Trsf directrix;
 	TopoDS_Wire wire = std::get<TopoDS_Wire>(w);
+    TopoDS_Vertex first_vertex, last_vertex;
+    TopExp::Vertices(wire, first_vertex, last_vertex);
+    const bool closed_directrix = !first_vertex.IsNull() && first_vertex.IsSame(last_vertex);
 
 	const bool is_plane = surface && surface->DynamicType() == STANDARD_TYPE(Geom_Plane);
 
@@ -197,7 +200,11 @@ bool open_cascade_kernel::convert(const taxonomy::sweep_along_curve::ptr scs, To
 		const TopoDS_Edge& edge = TopoDS::Edge(m.FindFromKey(v0).First());
 		double u0, u1;
 		Handle(Geom_Curve) crv = BRep_Tool::Curve(edge, u0, u1);
-		crv->D1(u0, directrix_origin, directrix_tangent);
+        const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+        crv->D1(reversed ? u1 : u0, directrix_origin, directrix_tangent);
+        if (reversed) {
+            directrix_tangent.Reverse();
+        }
 	}
 
 	if (is_plane && pln.Axis().Direction().IsNormal(directrix_tangent, 1.e-5) && directrix_on_plane) {
@@ -271,20 +278,24 @@ bool open_cascade_kernel::convert(const taxonomy::sweep_along_curve::ptr scs, To
 			if (!builder.IsDone()) {
 				return false;
 			}
-			auto w0 = TopoDS::Wire(builder.FirstShape());
-			auto w1 = TopoDS::Wire(builder.LastShape());
-			if (mf0) {
-				mf0->Add(w0);
-				mf1->Add(w1);
-			} else {
-				f0 = BRepBuilderAPI_MakeFace(w0).Face();
-				f1 = BRepBuilderAPI_MakeFace(w1).Face();
-				if (f0.IsNull() || f1.IsNull()) {
-					return false;
-				}
-				mf0.reset(new BRepBuilderAPI_MakeFace(f0));
-				mf1.reset(new BRepBuilderAPI_MakeFace(f1));
-			}
+            // A closed directrix has no end boundary. Adding caps here creates
+            // coincident internal faces at the seam of the swept shell.
+            if (!closed_directrix) {
+                auto w0 = TopoDS::Wire(builder.FirstShape());
+                auto w1 = TopoDS::Wire(builder.LastShape());
+                if (mf0) {
+                    mf0->Add(w0);
+                    mf1->Add(w1);
+                } else {
+                    f0 = BRepBuilderAPI_MakeFace(w0).Face();
+                    f1 = BRepBuilderAPI_MakeFace(w1).Face();
+                    if (f0.IsNull() || f1.IsNull()) {
+                        return false;
+                    }
+                    mf0.reset(new BRepBuilderAPI_MakeFace(f0));
+                    mf1.reset(new BRepBuilderAPI_MakeFace(f1));
+                }
+            }
 
 			for (TopExp_Explorer exp2(builder.Shape(), TopAbs_FACE); exp2.More(); exp2.Next()) {
 				BB.Add(comp, exp2.Current());
@@ -292,13 +303,15 @@ bool open_cascade_kernel::convert(const taxonomy::sweep_along_curve::ptr scs, To
 		}
 	}
 
-	if (mf0->IsDone() && mf1->IsDone()) {
-		BB.Add(comp, TopoDS::Face(mf0->Face().Reversed()));
-		BB.Add(comp, mf1->Face());
-	} else {
-		BB.Add(comp, TopoDS::Face(f0.Reversed()));
-		BB.Add(comp, f1);
-	}
+    if (!closed_directrix) {
+        if (mf0->IsDone() && mf1->IsDone()) {
+            BB.Add(comp, TopoDS::Face(mf0->Face().Reversed()));
+            BB.Add(comp, mf1->Face());
+        } else {
+            BB.Add(comp, TopoDS::Face(f0.Reversed()));
+            BB.Add(comp, f1);
+        }
+    }
 
 	result = BRepBuilderAPI_MakeSolid(comp).Solid();
 

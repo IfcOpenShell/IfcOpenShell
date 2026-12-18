@@ -140,18 +140,16 @@ class variant_array {
 public:
     using types_tuple = ::impl::mapped_types<Types...>;
 
-    // The size byte, the per-slot type indices and the slots live in one
-    // allocation: [size][index * size][padding][slot * size].
+    // Metadata and slots share one allocation, including for zero-sized arrays:
+    // [size:uint8][alive:uint8][index * size][padding][slot * size].
     variant_array(size_t size)
-        : size_and_indices_(size ? new uint8_t[block_bytes_(size)] : nullptr)
-    {
-        if (size) {
-            size_and_indices_[0] = (uint8_t)size;
-            memset(size_and_indices_ + 1, 0, sizeof(uint8_t) * size);
-            for (size_t i = 0; i < size; ++i) {
-                // type 0 needs to be default constructable
-                set(i, typename std::tuple_element<0, std::tuple<Types...>>::type{});
-            }
+        : size_and_indices_(new uint8_t[block_bytes_(size)]) {
+        size_and_indices_[0] = (uint8_t)size;
+        size_and_indices_[1] = 1;
+        memset(size_and_indices_ + header_bytes_, 0, sizeof(uint8_t) * size);
+        for (size_t i = 0; i < size; ++i) {
+            // type 0 needs to be default constructable
+            set(i, typename std::tuple_element<0, std::tuple<Types...>>::type{});
         }
     }
 
@@ -185,7 +183,7 @@ public:
 
         destroy_at_index(index);
 
-        size_and_indices_[index + 1] = ::impl::TypeIndex_v<u, Types...>;
+        size_and_indices_[index + header_bytes_] = ::impl::TypeIndex_v<u, Types...>;
         using v = typename std::tuple_element<::impl::TypeIndex_v<u, Types...>, ::impl::mapped_types<Types... >>::type;
         if constexpr (::impl::is_unique_ptr<v>::value) {
             new(&slots_()[index]) v(new u(value));
@@ -204,7 +202,7 @@ public:
                 "Index " + std::to_string(index) + " is out of range for storage of size " + std::to_string(size())
             );
         }
-        return size_and_indices_[index + 1];
+        return size_and_indices_[index + header_bytes_];
     }
 
     template<typename T>
@@ -227,7 +225,7 @@ public:
 
     template<typename T>
     bool has(std::size_t index) const {
-        return index < size() && size_and_indices_[index + 1] == ::impl::type_index<T, Types...>::value;
+        return index < size() && size_and_indices_[index + header_bytes_] == ::impl::type_index<T, Types...>::value;
     }
 
     template<typename T>
@@ -237,13 +235,12 @@ public:
 				"Index " + std::to_string(index) + " is out of range for storage of size " + std::to_string(size())
             );
         }
-        if (size_and_indices_[index + 1] != ::impl::type_index<T, Types...>::value) {
+        if (size_and_indices_[index + header_bytes_] != ::impl::type_index<T, Types...>::value) {
             // @todo this exception is silly. Figure out what
             // to do, but at the moment it is specifically caught
             // in various places.
-            throw impl::storage_type_mismatch(
-                ::impl::variant_type_name<T>::get(), get_type_name(size_and_indices_[index + 1])
-            );
+            throw ::impl::storage_type_mismatch(
+                ::impl::variant_type_name<T>::get(), get_type_name(size_and_indices_[index + header_bytes_]));
         }
         using v = typename std::tuple_element<::impl::TypeIndex_v<T, Types...>, ::impl::mapped_types<Types... >>::type;
         if constexpr (::impl::is_unique_ptr<v>::value) {
@@ -267,7 +264,18 @@ public:
         return size_and_indices_ ? size_and_indices_[0] : 0;
     }
 
-private:
+    bool alive() const noexcept {
+        return size_and_indices_ && size_and_indices_[1] != 0;
+    }
+
+    void set_alive(bool value) noexcept {
+        if (size_and_indices_) {
+            size_and_indices_[1] = static_cast<uint8_t>(value);
+        }
+    }
+
+  private:
+    static constexpr size_t header_bytes_ = 2;
     using storage_type = typename ::impl::make_union_from_tuple<::impl::mapped_types<Types...>>::type;
     static_assert(alignof(storage_type) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__, "slots must fit the alignment new[] guarantees");
     uint8_t* size_and_indices_;
@@ -278,7 +286,7 @@ private:
     }
 
     static constexpr size_t slots_offset_(size_t size) {
-        return (size + 1 + alignof(storage_type) - 1) / alignof(storage_type) * alignof(storage_type);
+        return (size + header_bytes_ + alignof(storage_type) - 1) / alignof(storage_type) * alignof(storage_type);
     }
     static constexpr size_t block_bytes_(size_t size) {
         return slots_offset_(size) + size * sizeof(storage_type);
@@ -299,12 +307,12 @@ private:
 
     template<std::size_t Index>
     void destroy_type_at_index(std::size_t index, std::integral_constant<std::size_t, Index>) {
-        if (size_and_indices_[index + 1] == Index - 1) {
+        if (size_and_indices_[index + header_bytes_] == Index - 1) {
             using t = typename std::tuple_element_t<Index - 1, ::impl::mapped_types<Types...>>;
             if constexpr (!std::is_trivially_destructible<t>::value) {
                 reinterpret_cast<t*>(&slots_()[index])->~t();
             }
-            size_and_indices_[index + 1] = sizeof...(Types);
+            size_and_indices_[index + header_bytes_] = sizeof...(Types);
         } else {
             destroy_type_at_index(index, std::integral_constant<std::size_t, Index - 1>{});
         }
@@ -316,7 +324,7 @@ private:
 
     template<typename Visitor, std::size_t Index>
     auto apply_visitor_impl(Visitor&& visitor, std::size_t index, std::integral_constant<std::size_t, Index>) const {
-        if (size_and_indices_[index + 1] == Index - 1) {
+        if (size_and_indices_[index + header_bytes_] == Index - 1) {
             using t = typename std::tuple_element_t<Index - 1, ::impl::mapped_types<Types...>>;
             if constexpr (::impl::is_unique_ptr<t>::value) {
                 return visitor(**reinterpret_cast<t*>(&slots_()[index]));
