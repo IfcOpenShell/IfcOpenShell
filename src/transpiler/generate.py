@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Transpile ifcopenshell.util and ifcopenshell.api into the ifcopenshell npm package.
 
-Writes src/util and src/api of src/ts/ifcopenshell-js, which are build output
-and not committed, from this checkout's Python source, the rules and precomputed.json.
+Writes src/util and src/api of src/ts/ifcopenshell-js, which are committed with
+the Python source they come from, from this checkout's Python source, the rules and precomputed.json.
 transpile.json (not committed) lists each module's untranslated functions; `--report` also writes
 TRACKING.md (not committed), with the results of the last `npm run test:report`, and `--tests`
 transpiles the Python tests into tests/generated (see tests.py). Needs the packages of

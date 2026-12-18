@@ -21,13 +21,13 @@ python src/transpiler/transpile.py src/ifcopenshell-python/ifcopenshell/util/uni
 python src/transpiler/rule_coverage.py --unused   # how often each rule of ts.yaml fires, and which rules never fire
 ```
 
-The generated code is build output and is not committed. A function that the rules cannot translate
-becomes a stub that throws with the reason; `transpile.json` lists each stub with the first
-unsupported construct. Module-level code that the rules cannot translate makes all functions of the
+The generated code is committed, so that a change to a rule or to the Python source shows as a change
+to the TypeScript code. A function that the rules cannot translate becomes a stub that throws with the
+reason; `transpile.json` lists each stub with the first unsupported construct. Module-level code that the rules cannot translate makes all functions of the
 module stubs. `precomputed.json` holds the results of the functions listed under `precomputed` in the
 rule file, and `attributes.json` the attribute types of the schemas. The first run writes them; this needs
 an installed ifcopenshell close to this checkout. `generate.py --precompute` writes them again. These
-files are also build output.
+files are caches and are not committed.
 
 ## How it works
 
@@ -135,8 +135,8 @@ npm run generate   # translate into src/util and src/api (a few minutes: mypy)
 npm run build      # type-check and compile the generated code into dist/util and dist/api
 ```
 
-The generated code is not committed. Run `generate` and `build` again after a change to the rules or to the
-Python source.
+Run `generate` again after a change to the rules or to the Python source, and commit its output with that
+change. `generate` gives the same output for the same input.
 
 The data files that `ifcopenshell.util` opens (the Pset templates and the JSON tables) are not copied into
 `src`: `npm run build` copies them from `src/ifcopenshell-python/ifcopenshell/util` into `dist/util`. Code opens

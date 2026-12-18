@@ -1,0 +1,32 @@
+// Written by src/transpiler/generate.py.
+
+export { addAxisRepresentation } from "./add_axis_representation.js";
+export { addBoolean } from "./add_boolean.js";
+export { addDoorRepresentation } from "./add_door_representation.js";
+export { addFootprintRepresentation } from "./add_footprint_representation.js";
+export { addMeshRepresentation } from "./add_mesh_representation.js";
+export { addProfileRepresentation } from "./add_profile_representation.js";
+export { addRailingRepresentation } from "./add_railing_representation.js";
+export { addRepresentation } from "./add_representation.js";
+export { addShapeAspect } from "./add_shape_aspect.js";
+export { addSlabRepresentation } from "./add_slab_representation.js";
+export { addTopologyRepresentation } from "./add_topology_representation.js";
+export { addWallRepresentation } from "./add_wall_representation.js";
+export { addWindowRepresentation } from "./add_window_representation.js";
+export { assignRepresentation } from "./assign_representation.js";
+export { clipSolid } from "./clip_solid.js";
+export { clipSolidBounded } from "./clip_solid_bounded.js";
+export { connectElement } from "./connect_element.js";
+export { connectPath } from "./connect_path.js";
+export { connectWall } from "./connect_wall.js";
+export { copyRepresentation } from "./copy_representation.js";
+export { create2ptWall } from "./create_2pt_wall.js";
+export { disconnectElement } from "./disconnect_element.js";
+export { disconnectPath } from "./disconnect_path.js";
+export { editObjectPlacement } from "./edit_object_placement.js";
+export { mapRepresentation } from "./map_representation.js";
+export { regenerateWallRepresentation } from "./regenerate_wall_representation.js";
+export { removeBoolean } from "./remove_boolean.js";
+export { removeRepresentation } from "./remove_representation.js";
+export { unassignRepresentation } from "./unassign_representation.js";
+export { validateType } from "./validate_type.js";
