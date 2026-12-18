@@ -433,14 +433,17 @@ class IFC_PARSE_API attribute_value {
     uint8_t index_;
     uint8_t storage_model_ = 0;
     const ifcopenshell::declaration* entity_or_type_ = 0;
-    size_t instance_name_;
+    size_t instance_name_ = 0;
 
   public:
     union pointer_type {
         const in_memory_attribute_storage* storage_ptr;
+        const instance_data* instance_ptr;
         ifcopenshell::impl::rocks_db_file_storage* db_ptr;
         pointer_type(ifcopenshell::impl::rocks_db_file_storage* storage) : db_ptr(storage) {}
         pointer_type(const in_memory_attribute_storage* storage) : storage_ptr(storage) {}
+        pointer_type(const instance_data* instance) : instance_ptr(instance) {}
+        IFC_PARSE_API const in_memory_attribute_storage* memory_storage(uint8_t model) const;
     };
 
 private:
@@ -458,6 +461,9 @@ public:
         , storage_model_(0)
         , array_(storage)
     {}
+
+    attribute_value(const instance_data* instance, uint8_t index)
+        : index_(index), storage_model_(2), array_(instance) {}
 
     attribute_value(ifcopenshell::impl::rocks_db_file_storage* storage, size_t instance_name, const ifcopenshell::declaration* entity_or_type, uint8_t index)
         : index_(index)
@@ -496,8 +502,8 @@ public:
     auto apply_visitor(Visitor&& visitor) const {
         // Borrow stored values for the duration of the callback. RocksDB values
         // are fetched below and remain alive until their callback returns.
-        if (storage_model_ == 0) {
-            return array_.storage_ptr->apply_visitor([&](const auto& value) {
+        if (const auto* storage = array_.memory_storage(storage_model_)) {
+            return storage->apply_visitor([&](const auto& value) {
                 using T = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<T, instance_reference> ||
                               std::is_same_v<T, std::vector<reference_or_simple_type>> ||
@@ -507,7 +513,8 @@ public:
                 } else {
                     return visitor(value);
                 }
-            }, index_);
+            },
+                                          index_);
         }
         switch (type()) {
             case ifcopenshell::Argument_DERIVED:
@@ -654,11 +661,13 @@ class IFC_PARSE_API instance_data {
       }
 
     attribute_value get_attribute_value(size_t attribute_index) const;
+    void require_existence() const;
 
     template<typename T>
     void set_attribute_value(std::size_t attribute_index, T&& value) {
         ensure_loaded();
         if (storage_) {
+            require_existence();
             storage_->set(attribute_index, value);
             return;
         }
@@ -675,6 +684,7 @@ class IFC_PARSE_API instance_data {
     bool has_attribute_value(std::size_t attribute_index) const {
         ensure_loaded();
         if (storage_) {
+            require_existence();
             return storage_->has<T>(attribute_index);
         }
 #ifdef IFOPSH_WITH_ROCKSDB

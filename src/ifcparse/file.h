@@ -217,6 +217,7 @@ public:
     std::set<std::string> types_to_bypass_loading_;
 
   private:
+    friend class instance_data;
     struct transaction_log;
     std::shared_ptr<transaction_log> transactions_;
     void check_transaction_id_(int id) const;

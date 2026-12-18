@@ -183,7 +183,7 @@ void ifcopenshell::impl::rocks_db_file_storage::require_existence(const declarat
     }
     std::string value;
     if (!get(rocksdb_key::type_record(decl->as_entity() != nullptr, key), &value).ok()) {
-        throw exception("Instance #" + std::to_string(key) + " not found");
+        throw std::runtime_error("Trying to access deleted instance reference");
     }
 }
 
@@ -433,9 +433,11 @@ struct ifcopenshell::file::transaction_log {
         void attach(impl::in_memory_file_storage& storage, uint32_t id) {
 #ifdef IFOPSH_SAFE_INSTANCE
             storage.byid_.emplace(id, retained);
+            retained->storage_->set_alive(true);
             retained.reset();
 #else
             storage.byid_.emplace(id, retained.get());
+            retained->storage_->set_alive(true);
             retained.release();
 #endif
         }
@@ -461,6 +463,24 @@ struct ifcopenshell::file::transaction_log {
         future.clear();
     }
 };
+
+void ifcopenshell::instance_data::require_existence() const {
+    if (storage_) {
+        if (storage_->alive() || (file_ && file_->transactions_ && file_->transactions_->replaying)) {
+            return;
+        }
+        throw exception("Instance #" + std::to_string(id_) + " not found");
+    }
+#ifdef IFOPSH_WITH_ROCKSDB
+    if (file_) {
+        if (auto* storage = std::get_if<impl::rocks_db_file_storage>(&file_->storage_)) {
+            storage->require_existence(declaration_, id_ ? id_ : identity_);
+        }
+    }
+#endif
+    // Unmaterialized in-memory instances remain alive. Detachment materializes
+    // their storage before clearing the flag, so no map lookup is needed here.
+}
 
 void ifcopenshell::file::transaction_log::compact_transaction(delta& layer,
                                                               const std::function<attribute_value(const express::base&, size_t)>& attribute_at_boundary,
