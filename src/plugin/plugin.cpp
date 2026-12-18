@@ -51,7 +51,10 @@ namespace {
 	}
 
 	std::string path_string(const std::filesystem::path& path) {
-		return path.string();
+		// Not path.string(), which on Windows throws for characters the
+		// active code page can't represent.
+		const auto utf8 = path.u8string();
+		return std::string(utf8.begin(), utf8.end());
 	}
 
 	void plugin_debug(const std::string& message) {
