@@ -103,6 +103,7 @@ option(NO_WARN "Disable all warnings" OFF)
 option(CREATE_BUNDLE "Copy .so files and don't create RPATHS or SOVERSION symlinks" OFF)
 
 option(BUILD_IFCGEOM "Build IfcGeom." ON)
+option(USE_MAPPING_PCH "Use precompiled headers for schema geometry mapping targets." ON)
 option(BUILD_IFCAPI "Build the generated low-level C API." OFF)
 option(IFCAPI_REGENERATE_BINDINGS "Regenerate the C API during the build." OFF)
 if(IFCAPI_REGENERATE_BINDINGS AND NOT BUILD_IFCAPI)
