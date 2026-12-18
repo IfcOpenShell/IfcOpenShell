@@ -5,6 +5,7 @@ import * as ifcopenshell from "../index.js";
 import * as tupleKeys from "../helpers/collections.js";
 import * as ndarray from "../helpers/ndarray.js";
 import * as np from "numpy-ts";
+import { getPlacement } from "../util/placement.js";
 
 export function getAnalysisModels(item: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
   if (item.isA("IfcStructuralLoadGroup")) {
@@ -185,10 +186,20 @@ export function getActivityLoadCases(activity: ifcopenshell.EntityInstance): Arr
   return Array.from<any>([...cases.keys()]);
 }
 
-export function getGlobalAxes(..._args: any[]): any {
-  throw new Error("Unsupported Python in get_global_axes: No rules rule at line 315: placement");
+export function getGlobalAxes(activity: ifcopenshell.EntityInstance): np.NDArray {
+  let p: any;
+  const item = getActivityItem(activity);
+  let models = (item ? getAnalysisModels(item) : []);
+  models.push(...Array.from<any>(getActivityLoadCases(activity)).flatMap((case_: any) => Array.from<any>(getAnalysisModels(case_)).map((m: any) => (m))));
+  const placements = models.flatMap((m: any) => ((p = ("SharedPlacement" in Object(m) ? m["SharedPlacement"] : null))) ? [p] : []);
+  placements.push(activity.ObjectPlacement);
+  for (const placement of placements) {
+    if (placement) {
+      return getPlacement({ placement }).copy().slice(":3", ":3");
+    }
+  }
+  return (np.eye(3) as np.NDArray);
 }
-
 
 export function isProjected(activity: ifcopenshell.EntityInstance): boolean {
   return ((("ProjectedOrTrue" in Object(activity) ? activity["ProjectedOrTrue"] : null) === "PROJECTED_LENGTH") && (activity.GlobalOrLocal !== "LOCAL_COORDS"));

@@ -1139,6 +1139,12 @@ rules:
   - input: {elt: $clause, generators: $generators}
     when: node.__class__.__name__ in ["ListComp", "GeneratorExp", "SetComp"] and generators | length > 1 and generators | selectattr("is_async") | list | length == 0
     output: '{% set kind = node.__class__.__name__ %}{% macro chain(items) %}{% set g = items[0] %}Array.from<any>({{ g.iter | iterable }}){% for filter in g.ifs %}.filter(({{ g.target | emit }}: any) => {{ filter | condition }}){% endfor %}{% if items | length > 1 %}.flatMap(({{ g.target | emit }}: any) => {{ chain(items[1:]) }}){% else %}.map(({{ g.target | emit }}: any) => ({{ clause | mapkey if kind == "SetComp" else clause | emit }})){% endif %}{% endmacro %}{% if kind == "SetComp" %}new Set<any>({{ chain(generators) }}){% else %}{{ chain(generators) }}{% endif %}'
+  # A filter that binds a name with := : the filter and the item for each item in turn, so that the item reads
+  # the value that the filter bound for it (filter() then map() would read the value of the last item).
+  - input: {node: ListComp, elt: $clause, generators: [{node: comprehension, target: $target, iter: $iterable,
+      ifs: $filters, is_async: 0}]}
+    when: filters | selectattr("__class__.__name__", "equalto", "NamedExpr") | list
+    output: '{% if iterable | kind == "array" %}{{ iterable | iterable }}{% else %}Array.from<any>({{ iterable | iterable }}){% endif %}.flatMap(({{ target | emit }}: any) => ({% for filter in filters %}{{ filter | condition }}{% if not loop.last %} && {% endif %}{% endfor %}) ? [{{ clause | emit }}] : [])'
   - input: {node: ListComp, elt: $clause, generators: [{node: comprehension, target: $target, iter: $iterable,
       ifs: $filters, is_async: 0}]}
     output: '{% if iterable | kind == "array" %}{{ iterable | iterable }}{% else %}Array.from<any>({{ iterable | iterable }}){% endif %}{% for filter in filters %}.filter(({{ target | emit }}: any) => {{ filter | condition }}){% endfor %}{% if clause | emit != target | emit %}.map(({{ target | emit }}: any) => ({{ clause | emit }})){% endif %}'
@@ -1807,6 +1813,9 @@ inference:
   - input: {node: Call, func: {node: Attribute, value: $value, attr: $method}}
     when: method in ["to_polygon", "evaluate"] and value | kind == "taxonomy"
     output: '{{ "array" if method == "to_polygon" else "ndarray" }}'
+  # attribute.optional() of a schema attribute, also where mypy does not know the attribute: a boolean.
+  - input: {node: Call, func: {node: Attribute, attr: optional}, args: [], keywords: []}
+    output: boolean
   # file._is_referenced_only_in(element, ids): a native method that gives a boolean.
   - input: {node: Call, func: {node: Attribute, value: $value, attr: _is_referenced_only_in}}
     when: value | kind == "file"

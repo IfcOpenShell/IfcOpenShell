@@ -1494,6 +1494,8 @@ class Transpiler:
         inferred = self.emit(node, "inference")
         if inferred == "unknown" and isinstance(node, ast.Name):
             inferred = self.assigned_kind(node.id)
+        if inferred == "unknown" and isinstance(node, ast.Name):
+            inferred = self.loop_kind(node.id)
         if inferred == "unknown" and isinstance(node, ast.Name) and self.numpy_rows(node):
             inferred = "ndarray"  # v0, v1 = m[:2] or for row in m: rows of a numpy array.
         if inferred == "unknown" and id(node) in self.annotated_numbers:
@@ -1588,6 +1590,60 @@ class Transpiler:
                     kinds.add(proven[0] if proven else "unknown")
         return kinds.pop() if len(kinds) == 1 else "unknown"
 
+    def loop_kind(self, name):
+        """The kind of a local that only one for loop binds: the kind of the items it iterates over."""
+        scope = self.local_scope(name)
+        if self.parameter(name) or scope is None or name in self.assigning:
+            return "unknown"
+        loops = []
+        for n in ast.walk(scope):
+            bound = (
+                n.targets
+                if isinstance(n, ast.Assign)
+                else [n.target]
+                if isinstance(n, (ast.AugAssign, ast.AnnAssign, ast.For, ast.NamedExpr, ast.comprehension))
+                else []
+            )
+            if any(isinstance(t, ast.Name) and t.id == name for b in bound for t in ast.walk(b)):
+                if not (isinstance(n, ast.For) and isinstance(n.target, ast.Name)):
+                    return "unknown"
+                loops.append(n)
+        if len(loops) != 1:
+            return "unknown"
+        self.assigning.add(name)
+        try:
+            kind = self.element_kind(loops[0].iter)
+        finally:
+            self.assigning.discard(name)
+        return kind if kind in ("entity", "string", "number", "boolean", "attribute", "scalar") else "unknown"
+
+    def local_list_kind(self, name):
+        """The kind of the items of a local list that the current function builds from a list display or a
+        comprehension and then appends or inserts items to: the one kind that all of them have, else unknown."""
+        function = self.function_stack[-1] if self.function_stack else None
+        if function is None or name in self.scope:
+            return "unknown"
+        kinds = set()
+        for n in ast.walk(function):
+            if isinstance(n, (ast.AugAssign, ast.AnnAssign, ast.For, ast.NamedExpr)) and any(
+                isinstance(t, ast.Name) and t.id == name for t in ast.walk(n.target)
+            ):
+                return "unknown"
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+                if len(n.targets) != 1 or not isinstance(n.value, (ast.List, ast.ListComp)):
+                    return "unknown"
+                kinds.add(self.element_kind(n.value))
+            elif (
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and isinstance(n.func.value, ast.Name)
+                and n.func.value.id == name
+                and n.func.attr in ("append", "insert")
+                and n.args
+            ):
+                kinds.add(self.kind(n.args[-1]))
+        return kinds.pop() if len(kinds) == 1 else "unknown"
+
     def element_kind(self, node):
         """The kind of the elements of a list, tuple, set or comprehension; unknown when they differ."""
         if isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.SetComp)):
@@ -1623,6 +1679,8 @@ class Transpiler:
                 and not isinstance(annotation.slice, ast.Tuple)
             ):
                 return self.emit(annotation.slice, "annotation_kinds")
+        if isinstance(node, ast.Name) and (kind := self.local_list_kind(node.id)) != "unknown":
+            return kind
         if self.settings.get("proven_types") and getattr(node, "lineno", None) is not None:
             position = f"{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}:elements"
             if proven := self.types.get(self.module, {}).get(position):

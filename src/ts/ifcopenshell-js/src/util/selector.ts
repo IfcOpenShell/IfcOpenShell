@@ -681,13 +681,13 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
             return [true, value];
           }
           for (const propTemplate of psetTemplate.HasPropertyTemplates) {
-            if ((propTemplate[2] !== prop)) {
+            if (((propTemplate.get(2) as any) !== prop)) {
               continue;
             }
-            if ((propTemplate[4] !== "P_ENUMERATEDVALUE")) {
+            if (((propTemplate.get(4) as any) !== "P_ENUMERATEDVALUE")) {
               return [true, value];
             }
-            if (((enumeration = propTemplate[7]) == null)) {
+            if (((enumeration = (propTemplate.get(7) as any)) == null)) {
               return [true, [value]];
             }
             const availableEnumValues = new Set<any>(Array.from<any>(enumeration[1]).map((v: any) => (v.wrappedValue)));
