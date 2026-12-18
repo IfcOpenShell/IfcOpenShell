@@ -47,7 +47,7 @@ NOT_PORTED = {
     "api/geometry/add_representation": "Blender objects (Bonsai)",
     "api/style/add_surface_textures": "Blender materials (Bonsai)",
 }
-HEADER = "// This file was generated with the assistance of an AI coding tool.\n// SPDX-License-Identifier: LGPL-3.0-or-later\n"
+HEADER = "// Written by src/transpiler/generate.py.\n"
 
 
 def sources():
@@ -143,17 +143,17 @@ def write_parsers(grammars, folder, source_path):
         code = scoped_dotall(code.replace("module.exports = {", "export {"))
         (folder / f"{name}.js").write_text(code, encoding="utf-8")
         (folder / f"{name}.d.ts").write_text(
-            f"// Lark.js parser of a grammar in ifcopenshell/{source_path.relative_to(PACKAGE).as_posix()}; written by generate.py.\n"
+            f"// Lark.js parser of a grammar in src/ifcopenshell-python/ifcopenshell/{source_path.relative_to(PACKAGE).as_posix()}; written by src/transpiler/generate.py. Do not edit.\n"
             "export function get_parser(options?: object): { parse(text: string): any };\n",
             encoding="utf-8",
         )
 
 
-def stub_module(source, reason):
+def stub_module(source, reason, source_path):
     """Every top-level function throws, so other modules still import and type-check against it."""
     names = list(dict.fromkeys(n.name for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)))
     message = json.dumps(f"Not transpiled: {reason}")
-    return HEADER + "".join(
+    return f"// Transpiled from {source_path} by src/transpiler.\n" + "".join(
         f"\nexport function {camel(name)}(..._args: any[]): any {{\n  throw new Error({message});\n}}\n"
         for name in names
     )
@@ -330,14 +330,14 @@ def main():
         }
         if relative.with_suffix("").as_posix() in NOT_PORTED:
             entry["error"] = f"not ported: {NOT_PORTED[relative.with_suffix('').as_posix()]}"
-            code = stub_module(source, entry["error"])
+            code = stub_module(source, entry["error"], f"src/ifcopenshell-python/{entry['source']}")
         else:
             try:
                 code = compiler.translate(source, name)
                 entry["stubs"] = {u.split(": ", 1)[0]: u.split(": ", 1)[1] for u in compiler.unsupported}
             except Exception as error:  # Module-level constructs stop the whole file.
                 entry["error"] = str(error).splitlines()[0]
-                code = stub_module(source, entry["error"])
+                code = stub_module(source, entry["error"], f"src/ifcopenshell-python/{entry['source']}")
         output.write_text(polish(code), encoding="utf-8")
         write_parsers(compiler.grammars, output.parent, source_path)
         manifest[relative.with_suffix("").as_posix()] = entry

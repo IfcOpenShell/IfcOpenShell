@@ -1986,7 +1986,7 @@ class Transpiler:
         `source_path` the Python file that the header names; both follow from `module` by default."""
         self.module = module
         self.root = root if root is not None else "../" * (len(module.split(".")) - 1) if module else ""
-        self.source_path = source_path or f"ifcopenshell/{(module or '').replace('.', '/')}.py"
+        self.source_path = source_path or f"src/ifcopenshell-python/ifcopenshell/{(module or '').replace('.', '/')}.py"
         self.grammars = {}
         tree = ast.parse(source)
         static_classmethods(tree)

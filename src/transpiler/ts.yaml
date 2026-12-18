@@ -16,9 +16,7 @@ unsupported_method: |-
     throw new Error({{ ("Unsupported Python in " ~ name ~ ": " ~ reason) | literal }});
   }
 header: |-
-  // This file was generated with the assistance of an AI coding tool.
-  // SPDX-License-Identifier: LGPL-3.0-or-later
-  // Counterpart of {{ source_path }}; see that file for copyright.
+  // Transpiled from {{ source_path }} by src/transpiler.
 
   import * as ifcopenshell from "{{ root }}index.js";{% if this_module in overridable %}
 

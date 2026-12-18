@@ -204,7 +204,7 @@ def translate(compiler, path, output, tested_module):
     supported = rules["supported_modules"]
     rules["supported_modules"] = supported + rules.get("test_modules", [])
     try:
-        result = compiler.translate(code, module, root=root, source_path=f"ifcopenshell-python/{relative}")
+        result = compiler.translate(code, module, root=root, source_path=f"src/ifcopenshell-python/{relative}")
     finally:
         rules["supported_modules"] = supported
     stubs = {}
