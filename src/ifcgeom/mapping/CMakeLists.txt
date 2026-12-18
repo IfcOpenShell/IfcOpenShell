@@ -18,6 +18,16 @@ foreach(schema ${SCHEMA_VERSIONS})
     set(IFCGEOM_FILES ${IFCGEOM_CPP_FILES} ${IFCGEOM_H_FILES} ${IFCGEOM_I_FILES})
 
     add_library(geometry_mapping_ifc${schema} SHARED ${IFCGEOM_FILES})
+    target_compile_definitions(geometry_mapping_ifc${schema} PRIVATE _USE_MATH_DEFINES)
+    if(USE_MAPPING_PCH)
+        target_precompile_headers(geometry_mapping_ifc${schema} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/mapping.h"
+        )
+        if(MSVC)
+            # PCH creation and use share the compiler PDB with /Zi.
+            target_compile_options(geometry_mapping_ifc${schema} PRIVATE /FS)
+        endif()
+    endif()
     set_target_properties(geometry_mapping_ifc${schema} PROPERTIES
         COMPILE_FLAGS "-DIfcSchema=Ifc${schema}"
         OUTPUT_NAME "ifcopenshell_geometry_mapping_ifc${schema}"
