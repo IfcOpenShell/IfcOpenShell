@@ -346,7 +346,7 @@ def test_removed_instance_without_transaction_raises(entity_type, batched):
     with pytest.raises(RuntimeError, match="deleted instance reference"):
         point.id()
     with pytest.raises(RuntimeError, match="not found"):
-        model[point_id]
+        model.by_id(point_id)
 
 
 def test_native_transaction_retained_instance_liveness():
@@ -360,12 +360,12 @@ def test_native_transaction_retained_instance_liveness():
 
     assert model._native_undo()
     with pytest.raises(RuntimeError, match="not found"):
-        model[point_id]
-    with pytest.raises(RuntimeError, match="not found"):
+        model.by_id(point_id)
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
         repr(point)
-    with pytest.raises(RuntimeError, match="not found"):
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
         point.Coordinates
-    with pytest.raises(RuntimeError, match="not found"):
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
         point.Coordinates = (4.0, 5.0, 6.0)
     assert point.id() == point_id
     assert hash(point) == point_hash
@@ -378,14 +378,14 @@ def test_native_transaction_retained_instance_liveness():
     model._native_begin_transaction()
     model.remove(point)
     model._native_commit_transaction()
-    with pytest.raises(RuntimeError, match="not found"):
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
         repr(point)
     assert model._native_undo()
     assert point.Coordinates == (1.0, 2.0, 3.0)
 
     model._native_begin_transaction()
     model.remove(point)
-    with pytest.raises(RuntimeError, match="not found"):
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
         point.Coordinates
     model._native_rollback_transaction()
     assert point.Coordinates == (1.0, 2.0, 3.0)
@@ -399,7 +399,7 @@ def test_native_transaction_zero_attribute_instance_liveness():
     assert len(item) == 0
     original_repr = repr(item)
     assert model._native_undo()
-    with pytest.raises(RuntimeError, match="not found"):
+    with pytest.raises(RuntimeError, match="deleted instance reference"):
         repr(item)
     assert model._native_redo()
     assert len(item) == 0
