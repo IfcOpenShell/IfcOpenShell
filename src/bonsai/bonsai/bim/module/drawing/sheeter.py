@@ -521,6 +521,8 @@ class SheetBuilder:
             self.scale = embedded.attrib.get("data-scale")
             images = embedded.findall(f"{SVG}image")
             for image in images:
+                if image.attrib[f"{XLINK}href"].startswith("data:"):
+                    continue
                 old_href = Path(image.attrib[f"{XLINK}href"])
                 if not os.path.isabs(old_href):
                     template_dir = Path(os.path.join(self.layout_dir, svg_path)).resolve().parent
