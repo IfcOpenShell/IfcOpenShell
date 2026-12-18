@@ -1288,8 +1288,8 @@ TEST_CASE("Zero-attribute entities retain alive state across transaction boundar
     for (int repeat = 0; repeat < 3; ++repeat) {
         REQUIRE(file.undo());
         std::ostringstream deleted;
-        CHECK_THROWS_WITH(item.to_string(deleted), "Instance #" + std::to_string(id) + " not found");
-        CHECK_THROWS_WITH(attribute.type(), "Instance #" + std::to_string(id) + " not found");
+        CHECK_THROWS_WITH(item.to_string(deleted), "Trying to access deleted instance reference");
+        CHECK_THROWS_WITH(attribute.type(), "Trying to access deleted instance reference");
         REQUIRE(file.redo());
         CHECK(file.instance_by_id(id) == item);
         std::ostringstream restored;
