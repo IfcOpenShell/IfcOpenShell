@@ -748,6 +748,30 @@ class TestAreaLoadLabels(NewIfc):
         assert info.info == []
 
 
+class TestLineLoadLabels(NewIfc):
+    def test_labels_are_on_the_drawn_edge_whichever_member_comes_first(self):
+        # The shader scales every line load by the largest drawn, so its labels must be too: the smaller load first.
+        props = tool.Structural.get_structural_props()
+        for location, z in (((0.0, 0.0, 0.0), -2.0), ((0.0, 5.0, 0.0), -8.0)):
+            props.structural_item_class = "IfcStructuralCurveMember"
+            bpy.context.scene.cursor.location = location
+            bpy.ops.bim.add_structural_item()
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.context.active_object.select_set(True)
+            case = tool.Ifc.get().by_type("IfcStructuralLoadCase")
+            bpy.ops.bim.apply_structural_load(load_group=str(case[0].id()) if case else "0", z=z)
+        props.reference_frame = "GLOBAL_COORDS"
+        info = ShaderInfo()
+        info.shader = MagicMock()
+        info.get_force_units()
+        info.get_structural_elements_and_activities()
+        info.get_linear_loads()
+        values = [float(label["text"].split()[0]) for label in info.text_info]
+        assert sorted({abs(v) for v in values}) == [2.0, 8.0]
+        for label, value in zip(info.text_info, values):
+            assert abs(label["position"][2]) == pytest.approx(abs(value) / 8.0, abs=1e-5)
+
+
 class TestLoadsRebuiltOnlyWhenTheIfcChanges(NewIfc):
     @pytest.fixture(autouse=True)
     def installed(self, setup):
