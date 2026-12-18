@@ -41,10 +41,12 @@ def refresh():
     LoadGroupDecorationData.is_loaded = False
     StructuralItemLoadsData.is_loaded = False
 
-    # Keep the loads shown in the viewport in step with every change, undo included.
+    # Keep the loads shown in the viewport in step with every change, undo included. The UI data is also refreshed
+    # when only the active object changes, which leaves the loads as they were: rebuilding them all then made each
+    # click take seconds on a model with many loads.
     from bonsai.bim.module.structural.decorator import LoadsDecorator
 
-    if LoadsDecorator.is_installed:
+    if LoadsDecorator.is_installed and LoadsDecorator.is_ifc_changed():
         LoadsDecorator.update()
         tool.Blender.update_all_viewports()
 
@@ -187,6 +189,7 @@ class StructuralMemberData:
             "thickness": getattr(element, "Thickness", None) if element else None,
             "length_unit": ifcopenshell.util.unit.get_unit_symbol(unit) if unit else "",
             "predefined_type": getattr(element, "PredefinedType", None) if element else None,
+            "building_elements": cls.building_elements(element),
         }
         cls.is_loaded = True
 
@@ -196,6 +199,20 @@ class StructuralMemberData:
         element = tool.Ifc.get_entity(obj)
         if element:
             return element.is_a()
+
+    @classmethod
+    def building_elements(cls, member: Union[ifcopenshell.entity_instance, None]) -> list[dict]:
+        if not member or not member.is_a("IfcStructuralMember"):
+            return []
+        return [
+            {
+                "id": e.id(),
+                "label": f"{e.is_a()}/{e.Name or 'Unnamed'}",
+                # IFC2X3's IfcRelConnectsStructuralElement links are shown, but not unlinked here.
+                "can_unassign": tool.Structural.is_assigned_to_product(member, e),
+            }
+            for e in tool.Structural.get_building_elements(member)
+        ]
 
 
 class StructuralConnectionData:
@@ -323,6 +340,7 @@ class StructuralAnalysisModelsData:
             "total_models": cls.total_models(),
             "active_model_ids": cls.active_model_ids(),
             "current_model": cls.current_model(),
+            "total_items_in_no_model": cls.total_items_in_no_model(),
             "models": cls.models(),
             "buildings": cls.buildings(),
             "served_buildings": cls.served_buildings(),
@@ -355,6 +373,10 @@ class StructuralAnalysisModelsData:
     @classmethod
     def total_models(cls):
         return len(tool.Ifc.get().by_type("IfcStructuralAnalysisModel"))
+
+    @classmethod
+    def total_items_in_no_model(cls) -> int:
+        return len(tool.Structural.get_items_in_no_model())
 
     @classmethod
     def models(cls):
@@ -530,6 +552,7 @@ class StructuralLoadsData:
             "total_loads": cls.total_loads(),
             "load_classes": cls.load_classes(),
             "structural_load_types": cls.structural_load_types(),
+            "configurations": cls.configurations(),
         }
         cls.is_loaded = True
 
@@ -540,6 +563,40 @@ class StructuralLoadsData:
     @classmethod
     def load_classes(cls):
         return {l.id(): l.is_a() for l in tool.Ifc.get().by_type("IfcStructuralLoad")}
+
+    @classmethod
+    def configurations(cls) -> dict[int, list[dict]]:
+        """The loads of each load configuration, with where each is and its values
+
+        The attribute editor shows only a configuration's Name, as its Values and Locations are lists.
+        """
+        ifc_file = tool.Ifc.get()
+        length_unit = ifcopenshell.util.unit.get_project_unit(ifc_file, "LENGTHUNIT")
+        length = ifcopenshell.util.unit.get_unit_symbol(length_unit) if length_unit else "m"
+        results = {}
+        for configuration in ifc_file.by_type("IfcStructuralLoadConfiguration"):
+            locations = configuration.Locations or ()
+            parts = []
+            for i, load in enumerate(configuration.Values):
+                location = None
+                if i < len(locations):
+                    location = ", ".join(f"{v:g}" for v in locations[i]) + f" {length}"
+                values = [
+                    f"{name} {value:g}"
+                    for name, value in load.get_info(include_identifier=False, recursive=False).items()
+                    if isinstance(value, float) and value
+                ]
+                parts.append(
+                    {
+                        "id": load.id(),
+                        "name": load.Name,
+                        "ifc_class": load.is_a(),
+                        "location": location,
+                        "values": ", ".join(values) if values else "No values",
+                    }
+                )
+            results[configuration.id()] = parts
+        return results
 
     @classmethod
     def structural_load_types(cls):

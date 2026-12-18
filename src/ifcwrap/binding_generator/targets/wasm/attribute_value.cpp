@@ -20,9 +20,7 @@ val to_js(const T& value, const val& wrap_instance) {
             result.call<void>("push", to_js(item, wrap_instance));
         }
         return result;
-    } else if constexpr (std::is_same_v<T, ifcopenshell::blank> || std::is_same_v<T, ifcopenshell::derived> ||
-                         std::is_same_v<T, ifcopenshell::empty_aggregate> ||
-                         std::is_same_v<T, ifcopenshell::empty_aggregate_of_aggregate>) {
+    } else if constexpr (std::is_same_v<T, ifcopenshell::blank> || std::is_same_v<T, ifcopenshell::derived>) {
         return val::null();
     } else if constexpr (std::is_same_v<T, express::base>) {
         if (!value) {

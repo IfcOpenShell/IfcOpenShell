@@ -2,10 +2,10 @@ set(document_serializer_plugin_runtime_dir "$<TARGET_FILE_DIR:IfcGeom>")
 set(geometry_serializer_plugin_runtime_dir "$<TARGET_FILE_DIR:IfcGeom>")
 ifcopenshell_wasm_plugin_dependency(plugin_when_not_wasm)
 
-file(GLOB SERIALIZERS_H_FILES *.h)
+file(GLOB SERIALIZERS_H_FILES CONFIGURE_DEPENDS *.h)
 # ifcview_serializer.h includes src/ifcviewer headers, which are not installed.
 list(REMOVE_ITEM SERIALIZERS_H_FILES ${CMAKE_CURRENT_SOURCE_DIR}/ifcview_serializer.h)
-file(GLOB SERIALIZERS_S_H_FILES schema_dependent/*.h)
+file(GLOB SERIALIZERS_S_H_FILES CONFIGURE_DEPENDS schema_dependent/*.h)
 
 function(add_document_serializer_plugin target output_name)
     cmake_parse_arguments(PLUGIN "" "" "SOURCES;LIBRARIES;DEFINITIONS" ${ARGN})

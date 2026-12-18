@@ -74,6 +74,10 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
         - 'peaceiris/actions-gh-pages@v4.1.0'
+    '.github/workflows/publish-ifc2ca-pypi.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-python@v7.1.0'
+        - 'pypa/gh-action-pypi-publish@v1.14.3'
     '.github/workflows/publish-ifc4d-pypi.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
@@ -164,6 +168,11 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
         - 'pypa/gh-action-pypi-publish@v1.14.3'
+    '.github/workflows/publish-ifcviewer-npm.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
+        - 'actions/setup-node@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/publish-pyodide-demo-app.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/test-bonsai.yml':

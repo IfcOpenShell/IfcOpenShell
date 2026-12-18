@@ -103,6 +103,7 @@ option(NO_WARN "Disable all warnings" OFF)
 option(CREATE_BUNDLE "Copy .so files and don't create RPATHS or SOVERSION symlinks" OFF)
 
 option(BUILD_IFCGEOM "Build IfcGeom." ON)
+option(USE_MAPPING_PCH "Use precompiled headers for schema geometry mapping targets." ON)
 option(BUILD_IFCAPI "Build the generated low-level C API." OFF)
 option(IFCAPI_REGENERATE_BINDINGS "Regenerate the C API during the build." OFF)
 if(IFCAPI_REGENERATE_BINDINGS AND NOT BUILD_IFCAPI)
@@ -792,18 +793,28 @@ if(BUILD_IFCPYTHON OR BUILD_IFCAPI)
     add_subdirectory(../src/ifcwrap ifcwrap)
 endif()
 
+# WebAssembly can only round to nearest, so fesetround has no effect. CGAL then
+# widens each interval with nextafter. The wasm CGAL kernels:
+if(WASM_BUILD AND WITH_CGAL)
+    foreach(cgal_target geometry_kernel_cgal geometry_kernel_cgal_simple)
+        if(TARGET ${cgal_target})
+            target_compile_definitions(${cgal_target} PRIVATE CGAL_ALWAYS_ROUND_TO_NEAREST)
+        endif()
+    endforeach()
+endif()
+
 if(BUILD_IFCGEOM)
     # install(FILES ${IFCGEOM_H_FILES}
     #     DESTINATION ${INCLUDEDIR}/ifcgeom
     # )
 
-    file(GLOB SERIALIZATION_H_FILES ../src/ifcgeom/serialization/*.h)
+    file(GLOB SERIALIZATION_H_FILES CONFIGURE_DEPENDS ../src/ifcgeom/serialization/*.h)
     install(FILES ${SERIALIZATION_H_FILES}
         DESTINATION ${INCLUDEDIR}/ifcgeom/serialization
     )
 
     foreach(kernel ${GEOMETRY_KERNELS})
-        file(GLOB IFCGEOM_H_FILES ../src/ifcgeom/kernels/${kernel}/*.h)
+        file(GLOB IFCGEOM_H_FILES CONFIGURE_DEPENDS ../src/ifcgeom/kernels/${kernel}/*.h)
          install(FILES ${IFCGEOM_H_FILES}
             DESTINATION ${INCLUDEDIR}/ifcgeom/kernels/${kernel}
         )

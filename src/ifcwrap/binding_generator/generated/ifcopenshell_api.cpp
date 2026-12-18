@@ -266,8 +266,6 @@ std::string value_to_json_string(const T& value, bool include_identifier) {
     } else if constexpr (std::is_same_v<T, express::base>) {
         return value ? instance_to_info_json_string(value, include_identifier) : "null";
     } else if constexpr (
-        std::is_same_v<T, ifcopenshell::empty_aggregate> ||
-        std::is_same_v<T, ifcopenshell::empty_aggregate_of_aggregate> ||
         std::is_same_v<T, ifcopenshell::blank> ||
         std::is_same_v<T, ifcopenshell::derived>) {
         return "null";
@@ -463,11 +461,6 @@ void set_instance_attribute_from_attribute_value(express::base* instance, size_t
         using T = std::decay_t<decltype(inner)>;
         if constexpr (std::is_same_v<T, ifcopenshell::derived>) {
             throw std::runtime_error("Cannot assign a derived attribute sentinel.");
-        } else if constexpr (std::is_same_v<T, ifcopenshell::empty_aggregate> ||
-                              std::is_same_v<T, ifcopenshell::empty_aggregate_of_aggregate>) {
-            // Empty-aggregate sentinels arise when reading absent aggregate
-            // values; assigning them is equivalent to unsetting the attribute.
-            unset_instance_argument(instance, index);
         } else {
             set_instance_argument(instance, index, inner);
         }

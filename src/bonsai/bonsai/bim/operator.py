@@ -1184,7 +1184,7 @@ class BIM_OT_enum_property_search(bpy.types.Operator):
             return {"FINISHED"}
         self.add_items_regular(items)
         self.add_items_suggestions()
-        return context.window_manager.invoke_props_dialog(self)
+        return context.window_manager.invoke_props_dialog(self, width=600)
 
     def draw(self, context):
         # Mandatory to access context.data in update :
@@ -1655,7 +1655,7 @@ class BIM_OT_attribute_search_values(bpy.types.Operator):
             self.collection_values.add().name = value
 
         assert context.window_manager
-        return context.window_manager.invoke_props_dialog(self)
+        return context.window_manager.invoke_props_dialog(self, width=600)
 
     def get_unique_attribute_values(self) -> list[str]:
         ifc_file = tool.Ifc.get()

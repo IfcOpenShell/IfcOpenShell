@@ -4,8 +4,8 @@ ifcopenshell_wasm_plugin_dependency(plugin_when_not_wasm)
 
 foreach(kernel ${GEOMETRY_KERNELS})
     string(TOUPPER ${kernel} KERNEL_UPPER)
-    file(GLOB IFCGEOM_H_FILES ${kernel}/*.h)
-    file(GLOB IFCGEOM_CPP_FILES ${kernel}/*.cpp)
+    file(GLOB IFCGEOM_H_FILES CONFIGURE_DEPENDS ${kernel}/*.h)
+    file(GLOB IFCGEOM_CPP_FILES CONFIGURE_DEPENDS ${kernel}/*.cpp)
     if(${kernel} STREQUAL "opencascade")
         list(REMOVE_ITEM IFCGEOM_CPP_FILES
             ${CMAKE_CURRENT_SOURCE_DIR}/${kernel}/tree_brep_plugin.cpp
@@ -71,7 +71,7 @@ foreach(kernel ${GEOMETRY_KERNELS})
             ifcopenshell_wasm_configure_plugin_target(
                 ${KERNEL_TARGET_SIMPLE}
                 KIND kernel
-                ID "cgalsimple"
+                ID "cgal-simple"
                 SYMBOL_ID "cgalsimple"
                 EXPORT_SYMBOL "ifcopenshell_emscripten_register_kernel_cgalsimple"
             )

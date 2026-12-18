@@ -1134,6 +1134,7 @@ class Structural:
     def ensure_representation_contexts(cls): pass
     def assign_to_current_structural_analysis_model(cls, element): pass
     def get_active_structural_analysis_model(cls): pass
+    def get_building_elements(cls, member): pass
     def get_current_structural_analysis_model(cls): pass
     def get_ifc_structural_analysis_model_attributes(cls, model): pass
     def get_ifc_structural_analysis_models(cls): pass

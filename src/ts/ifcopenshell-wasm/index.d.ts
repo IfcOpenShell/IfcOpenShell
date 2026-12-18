@@ -30,6 +30,24 @@ export type IfcOpenShellApiFactory = (
   },
 ) => Promise<unknown>;
 
+export type EmscriptenOption =
+  | null | boolean | number | string
+  | EmscriptenOption[]
+  | { [key: string]: EmscriptenOption }
+  | ((path: string, prefix: string) => string);
+
+export interface CoreWasmAssets {
+  initModule: (options?: Record<string, EmscriptenOption>) => Promise<object>;
+  createIfcOpenShellModule: (
+    initModule: CoreWasmAssets['initModule'],
+    wasmUrl?: string,
+    opts?: Parameters<IfcOpenShellApiFactory>[2],
+  ) => Promise<import('./api.js').IfcOpenShellModule>;
+  wasmUrl: string;
+  pluginBaseUrl: string;
+  pluginLoader?: PluginLoader;
+}
+
 export interface ResolvedWasmAssets {
   initModule: EmscriptenModuleFactory;
   wasmUrl: string;

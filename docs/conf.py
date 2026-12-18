@@ -143,6 +143,7 @@ autoapi_dirs = [
     "../src/ifcopenshell-python/ifcopenshell",
     "../src/bcf/bcf",
     "../src/bsdd",
+    "../src/ifc2ca/ifc2ca",
     "../src/ifccsv",
     "../src/ifcdiff",
     "../src/ifcpatch/ifcpatch",

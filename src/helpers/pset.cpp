@@ -136,8 +136,6 @@ property_value from_attribute(const ifcopenshell::attribute_value& value) {
         }
         return result;
     }
-    case ifcopenshell::Argument_EMPTY_AGGREGATE:
-        return property_list{};
     default:
         return {};
     }

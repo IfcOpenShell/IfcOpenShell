@@ -326,6 +326,36 @@ class Structural(bonsai.core.tool.Structural):
             pass  # Not offered for the current selection.
 
     @classmethod
+    def get_load_items(cls, load: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
+        """The structural items a load is applied to, directly or as part of a load configuration"""
+        ifc_file = load.file
+        loads, items = [load], []
+        while loads:
+            current = loads.pop()
+            for inverse in ifc_file.get_inverse(current):
+                if inverse.is_a("IfcStructuralLoadConfiguration"):
+                    loads.append(inverse)
+                elif inverse.is_a("IfcStructuralActivity") and inverse.AppliedLoad == current:
+                    for rel in inverse.AssignedToStructuralItem:
+                        if (item := rel.RelatingElement) and item not in items:
+                            items.append(item)
+        return items
+
+    @classmethod
+    def select_load_items(cls, load: ifcopenshell.entity_instance) -> None:
+        """Select the objects of the structural items a load is applied to, in place of the current selection.
+        A load applied to none leaves the selection as it is."""
+        context = bpy.context
+        view_layer = context.view_layer
+        objects = [
+            obj
+            for item in cls.get_load_items(load)
+            if (obj := tool.Ifc.get_object(item)) and view_layer.objects.get(obj.name)
+        ]
+        if objects:
+            tool.Blender.set_objects_selection(context, objects[0], objects)
+
+    @classmethod
     def get_group_activities(
         cls, item: ifcopenshell.entity_instance, group: ifcopenshell.entity_instance
     ) -> list[ifcopenshell.entity_instance]:
@@ -470,11 +500,49 @@ class Structural(bonsai.core.tool.Structural):
         return [e for e in elements if e.is_a("IfcStructuralItem")]
 
     @classmethod
+    def get_building_elements(cls, member: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
+        """The building elements a structural member stands for, linked either way round"""
+        return ifcopenshell.util.structural.get_building_elements(member)
+
+    @classmethod
+    def is_assigned_to_product(cls, a: ifcopenshell.entity_instance, b: ifcopenshell.entity_instance) -> bool:
+        """Whether an IfcRelAssignsToProduct links the two, either way round"""
+        return any(
+            rel.is_a("IfcRelAssignsToProduct") and rel.RelatingProduct == other
+            for one, other in ((a, b), (b, a))
+            for rel in one.HasAssignments or []
+        )
+
+    @classmethod
+    def get_structural_items_layer_collection(cls) -> Union[bpy.types.LayerCollection, None]:
+        """The layer collection of the structural items, None before any is in the scene"""
+        if tool.Ifc.get() and (collection := bpy.data.collections.get("IfcStructuralItem")):
+            return tool.Blender.get_layer_collection(collection)
+
+    @classmethod
+    def are_structural_items_visible(cls) -> bool:
+        """Whether the structural items are shown: they are hidden by default"""
+        layer_collection = cls.get_structural_items_layer_collection()
+        return bool(layer_collection and not layer_collection.hide_viewport)
+
+    @classmethod
+    def set_structural_items_visibility(cls, is_visible: bool) -> None:
+        """Show or hide all the structural items, as the eye of their collection in the outliner does"""
+        if layer_collection := cls.get_structural_items_layer_collection():
+            layer_collection.hide_viewport = not is_visible
+
+    @classmethod
     def is_in_structural_analysis_model(
         cls, element: ifcopenshell.entity_instance, model: ifcopenshell.entity_instance
     ) -> bool:
         """Whether the element is assigned to the structural analysis model."""
         return model in ifcopenshell.util.structural.get_analysis_models(element)
+
+    @classmethod
+    def get_items_in_no_model(cls) -> list[ifcopenshell.entity_instance]:
+        """The structural items that no structural analysis model groups, so no analysis includes"""
+        items = tool.Ifc.get().by_type("IfcStructuralItem")
+        return [i for i in items if not ifcopenshell.util.structural.get_analysis_models(i)]
 
     @classmethod
     def get_current_structural_analysis_model(cls) -> Union[ifcopenshell.entity_instance, None]:

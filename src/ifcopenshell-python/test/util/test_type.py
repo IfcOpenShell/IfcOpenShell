@@ -47,8 +47,23 @@ class TestGetApplicableTypes(test.bootstrap.IFC4):
     def test_an_occurrence_without_a_rule_accepts_the_types_of_its_family(self):
         types = subject.get_applicable_types("IfcFlowSegment")
         assert "IfcDuctSegmentType" in types
-        assert "IfcDistributionElementType" not in types
         assert "IfcWallType" not in types
+
+    def test_an_occurrence_without_a_rule_accepts_its_nearest_generic_type_last(self):
+        assert subject.get_applicable_types("IfcFlowTerminal")[-1] == "IfcDistributionElementType"
+        assert subject.get_applicable_types("IfcDistributionFlowElement")[-1] == "IfcDistributionElementType"
+        assert "IfcTypeProduct" not in subject.get_applicable_types("IfcFlowTerminal")
+
+    def test_an_occurrence_with_a_rule_rejects_the_generic_type(self):
+        assert subject.get_applicable_types("IfcAirTerminal") == ["IfcAirTerminalType"]
+
+    def test_a_rule_naming_a_type_with_subtypes_accepts_the_subtypes(self):
+        assert subject.get_applicable_types("IfcDeepFoundation", schema="IFC4X3") == [
+            "IfcDeepFoundationType",
+            "IfcCaissonFoundationType",
+            "IfcPileType",
+        ]
+        assert subject.get_applicable_types("IfcPile", schema="IFC4X3") == ["IfcPileType"]
 
     def test_passing_an_instance(self):
         wall = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
@@ -64,6 +79,10 @@ class TestGetApplicableTypesIFC2X3(test.bootstrap.IFC2X3):
         ]
         assert subject.get_applicable_types("IfcDoor", schema="IFC2X3") == ["IfcDoorStyle"]
         assert subject.get_applicable_types("IfcStair", schema="IFC2X3") == ["IfcTypeProduct"]
+        assert subject.get_applicable_types("IfcMechanicalFastener", schema="IFC2X3") == [
+            "IfcMechanicalFastenerType",
+            "IfcFastenerType",
+        ]
 
 
 class TestGetApplicableEntities(test.bootstrap.IFC4):
@@ -76,6 +95,13 @@ class TestGetApplicableEntities(test.bootstrap.IFC4):
     def test_the_primary_occurrence_comes_first(self):
         assert subject.get_applicable_entities("IfcPumpType")[0].ifc_class == "IfcPump"
         assert subject.get_applicable_entities("IfcFurnitureType")[0].ifc_class == "IfcFurniture"
+
+    def test_a_generic_type_types_the_ruleless_subclasses_of_its_occurrence(self):
+        entities = subject.get_applicable_entities("IfcDistributionElementType")
+        assert entities[0].ifc_class == "IfcDistributionElement"
+        classes = {e.ifc_class for e in entities}
+        assert {"IfcFlowTerminal", "IfcDistributionFlowElement", "IfcDistributionControlElement"} <= classes
+        assert "IfcAirTerminal" not in classes
 
     def test_a_generic_type_product_types_products_without_a_rule_only(self):
         classes = {e.ifc_class for e in subject.get_applicable_entities("IfcTypeProduct")}
@@ -132,6 +158,13 @@ class TestIsApplicable(test.bootstrap.IFC4):
         wall_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWallType")
         assert subject.is_applicable(wall_type, wall) is True
         assert subject.is_applicable(wall_type, door) is False
+
+    def test_a_generic_type_on_a_ruleless_subclass(self):
+        terminal = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcFlowTerminal")
+        air_terminal = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcAirTerminal")
+        generic_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcDistributionElementType")
+        assert subject.is_applicable(generic_type, terminal) is True
+        assert subject.is_applicable(generic_type, air_terminal) is False
 
     def test_applicable_occurrence_is_honoured(self):
         wall = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")

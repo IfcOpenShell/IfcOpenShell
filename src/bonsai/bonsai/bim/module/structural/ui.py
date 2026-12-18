@@ -275,6 +275,40 @@ class BIM_PT_structural_member(Panel):
             row.label(text=StructuralMemberData.data["active_object_class"] or "Structural Member")
 
 
+class BIM_PT_structural_member_building_elements(Panel):
+    bl_label = "Building Elements"
+    bl_idname = "BIM_PT_structural_member_building_elements"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "object"
+    bl_order = 1
+    bl_parent_id = "BIM_PT_tab_object_structural"
+
+    @classmethod
+    def poll(cls, context):
+        if not (obj := context.active_object) or not tool.Ifc.get():
+            return False
+        element = tool.Ifc.get_entity(obj)
+        return bool(element and element.is_a("IfcStructuralMember"))
+
+    def draw(self, context):
+        if not StructuralMemberData.is_loaded:
+            StructuralMemberData.load()
+        elements = StructuralMemberData.data["building_elements"]
+
+        row = self.layout.row(align=True)
+        row.label(text=f"{len(elements)} Linked" if elements else "No Building Elements Linked", icon="LINKED")
+        row.operator("bim.assign_structural_building_elements", text="", icon="ADD")
+        for element in elements:
+            row = self.layout.row(align=True)
+            row.label(text=element["label"], icon="OBJECT_DATA")
+            op = row.operator("bim.select_entity", text="", icon="RESTRICT_SELECT_OFF")
+            op.ifc_id = element["id"]
+            if element["can_unassign"]:
+                op = row.operator("bim.unassign_structural_building_element", text="", icon="X")
+                op.element = element["id"]
+
+
 def get_load_case_eye(load_case: int) -> str:
     """An open eye for the load case whose loads are shown, closed for the others"""
     props = tool.Structural.get_structural_props()
@@ -470,6 +504,14 @@ class BIM_PT_structural_analysis_models(Panel):
             text=f"{StructuralAnalysisModelsData.data['total_models']} Structural Analysis Models Found",
             icon="MOD_SIMPLIFY",
         )
+        if tool.Structural.get_structural_items_layer_collection():
+            is_visible = tool.Structural.are_structural_items_visible()
+            op = row.operator(
+                "bim.toggle_structural_items",
+                text="",
+                icon="HIDE_OFF" if is_visible else "HIDE_ON",
+            )
+            op.is_visible = not is_visible
         if self.props.is_editing:
             row.operator("bim.add_structural_analysis_model", text="", icon="ADD")
             row.operator("bim.disable_structural_analysis_model_editing_ui", text="", icon="CANCEL")
@@ -478,6 +520,12 @@ class BIM_PT_structural_analysis_models(Panel):
 
         if current_model := StructuralAnalysisModelsData.data["current_model"]:
             self.layout.label(text=f"Current Model: {current_model['name']}", icon="RADIOBUT_ON")
+
+        if total := StructuralAnalysisModelsData.data["total_items_in_no_model"]:
+            row = self.layout.row(align=True)
+            row.label(text=f"{total} Structural Items in No Model", icon="ERROR")
+            op = row.operator("bim.select_structural_analysis_model_items", text="", icon="RESTRICT_SELECT_OFF")
+            op.structural_analysis_model = 0
 
         if self.props.is_editing:
             self.layout.template_list(
@@ -537,6 +585,8 @@ class BIM_UL_structural_analysis_models(UIList):
                 )
                 op.structural_analysis_model = item.ifc_definition_id
             row.label(text=item.name)
+            op = row.operator("bim.select_structural_analysis_model_items", text="", icon="RESTRICT_SELECT_OFF")
+            op.structural_analysis_model = item.ifc_definition_id
 
             if data.active_structural_analysis_model_id == item.ifc_definition_id:
                 row.operator("bim.edit_structural_analysis_model", text="", icon="CHECKMARK")
@@ -576,9 +626,23 @@ def draw_apply_load_button(layout: bpy.types.UILayout, props, group_id: int) -> 
         text = f"Apply to {', '.join(names)}"
     else:
         text = f"Apply to {len(names)} items"
+    # The axes and length of a line or area load belong to each applied load, so they are chosen here.
+    is_line_or_area_load = bool(load) and load.is_a() in (
+        "IfcStructuralLoadLinearForce",
+        "IfcStructuralLoadPlanarForce",
+    )
+    if is_line_or_area_load:
+        layout.row().prop(props, "apply_load_axes", expand=True)
+        if props.apply_load_axes == "GLOBAL_COORDS":
+            area = load.is_a("IfcStructuralLoadPlanarForce")
+            layout.prop(props, "apply_load_projected", text="Per Projected Area" if area else "Per Projected Length")
     row = layout.row(align=True)
     row.enabled = bool(targets)
-    row.operator("bim.add_structural_activity", text=text, icon="ADD").load_group = group_id
+    op = row.operator("bim.add_structural_activity", text=text, icon="ADD")
+    op.load_group = group_id
+    if is_line_or_area_load:
+        op.axes = props.apply_load_axes
+        op.projected = props.apply_load_projected
 
 
 class BIM_PT_structural_load_cases(Panel):
@@ -617,6 +681,7 @@ class BIM_PT_structural_load_cases(Panel):
             "bim.show_structural_load_case", text="", icon=get_load_case_eye(load_case["id"]), emboss=False
         )
         op.load_case = load_case["id"]
+        row.operator("bim.duplicate_structural_load_case", text="", icon="DUPLICATE").load_case = load_case["id"]
 
         if self.props.active_load_case_id and self.props.active_load_case_id == load_case["id"]:
             row.operator("bim.edit_structural_load_case", text="", icon="CHECKMARK")
@@ -850,10 +915,6 @@ class BIM_PT_show_structural_activities(Panel):
         row.prop(self.props, "force_display")
         row = self.layout.row(align=True)
         row.prop(self.props, "force_scale")
-        row.prop(self.props, "show_force_angles")
-        if self.props.show_force_angles:
-            row = self.layout.row(align=True)
-            row.prop(self.props, "angle_reference")
         row = self.layout.row(align=True)
         row.prop(self.props, "force_decimals")
         row.prop(self.props, "angle_decimals")
@@ -911,6 +972,22 @@ class BIM_PT_structural_loads(Panel):
 
         if self.props.active_structural_load_id:
             bonsai.bim.helper.draw_attributes(self.props.structural_load_attributes, self.layout)
+            parts = StructuralLoadsData.data["configurations"].get(self.props.active_structural_load_id)
+            if parts is not None:
+                self.draw_configuration_ui(parts)
+
+    def draw_configuration_ui(self, parts: list[dict]) -> None:
+        """What a load configuration is made of: each load, where it is, and its values"""
+        box = self.layout.box()
+        box.label(text=f"{len(parts)} Load{'s' if len(parts) != 1 else ''} in This Configuration", icon="ANIM_DATA")
+        for part in parts:
+            title = part["ifc_class"].removeprefix("IfcStructuralLoad")
+            if part["name"]:
+                title += f" {part['name']}"
+            if part["location"]:
+                title = f"At {part['location']}: {title}"
+            box.label(text=title)
+            box.row().label(text=part["values"], icon="BLANK1")
 
 
 class BIM_UL_structural_loads(UIList):
@@ -923,10 +1000,16 @@ class BIM_UL_structural_loads(UIList):
         icon,
         active_data,
         active_propname,
+        index=0,
     ):
         if item:
             row = layout.row(align=True)
-            row.label(text=f"{item.name} ({item.number_of_inverse_references})")
+            op = row.operator(
+                "bim.select_structural_load_items",
+                text=f"{item.name} ({item.number_of_inverse_references})",
+                emboss=False,
+            )
+            op.index = index
             row.label(text=StructuralLoadsData.data["load_classes"][item.ifc_definition_id])
 
             if data.active_structural_load_id == item.ifc_definition_id:

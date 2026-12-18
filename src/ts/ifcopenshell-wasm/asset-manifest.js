@@ -1,10 +1,5 @@
 
-import initModule from './wasm/ifcopenshell_wasm.mjs';
-import { createIfcOpenShellModule } from './wasm/ifcopenshell_api.mjs';
-
-export { createIfcOpenShellModule, initModule };
-export const wasmUrl = new URL('./wasm/ifcopenshell_wasm.wasm', import.meta.url).href;
-export const pluginBaseUrl = import.meta.url;
+export { createIfcOpenShellModule, initModule, wasmUrl, pluginBaseUrl } from './core.js';
 export const manifest = {
   "schema": {
     "ifc2x3": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc2x3.wasm", import.meta.url).href },
@@ -13,7 +8,7 @@ export const manifest = {
   },
   "kernel": {
     "cgal": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_cgal.wasm", import.meta.url).href },
-    "cgalsimple": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_cgalsimple.wasm", import.meta.url).href },
+    "cgal-simple": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_cgalsimple.wasm", import.meta.url).href },
     "opencascade": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_opencascade.wasm", import.meta.url).href },
     "manifold": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_manifold.wasm", import.meta.url).href },
     "passthrough": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_passthrough.wasm", import.meta.url).href },
