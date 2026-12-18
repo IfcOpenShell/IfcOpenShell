@@ -35,6 +35,7 @@ import math
 
 import ifcopenshell
 import ifcopenshell.guid
+import ifcopenshell.util.unit
 
 # The box: plan X by Y, height H, shells of thickness T.
 BOX_X, BOX_Y, BOX_H, BOX_T = 6.0, 4.0, 3.0, 0.2
@@ -152,8 +153,29 @@ class Builder:
     def _edge(self, a, b):
         return self.f.create_entity("IfcEdge", EdgeStart=self.vertex(a), EdgeEnd=self.vertex(b))
 
-    def panel(self, name, corners, normal, x_axis, thickness):
-        """A shell over the corners, counter-clockwise seen from the side the normal points to."""
+    def surface_connection(self, name, corners, normal, x_axis, condition, related):
+        """A surface connection over the corners, counter-clockwise seen from the side the normal points to.
+        related: (member, relationship condition specification) pairs."""
+        connection = self.f.create_entity(
+            "IfcStructuralSurfaceConnection",
+            GlobalId=self.guid(),
+            Name=name,
+            ObjectPlacement=self.placement,
+            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
+            AppliedCondition=self.condition(condition, "face"),
+        )
+        for member, spec in related:
+            self.f.create_entity(
+                "IfcRelConnectsStructuralMember",
+                GlobalId=self.guid(),
+                RelatingStructuralMember=member,
+                RelatedStructuralConnection=connection,
+                AppliedCondition=self.condition(spec, "face"),
+            )
+        self.items.append(connection)
+        return connection
+
+    def _face(self, corners, normal, x_axis):
         f = self.f
         edges = [
             f.create_entity("IfcOrientedEdge", EdgeElement=self._edge(a, b), Orientation=True)
@@ -178,12 +200,17 @@ class Builder:
             FaceSurface=plane,
             SameSense=True,
         )
+        return face
+
+    def panel(self, name, corners, normal, x_axis, thickness):
+        """A shell over the corners, counter-clockwise seen from the side the normal points to."""
+        f = self.f
         member = f.create_entity(
             "IfcStructuralSurfaceMember",
             GlobalId=self.guid(),
             Name=name,
             ObjectPlacement=self.placement,
-            Representation=self._topology("Face", face),
+            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
             PredefinedType="SHELL",
             Thickness=thickness,
         )
@@ -222,11 +249,16 @@ class Builder:
         )
 
     def condition(self, spec, kind):
-        """An IfcBoundaryEdgeCondition (kind "edge") or IfcBoundaryNodeCondition (kind "node"), or None."""
+        """An IfcBoundaryFaceCondition (kind "face", of the specification's translations), IfcBoundaryEdgeCondition
+        (kind "edge") or IfcBoundaryNodeCondition (kind "node"), or None."""
         values = _dof(spec)
         if values is None:
             return None
-        if kind == "edge":
+        if kind == "face":
+            names = [f"TranslationalStiffnessByArea{a}" for a in "XYZ"]
+            measures = ["IfcModulusOfSubgradeReactionMeasure"] * 3
+            entity = "IfcBoundaryFaceCondition"
+        elif kind == "edge":
             names = [f"TranslationalStiffnessByLength{a}" for a in "XYZ"] + [
                 f"RotationalStiffnessByLength{a}" for a in "XYZ"
             ]
@@ -459,13 +491,35 @@ def box(
 PLATE_A, PLATE_T, PLATE_PRESSURE = 4.0, 0.1, 10.0e3
 
 
-def plate() -> ifcopenshell.file:
+def plate(
+    post: float | None = None,
+    edge_offset: float = 0.0,
+    level: float = 0.0,
+    past: float = 0.0,
+    cross: str | None = None,
+) -> ifcopenshell.file:
+    """The plate lies at z = level. With post, a pinned point support under the plate's centre, that far below it.
+    With edge_offset, the support along the first edge is drawn that far outside it, as a file written with
+    rounding can draw it. With past, the support along the first edge runs that far past both its corners. With
+    cross, two pinned line supports cross under the plate's centre, stopping half a metre short of its edges:
+    "through" draws each as one line, "halves" as two lines meeting at the centre."""
     b = Builder("Simply supported plate")
-    a = PLATE_A
-    corners = [(0, 0, 0), (a, 0, 0), (a, a, 0), (0, a, 0)]
+    a, z = PLATE_A, level
+    corners = [(0, 0, z), (a, 0, z), (a, a, z), (0, a, z)]
     panel = b.panel("Plate", corners, (0, 0, 1), (1, 0, 0), PLATE_T)
     for i, (p, q) in enumerate(zip(corners, corners[1:] + corners[:1])):
+        if i == 0:
+            p, q = (p[0] - past, p[1] - edge_offset, p[2]), (q[0] + past, q[1] - edge_offset, q[2])
         b.curve_connection(f"Edge {i}", p, q, (0, 0, 1), "pinned", [(panel, "none")])
+    if post is not None:
+        b.point_connection("Post", (a / 2, a / 2, z - post), "pinned", [(panel, "none")])
+    if cross is not None:
+        c, e = a / 2, 0.5
+        lines = [((e, c, z), (a - e, c, z)), ((c, e, z), (c, a - e, z))]
+        if cross == "halves":
+            lines = [(p, (c, c, z)) for p, _ in lines] + [((c, c, z), q) for _, q in lines]
+        for i, (p, q) in enumerate(lines):
+            b.curve_connection(f"Cross {i}", p, q, (0, 0, 1), "pinned", [(panel, "none")])
     b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -PLATE_PRESSURE))])
     return b.finish()
 
@@ -576,22 +630,145 @@ def stacked_walls() -> ifcopenshell.file:
 
 
 # A frame of a column and a beam, rigidly joined, the column clamped at its base and the beam loaded at its tip:
-# one load case. Square sections, so that the bending stiffness does not depend on the section's axes.
+# one load case. Square sections, so that the bending stiffness does not depend on the section's axes. With
+# overrun, the beam starts that far behind the knee, as a file written with rounding can draw it.
 FRAME_SPAN, FRAME_HEIGHT, FRAME_SIDE, FRAME_LOAD = 3.0, 4.0, 0.3, 10.0e3
 
 
-def frame() -> ifcopenshell.file:
+def frame(overrun: float = 0.0) -> ifcopenshell.file:
     b = Builder("Frame")
     l, h = FRAME_SPAN, FRAME_HEIGHT
     profile = b.f.create_entity(
         "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
     )
     column = b.beam("Column", (0, 0, 0), (0, 0, h), (1, 0, 0), profile)
-    beam = b.beam("Beam", (0, 0, h), (l, 0, h), (0, 0, 1), profile)
+    beam = b.beam("Beam", (-overrun, 0, h), (l, 0, h), (0, 0, 1), profile)
     b.point_connection("Base", (0, 0, 0), "fixed", [(column, "none")])
     b.point_connection("Knee", (0, 0, h), "none", [(column, "none"), (beam, "none")])
     tip = b.point_connection("Tip", (l, 0, h), "none", [(beam, "none")])
     b.load_case("LC1", [(tip, "point", (0.0, 0.0, -FRAME_LOAD))])
+    return b.finish()
+
+
+# A beam over two equal spans on three pinned supports, the first also holding its twist, with a point load at the
+# middle of each span: the end supports carry 5/16 of a load each and the middle one 11/8. With beside, the middle
+# support is drawn that far beside the beam, as a file written with rounding can draw it. With crossing, the middle
+# support is a line support across the beam, 2 long, drawn that far above it; with sleeper as well, a second beam
+# lies along the whole line support, tied to it, and carries nothing.
+SPANS_L, SPANS_LOAD = 3.0, 10.0e3
+
+
+def two_spans(beside: float = 0.0, crossing: bool = False, sleeper: bool = False) -> ifcopenshell.file:
+    b = Builder("Two spans")
+    l = SPANS_L
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beam = b.beam("Beam", (0, 0, 0), (2 * l, 0, 0), (0, 0, 1), profile)
+    b.point_connection("A", (0, 0, 0), "dof:t,t,t,t,f,f", [(beam, "none")])
+    if crossing:
+        a, c = (l, -1.0, beside), (l, 1.0, beside)
+        related = [(beam, "none")] + ([(b.beam("Sleeper", a, c, (0, 0, 1), profile), "none")] if sleeper else [])
+        b.curve_connection("B", a, c, (0, 0, 1), "pinned", related)
+    else:
+        b.point_connection("B", (l, beside, 0), "pinned", [(beam, "none")])
+    b.point_connection("C", (2 * l, 0, 0), "pinned", [(beam, "none")])
+    loads = [
+        b.point_connection(name, (x, 0, 0), "none", [(beam, "none")]) for name, x in (("P1", l / 2), ("P2", 1.5 * l))
+    ]
+    b.load_case("LC1", [(point, "point", (0.0, 0.0, -SPANS_LOAD)) for point in loads])
+    return b.finish()
+
+
+# A beam pinned at one end, its other end lying along part of a fixed line support that runs on past it, with a
+# point load at the middle of its span: the line support clamps the beam where it starts, so the end support
+# carries 5/16 of the load and the line support 11/16. With rest, a second beam lies along the rest of the line
+# and carries nothing; without, the line runs past the beam alone.
+PROPPED_L, PROPPED_S, PROPPED_PAST, PROPPED_LOAD = 3.0, 1.0, 1.0, 10.0e3
+
+
+def propped_beam(rest: bool = True) -> ifcopenshell.file:
+    b = Builder("Propped beam")
+    l, s = PROPPED_L, PROPPED_S
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beam = b.beam("Beam", (0, 0, 0), (l + s, 0, 0), (0, 0, 1), profile)
+    b.point_connection("A", (0, 0, 0), "dof:t,t,t,t,f,f", [(beam, "none")])
+    related = [(beam, "none")]
+    if rest:
+        related.append((b.beam("Rest", (l + s, 0, 0), (l + s + PROPPED_PAST, 0, 0), (0, 0, 1), profile), "none"))
+    b.curve_connection("B", (l, 0, 0), (l + s + PROPPED_PAST, 0, 0), (0, 0, 1), "fixed", related)
+    load = b.point_connection("P", (l / 2, 0, 0), "none", [(beam, "none")])
+    b.load_case("LC1", [(load, "point", (0.0, 0.0, -PROPPED_LOAD))])
+    return b.finish()
+
+
+# Two beams end to end along a fixed line support, each joined to it by a spring of SPRUNG_K by length along z
+# (rigid along x and y and in twist), under a uniform load: each settles by SPRUNG_LOAD / SPRUNG_K everywhere.
+SPRUNG_L, SPRUNG_K, SPRUNG_LOAD = 2.0, 1.0e7, 10.0e3
+
+
+def sprung_beams() -> ifcopenshell.file:
+    b = Builder("Two beams on a sprung line")
+    l = SPRUNG_L
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beams = [b.beam(name, (x, 0, 0), (x + l, 0, 0), (0, 0, 1), profile) for name, x in (("Left", 0), ("Right", l))]
+    relation = f"dof:t,t,k={SPRUNG_K},t,f,f"
+    b.curve_connection("Line", (0, 0, 0), (2 * l, 0, 0), (0, 0, 1), "fixed", [(beam, relation) for beam in beams])
+    b.load_case("LC1", [(beam, "line", (0.0, 0.0, -SPRUNG_LOAD)) for beam in beams])
+    return b.finish()
+
+
+# A beam whose root lies on a surface support holding its translations, with a point load at its tip. A point
+# connection at the root holds its twist alone, which the surface support does not.
+ROOTED_L, ROOTED_C, ROOTED_LOAD = 3.0, 1.0, 10.0e3
+
+
+def rooted_beam(support="pinned", relation="none") -> ifcopenshell.file:
+    b = Builder("Beam rooted on a surface support")
+    l, c = ROOTED_L, ROOTED_C
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beam = b.beam("Beam", (0, 0, 0), (l, 0, 0), (0, 0, 1), profile)
+    ground = [(0, -0.5, 0), (c, -0.5, 0), (c, 0.5, 0), (0, 0.5, 0)]
+    b.surface_connection("Ground", ground, (0, 0, 1), (1, 0, 0), support, [(beam, relation)])
+    b.point_connection("Twist", (0, 0, 0), "dof:f,f,f,t,f,f", [(beam, "none")])
+    tip = b.point_connection("Tip", (l, 0, 0), "none", [(beam, "none")])
+    b.load_case("LC1", [(tip, "point", (0.0, 0.0, -ROOTED_LOAD))])
+    return b.finish()
+
+
+# A slab cantilevered from two surface supports side by side, holding its translations, the first under
+# x = 0 to 1 and the second under x = 1 to 2, under a uniform pressure. With held, a curve support along its edge at
+# x = 0, a curve support across the border of the two at y = 1, from x = 0 to 1.5, and a post at (0.5, 0.5) also
+# hold it, on nodes the surface supports hold; without, the same connections hold nothing and only join the slab,
+# so that the mesh is the same. Both have a column under the slab at (1.5, 1.5), pinned at its foot. With past, the
+# first surface support runs that far past the slab's edge at x = 0.
+GROUND_X, GROUND_Y, GROUND_T, GROUND_PRESSURE = 4.0, 2.0, 0.2, 10.0e3
+
+
+def grounded_slab(held: bool = True, past: float = 0.0) -> ifcopenshell.file:
+    b = Builder("Slab on two surface supports")
+    x, y = GROUND_X, GROUND_Y
+    slab = b.panel("Slab", [(0, 0, 0), (x, 0, 0), (x, y, 0), (0, y, 0)], (0, 0, 1), (1, 0, 0), GROUND_T)
+    for name, (x0, x1) in (("Ground 1", (-past, 1.0)), ("Ground 2", (1.0, 2.0))):
+        corners = [(x0, 0, 0), (x1, 0, 0), (x1, y, 0), (x0, y, 0)]
+        b.surface_connection(name, corners, (0, 0, 1), (1, 0, 0), "pinned", [(slab, "none")])
+    condition = "pinned" if held else "none"
+    b.curve_connection("Edge", (0, 0, 0), (0, y, 0), (0, 0, 1), condition, [(slab, "none")])
+    b.curve_connection("Line", (0, y / 2, 0), (1.5, y / 2, 0), (0, 0, 1), condition, [(slab, "none")])
+    b.point_connection("Post", (0.5, 0.5, 0), condition, [(slab, "none")])
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    column = b.beam("Column", (1.5, 1.5, -3.0), (1.5, 1.5, 0), (1, 0, 0), profile)
+    b.point_connection("Joint", (1.5, 1.5, 0), "none", [(slab, "none"), (column, "none")])
+    b.point_connection("Foot", (1.5, 1.5, -3.0), "pinned", [(column, "none")])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -GROUND_PRESSURE))])
     return b.finish()
 
 
@@ -658,3 +835,144 @@ def tilted_panel(angle=TILT_ANGLE) -> ifcopenshell.file:
     b.curve_connection("Base", corners[0], corners[1], (0, 0, 1), "fixed", [(panel, "none")])
     b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -TILT_PRESSURE), "projected")])
     return b.finish()
+
+
+def every_kind() -> ifcopenshell.file:
+    """A model with a value of every kind ifc2ca reads, for the reading of units, not for an analysis: lengths (its
+    topology and placements, a thickness, an I-shape's dimensions and an eccentricity), section values stated in a
+    property set, a modulus and a density, springs at a point, along a line and over a surface, and point, line and
+    planar loads with moments, under self-weight."""
+    b = Builder("Every kind of value")
+    f = b.f
+    profile = f.create_entity(
+        "IfcIShapeProfileDef",
+        ProfileType="AREA",
+        ProfileName="I",
+        OverallWidth=0.15,
+        OverallDepth=0.3,
+        WebThickness=0.0071,
+        FlangeThickness=0.0107,
+    )
+    # MomentOfInertiaZ and TorsionalConstantX come from the shape.
+    f.create_entity(
+        "IfcProfileProperties",
+        Name="Pset_ProfileMechanical",
+        ProfileDefinition=profile,
+        Properties=[
+            b._property("CrossSectionArea", 5.38e-3, "IfcAreaMeasure"),
+            b._property("MomentOfInertiaY", 8.36e-5, "IfcMomentOfInertiaMeasure"),
+            b._property("WarpingConstant", 1.26e-7, "IfcWarpingConstantMeasure"),
+        ],
+    )
+    beam = b.beam("Beam", (0, 0, 0), (4, 0, 0), (0, 0, 1), profile)
+    corners = [(0, 1, 0), (4, 1, 0), (4, 3, 0), (0, 3, 0)]
+    slab = b.panel("Slab", corners, (0, 0, 1), (1, 0, 0), 0.2)
+    b.point_connection("Spring", (0, 0, 0), "spring:1e7:1e6", [(beam, "none")])
+    b.point_connection("Offset", (4, 0, -0.3), "pinned", [(beam, "none", 4.0)])
+    point = b.point_connection("Point", (2, 0, 0), "none", [(beam, "none")])
+    b.curve_connection("Edge", (0, 3, 0), (4, 3, 0), (0, 0, 1), "dof:k=1e6,t,k=2e6,t,f,k=3e5", [(slab, "none")])
+    b.surface_connection("Ground", corners, (0, 0, 1), (1, 0, 0), "spring:5e6:0", [(slab, "none")])
+    actions = [(point, "point", (1e3, 0.0, -5e3)), (beam, "line", (0.0, 0.0, -2e3))]
+    b.load_case("LC1", actions + [(slab, "planar", (0.0, 0.0, -3e3), "projected")], self_weight=(0.0, 0.0, -1.0))
+    for load in f.by_type("IfcStructuralLoadSingleForce"):
+        load.MomentY = 2e3
+    for load in f.by_type("IfcStructuralLoadLinearForce"):
+        load.LinearMomentX = 500.0
+    return b.finish()
+
+
+# Every kind of value restated (restated): its measure type and what one of its new unit is in SI.
+RESTATED = (
+    ("IfcLengthMeasure", 1e-3),
+    ("IfcPlaneAngleMeasure", math.pi / 180),
+    ("IfcForceMeasure", 1e3),
+    ("IfcTorqueMeasure", 1e3),
+    ("IfcLinearForceMeasure", 1e3),
+    ("IfcLinearMomentMeasure", 1e3),
+    ("IfcPlanarForceMeasure", 1e3),
+    ("IfcModulusOfElasticityMeasure", 1e6),
+    ("IfcShearModulusMeasure", 1e6),
+    ("IfcMassDensityMeasure", 1e3),
+    ("IfcAreaMeasure", 1e-6),
+    ("IfcMomentOfInertiaMeasure", 1e-12),
+    ("IfcWarpingConstantMeasure", 1e-18),
+    ("IfcLinearStiffnessMeasure", 1e6),
+    ("IfcRotationalStiffnessMeasure", 1e3),
+    ("IfcModulusOfLinearSubgradeReactionMeasure", 1e3),
+    ("IfcModulusOfRotationalSubgradeReactionMeasure", 1e3),
+    ("IfcModulusOfSubgradeReactionMeasure", 1e3),
+)
+
+
+def restated(ifc_file: ifcopenshell.file) -> ifcopenshell.file:
+    """A copy of the model with every value restated, and the project's units changed to match: lengths in mm,
+    angles in degrees, forces in kN, moments in kN.m, line loads in kN/m and kN.m/m, pressures in kN/m2, moduli in
+    N/mm2, densities in t/m3, section values in mm2, mm4 and mm6, and springs in kN/mm, kN.m/rad, kN/m2, kN/rad and
+    kN/m3. Each value is written to 12 digits, as a file states it: 0.3 m as 300 mm. ifc2ca must read it as the
+    original."""
+    f = ifcopenshell.file.from_string(ifc_file.to_string())
+
+    def restate(value, factor):
+        if isinstance(value, tuple):
+            return tuple(restate(v, factor) for v in value)
+        return float(f"{value / factor:.12g}")
+
+    for measure, factor in RESTATED:
+        for element, attribute, value in list(ifcopenshell.util.unit.iter_element_and_attributes_per_type(f, measure)):
+            if isinstance(value, ifcopenshell.entity_instance):
+                value.wrappedValue = restate(value.wrappedValue, factor)
+            else:
+                setattr(element, attribute.name(), restate(value, factor))
+
+    def si(kind, name, prefix=None):
+        return f.create_entity("IfcSIUnit", UnitType=kind, Name=name, Prefix=prefix)
+
+    def derived(kind, *elements):
+        return f.create_entity(
+            "IfcDerivedUnit",
+            UnitType=kind,
+            Elements=[f.create_entity("IfcDerivedUnitElement", Unit=u, Exponent=e) for u, e in elements],
+        )
+
+    mm, m, kn, n, rad = (
+        si("LENGTHUNIT", "METRE", "MILLI"),
+        si("LENGTHUNIT", "METRE"),
+        si("FORCEUNIT", "NEWTON", "KILO"),
+        si("FORCEUNIT", "NEWTON"),
+        si("PLANEANGLEUNIT", "RADIAN"),
+    )
+    degree = f.create_entity(
+        "IfcConversionBasedUnit",
+        Dimensions=f.create_entity("IfcDimensionalExponents", 0, 0, 0, 0, 0, 0, 0),
+        UnitType="PLANEANGLEUNIT",
+        Name="degree",
+        ConversionFactor=f.create_entity(
+            "IfcMeasureWithUnit",
+            ValueComponent=f.create_entity("IfcPlaneAngleMeasure", math.pi / 180),
+            UnitComponent=rad,
+        ),
+    )
+    units = [
+        mm,
+        degree,
+        kn,
+        derived("TORQUEUNIT", (kn, 1), (m, 1)),
+        derived("LINEARFORCEUNIT", (kn, 1), (m, -1)),
+        derived("LINEARMOMENTUNIT", (kn, 1), (m, 1), (m, -1)),
+        derived("PLANARFORCEUNIT", (kn, 1), (m, -2)),
+        derived("MODULUSOFELASTICITYUNIT", (n, 1), (mm, -2)),
+        derived("SHEARMODULUSUNIT", (n, 1), (mm, -2)),
+        derived("MASSDENSITYUNIT", (si("MASSUNIT", "GRAM", "MEGA"), 1), (m, -3)),
+        si("AREAUNIT", "SQUARE_METRE", "MILLI"),
+        derived("MOMENTOFINERTIAUNIT", (mm, 4)),
+        derived("WARPINGCONSTANTUNIT", (mm, 6)),
+        derived("LINEARSTIFFNESSUNIT", (kn, 1), (mm, -1)),
+        derived("ROTATIONALSTIFFNESSUNIT", (kn, 1), (m, 1), (rad, -1)),
+        derived("MODULUSOFLINEARSUBGRADEREACTIONUNIT", (kn, 1), (m, -2)),
+        derived("MODULUSOFROTATIONALSUBGRADEREACTIONUNIT", (kn, 1), (rad, -1)),
+        derived("MODULUSOFSUBGRADEREACTIONUNIT", (kn, 1), (m, -3)),
+    ]
+    (assignment,) = f.by_type("IfcUnitAssignment")
+    kinds = {unit.UnitType for unit in units}
+    assignment.Units = [u for u in assignment.Units if getattr(u, "UnitType", None) not in kinds] + units
+    return f

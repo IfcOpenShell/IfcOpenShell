@@ -20,15 +20,16 @@
 
 """A load case's SelfWeightCoefficients load every member with its own weight: per length along a curve member,
 density times g times the section's area, and per area over a surface member, density times g times its
-thickness, along the coefficients in global axes, with g = 9.81 m/s2 taken as the weight of the model's mass unit
-in its force unit. The load conversion check counts the weight in the IFC's own totals. The analysis is checked in
+thickness, along the coefficients in global axes, with g = 9.81 m/s2, as every value is read in SI units
+(units.py). The load conversion check counts the weight in the IFC's own totals. The analysis is checked in
 test_codeaster.py."""
 
 import ifcopenshell.api.unit
 import pytest
 
 from ifc2ca import Ifc2CA
-from ifc2ca.ifc2ca import GRAVITY, Ifc2CAError
+from ifc2ca.errors import Ifc2CAError
+from ifc2ca.loads import GRAVITY
 
 
 def _parse(ifc_file):
@@ -81,46 +82,48 @@ def _si(ifc_file, unit_type, name, prefix=None):
     return ifc_file.create_entity("IfcSIUnit", UnitType=unit_type, Prefix=prefix, Name=name)
 
 
-def test_g_does_not_depend_on_the_length_unit(shells):
-    # Millimetres with kilograms and newtons: a kilogram weighs g newtons, so the weight per area is rho g t in
-    # N per square millimetre whatever the length unit.
+def _derived(ifc_file, unit_type, *elements):
+    return ifc_file.create_entity(
+        "IfcDerivedUnit",
+        UnitType=unit_type,
+        Elements=[ifc_file.create_entity("IfcDerivedUnitElement", Unit=u, Exponent=e) for u, e in elements],
+    )
+
+
+def _set_density(ifc_file, value):
+    prop = next(p for p in ifc_file.by_type("IfcPropertySingleValue") if p.Name == "MassDensity")
+    prop.NominalValue = ifc_file.create_entity("IfcMassDensityMeasure", value)
+
+
+def test_a_density_in_tonnes_per_cubic_metre_weighs_as_in_kilograms(shells):
+    # The panels' density stated in t/m3, as structural models often state it: the same weight.
     ifc_file = shells.l_panels(self_weight=True)
-    _with_units(ifc_file, LENGTHUNIT=_si(ifc_file, "LENGTHUNIT", "METRE", "MILLI"))
+    tonne, metre = _si(ifc_file, "MASSUNIT", "GRAM", "MEGA"), _si(ifc_file, "LENGTHUNIT", "METRE")
+    _with_units(ifc_file, MASSDENSITYUNIT=_derived(ifc_file, "MASSDENSITYUNIT", (tonne, 1), (metre, -3)))
+    _set_density(ifc_file, shells.STRIP["rho"] / 1000)
     loads = _by_name(_parse(ifc_file), "Slab")["loads"]["loadsLC"]
     assert loads["FZ"] == [pytest.approx(-shells.STRIP["rho"] * GRAVITY * shells.L_T)]
 
 
-def test_a_tonne_weighs_1000_g_newtons(shells):
-    # Millimetres, tonnes and newtons, as structural models often are.
-    ifc_file = shells.l_panels(self_weight=True)
-    _with_units(
-        ifc_file,
-        LENGTHUNIT=_si(ifc_file, "LENGTHUNIT", "METRE", "MILLI"),
-        MASSUNIT=_si(ifc_file, "MASSUNIT", "GRAM", "MEGA"),
-    )
-    loads = _by_name(_parse(ifc_file), "Slab")["loads"]["loadsLC"]
-    assert loads["FZ"] == [pytest.approx(-shells.STRIP["rho"] * GRAVITY * 1000 * shells.L_T)]
-
-
-def test_a_pound_weighs_a_pound_force(shells):
-    # Inches, pounds and pound-force: a pound weighs g times its kilograms over the newtons of a pound-force, one
-    # pound-force to three digits, so a beam weighs its density times its area in pound-force per inch. The
-    # factors are the ones the file states (IfcOpenShell's pound is 0.454 kg).
+def test_an_imperial_beam_weighs_in_newtons_per_metre(shells):
+    # Inches, and a density in pounds per cubic inch: ifc2ca reads both in SI, so the beam weighs its density in
+    # kg/m3 times g times its area in m2, in N/m. The pound is the kilograms the file states.
     b = shells.Builder("An imperial beam under its own weight")
     profile = b.f.create_entity("IfcRectangleProfileDef", ProfileType="AREA", ProfileName="R", XDim=6.0, YDim=12.0)
     beam = b.beam("Beam", (0, 0, 0), (120, 0, 0), (0, 0, 1), profile)
     b.point_connection("Fixed", (0, 0, 0), "fixed", [(beam, "none")])
     b.load_case("LC1", [], self_weight=(0.0, 0.0, -1.0))
     ifc_file = b.finish()
-    units = {
-        name: ifcopenshell.api.unit.add_conversion_based_unit(ifc_file, name=name) for name in ("inch", "pound", "lbf")
-    }
-    _with_units(ifc_file, LENGTHUNIT=units["inch"], MASSUNIT=units["pound"], FORCEUNIT=units["lbf"])
+    inch, pound = (ifcopenshell.api.unit.add_conversion_based_unit(ifc_file, name=n) for n in ("inch", "pound"))
+    _with_units(
+        ifc_file, LENGTHUNIT=inch, MASSDENSITYUNIT=_derived(ifc_file, "MASSDENSITYUNIT", (pound, 1), (inch, -3))
+    )
+    component = pound.ConversionFactor.UnitComponent
+    kilograms = pound.ConversionFactor.ValueComponent.wrappedValue * (1.0 if component.Prefix == "KILO" else 1e-3)
+    rho = shells.CONCRETE["rho"]
+    _set_density(ifc_file, rho * 0.0254**3 / kilograms)
     loads = _by_name(_parse(ifc_file), "Beam")["loads"]["loadsLC"]
-    kilograms, newtons = (units[n].ConversionFactor.ValueComponent.wrappedValue for n in ("pound", "lbf"))
-    pound_weighs = GRAVITY * kilograms / newtons
-    assert pound_weighs == pytest.approx(1.0, abs=2e-3)
-    assert loads["FZ"] == [pytest.approx(-shells.CONCRETE["rho"] * pound_weighs * 6.0 * 12.0)]
+    assert loads["FZ"] == [pytest.approx(-rho * GRAVITY * (6.0 * 0.0254) * (12.0 * 0.0254))]
 
 
 def test_a_case_without_self_weight_adds_none(shells):
@@ -129,10 +132,25 @@ def test_a_case_without_self_weight_adds_none(shells):
     assert data["load_cases"][0]["ifc_totals"][2] == pytest.approx(-shells.L_PRESSURE * shells.L_SPAN * shells.L_WIDTH)
 
 
-def test_a_material_without_density_is_refused_by_name(shells):
-    ifc_file = shells.l_panels(self_weight=True)
-    for prop in ifc_file.by_type("IfcPropertySingleValue"):
-        if prop.Name == "MassDensity":
-            prop.NominalValue = None
-    with pytest.raises(Ifc2CAError, match="MassDensity"):
+def _without_density(ifc_file):
+    props = [prop for prop in ifc_file.by_type("IfcPropertySingleValue") if prop.Name == "MassDensity"]
+    assert props
+    for prop in props:
+        prop.NominalValue = None
+    return ifc_file
+
+
+def test_a_material_without_density_is_refused_when_a_case_includes_self_weight(shells):
+    ifc_file = _without_density(shells.l_panels(self_weight=True))
+    (material,) = ifc_file.by_type("IfcMaterial")
+    with pytest.raises(Ifc2CAError) as raised:
         _parse(ifc_file)
+    message = str(raised.value)
+    assert message.startswith("Load case(s) LC1 include self-weight, and 1 material(s) state no MassDensity")
+    assert f"IfcMaterial #{material.id()} 'Material': " in message
+    assert "'Wall'" in message and "'Slab'" in message
+
+
+def test_a_material_without_density_is_read_when_no_case_includes_self_weight(shells):
+    data = _parse(_without_density(shells.l_panels()))
+    assert _by_name(data, "Wall")["loads"] is None

@@ -3,12 +3,12 @@ element = AFFE_CARA_ELEM(
     MODELE = model,
     POUTRE = (
         {%- for _, profile in profiles.items() %}
-        {%- if profile.properties %}
+        {%- if profile.section %}
         _F(
             GROUP_MA = {{ profile.groupNames }},
             SECTION = 'GENERALE',
             CARA = ('A', 'IY', 'IZ', 'JX'),
-            VALE = ({{ profile.properties.CrossSectionArea }}, {{ profile.properties.MomentOfInertiaY }}, {{ profile.properties.MomentOfInertiaZ }}, {{ profile.properties.TorsionalConstantX }})
+            VALE = ({{ profile.section.CrossSectionArea }}, {{ profile.section.MomentOfInertiaY }}, {{ profile.section.MomentOfInertiaZ }}, {{ profile.section.TorsionalConstantX }})
         ),
         {%- elif profile.type == "IfcRectangleProfileDef" and profile.ProfileType == "AREA" %}
         _F(
@@ -23,13 +23,6 @@ element = AFFE_CARA_ELEM(
             SECTION = 'RECTANGLE',
             CARA = ('HY', 'HZ', 'EPY', 'EPZ'),
             VALE = ({{ profile.XDim }}, {{ profile.YDim }}, {{ profile.WallThickness }}, {{ profile.WallThickness }})
-        ),
-        {%- else %}
-        _F(
-            GROUP_MA = {{ profile.groupNames }},
-            SECTION = 'GENERALE',
-            CARA = ('A', 'IY', 'IZ', 'JX'),
-            VALE = ({{ profile.properties.CrossSectionArea }}, {{ profile.properties.MomentOfInertiaY }}, {{ profile.properties.MomentOfInertiaZ }}, {{ profile.properties.TorsionalConstantX }})
         ),
         {%- endif %}
         {%- endfor %}
@@ -59,16 +52,6 @@ element = AFFE_CARA_ELEM(
             VALE = {{ conn.stiffnesses }},
             REPERE = 'LOCAL'
         ),
-        {%- if includeZeroLength1DSprings %}
-        {%- for rel in conn.related_members %}
-        _F(
-            GROUP_MA = {{ tuple([rel.springGroupName]) }},
-            CARA = 'K_TR_D_L',
-            VALE = {{ rel.stiffnesses }},
-            REPERE = 'LOCAL'
-        ),
-        {%- endfor %}
-        {%- endif %}
         {%- endfor %}
         {%- for conn in edgeConnections %}
         {%- for group, stiffnesses in conn.springs %}
@@ -79,18 +62,8 @@ element = AFFE_CARA_ELEM(
             REPERE = 'LOCAL'
         ),
         {%- endfor %}
-        {%- for rel in conn.related_members %}
-        {%- for group, stiffnesses in rel.springs %}
-        _F(
-            GROUP_MA = {{ tuple([group]) }},
-            CARA = 'K_TR_D_L',
-            VALE = {{ stiffnesses }},
-            REPERE = 'LOCAL'
-        ),
         {%- endfor %}
-        {%- endfor %}
-        {%- endfor %}
-    ),
+    ){% if line_springs %} + tuple(_F(**spring) for spring in line_springs){% endif %},
     ORIENTATION = (
         {%- for el in beamElements %}
         _F(
@@ -105,15 +78,6 @@ element = AFFE_CARA_ELEM(
             CARA = 'VECT_X_Y',
             VALE = {{ tuple(conn.orientation[0] + conn.orientation[1]) }}
         ),
-        {%- if includeZeroLength1DSprings %}
-        {%- for rel in conn.related_members %}
-        _F(
-            GROUP_MA = {{ tuple([rel.springGroupName]) }},
-            CARA = 'VECT_X_Y',
-            VALE = {{ tuple(rel.orientation[0] + rel.orientation[1]) }},
-        ),
-        {%- endfor %}
-        {%- endif %}
         {%- endfor %}
         {%- for conn in edgeConnections %}
         _F(

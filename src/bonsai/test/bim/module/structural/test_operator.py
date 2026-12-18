@@ -20,7 +20,12 @@ from mathutils import Vector
 
 import bonsai.bim.module.structural.ui as ui
 import bonsai.tool as tool
-from bonsai.bim.module.structural.data import LoadGroupDecorationData, StructuralLoadCasesData, StructuralLoadsData
+from bonsai.bim.module.structural.data import (
+    LoadGroupDecorationData,
+    StructuralLoadCasesData,
+    StructuralLoadsData,
+    StructuralMemberData,
+)
 from bonsai.bim.module.structural.decorator import LoadsDecorator
 from bonsai.bim.module.structural.operator import PickStructuralLoads, StructuralForceInput, get_load_unit_symbol
 from bonsai.bim.module.structural.ui import BIM_PT_structural_loads
@@ -128,6 +133,147 @@ class TestAddCurveItem(NewFile):
         )
         bpy.ops.bim.add_element(skip_dialog=True)
         assert tool.Ifc.get().by_type("IfcStructuralCurveMember")
+
+
+class TestLinkingBuildingElements(NewFile):
+    def setup_member_and_wall(self) -> tuple[ifcopenshell.entity_instance, ifcopenshell.entity_instance]:
+        bpy.ops.bim.create_project()
+        props = tool.Root.get_root_props()
+        props.ifc_product, props.ifc_class, props.representation_template = (
+            "IfcStructuralItem",
+            "IfcStructuralSurfaceMember",
+            "FACE",
+        )
+        bpy.ops.bim.add_element(skip_dialog=True)
+        member = tool.Ifc.get().by_type("IfcStructuralSurfaceMember")[0]
+        mesh = bpy.data.meshes.new("Wall")
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 0, 1)], [], [(0, 1, 2)])
+        obj = bpy.data.objects.new("Wall", mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        bpy.ops.bim.assign_class(obj=obj.name, ifc_class="IfcWall")
+        wall = tool.Ifc.get().by_type("IfcWall")[0]
+        return member, wall
+
+    def select(self, active, *others):
+        bpy.ops.object.select_all(action="DESELECT")
+        for element in (active,) + others:
+            tool.Ifc.get_object(element).select_set(True)
+        bpy.context.view_layer.objects.active = tool.Ifc.get_object(active)
+
+    def test_linking_the_selected_building_element_to_the_active_member(self):
+        member, wall = self.setup_member_and_wall()
+        self.select(member, wall)
+        bpy.ops.bim.assign_structural_building_elements()
+        (rel,) = tool.Ifc.get().by_type("IfcRelAssignsToProduct")
+        assert rel.RelatingProduct == member
+        assert rel.RelatedObjects == (wall,)
+
+    def test_nothing_to_link_without_a_building_element_selected(self):
+        member, wall = self.setup_member_and_wall()
+        self.select(member)
+        assert not bpy.ops.bim.assign_structural_building_elements.poll()
+        self.select(wall, member)
+        assert not bpy.ops.bim.assign_structural_building_elements.poll()
+
+    def test_not_linking_openings_or_virtual_elements(self):
+        member, wall = self.setup_member_and_wall()
+        others = []
+        for ifc_class in ("IfcOpeningElement", "IfcVirtualElement"):
+            obj = bpy.data.objects.new(ifc_class, None)
+            bpy.context.scene.collection.objects.link(obj)
+            bpy.ops.bim.assign_class(obj=obj.name, ifc_class=ifc_class)
+            others.append(tool.Ifc.get_entity(obj))
+        self.select(member, *others)
+        assert not bpy.ops.bim.assign_structural_building_elements.poll()
+        self.select(member, wall, *others)
+        bpy.ops.bim.assign_structural_building_elements()
+        (rel,) = tool.Ifc.get().by_type("IfcRelAssignsToProduct")
+        assert rel.RelatedObjects == (wall,)
+
+    def test_nothing_to_unlink_without_an_active_member(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=member, related_object=wall)
+        self.select(wall)
+        assert not bpy.ops.bim.unassign_structural_building_element.poll()
+        bpy.context.view_layer.objects.active = None
+        assert not bpy.ops.bim.unassign_structural_building_element.poll()
+
+    def test_not_linking_again_what_is_linked_the_other_way_round(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=wall, related_object=member)
+        self.select(member, wall)
+        bpy.ops.bim.assign_structural_building_elements()
+        assert len(tool.Ifc.get().by_type("IfcRelAssignsToProduct")) == 1
+
+    def test_unlinking_whichever_way_round_it_was_linked(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=wall, related_object=member)
+        self.select(member)
+        bpy.ops.bim.unassign_structural_building_element(element=wall.id())
+        assert not tool.Ifc.get().by_type("IfcRelAssignsToProduct")
+
+    def test_panel_lists_the_linked_elements(self):
+        member, wall = self.setup_member_and_wall()
+        ifcopenshell.api.structural.assign_product(tool.Ifc.get(), relating_product=member, related_object=wall)
+        self.select(member)
+        StructuralMemberData.is_loaded = False
+        panel = mock.MagicMock()
+        row = panel.layout.row.return_value
+        ui.BIM_PT_structural_member_building_elements.draw(panel, bpy.context)
+        assert mock.call(text="IfcWall/Wall", icon="OBJECT_DATA") in row.label.mock_calls
+        ids = {c.args[0] for c in row.operator.mock_calls if c.args}
+        assert {"bim.select_entity", "bim.unassign_structural_building_element"} <= ids
+
+
+class TestToggleStructuralItems(NewFile):
+    def add_member(self) -> bpy.types.Object:
+        bpy.ops.bim.create_project()
+        props = tool.Root.get_root_props()
+        props.ifc_product, props.ifc_class, props.representation_template = (
+            "IfcStructuralItem",
+            "IfcStructuralCurveMember",
+            "EDGE",
+        )
+        bpy.ops.bim.add_element(skip_dialog=True)
+        return tool.Ifc.get_object(tool.Ifc.get().by_type("IfcStructuralCurveMember")[0])
+
+    def test_nothing_to_toggle_without_structural_items(self):
+        bpy.ops.bim.create_project()
+        assert not bpy.ops.bim.toggle_structural_items.poll()
+        assert not tool.Structural.are_structural_items_visible()
+
+    def test_showing_and_hiding_the_items_hidden_by_default(self):
+        obj = self.add_member()
+        assert not tool.Structural.are_structural_items_visible()
+        assert not obj.visible_get()
+        bpy.ops.bim.toggle_structural_items(is_visible=True)
+        assert tool.Structural.are_structural_items_visible()
+        assert obj.visible_get()
+        bpy.ops.bim.toggle_structural_items(is_visible=False)
+        assert not tool.Structural.are_structural_items_visible()
+        assert not obj.visible_get()
+
+    def test_showing_loads_shows_the_items_they_are_drawn_on(self):
+        obj = self.add_member()
+        props = tool.Structural.get_structural_props()
+        props.show_loads = True
+        assert obj.visible_get()
+        props.show_loads = False
+        assert obj.visible_get()  # Hiding the loads leaves the items as they are.
+
+    def test_adding_a_structural_item_shows_them(self):
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.add_structural_item()
+        assert tool.Structural.are_structural_items_visible()
+
+    def test_panel_button_shows_the_state_and_toggles_it(self):
+        self.add_member()
+        panel = mock.MagicMock()
+        row = panel.layout.row.return_value
+        ui.BIM_PT_structural_analysis_models.draw(panel, bpy.context)
+        call = next(c for c in row.operator.mock_calls if c.args[:1] == ("bim.toggle_structural_items",))
+        assert call.kwargs["icon"] == "HIDE_ON"
+        assert row.operator.return_value.is_visible is True
 
 
 class TestSelectStructuralAnalysisModelItems(NewFile):
@@ -366,6 +512,37 @@ class TestPickLoads:
 
     def test_not_at_its_tail_where_its_point_is_selected(self):
         assert self.pick(5, 0) is None
+
+    def test_a_drawing_of_several_lines_anywhere_along_them(self):
+        # A line or area load's outline: picked along any of its lines, even at their ends.
+        segments = [((0.0, 0.0, 50.0), (100.0, 0.0, 50.0)), ((100.0, 0.0, 50.0), (100.0, 0.0, 0.0))]
+        LoadsDecorator.shader_info = [{}]
+        pickable = {"tail": segments[0][0], "tip": segments[0][1], "segments": segments, "anywhere": True}
+        LoadsDecorator.pickables = [pickable | {"activity": 9, "info": 0}]
+        project = lambda region, rv3d, point: Vector((point.x, point.z))
+        with mock.patch("bonsai.bim.module.structural.decorator.location_3d_to_region_2d", project):
+            try:
+                assert LoadsDecorator.pick(None, None, 2, 52)["activity"] == 9
+                assert LoadsDecorator.pick(None, None, 103, 20)["activity"] == 9
+                assert LoadsDecorator.pick(None, None, 50, 20) is None
+            finally:
+                LoadsDecorator.pickables, LoadsDecorator.shader_info = [], []
+
+    def test_a_drawing_close_to_its_item_leaves_the_items_edge_to_the_item(self):
+        # A small load is drawn a few pixels off its surface's edge: a click on the edge selects the surface.
+        outline, edge = ((0.0, 0.0, 4.0), (100.0, 0.0, 4.0)), ((0.0, 0.0, 0.0), (100.0, 0.0, 0.0))
+        LoadsDecorator.shader_info = [{}]
+        pickable = {"tail": outline[0], "tip": outline[1], "segments": [outline], "anywhere": True}
+        LoadsDecorator.pickables = [pickable | {"edges": [edge], "activity": 9, "info": 0}]
+        project = lambda region, rv3d, point: Vector((point.x, point.z))
+        with mock.patch("bonsai.bim.module.structural.decorator.location_3d_to_region_2d", project):
+            try:
+                assert LoadsDecorator.pick(None, None, 50, 0) is None
+                assert LoadsDecorator.pick(None, None, 50, 2) is None  # Halfway: the item's.
+                assert LoadsDecorator.pick(None, None, 50, 3)["activity"] == 9
+                assert LoadsDecorator.pick(None, None, 50, 6)["activity"] == 9
+            finally:
+                LoadsDecorator.pickables, LoadsDecorator.shader_info = [], []
 
 
 class TestLoadCaseSelfWeight(NewFile):
@@ -875,3 +1052,23 @@ class TestAssigningAStructuralClassToAMesh(NewFile):
             self.assign(obj, ifc_class, predefined_type)
         assert tool.Ifc.get_entity(obj) is None
         assert len(list(tool.Ifc.get())) == total
+
+
+class TestDuplicateStructuralLoadCase(NewFile):
+    def test_duplicating_a_load_case_and_telling_the_callbacks(self):
+        from bonsai.bim.module.structural.operator import DuplicateStructuralLoadCase
+
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        load_case = ifcopenshell.api.structural.add_structural_load_case(ifc, name="About A")
+        calls = []
+        callback = lambda original, copy: calls.append((original, copy))
+        DuplicateStructuralLoadCase.callbacks.append(callback)
+        try:
+            bpy.ops.bim.duplicate_structural_load_case(load_case=load_case.id())
+        finally:
+            DuplicateStructuralLoadCase.callbacks.remove(callback)
+        copy = next(c for c in ifc.by_type("IfcStructuralLoadCase") if c != load_case)
+        assert copy.Name == "About A (copy)"
+        assert calls == [(load_case, copy)]

@@ -18,11 +18,12 @@
 
 # This file was generated with the assistance of an AI coding tool.
 
-"""A connection whose nodes have directions that nothing reaches is refused, by name, before anything is written.
+"""A connection whose nodes have directions that nothing reaches is restrained in them, with a warning naming it.
 
 Left free along a direction no relation, restraint or spring reaches, a connection node is a zero pivot to
-Code_Aster. ifc2ca does not change the model to remove it: the model is refused, or with check_connections False
-written as it is with a warning. The expected free directions are stated by hand for each model."""
+Code_Aster. The direction reaches nothing, so restraining it changes no result while no load acts along it; the
+warning asks for the model to be corrected. A load along such a direction has no path, and the model is refused.
+The expected free directions are stated by hand for each model."""
 
 import logging
 import subprocess
@@ -32,7 +33,6 @@ import pytest
 
 from ifc2ca import Ifc2CA
 from ifc2ca.connectivity import FreeConnectionsError
-from ifc2ca.ifc2ca import Ifc2CAError
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 
 ROTATIONS = ("DRX", "DRY", "DRZ")
@@ -111,30 +111,36 @@ def test_a_frame_leaves_nothing_free(portal_frame_path):
     assert free and all(directions == [] for directions in free.values())
 
 
-def test_the_refusal_names_the_connection_and_its_free_directions(shells):
+def _warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and r.name.startswith("ifc2ca")]
+
+
+def test_the_warning_names_the_connection_and_its_free_directions(shells, caplog):
     data = _data(shells.hinged_frame(column="pinned"))
     knee = next(conn for conn in data["connections"] if conn["Name"] == "Knee")
-    with pytest.raises(FreeConnectionsError) as refusal:
-        CommandFileConstructor(data).prepare()
-    message = str(refusal.value)
-    assert message.startswith("1 connection(s) leave directions that Code_Aster cannot solve:")
-    expected = knee["ref_id"].replace("|", " #") + " 'Knee': rotations about x, y, z reach no member"
-    assert expected in message
-    assert "Make one of its relationships rigid in these directions, or give them a spring." in message
+    CommandFileConstructor(data).prepare()
+    (message,) = _warnings(caplog)
+    assert message.startswith("The model leaves directions of 1 connection(s) that no member, restraint or spring")
+    assert "which changes no result while no load acts along them. Restrain them in the model instead" in message
+    assert message.endswith(knee["ref_id"].replace("|", " #") + " 'Knee': rotations about x, y, z")
 
 
-def test_each_free_connection_is_named_once(shells):
-    with pytest.raises(FreeConnectionsError, match="^8 connection"):
-        CommandFileConstructor(_data(shells.box("pinned", "pinned", master=False))).prepare()
-
-
-def test_without_the_check_the_model_is_written_as_it_is_with_a_warning(shells, tmp_path, caplog):
+def test_the_free_directions_are_restrained_on_the_connection(shells):
+    # The knee, which states no condition of its own, gains a row for each free rotation; the fixed base keeps
+    # its six.
     data = _data(shells.hinged_frame(column="pinned"))
-    path = tmp_path / "hinged.comm"
-    with caplog.at_level(logging.WARNING, logger="ifc2ca.scriptCodeAster"):
-        CommandFileConstructor(data).create_comm(path, cases=["LC"], check_connections=False)
-    assert path.exists()
-    assert any("'Knee': rotations about x, y, z" in record.getMessage() for record in caplog.records)
+    CommandFileConstructor(data).prepare()
+    liaisons = {conn["Name"]: conn["liaisons"] for conn in data["connections"]}
+    assert liaisons["Knee"]["dofs"] == [ROTATIONS] * 3
+    assert np.allclose(liaisons["Knee"]["coeffs"], np.eye(3))
+    assert len(liaisons["Base"]["names"]) == 6
+
+
+def test_each_free_connection_is_named_once(shells, caplog):
+    CommandFileConstructor(_data(shells.box("pinned", "pinned", master=False))).prepare()
+    (message,) = _warnings(caplog)
+    assert message.startswith("The model leaves directions of 8 connection(s)")
+    assert len(message.splitlines()) == 1 + 8
 
 
 @pytest.fixture
@@ -154,14 +160,48 @@ def hinged_project(shells, tmp_path, monkeypatch):
     return project, mesh, runs
 
 
-def test_run_code_aster_refuses_before_anything_runs(hinged_project):
+def test_run_code_aster_runs_with_the_warning(hinged_project, caplog):
     project, mesh, runs = hinged_project
-    with pytest.raises(Ifc2CAError, match="'Knee': rotations about x, y, z"):
-        project.run_code_aster(mesh, "LoadCase")
-    assert runs == []
-
-
-def test_run_code_aster_runs_without_the_check(hinged_project):
-    project, mesh, runs = hinged_project
-    project.run_code_aster(mesh, "LoadCase", check_connections=False)
+    project.run_code_aster(mesh, "LoadCase")
     assert len(runs) == 1
+    assert any("'Knee': rotations about x, y, z" in message for message in _warnings(caplog))
+
+
+def _knee_moment(ifc_file, moment):
+    """The frame with a moment about global y added to the point load on its knee, which pushes it along x."""
+    (load,) = ifc_file.by_type("IfcStructuralLoadSingleForce")
+    assert load.ForceX and not load.MomentY
+    load.MomentY = moment
+    return ifc_file
+
+
+def _knee_line(data):
+    knee = next(conn for conn in data["connections"] if conn["Name"] == "Knee")
+    return knee["ref_id"].replace("|", " #") + " 'Knee': rotation about y, loaded in LC1"
+
+
+def test_a_load_along_a_direction_nothing_reaches_is_refused_naming_it(shells):
+    # Both members release the knee's rotations, so its moment has no path; its force along x has one.
+    data = _data(_knee_moment(shells.hinged_frame(column="pinned"), 1e3))
+    with pytest.raises(FreeConnectionsError) as raised:
+        CommandFileConstructor(data).prepare()
+    message = str(raised.value)
+    assert message.startswith("1 load(s) act along a direction of a connection that no member, restraint or spring")
+    assert message.endswith(_knee_line(data))
+    assert "translation" not in message and "about x" not in message and "about z" not in message
+
+
+def test_a_load_along_a_direction_a_member_reaches_is_written(shells):
+    # The column is rigid to the knee, so the knee's rotations are reached and its moment goes into the column.
+    data = _data(_knee_moment(shells.hinged_frame(), 1e3))
+    CommandFileConstructor(data).prepare()
+    knee = next(conn for conn in data["connections"] if conn["Name"] == "Knee")
+    assert knee["free_directions"] == [] and knee["loads"]["loadsLC"]["MY"][0] == pytest.approx(1e3)
+
+
+def test_a_load_along_a_direction_nothing_reaches_is_a_warning_when_the_check_is_skipped(shells, caplog):
+    data = _data(_knee_moment(shells.hinged_frame(column="pinned"), 1e3))
+    CommandFileConstructor(data).prepare(check_connections=False)
+    assert any(message.endswith(_knee_line(data)) for message in _warnings(caplog))
+    knee = next(conn for conn in data["connections"] if conn["Name"] == "Knee")
+    assert knee["liaisons"]["dofs"] == [ROTATIONS] * 3

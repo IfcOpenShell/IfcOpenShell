@@ -512,8 +512,8 @@ void ifcopenshell::geom::cgal_shape::triangulate(ifcopenshell::geom::settings se
 								if ((fn2 * facet_normal) >= *smooth_treshold) {
 									normal_accum = normal_accum + fn2;
 								}
-								++vh;
 							}
+							++vh;
 						} while (vh != vh_begin);
 					}
 				}
@@ -558,7 +558,8 @@ void ifcopenshell::geom::cgal_shape::triangulate(ifcopenshell::geom::settings se
 			vertexidx[i] = (int)vidx;
 			is_face_boundary[i] = setting_use_original_edges
 				? original_edges.find({ current_halfedge->vertex()->point(), current_halfedge->prev()->vertex()->point() }) != original_edges.end()
-				: facet_to_component[face] != facet_to_component[current_halfedge->opposite()->face()];
+				: current_halfedge->opposite()->is_border()
+				|| facet_to_component.at(face) != facet_to_component.at(current_halfedge->opposite()->face());
 
 			++i;
 			++num_vertices;

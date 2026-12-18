@@ -307,6 +307,40 @@ class BIM_PT_structural_member(Panel):
             row.label(text=StructuralMemberData.data["active_object_class"] or "Structural Member")
 
 
+class BIM_PT_structural_member_building_elements(Panel):
+    bl_label = "Building Elements"
+    bl_idname = "BIM_PT_structural_member_building_elements"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "object"
+    bl_order = 1
+    bl_parent_id = "BIM_PT_tab_object_structural"
+
+    @classmethod
+    def poll(cls, context):
+        if not (obj := context.active_object) or not tool.Ifc.get():
+            return False
+        element = tool.Ifc.get_entity(obj)
+        return bool(element and element.is_a("IfcStructuralMember"))
+
+    def draw(self, context):
+        if not StructuralMemberData.is_loaded:
+            StructuralMemberData.load()
+        elements = StructuralMemberData.data["building_elements"]
+
+        row = self.layout.row(align=True)
+        row.label(text=f"{len(elements)} Linked" if elements else "No Building Elements Linked", icon="LINKED")
+        row.operator("bim.assign_structural_building_elements", text="", icon="ADD")
+        for element in elements:
+            row = self.layout.row(align=True)
+            row.label(text=element["label"], icon="OBJECT_DATA")
+            op = row.operator("bim.select_entity", text="", icon="RESTRICT_SELECT_OFF")
+            op.ifc_id = element["id"]
+            if element["can_unassign"]:
+                op = row.operator("bim.unassign_structural_building_element", text="", icon="X")
+                op.element = element["id"]
+
+
 def get_load_case_eye(load_case: int) -> str:
     """An open eye for the load case whose loads are shown, closed for the others"""
     props = tool.Structural.get_structural_props()
@@ -502,6 +536,14 @@ class BIM_PT_structural_analysis_models(Panel):
             text=f"{StructuralAnalysisModelsData.data['total_models']} Structural Analysis Models Found",
             icon="MOD_SIMPLIFY",
         )
+        if tool.Structural.get_structural_items_layer_collection():
+            is_visible = tool.Structural.are_structural_items_visible()
+            op = row.operator(
+                "bim.toggle_structural_items",
+                text="",
+                icon="HIDE_OFF" if is_visible else "HIDE_ON",
+            )
+            op.is_visible = not is_visible
         if self.props.is_editing:
             row.operator("bim.add_structural_analysis_model", text="", icon="ADD")
             row.operator("bim.disable_structural_analysis_model_editing_ui", text="", icon="CANCEL")
@@ -671,6 +713,7 @@ class BIM_PT_structural_load_cases(Panel):
             "bim.show_structural_load_case", text="", icon=get_load_case_eye(load_case["id"]), emboss=False
         )
         op.load_case = load_case["id"]
+        row.operator("bim.duplicate_structural_load_case", text="", icon="DUPLICATE").load_case = load_case["id"]
 
         if self.props.active_load_case_id and self.props.active_load_case_id == load_case["id"]:
             row.operator("bim.edit_structural_load_case", text="", icon="CHECKMARK")

@@ -24,14 +24,21 @@ The check is linear algebra, independent of how ifc2ca chooses the relations: at
 written there must be linearly independent (Code_Aster refuses a redundant one) and must imply every relation
 of the model there (none is lost)."""
 
+import ast
 import re
 
+import meshlane
 import numpy as np
 import pytest
+from fake_mesh import FakeMesh
 
 from ifc2ca import Ifc2CA
-from ifc2ca.connectivity import model_tolerance
+from ifc2ca.connectivity import GROUND, _redundant, coupling_split_points, model_tolerance
+from ifc2ca.runtime import group_nodes, line_tie_occurrences, point_groups
 from ifc2ca.scriptCodeAster import CommandFileConstructor
+
+# A dependency of ifc2ca, taken this way as the repository's type check runs without it.
+h5py = pytest.importorskip("h5py")
 
 KINDS = {"T": ("dx", "dy", "dz"), "R": ("drx", "dry", "drz")}
 
@@ -56,9 +63,7 @@ def test_the_command_file_defines_the_planned_point_groups(shells, tmp_path):
 def _point_groups(comm):
     """The node groups the command file defines at points, by coordinates."""
     groups = {}
-    for name, x, y, z in re.findall(
-        r"NOM = '(PT_\d+)', OPTION = 'ENV_SPHERE', POINT = \(([^,]+), ([^,]+), ([^)]+)\)", comm
-    ):
+    for name, x, y, z in re.findall(r"\('(PT_\d+)', \(([^,]+), ([^,]+), ([^)]+)\)\)", comm):
         groups[(float(x), float(y), float(z))] = name
     return groups
 
@@ -68,9 +73,18 @@ def _ends(conn):
     return [tuple(geometry)] if conn["geometry_type"] == "Vertex" else [tuple(geometry[0]), tuple(geometry[1])]
 
 
+def _inside_line(point, conn):
+    """Whether the point lies inside a curve connection's line, which then takes part there as if it ended there."""
+    if conn["geometry_type"] != "Edge":
+        return False
+    a, b = (np.array(p, dtype=float) for p in conn["geometry"])
+    t = float(np.dot(np.subtract(point, a), b - a) / np.dot(b - a, b - a))
+    return 1e-9 < t < 1.0 - 1e-9 and np.allclose(a + t * (b - a), point)
+
+
 def _rows_at(data, point, group):
     """Every relation row at the point as (kind, vector over the nodes there, written there)."""
-    here = [c for c in data["connections"] if any(np.allclose(point, p) for p in _ends(c))]
+    here = [c for c in data["connections"] if any(np.allclose(point, p) for p in _ends(c)) or _inside_line(point, c)]
     entries = []  # (kind, {node: axis}, written)
     for conn in here:
         liaisons = conn["liaisons"]
@@ -101,12 +115,12 @@ def _matrix(entries, kind):
     return np.array(rows).reshape(len(rows), 3 * len(nodes))
 
 
-def _check_corners(data, groups):
+def _check_corners(data, groups, crossings=()):
+    """Check the rows at every point where connections end, and at the crossings given."""
     points = []
-    for conn in data["connections"]:
-        for p in _ends(conn):
-            if not any(np.allclose(p, q) for q in points):
-                points.append(p)
+    for p in [p for conn in data["connections"] for p in _ends(conn)] + list(crossings):
+        if not any(np.allclose(p, q) for q in points):
+            points.append(p)
     dropped = 0
     for point in points:
         group = next((name for coordinates, name in groups.items() if np.allclose(coordinates, point)), None)
@@ -155,58 +169,150 @@ def test_relations_on_some_axes_are_written_once(shells, joint, support, tmp_pat
     assert _check_corners(data, groups) > 0
 
 
+@pytest.mark.parametrize("cross, dropped", [("through", 3), ("halves", 9)])
+def test_two_line_supports_crossing_under_a_plate_tie_it_once_where_they_cross(shells, cross, dropped, tmp_path):
+    """Two pinned line supports cross under the plate's centre, drawn through it as two lines or as four meeting
+    there: the plate's node there is tied to each, and each line restrained, so the ties close a loop through the
+    ground on translations, one per line past the first. At each of the plate's four corners two edge supports
+    close one more."""
+    data, groups = _construct(shells.plate(cross=cross), tmp_path)
+    centre = (shells.PLATE_A / 2, shells.PLATE_A / 2, 0.0)
+    assert any(np.allclose(centre, coordinates) for coordinates in groups)
+    assert _check_corners(data, groups, [centre]) == 3 * 4 + dropped
+
+
+def test_two_lines_crossing_are_split_where_they_cross(shells):
+    project = Ifc2CA(ifc_file=shells.plate(cross="through"))
+    data = project.parse_model(project.get_models()[0])
+    names = {conn["ref_id"]: conn.get("Name") for conn in data["connections"]}
+    split = {names[ref]: points for ref, points in coupling_split_points(data).items()}
+    centre = [(shells.PLATE_A / 2, shells.PLATE_A / 2, 0.0)]
+    assert np.allclose(split["Cross 0"], centre) and np.allclose(split["Cross 1"], centre)
+
+
 def test_a_frame_needs_no_relation_left_out(portal_frame_path, tmp_path):
     data, groups = _construct(Ifc2CA(portal_frame_path).file, tmp_path)
     assert _check_corners(data, groups) == 0
     assert groups == {}
 
 
-def test_a_flat_model_gives_its_points_in_the_plane(shells, tmp_path):
-    # Code_Aster takes a mesh whose nodes all lie at one z as plane, and refuses a point with three coordinates.
-    project = Ifc2CA(ifc_file=shells.plate())
+def test_relations_along_other_axes_that_together_repeat_others_are_left_out():
+    """Two point supports meet at a point, both tied to one beam. The first restrains x and y; the second
+    restrains one axis at 45 degrees between them, which the first already holds through the beam."""
+    c = np.sqrt(0.5)
+    beam, first, second = ("member", "beam"), ("conn", "first"), ("conn", "second")
+    whole = {"names": ["dx", "dy", "dz"], "axes": [(1, 0, 0), (0, 1, 0), (0, 0, 1)]}
+    first_rows = {"names": ["dx", "dy"], "axes": [(1, 0, 0), (0, 1, 0)]}
+    second_rows = {"names": ["dx"], "axes": [(c, c, 0)]}
+    edges = [
+        (first, GROUND, first_rows, 0, True),
+        (first, GROUND, first_rows, 1, True),
+        (second, GROUND, second_rows, 0, True),
+        (beam, first, whole, 0, True),
+        (beam, first, whole, 1, True),
+        (beam, first, whole, 2, True),
+        (beam, second, whole, 0, True),
+        (beam, second, whole, 1, True),
+        (beam, second, whole, 2, True),
+    ]
+    assert [(rows["axes"][i], at_vertex) for rows, i, at_vertex in _redundant(edges)] == [((c, c, 0), True)]
+
+
+def _comm(ifc_file, tmp_path):
+    project = Ifc2CA(ifc_file=ifc_file)
     data = project.parse_model(project.get_models()[0])
-    CommandFileConstructor(data).create_comm(tmp_path / "plate.comm", cases=["LC"])
-    points = re.findall(r"POINT = \(([^)]*)\)", (tmp_path / "plate.comm").read_text())
-    assert len(points) == 4 and all(len(p.split(",")) == 2 for p in points)
+    CommandFileConstructor(data).create_comm(tmp_path / "model.comm", cases=["LC"])
+    return data, (tmp_path / "model.comm").read_text()
 
 
-class _Mesh:
-    """A mesh standing in for the MED file: every curve connection's node group holds the given number of nodes,
-    evenly along its line from end to end."""
-
-    def __init__(self, data, nodes):
-        constructor = CommandFileConstructor({})
-        points, self.point_sets = [], {}
-        for c in data["connections"]:
-            if c["geometry_type"] == "Edge":
-                a, b = (np.array(p, dtype=float) for p in c["geometry"])
-                start = len(points)
-                points.extend(a + k / (nodes - 1) * (b - a) for k in range(nodes))
-                self.point_sets[constructor.getGroupName(c["ref_id"])] = list(range(start, len(points)))
-        self.points = np.array(points)
+def test_a_point_group_holds_the_nodes_within_twice_the_tolerance():
+    """As Code_Aster's envelope of a sphere whose radius and precision are the tolerance: nodes at the place or a
+    hair from it, in any direction, and none further; a place without a node gets no group."""
+    points = [(0.0, 0.0, 0.0), (1.9e-3, 0.0, 0.0), (0.0, 2.1e-3, 0.0), (0.0, 0.0, -1.5e-3), (5.0, 0.0, 0.0), (0, 7, 0)]
+    places = [("PT_1", (0.0, 0.0, 0.0)), ("PT_2", (5.0, 0.0, 0.0)), ("PT_3", (9.0, 9.0, 9.0))]
+    found, occurrences = point_groups(points, places, 3, 1.0e-3)
+    assert found == {"PT_1": [0, 1, 3], "PT_2": [4]}
+    assert occurrences == [
+        {"NOM": name, "OPTION": "ENV_SPHERE", "POINT": place, "RAYON": 1.0e-3, "PRECISION": 1.0e-3}
+        for name, place in places[:2]
+    ]
 
 
-def _edge_rows(data):
-    for conn in data["connections"]:
-        if conn["geometry_type"] == "Edge":
-            yield conn["liaisons"]
-            for rel in conn["related_members"]:
-                yield rel["liaisons"]
+@pytest.mark.parametrize("level, off, dimension", [(0.0, 0.0, 2), (3.0, 0.0, 2), (3.0, 2.0e-6, 3)])
+def test_the_command_file_makes_the_group_at_each_point_on_the_mesh_it_reads(shells, tmp_path, level, off, dimension):
+    """The nodes at each point are found on the mesh read, for the planning, and its group is made with the point
+    as Code_Aster takes it: (x, y) on a mesh whose nodes all lie at one z, exactly, and (x, y, z) when a node is a
+    hair off it."""
+    data, comm = _comm(shells.plate(level=level), tmp_path)
+    points = _point_groups(comm)
+    assert len(points) == 4
+    hair = 1.5 * model_tolerance(data)
+    nodes = [at for at in points] + [(at[0], at[1] + hair, at[2]) for at in points] + [(2.0, 2.0, level - off)]
+    space = {"mesh": FakeMesh(nodes)}
+    start = comm.index("\n", comm.index("mesh = LIRE_MAILLAGE("))
+    exec(comm[start : comm.index("\n)", comm.index("\npoint_nodes, node_groups = point_groups(")) + 2], space)
+    assert space["point_nodes"] == {name: [i, i + 4] for i, name in enumerate(points.values())}
+    assert [group["POINT"] for group in space["node_groups"]] == [at[:dimension] for at in points]
 
 
-@pytest.mark.parametrize("nodes, written", [(2, False), (3, True), (None, True)])
-def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(shells, nodes, written):
+def _mesh(data, nodes, points_at, tolerance):
+    """A mesh standing in for the one Code_Aster reads: every curve connection's node group holds the given number
+    of nodes, evenly along its line from end to end, and the node group at each point those within the tolerance
+    of it, as Code_Aster makes it."""
+    points, groups = [], {}
+    for c in data["connections"]:
+        if c["geometry_type"] == "Edge":
+            a, b = (np.array(p, dtype=float) for p in c["geometry"])
+            start = len(points)
+            points.extend(a + k / (nodes - 1) * (b - a) for k in range(nodes))
+            groups[c["groupName"]] = list(range(start, len(points)))
+    for at, name in points_at.items():
+        groups[name] = np.flatnonzero(np.linalg.norm(np.array(points) - at, axis=1) <= tolerance).tolist()
+    return FakeMesh(points, groups)
+
+
+def _call(comm, start):
+    """The arguments of a call the command file makes, from the line that starts it."""
+    begin = comm.index(start)
+    return ast.parse(comm[begin : comm.index("\n)", begin) + 2]).body[0].value.args
+
+
+@pytest.mark.parametrize("nodes, written", [(2, False), (3, True)])
+def test_a_tie_row_left_out_at_both_ends_of_a_line_of_two_nodes_is_not_written(shells, tmp_path, nodes, written):
     """A joint of the box meshed as one segment has both its nodes at corners where ties are written: a row
-    left out at both corners holds no node, and is not written; with a node inside, or without the mesh, it is."""
-    project = Ifc2CA(ifc_file=shells.box(*shells.BOX_VARIANTS["ff"]))
-    data = project.parse_model(project.get_models()[0])
-    constructor = CommandFileConstructor(data)
-    tie_points = constructor.prepare()
-    edges = [c for c in data["connections"] if c["geometry_type"] == "Edge"]
-    mesh = None if nodes is None else _Mesh(data, nodes)
-    constructor._mark_empty_edge_rows(edges, mesh, tie_points, model_tolerance(data))
-    both_ends = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) == 2]
+    left out at both corners holds no node, and the command file does not write it; with a node inside, it does.
+    One command file serves both meshes."""
+    data, comm = _comm(shells.box(*shells.BOX_VARIANTS["ff"]), tmp_path)
+    planned = ast.literal_eval(_call(comm, "line_ties = line_tie_occurrences(")[0])
+    nodes_of = group_nodes(_mesh(data, nodes, _point_groups(comm), model_tolerance(data)), {})
+    both_ends = [pair for tie in planned for pair in tie["pairs"] if len(pair[2]) == 2]
     assert both_ends, "the precondition: some rows are left out at both ends of their joint"
-    assert all(rows["empty"][i] is not written for rows, i in both_ends)
-    others = [(rows, i) for rows in _edge_rows(data) for i, sans in enumerate(rows["sans"]) if len(sans) < 2]
-    assert others and not any(rows["empty"][i] for rows, i in others)
+    for tie in planned:
+        kept = {
+            pair
+            for occurrence in line_tie_occurrences([tie], nodes_of)
+            for pair in zip(occurrence["GROUP_NO_1"], occurrence["GROUP_NO_2"])
+        }
+        for group1, group2, sans in tie["pairs"]:
+            assert ((group1, group2) in kept) is (written or len(sans) < 2)
+
+
+@pytest.mark.parametrize(
+    "model, planned",
+    [
+        ("plate", "point_nodes, node_groups = point_groups("),
+        ("ff", "line_ties = "),
+        ("ps", "line_springs, cell_groups = "),
+    ],
+)
+def test_the_command_file_is_written_without_reading_a_mesh(shells, tmp_path, monkeypatch, model, planned):
+    """What depends on the mesh, the command file works out on the one Code_Aster reads: writing it reads none."""
+
+    def refused(*args, **kwargs):
+        raise AssertionError("the command file read a mesh")
+
+    monkeypatch.setattr(meshlane, "read", refused)
+    monkeypatch.setattr(h5py, "File", refused)
+    ifc_file = shells.plate() if model == "plate" else shells.box(*shells.BOX_VARIANTS[model])
+    comm = _comm(ifc_file, tmp_path)[1]
+    assert f"\n{planned}" in comm

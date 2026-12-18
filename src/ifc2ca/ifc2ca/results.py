@@ -21,8 +21,9 @@
 """Results of a Code_Aster run read from its MED file, as rows for CSV or JSON.
 
 Each row is a dict. Displacements and internal forces have one row per member, case and mesh node of the
-member; reactions have one row per case and support point. Values are as Code_Aster wrote them, with every digit;
-the command line writes them to CSV or JSON with nine significant digits (ca2ifc.written).
+member; reactions have one row per case and support point. Values are as Code_Aster wrote them, in SI units, with
+every digit; Ifc2CA.read_results gives them in the IFC file's units (units.Units.row), and the command line writes
+them to CSV or JSON with nine significant digits (ca2ifc.written).
 
 A support's reaction at a point is the sum of the constraint forces (REAC_NODA) over every mesh node at that
 point, where the ties between a connection's node and the members' nodes cancel and the restraints to the ground
@@ -85,40 +86,86 @@ def member_rows(result, data: dict, scope: str, field: str) -> list[dict]:
 def support_points(result, data: dict, tolerance: float) -> list[dict]:
     """The points where supports are, each with the supports there, all mesh nodes at the point, the supports' own
     connection nodes there, and the far ends of the supports' eccentric links: the nodes at each end and its offset
-    from the point."""
+    from the point. A surface support's points are the nodes of its members inside it."""
     points = np.asarray(result.points, dtype=float)
-    links = {}
+    links, inside = _relation_groups(data)
+    # Every node, and every support point found, in cells of the tolerance's size: a surface support has a point
+    # at each node of its members inside it.
+    cells, found_cells = {}, {}
+    for i, cell in enumerate(map(tuple, np.floor(points / tolerance).astype(int))):
+        cells.setdefault(cell, []).append(i)
+
+    found = []
+    for conn in data["connections"]:
+        if not conn.get("appliedCondition"):
+            continue
+        # A surface support holds the nodes of its members inside it, as its own nodes are not tied to them.
+        face = conn["geometry_type"] == "Face"
+        groups = inside.get(conn["ref_id"], []) if face else [getGroupName(conn["ref_id"])]
+        for group in groups:
+            if group not in result.point_sets:
+                raise ValueError(f"The result file has no node group {group} for {conn['ref_id']}")
+        for node in [n for group in groups for n in np.asarray(result.point_sets[group]).tolist()]:
+            point = _point_at(points, node, cells, found_cells, found, tolerance)
+            if conn not in point["supports"]:
+                point["supports"].append(conn)
+                point["link_ends"] += _link_ends(result, points, conn, links.get(conn["ref_id"], []), node, tolerance)
+            # Two supports meeting at a point can share a node; its spring counts once. A surface support's nodes
+            # are its members', whose forces are not the support's.
+            if not face and node not in point["support_nodes"]:
+                point["support_nodes"].append(node)
+    return found
+
+
+def _relation_groups(data: dict) -> tuple[dict, dict]:
+    """Per support connection, the node groups the mesh gives its relations to members: the far end of each
+    eccentric link, and the nodes of each member inside it, for a surface support."""
+    links, inside = {}, {}
     for member in data["members"]:
         for rel in member["connections"]:
             if rel["eccentricity"]:
                 end = getGroupName(rel["related_connection"]) + "_0DC_" + getGroupName(member["ref_id"])
                 links.setdefault(rel["related_connection"], []).append(end)
-    found = []
-    for conn in data["connections"]:
-        if not conn.get("appliedCondition"):
-            continue
-        group = getGroupName(conn["ref_id"])
-        if group not in result.point_sets:
-            raise ValueError(f"The result file has no node group {group} for {conn['ref_id']}")
-        for node in np.asarray(result.point_sets[group]).tolist():
-            place = points[node]
-            point = next((p for p in found if np.linalg.norm(p["coordinates"] - place) <= tolerance), None)
-            if point is None:
-                nodes = np.flatnonzero(np.linalg.norm(points - place, axis=1) <= tolerance).tolist()
-                point = {"coordinates": place, "supports": [], "nodes": nodes, "support_nodes": [], "link_ends": []}
-                found.append(point)
-            if conn not in point["supports"]:
-                point["supports"].append(conn)
-                for end in links.get(conn["ref_id"], []):
-                    if end not in result.point_sets:
-                        raise ValueError(f"The result file has no node group {end} for {conn['ref_id']}")
-                    far = points[np.asarray(result.point_sets[end])[0]]
-                    at = np.flatnonzero(np.linalg.norm(points - far, axis=1) <= tolerance).tolist()
-                    point["link_ends"].append({"nodes": at, "offset": far - place})
-            # Two supports meeting at a point can share a node; its spring counts once.
-            if node not in point["support_nodes"]:
-                point["support_nodes"].append(node)
-    return found
+            else:
+                group = getGroupName(member["ref_id"]) + "_2DC_" + getGroupName(rel["related_connection"])
+                inside.setdefault(rel["related_connection"], []).append(group)
+    return links, inside
+
+
+def _near(table: dict, place: np.ndarray, tolerance: float):
+    """The entries of a table by cell of the tolerance's size in the cell of the place and the 26 around it."""
+    cell = np.floor(place / tolerance).astype(int)
+    for offset in np.ndindex(3, 3, 3):
+        yield from table.get(tuple(cell + np.array(offset) - 1), ())
+
+
+def _point_at(points: np.ndarray, node: int, cells: dict, found_cells: dict, found: list, tolerance: float) -> dict:
+    """The support point found within the tolerance of a node, or a new one at the node, with every mesh node
+    there, added to those found."""
+    place = points[node]
+    point = next(
+        (p for p in _near(found_cells, place, tolerance) if np.linalg.norm(p["coordinates"] - place) <= tolerance),
+        None,
+    )
+    if point is None:
+        nodes = sorted(i for i in _near(cells, place, tolerance) if np.linalg.norm(points[i] - place) <= tolerance)
+        point = {"coordinates": place, "supports": [], "nodes": nodes, "support_nodes": [], "link_ends": []}
+        found.append(point)
+        found_cells.setdefault(tuple(np.floor(place / tolerance).astype(int)), []).append(point)
+    return point
+
+
+def _link_ends(result, points: np.ndarray, conn: dict, ends: list[str], node: int, tolerance: float) -> list[dict]:
+    """The far ends of a support's eccentric links, by their node groups: the nodes at each and its offset from
+    the support's node."""
+    link_ends = []
+    for end in ends:
+        if end not in result.point_sets:
+            raise ValueError(f"The result file has no node group {end} for {conn['ref_id']}")
+        far = points[np.asarray(result.point_sets[end])[0]]
+        at = np.flatnonzero(np.linalg.norm(points - far, axis=1) <= tolerance).tolist()
+        link_ends.append({"nodes": at, "offset": far - points[node]})
+    return link_ends
 
 
 def reaction_rows(result, data: dict, scope: str, tolerance: float) -> list[dict]:
@@ -234,11 +281,29 @@ def load_conversion_rows(result, data: dict, scope: str, equilibrium: list[dict]
     return rows
 
 
-def load_conversion_line(row: dict) -> str:
-    """The report line of a load conversion row."""
+def field_rows(result, data: dict, scope: str, fields, tolerance: float) -> list[dict]:
+    """The rows of one case of a run for each of the fields (FIELDS), in their order."""
+    rows = []
+    for field in fields:
+        if field == "Reactions":
+            rows += reaction_rows(result, data, scope, tolerance)
+        elif field == "SolutionEquilibrium":
+            rows += solution_equilibrium_rows(result, data, scope, tolerance)
+        elif field == "LoadConversion":
+            equilibrium = solution_equilibrium_rows(result, data, scope, tolerance)
+            rows += load_conversion_rows(result, data, scope, equilibrium)
+        else:
+            rows += member_rows(result, data, scope, field)
+    return rows
+
+
+def load_conversion_line(row: dict, unit: str = "") -> str:
+    """The report line of a load conversion row, its forces in the given unit."""
 
     def vector(prefix):
-        return "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")"
+        return (
+            "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")" + (f" {unit}" if unit else "")
+        )
 
     return (
         f"Load conversion {row['case']}: IFC {vector('ifc')}, received {vector('received')}, difference "
@@ -246,11 +311,13 @@ def load_conversion_line(row: dict) -> str:
     )
 
 
-def solution_equilibrium_line(row: dict) -> str:
-    """The report line of an equilibrium row."""
+def solution_equilibrium_line(row: dict, unit: str = "") -> str:
+    """The report line of an equilibrium row, its forces in the given unit."""
 
     def vector(prefix):
-        return "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")"
+        return (
+            "(" + ", ".join(f"{row[f'{prefix}_{k}']:.6g}" for k in REACTIONS[:3]) + ")" + (f" {unit}" if unit else "")
+        )
 
     return (
         f"Solution equilibrium {row['case']}: applied {vector('applied')}, reactions {vector('reaction')}, residual "

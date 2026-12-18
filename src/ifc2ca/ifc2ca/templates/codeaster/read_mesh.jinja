@@ -1,35 +1,96 @@
 # STEP: READ MED FILE
 mesh = LIRE_MAILLAGE(FORMAT="MED", UNITE=20)
+{%- if runtime %}
+
+# What depends on the mesh is worked out here, on the mesh read above, whatever its size.
+
+# ======================================================================================================================
+# Start of ifc2ca's runtime.py, copied from its docstring to its end: the functions the steps below call on the mesh.
+# ======================================================================================================================
+{{ runtime }}
+# ======================================================================================================================
+# End of runtime.py.
+# ======================================================================================================================
+
+
+coordinates = np.reshape(mesh.getCoordinates().getValues(), (mesh.getNumberOfNodes(), -1))
+point_nodes, node_groups, cell_groups = {}, [], []
+{%- endif %}
 {%- if tie_points %}
 
 # The nodes at each point where a relation is left out, as a tie there would repeat the others
-mesh = DEFI_GROUP(
-    reuse = mesh,
-    MAILLAGE = mesh,
-    CREA_GROUP_NO = (
+point_nodes, node_groups = point_groups(
+    coordinates,
+    [
         {%- for point in tie_points %}
-        _F(NOM = '{{ point.name }}', OPTION = 'ENV_SPHERE', POINT = {{ xyz(point.coordinates) }}, RAYON = {{ tolerance }}, PRECISION = {{ tolerance }}),
+        ('{{ point.name }}', {{ point.coordinates }}),
         {%- endfor %}
-    ),
+    ],
+    point_dimension(coordinates),
+    {{ tolerance }},
 )
 {%- endif %}
-{%- if spring_groups %}
+{%- if runtime %}
+nodes_of = group_nodes(mesh, point_nodes)
+{%- endif %}
+{%- if line_springs %}
 
-# The springs whose nodes stand for another length than the most common one of their connection
-mesh = DEFI_GROUP(
-    reuse = mesh,
-    MAILLAGE = mesh,
-    CREA_GROUP_MA = (
-        {%- for group in spring_groups %}
-        {%- if group.coordinates %}
-        _F(NOM = '{{ group.name }}', OPTION = 'SPHERE', POINT = {{ xyz(group.coordinates) }}, RAYON = {{ tolerance }}),
-        {%- elif group.intersec %}
-        _F(NOM = '{{ group.name }}', INTERSEC = {{ group.intersec }}),
-        {%- else %}
-        _F(NOM = '{{ group.name }}', DIFFE = {{ group.diffe }}),
-        {%- endif %}
+# The springs along lines: at each node, the stiffness by length times the length the node stands for, half of
+# each segment it ends
+line_springs, cell_groups = line_spring_occurrences(
+    coordinates,
+    mesh.getConnectivity(),
+    mesh.getCells,
+    [
+        {%- for spring in line_springs %}
+        {{ spring }},
         {%- endfor %}
-    ),
+    ],
 )
+{%- endif %}
+{%- if surface %}
+
+# The rows of the surface supports: where other rows hold a member's node inside a surface support already, the
+# support's rows that would repeat them are left out at that node
+surface_ties, surface_groups = plan_surface_ties(
+    coordinates,
+    nodes_of,
+    [
+        {%- for holder in surface.holders %}
+        {{ holder }},
+        {%- endfor %}
+    ],
+    [
+        {%- for support in surface.supports %}
+        {{ support }},
+        {%- endfor %}
+    ],
+    {{ tolerance }},
+)
+node_groups += surface_groups
+{%- endif %}
+{%- if line_ties %}
+
+# The rows of lines left out at some nodes, as other rows hold them: a row left out at all its nodes holds none,
+# which Code_Aster refuses, and is not written
+line_ties = line_tie_occurrences(
+    [
+        {%- for tie in line_ties %}
+        {{ tie }},
+        {%- endfor %}
+    ],
+    nodes_of,
+)
+{%- endif %}
+{%- if runtime %}
+
+# The groups worked out above, made in one call (runtime.py)
+groups = {}
+if node_groups:
+    groups["CREA_GROUP_NO"] = tuple(_F(**group) for group in node_groups)
+if cell_groups:
+    groups["CREA_GROUP_MA"] = tuple(_F(**group) for group in cell_groups)
+if groups:
+    mesh = DEFI_GROUP(reuse=mesh, MAILLAGE=mesh, **groups)
 {%- endif %}
 {{"\n"}}

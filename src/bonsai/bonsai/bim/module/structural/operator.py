@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import re
+from collections.abc import Callable
 from math import degrees
 from typing import TYPE_CHECKING, Literal, Union
 
@@ -424,12 +425,29 @@ class AddStructuralItem(bpy.types.Operator):
         rprops.name = ""
         rprops.description = ""
         result = bpy.ops.bim.add_element(skip_dialog=True)
-        if "FINISHED" in result and (obj := context.active_object):
-            # Structural items are hidden by default: show the one just added, so it can be seen and selected.
-            for collection in obj.users_collection:
-                if layer_collection := tool.Blender.get_layer_collection(collection):
-                    layer_collection.hide_viewport = False
+        if "FINISHED" in result:
+            # Structural items are hidden by default: show them, so the one just added can be seen and selected.
+            tool.Structural.set_structural_items_visibility(True)
         return result
+
+
+class ToggleStructuralItems(bpy.types.Operator):
+    bl_idname = "bim.toggle_structural_items"
+    bl_label = "Toggle Structural Items"
+    bl_description = "Show or hide the structural members and connections, which are hidden when a file is loaded"
+    bl_options = {"REGISTER", "UNDO"}
+    is_visible: bpy.props.BoolProperty(name="Is Visible", default=False, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Structural.get_structural_items_layer_collection():
+            cls.poll_message_set("No structural items in the scene.")
+            return False
+        return True
+
+    def execute(self, context):
+        tool.Structural.set_structural_items_visibility(self.is_visible)
+        return {"FINISHED"}
 
 
 class ConnectStructuralItems(bpy.types.Operator, tool.Ifc.Operator):
@@ -603,6 +621,67 @@ class UnassignStructuralAnalysisModelFromBuilding(bpy.types.Operator, tool.Ifc.O
             structural_analysis_model=ifc_file.by_id(self.structural_analysis_model),
             building=ifc_file.by_id(self.building),
         )
+
+
+class AssignStructuralBuildingElements(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.assign_structural_building_elements"
+    bl_label = "Link Selected Building Elements"
+    bl_description = (
+        "Link the active structural member to the selected building elements it stands for "
+        "(IfcRelAssignsToProduct), so that results and checks can be traced to them"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if not cls.get_member(context):
+            cls.poll_message_set("Make a structural member the active object.")
+            return False
+        if not cls.get_elements(context):
+            cls.poll_message_set("Select the building elements to link, as well as the member.")
+            return False
+        return True
+
+    @staticmethod
+    def get_member(context) -> Union[ifcopenshell.entity_instance, None]:
+        if not tool.Ifc.get() or not (obj := context.active_object):
+            return None
+        element = tool.Ifc.get_entity(obj)
+        return element if element and element.is_a("IfcStructuralMember") else None
+
+    @staticmethod
+    def get_elements(context) -> list[ifcopenshell.entity_instance]:
+        # A structural member never stands for an opening, projection, surface feature or virtual element.
+        elements = (tool.Ifc.get_entity(obj) for obj in context.selected_objects)
+        return [
+            e
+            for e in elements
+            if e and e.is_a("IfcElement") and not e.is_a("IfcFeatureElement") and not e.is_a("IfcVirtualElement")
+        ]
+
+    def _execute(self, context):
+        member = self.get_member(context)
+        assert member
+        core.assign_building_elements(tool.Ifc, tool.Structural, member, self.get_elements(context))
+
+
+class UnassignStructuralBuildingElement(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.unassign_structural_building_element"
+    bl_label = "Unlink Building Element"
+    bl_description = "Remove the link between the active structural member and this building element"
+    bl_options = {"REGISTER", "UNDO"}
+    element: bpy.props.IntProperty()
+
+    @classmethod
+    def poll(cls, context):
+        if not AssignStructuralBuildingElements.get_member(context):
+            cls.poll_message_set("Make a structural member the active object.")
+            return False
+        return True
+
+    def _execute(self, context):
+        member = AssignStructuralBuildingElements.get_member(context)
+        core.unassign_building_element(tool.Ifc, member, tool.Ifc.get().by_id(self.element))
 
 
 class AssignStructuralAnalysisModel(bpy.types.Operator, tool.Ifc.Operator):
@@ -864,6 +943,29 @@ class EditStructuralLoadCase(bpy.types.Operator, tool.Ifc.Operator):
                 attributes["SelfWeightCoefficients"] = None
         ifcopenshell.api.structural.edit_structural_load_case(self.file, load_case=load_case, attributes=attributes)
         bpy.ops.bim.disable_editing_structural_load_case()
+        return {"FINISHED"}
+
+
+class DuplicateStructuralLoadCase(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.duplicate_structural_load_case"
+    bl_label = "Duplicate Structural Load Case"
+    bl_description = (
+        "Copy the load case with its load groups and applied loads, which share their load definitions with the "
+        "original's, so a load edited once changes in both"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+    load_case: bpy.props.IntProperty()
+    # For what other add-ons keep about a load case outside it, to follow it to the copy: called with the load case
+    # and its copy.
+    callbacks: list[Callable[[ifcopenshell.entity_instance, ifcopenshell.entity_instance], None]] = []
+
+    def _execute(self, context):
+        load_case = tool.Ifc.get().by_id(self.load_case)
+        copy = ifcopenshell.api.structural.copy_structural_load_case(tool.Ifc.get(), load_case=load_case)
+        for callback in DuplicateStructuralLoadCase.callbacks:
+            callback(load_case, copy)
+        if LoadsDecorator.is_installed:
+            LoadsDecorator.update()
         return {"FINISHED"}
 
 
@@ -1449,7 +1551,9 @@ class ApplyStructuralLoad(bpy.types.Operator, tool.Ifc.Operator, StructuralForce
     load_group: bpy.props.EnumProperty(name="Load Case", items=get_apply_load_groups)
     new_load_case_name: bpy.props.StringProperty(name="New Load Case", default="Load Case")
 
-    def get_targets(self, context: bpy.types.Context) -> tuple[Union[str, None], list[ifcopenshell.entity_instance]]:
+    @staticmethod
+    def get_targets(context: bpy.types.Context) -> tuple[Union[str, None], list[ifcopenshell.entity_instance]]:
+        """The kind of structural item selected, if only one kind that loads can be applied to, and those items"""
         elements = [e for o in context.selected_objects if (e := tool.Ifc.get_entity(o))]
         categories = {c for e in elements for c in APPLY_LOAD_CLASSES if e.is_a(c)}
         if len(categories) != 1:
@@ -1459,7 +1563,7 @@ class ApplyStructuralLoad(bpy.types.Operator, tool.Ifc.Operator, StructuralForce
 
     def invoke(self, context, event):
         if not (category := self.get_targets(context)[0]):
-            self.report({"ERROR"}, "Select point connections, curve members or surface members, but only one kind.")
+            self.report({"ERROR"}, "Select point connections, curve members or surface members, all of one kind.")
             return {"CANCELLED"}
         self.load_category = category
         if shown := get_shown_apply_load_group(self, context):
@@ -1484,7 +1588,7 @@ class ApplyStructuralLoad(bpy.types.Operator, tool.Ifc.Operator, StructuralForce
     def _execute(self, context):
         category, elements = self.get_targets(context)
         if not category:
-            self.report({"ERROR"}, "Select point connections, curve members or surface members, but only one kind.")
+            self.report({"ERROR"}, "Select point connections, curve members or surface members, all of one kind.")
             return {"CANCELLED"}
         ifc_file = tool.Ifc.get()
         if not ifc_file.by_type("IfcStructuralAnalysisModel"):
