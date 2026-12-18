@@ -36,7 +36,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.3.3
 
       - name: Action - setup node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
           cache: npm
