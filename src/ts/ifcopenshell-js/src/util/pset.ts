@@ -2,13 +2,13 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as util_schema from "../util/schema.js";
-import * as util_type from "../util/type.js";
+import { getFallbackSchema, isA } from "../util/schema.js";
+import { getApplicableTypes } from "../util/type.js";
 
 export let templates: Partial<Record<"IFC2X3" | "IFC4" | "IFC4X3", PsetQto>> = ({  });
 
 export function getTemplate(schemaIdentiier: string): PsetQto {
-  const schema = util_schema.getFallbackSchema(schemaIdentiier);
+  const schema = getFallbackSchema(schemaIdentiier);
   if (!Object.hasOwn(templates as object, schema)) {
     templates[schema] = new PsetQto(schema);
   }
@@ -89,12 +89,12 @@ export class PsetQto {
         continue;
       }
       const applicableClass = (match[1] ?? null);
-      if (util_schema.isA(entity, applicableClass)) {
+      if (isA(entity, applicableClass)) {
         return true;
       }
       templateType = (templateType || "");
-      if ((templateType.includes("TYPE") && util_schema.isA(entity, "IfcTypeObject"))) {
-        let types = util_type.getApplicableTypes(applicableClass, { schema });
+      if ((templateType.includes("TYPE") && isA(entity, "IfcTypeObject"))) {
+        let types = getApplicableTypes(applicableClass, { schema });
         if (!(types.length > 0)) {
           let occurrenceClass = null;
           try {
@@ -114,7 +114,7 @@ export class PsetQto {
           if (["IfcTypeProduct", "IfcTypeObject"].includes(ifcType as any)) {
             continue;
           }
-          if (util_schema.isA(entity, ifcType)) {
+          if (isA(entity, ifcType)) {
             return true;
           }
         }

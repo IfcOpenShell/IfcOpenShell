@@ -2,19 +2,19 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment__referent_distance_along from "../../api/alignment/_referent_distance_along.js";
-import * as api_alignment_get_alignment_start_station from "../../api/alignment/get_alignment_start_station.js";
-import * as api_alignment_get_stationing_nest from "../../api/alignment/get_stationing_nest.js";
-import * as util_element from "../../util/element.js";
+import { _referentDistanceAlong } from "../../api/alignment/_referent_distance_along.js";
+import { getAlignmentStartStation } from "../../api/alignment/get_alignment_start_station.js";
+import { getStationingNest } from "../../api/alignment/get_stationing_nest.js";
+import { getPset } from "../../util/element.js";
 
 export function distanceAlongFromStation(file: ifcopenshell.File, alignment: ifcopenshell.EntityInstance, station: number): number | null {
   let _: any, distanceAlong: any, hasIncreasingStation: any, i: any, nextDistanceAlong: any, outgoingStation: any, referents: any, regionSign: any;
-  const stationingNest = api_alignment_get_stationing_nest.getStationingNest(file, alignment);
+  const stationingNest = getStationingNest(file, alignment);
   if ((stationingNest == null)) {
-    const startStation = api_alignment_get_alignment_start_station.getAlignmentStartStation(file, alignment);
+    const startStation = getAlignmentStartStation(file, alignment);
     return (station - startStation);
   }
-  referents = stationingNest.RelatedObjects.map((referent: any) => ([api_alignment__referent_distance_along._referentDistanceAlong(referent), util_element.getPset(referent, "Pset_Stationing", { prop: "Station" }), util_element.getPset(referent, "Pset_Stationing", { prop: "HasIncreasingStation" })]));
+  referents = stationingNest.RelatedObjects.map((referent: any) => ([_referentDistanceAlong(referent), getPset(referent, "Pset_Stationing", { prop: "Station" }), getPset(referent, "Pset_Stationing", { prop: "HasIncreasingStation" })]));
   referents.sort((a: any, b: any) => (((entry: any) => entry[0]))(a) - (((entry: any) => entry[0]))(b));
   let sigma = 1.0;
   const stations = [];

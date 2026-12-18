@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignType(file: ifcopenshell.File, relatedObjects: Array<ifcopenshell.EntityInstance>): void {
   let rel: any, rels: any;
@@ -17,12 +17,12 @@ export function unassignType(file: ifcopenshell.File, relatedObjects: Array<ifco
     relatedObjectsSet = ((other: Set<any>) => new Set<any>([...new Set<any>(rel.RelatedObjects)].filter((v: any) => !other.has(v))))(new Set<any>(relatedObjectsSet));
     if ((relatedObjectsSet?.size ?? 0) > 0) {
       rel.RelatedObjects = Array.from<any>(relatedObjectsSet);
-      api_owner_update_owner_history.updateOwnerHistory(file, rel);
+      updateOwnerHistory(file, rel);
     } else {
       const history = rel.OwnerHistory;
       file.remove(rel);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     }
   }

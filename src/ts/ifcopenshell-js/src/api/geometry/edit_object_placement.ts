@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 import * as np from "numpy-ts";
-import * as util_element from "../../util/element.js";
-import * as util_placement from "../../util/placement.js";
-import * as util_shape_builder from "../../util/shape_builder.js";
-import * as util_unit from "../../util/unit.js";
+import { removeDeep2, replaceAttribute } from "../../util/element.js";
+import { a2p, getPlacement } from "../../util/placement.js";
+import { ShapeBuilder } from "../../util/shape_builder.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export type ChildPlacement = [ifcopenshell.EntityInstance, np.NDArray];
 
@@ -22,15 +22,15 @@ export class Usecase {
   // Python instances accept new attributes at any time.
   [key: string]: any;
   file!: ifcopenshell.File;
-  builder!: util_shape_builder.ShapeBuilder;
+  builder!: ShapeBuilder;
   unit_scale!: number;
   execute(product: ifcopenshell.EntityInstance, matrix: any, isSi: boolean, shouldTransformChildren: boolean): ifcopenshell.EntityInstance | null {
     let children: any;
     if (!(("ObjectPlacement" in Object(product)))) {
       return null;
     }
-    this.unit_scale = util_unit.calculateUnitScale(this.file);
-    this.builder = new util_shape_builder.ShapeBuilder(this.file);
+    this.unit_scale = calculateUnitScale(this.file);
+    this.builder = new ShapeBuilder(this.file);
     matrix = matrix.astype("float64");
     if (!(isSi)) {
       this.convertMatrixToSi(matrix);
@@ -46,18 +46,18 @@ export class Usecase {
     if (oldPlacement) {
       for (const inverse of this.file.getInverse(oldPlacement)) {
         if (inverse.isA("IfcLocalPlacement")) {
-          util_element.replaceAttribute(inverse, oldPlacement, newPlacement);
+          replaceAttribute(inverse, oldPlacement, newPlacement);
         }
       }
       if ((this.file.getTotalInverses(oldPlacement) === 1)) {
         product.ObjectPlacement = null;
         oldPlacement.PlacementRelTo = null;
-        util_element.removeDeep2(this.file, oldPlacement);
+        removeDeep2(this.file, oldPlacement);
       }
     }
     newPlacement.PlacementRelTo = placementRelTo;
     product.ObjectPlacement = newPlacement;
-    api_owner_update_owner_history.updateOwnerHistory(this.file, product);
+    updateOwnerHistory(this.file, product);
     for (const [child, childMatrix] of children) {
       this.execute(child, childMatrix, false, true);
     }
@@ -101,14 +101,14 @@ export class Usecase {
     }
     results = [];
     for (const referencedPlacement of placement.ReferencedByPlacements) {
-      const matrix = util_placement.getPlacement({ placement: referencedPlacement });
+      const matrix = getPlacement({ placement: referencedPlacement });
       for (const obj of referencedPlacement.PlacesObject) {
         if (obj.isA("IfcDistributionPort")) {
           continue;
         } else if (obj.isA("IfcFeatureElement")) {
           const placement2 = obj.ObjectPlacement;
           for (const referencedPlacement2 of placement2.ReferencedByPlacements) {
-            const matrix2 = util_placement.getPlacement({ placement: referencedPlacement2 });
+            const matrix2 = getPlacement({ placement: referencedPlacement2 });
             for (const obj2 of referencedPlacement2.PlacesObject) {
               results.push([obj2, matrix2]);
             }
@@ -124,14 +124,14 @@ export class Usecase {
   getRelativePlacement(matrix: np.NDArray, placementRelTo: ifcopenshell.EntityInstance | null): ifcopenshell.EntityInstance {
     let relatingObjectMatrix: any;
     if (placementRelTo) {
-      relatingObjectMatrix = util_placement.getPlacement({ placement: placementRelTo, shouldReturnSi: true });
+      relatingObjectMatrix = getPlacement({ placement: placementRelTo, shouldReturnSi: true });
     } else {
       relatingObjectMatrix = (np.eye(4) as np.NDArray);
     }
     const x = matrix.slice(":3", "0");
     const z = matrix.slice(":3", "2");
     const o = matrix.slice(":3", "3");
-    const objectMatrix = util_placement.a2p(o, z, x);
+    const objectMatrix = a2p(o, z, x);
     const relativePlacementMatrix = np.matmul(np.linalg.inv(np.ascontiguousarray(relatingObjectMatrix)), objectMatrix);
     return this.builder.createAxis2Placement3d({ position: this.convertSiToUnit(relativePlacementMatrix.slice(":", "3").slice("0:3")), zAxis: relativePlacementMatrix.slice(":", "2").slice("0:3"), xAxis: relativePlacementMatrix.slice(":", "0").slice("0:3") });
   }

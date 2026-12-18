@@ -4,8 +4,8 @@ import * as ifcopenshell from "../index.js";
 
 import * as ndarray from "../helpers/ndarray.js";
 import * as np from "numpy-ts";
-import * as util_element from "../util/element.js";
-import * as util_placement from "../util/placement.js";
+import { getPset } from "../util/element.js";
+import { getPlacement } from "../util/placement.js";
 
 export type MatrixType = np.NDArray;
 
@@ -83,7 +83,7 @@ export function getHelmertTransformationParameters(ifcFile: ifcopenshell.File): 
   let e: any, factorX: any, factorY: any, factorZ: any, h: any, n: any, scale: any, xaa: any, xao: any;
   if ((ifcFile.schema() === "IFC2X3")) {
     const project = ifcFile.byType("IfcProject")[0];
-    const pset = util_element.getPset(project, "ePSet_MapConversion");
+    const pset = getPset(project, "ePSet_MapConversion");
     if (!(Object.keys(pset ?? {}).length > 0)) {
       return null;
     }
@@ -135,7 +135,7 @@ export function getHelmertTransformationParameters(ifcFile: ifcopenshell.File): 
 export function getCrs(ifcFile: ifcopenshell.File): { [key: string]: any } {
   let operation: any;
   if ((ifcFile.schema() === "IFC2X3")) {
-    return util_element.getPset(ifcFile.byType("IfcProject")[0], "ePSet_ProjectedCRS");
+    return getPset(ifcFile.byType("IfcProject")[0], "ePSet_ProjectedCRS");
   }
   for (const context of ifcFile.byTypeExclSubtypes("IfcGeometricRepresentationContext")) {
     if ((operation = context.HasCoordinateOperation).length > 0) {
@@ -299,7 +299,7 @@ export function getWcs(ifcFile: ifcopenshell.File): MatrixType | null {
     }
   }
   if (wcs) {
-    return util_placement.getPlacement({ placement: wcs });
+    return getPlacement({ placement: wcs });
   }
   return null;
 }

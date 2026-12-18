@@ -5,8 +5,8 @@ import * as ifcopenshell from "../index.js";
 import * as derived from "../helpers/derived.js";
 import * as ndarray from "../helpers/ndarray.js";
 import * as np from "numpy-ts";
-import * as util_placement from "../util/placement.js";
-import * as util_shape from "../util/shape.js";
+import { getMappeditemTransformation } from "../util/placement.js";
+import { getBaseExtrusions } from "../util/shape.js";
 
 export type CONTEXT_TYPE = "Model" | "Plan" | "NotDefined";
 
@@ -172,7 +172,7 @@ export function resolveItems(representation: ifcopenshell.EntityInstance, option
   results = [];
   for (const item of (representation.Items ?? [])) {
     if (item.isA("IfcMappedItem")) {
-      let repMatrix = util_placement.getMappeditemTransformation(item);
+      let repMatrix = getMappeditemTransformation(item);
       if (!(np.allclose(repMatrix, (np.eye(4) as np.NDArray)))) {
         repMatrix = np.matmul(repMatrix, matrix.copy());
       }
@@ -289,7 +289,7 @@ export function getReferenceLine(wall: ifcopenshell.EntityInstance, options: { f
       }
       return [np.asarray(points[1]), np.asarray(points[0])];
     }
-  } else if ((extrusions = util_shape.getBaseExtrusions(wall))?.length > 0) {
+  } else if ((extrusions = getBaseExtrusions(wall))?.length > 0) {
     for (const extrusion of extrusions) {
       const profile = extrusion.SweptArea;
       const curve = ("OuterCurve" in Object(profile) ? profile["OuterCurve"] : null);

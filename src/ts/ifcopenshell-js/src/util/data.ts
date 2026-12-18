@@ -4,7 +4,7 @@ import * as ifcopenshell from "../index.js";
 
 import * as ndarray from "../helpers/ndarray.js";
 import * as np from "numpy-ts";
-import * as util_shape_builder from "../util/shape_builder.js";
+import { ShapeBuilder } from "../util/shape_builder.js";
 
 export class Clipping {
   [key: string]: any;
@@ -58,7 +58,7 @@ export class Clipping {
     if (!(ifcFile)) {
       ifcFile = firstOperand.file();
     }
-    const builder = new util_shape_builder.ShapeBuilder(ifcFile);
+    const builder = new ShapeBuilder(ifcFile);
     const normal = np.asarray(this.normal);
     if ((np.allclose(normal, np.asarray([0.0, 0.0, 1.0]), undefined, 0.01) || np.allclose(normal, np.asarray([0.0, 0.0, (-1.0)]), undefined, 0.01))) {
       arbitraryVector = np.asarray([0.0, 1.0, 0.0]);

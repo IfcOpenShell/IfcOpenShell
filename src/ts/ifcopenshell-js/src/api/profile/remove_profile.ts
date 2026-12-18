@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_pset_remove_pset from "../../api/pset/remove_pset.js";
-import * as util_element from "../../util/element.js";
+import { removePset } from "../../api/pset/remove_pset.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeProfile(file: ifcopenshell.File, profile: ifcopenshell.EntityInstance): void {
   let pset: any;
@@ -26,10 +26,10 @@ export function removeProfile(file: ifcopenshell.File, profile: ifcopenshell.Ent
     profilePsets = profile.HasProperties;
   }
   for (pset of profilePsets) {
-    api_pset_remove_pset.removePset(file, profile, pset);
+    removePset(file, profile, pset);
   }
   file.remove(profile);
   for (const subelement of subelements) {
-    util_element.removeDeep2(file, subelement);
+    removeDeep2(file, subelement);
   }
 }

@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as util_representation from "../util/representation.js";
+import { getRepresentation } from "../util/representation.js";
 
 export type MATERIAL_TYPE = "IfcMaterial" | "IfcMaterialConstituentSet" | "IfcMaterialLayerSet" | "IfcMaterialLayerSetUsage" | "IfcMaterialProfileSet" | "IfcMaterialProfileSetUsage" | "IfcMaterialList";
 
@@ -579,7 +579,7 @@ export function getStyles(element: ifcopenshell.EntityInstance): Array<ifcopensh
       }
     }
   }
-  const body = util_representation.getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
+  const body = getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
   if (!(body)) {
     return styles;
   }

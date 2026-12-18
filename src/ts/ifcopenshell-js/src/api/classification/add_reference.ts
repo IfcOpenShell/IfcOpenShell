@@ -2,10 +2,10 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
-import * as util_schema from "../../util/schema.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { getReferencedElements } from "../../util/element.js";
+import { Migrator } from "../../util/schema.js";
 
 export function addReference(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, options: { reference?: ifcopenshell.EntityInstance | null; identification?: string; name?: string; classification?: ifcopenshell.EntityInstance | null; isLightweight?: boolean; } = {}): ifcopenshell.EntityInstance | null {
   let { reference = null, identification = null, name = null, classification = null, isLightweight = true, } = options;
@@ -25,7 +25,7 @@ export class Usecase {
       return null;
     }
     if (reference) {
-      const referenced = util_element.getReferencedElements(reference);
+      const referenced = getReferencedElements(reference);
       if (new Set<any>(products).isSubsetOf(referenced)) {
         return reference;
       }
@@ -71,7 +71,7 @@ export class Usecase {
     }
     let reference = this.getExistingReference({ identification });
     if (!(reference)) {
-      const migrator = new util_schema.Migrator();
+      const migrator = new Migrator();
       let oldReferencedSource = undefined;
       let existingClassification = null;
       if (isLightweight) {
@@ -136,9 +136,9 @@ export class Usecase {
       if (rootRel) {
         relatedObjects = new Set<any>([...new Set<any>(rootRel.RelatedObjects), ...this.rooted_products]);
         rootRel.RelatedObjects = Array.from<any>(relatedObjects);
-        api_owner_update_owner_history.updateOwnerHistory(this.file, rootRel);
+        updateOwnerHistory(this.file, rootRel);
       } else {
-        this.file.create("IfcRelAssociatesClassification", { OwnerHistory: api_owner_create_owner_history.createOwnerHistory(this.file), GlobalId: ifcopenshell.guid.new(), RelatedObjects: Array.from<any>(this.rooted_products), RelatingClassification: reference });
+        this.file.create("IfcRelAssociatesClassification", { OwnerHistory: createOwnerHistory(this.file), GlobalId: ifcopenshell.guid.new(), RelatedObjects: Array.from<any>(this.rooted_products), RelatingClassification: reference });
       }
     }
     if ((this.non_rooted_products?.size ?? 0) > 0) {

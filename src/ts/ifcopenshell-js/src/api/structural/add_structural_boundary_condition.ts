@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_attribute from "../../util/attribute.js";
-import * as util_structural from "../../util/structural.js";
+import { getSelectItems } from "../../util/attribute.js";
+import { getBoundaryConditionClass } from "../../util/structural.js";
 
 export function _isTranslational(name: string): boolean {
   return (name.startsWith("Translational") || name.startsWith("Linear"));
@@ -23,7 +23,7 @@ export function _getHeldStiffnesses(file: ifcopenshell.File, ifcClass: string, s
       continue;
     }
     const named: any = attribute.typeOfAttribute().asNamedType();
-    if ((!(((named != null) && (named.declaredType().asSelectType() != null))) || !util_attribute.getSelectItems(attribute).map((s: any) => (s.name())).includes("IfcBoolean"))) {
+    if ((!(((named != null) && (named.declaredType().asSelectType() != null))) || !getSelectItems(attribute).map((s: any) => (s.name())).includes("IfcBoolean"))) {
       throw new Error(`${ifcClass} cannot say that a stiffness is rigid in ${file.schema()}`);
     }
     held.push(name);
@@ -37,7 +37,7 @@ export function _initializeStiffnesses(file: ifcopenshell.File, condition: ifcop
     const attrName = condition.attributeName(i);
     const named: any = attrDecl.typeOfAttribute().asNamedType();
     if (((named != null) && (named.declaredType().asSelectType() != null))) {
-      const selectItems = util_attribute.getSelectItems(attrDecl).map((s: any) => (s.name()));
+      const selectItems = getSelectItems(attrDecl).map((s: any) => (s.name()));
       if (selectItems.includes("IfcBoolean")) {
         (condition[attrName] = file.create("IfcBoolean", [held.includes(attrName)]));
       }
@@ -56,7 +56,7 @@ export function addStructuralBoundaryCondition(file: ifcopenshell.File, options:
     } else {
       relatedConnection = connection;
     }
-    ifcClass = util_structural.getBoundaryConditionClass(relatedConnection);
+    ifcClass = getBoundaryConditionClass(relatedConnection);
   }
   const held = _getHeldStiffnesses(file, ifcClass, support);
   const condition = file.create(ifcClass, { Name: name });

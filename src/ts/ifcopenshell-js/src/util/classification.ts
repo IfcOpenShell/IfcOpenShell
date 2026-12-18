@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as util_element from "../util/element.js";
+import { getType } from "../util/element.js";
 
 export function getReferences(element: ifcopenshell.EntityInstance, options: { shouldInherit?: any; } = {}): Set<ifcopenshell.EntityInstance> {
   let { shouldInherit = true, } = options;
@@ -14,7 +14,7 @@ export function getReferences(element: ifcopenshell.EntityInstance, options: { s
     }
   }
   if ((shouldInherit && element.isA("IfcObject"))) {
-    const elementType = util_element.getType(element);
+    const elementType = getType(element);
     if ((elementType && (elementType !== element))) {
       results = getReferences(elementType);
     }

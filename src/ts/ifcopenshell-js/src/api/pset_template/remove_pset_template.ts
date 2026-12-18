@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removePsetTemplate(file: ifcopenshell.File, psetTemplate: ifcopenshell.EntityInstance): void {
-  util_element.removeDeep2(file, psetTemplate);
+  removeDeep2(file, psetTemplate);
 }

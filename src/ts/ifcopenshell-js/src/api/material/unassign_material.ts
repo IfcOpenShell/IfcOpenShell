@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { getMaterial, getTypes, removeDeep2 } from "../../util/element.js";
 
 export function unassignMaterial(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>): void {
   const usecase = new Usecase();
@@ -30,12 +30,12 @@ export class Usecase {
       if (!(product.isA("IfcTypeObject"))) {
         continue;
       }
-      const material = util_element.getMaterial(product);
+      const material = getMaterial(product);
       if ((!(material) || !["IfcMaterialLayerSet", "IfcMaterialProfileSet"].includes(material.isA()))) {
         continue;
       }
-      for (const occurrence of util_element.getTypes(product)) {
-        const usage = util_element.getMaterial(occurrence, { shouldInherit: false });
+      for (const occurrence of getTypes(product)) {
+        const usage = getMaterial(occurrence, { shouldInherit: false });
         if ((usage && ((usage.isA("IfcMaterialLayerSetUsage") && (usage.ForLayerSet === material)) || (usage.isA("IfcMaterialProfileSetUsage") && (usage.ForProfileSet === material))))) {
           occurrences.add(occurrence);
         }
@@ -73,12 +73,12 @@ export class Usecase {
           const history = rel.OwnerHistory;
           this.file.remove(rel);
           if (history) {
-            util_element.removeDeep2(this.file, history);
+            removeDeep2(this.file, history);
           }
           continue;
         }
         rel.RelatedObjects = Array.from<any>(relatedObjects);
-        api_owner_update_owner_history.updateOwnerHistory(this.file, rel);
+        updateOwnerHistory(this.file, rel);
       }
     }
   }

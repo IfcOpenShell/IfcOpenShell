@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment__get_segment_endpoint from "../../api/alignment/_get_segment_endpoint.js";
-import * as api_alignment__update_curve_segment_transition_code from "../../api/alignment/_update_curve_segment_transition_code.js";
-import * as api_alignment__update_zero_length_segment_placement from "../../api/alignment/_update_zero_length_segment_placement.js";
-import * as api_alignment_has_zero_length_segment from "../../api/alignment/has_zero_length_segment.js";
-import * as api_nest_assign_object from "../../api/nest/assign_object.js";
-import * as util_unit from "../../util/unit.js";
+import { _getSegmentEndpoint } from "../../api/alignment/_get_segment_endpoint.js";
+import { _updateCurveSegmentTransitionCode } from "../../api/alignment/_update_curve_segment_transition_code.js";
+import { _updateZeroLengthSegmentPlacement } from "../../api/alignment/_update_zero_length_segment_placement.js";
+import { hasZeroLengthSegment } from "../../api/alignment/has_zero_length_segment.js";
+import { assignObject } from "../../api/nest/assign_object.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export function addZeroLengthSegment(file: ifcopenshell.File, layout: ifcopenshell.EntityInstance): boolean {
   let designParameters: any, e: any, lastSegment: any, lastSegmentDistAlong: any, placement: any, rel: any, unitScale: any, zeroLengthCurveSegment: any;
@@ -18,7 +18,7 @@ export function addZeroLengthSegment(file: ifcopenshell.File, layout: ifcopenshe
   if (!(expectedTypes.includes(layout.isA()))) {
     throw new Error(`Expected layout type to be one of ${expectedTypes}, instead received ${layout.isA()}`);
   }
-  if (api_alignment_has_zero_length_segment.hasZeroLengthSegment(layout)) {
+  if (hasZeroLengthSegment(layout)) {
     return false;
   }
   if ((layout.isA("IfcCompositeCurve") || layout.isA("IfcGradientCurve") || layout.isA("IfcSegmentedReferenceCurve"))) {
@@ -31,9 +31,9 @@ export function addZeroLengthSegment(file: ifcopenshell.File, layout: ifcopenshe
     zeroLengthCurveSegment = file.create("IfcCurveSegment", { Transition: "DISCONTINUOUS", Placement: placement, SegmentStart: file.create("IfcLengthMeasure", [0.0]), SegmentLength: file.create("IfcLengthMeasure", [0.0]), ParentCurve: parentCurve });
     if ((layout.Segments?.length > 0 && (0 < layout.Segments.length))) {
       lastSegment = layout.Segments.at(-1);
-      const endPoint = api_alignment__get_segment_endpoint._getSegmentEndpoint(file, lastSegment);
-      api_alignment__update_zero_length_segment_placement._updateZeroLengthSegmentPlacement(file, zeroLengthCurveSegment, endPoint);
-      api_alignment__update_curve_segment_transition_code._updateCurveSegmentTransitionCode(lastSegment, zeroLengthCurveSegment);
+      const endPoint = _getSegmentEndpoint(file, lastSegment);
+      _updateZeroLengthSegmentPlacement(file, zeroLengthCurveSegment, endPoint);
+      _updateCurveSegmentTransitionCode(lastSegment, zeroLengthCurveSegment);
     }
     layout.Segments = [...(layout.Segments ?? []), ...[zeroLengthCurveSegment]];
     if (layout.isA("IfcSegmentedReferenceCurve")) {
@@ -56,14 +56,14 @@ export function addZeroLengthSegment(file: ifcopenshell.File, layout: ifcopenshe
         }
       }
       if (lastSegment) {
-        e = api_alignment__get_segment_endpoint._getSegmentEndpoint(file, lastSegment);
-        unitScale = util_unit.calculateUnitScale(file);
+        e = _getSegmentEndpoint(file, lastSegment);
+        unitScale = calculateUnitScale(file);
         x = (Number((e.get([0, 3]) as number)) / unitScale);
         y = (Number((e.get([1, 3]) as number)) / unitScale);
         dx = Number((e.get([0, 0]) as number));
         dy = Number((e.get([1, 0]) as number));
       }
-      const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+      const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
       designParameters = file.create("IfcAlignmentHorizontalSegment", { StartPoint: file.create("IfcCartesianPoint", [[x, y]]), StartDirection: (Math.atan2(dy, dx) / angleUnitScale), StartRadiusOfCurvature: 0.0, EndRadiusOfCurvature: 0.0, SegmentLength: 0.0, PredefinedType: "LINE" });
       zeroLengthCurveSegment = file.create("IfcAlignmentSegment", { GlobalId: ifcopenshell.guid.new(), DesignParameters: designParameters });
     } else if (layout.isA("IfcAlignmentVertical")) {
@@ -80,8 +80,8 @@ export function addZeroLengthSegment(file: ifcopenshell.File, layout: ifcopenshe
       if (lastSegment) {
         lastSegmentDistAlong = (lastSegment.DesignParameters.StartDistAlong + lastSegment.DesignParameters.HorizontalLength);
         lastSegmentEndGradient = lastSegment.DesignParameters.EndGradient;
-        e = api_alignment__get_segment_endpoint._getSegmentEndpoint(file, lastSegment);
-        unitScale = util_unit.calculateUnitScale(file);
+        e = _getSegmentEndpoint(file, lastSegment);
+        unitScale = calculateUnitScale(file);
         lastSegmentHeight = (Number((e.get([1, 3]) as number)) / unitScale);
       }
       designParameters = file.create("IfcAlignmentVerticalSegment", { StartDistAlong: lastSegmentDistAlong, HorizontalLength: 0.0, StartHeight: lastSegmentHeight, StartGradient: lastSegmentEndGradient, EndGradient: lastSegmentEndGradient, PredefinedType: "CONSTANTGRADIENT" });
@@ -102,7 +102,7 @@ export function addZeroLengthSegment(file: ifcopenshell.File, layout: ifcopenshe
       designParameters = file.create("IfcAlignmentCantSegment", { StartDistAlong: lastSegmentDistAlong, HorizontalLength: 0.0, StartCantLeft: lastSegmentCantLeft, StartCantRight: lastSegmentCantRight, PredefinedType: "CONSTANTCANT" });
       zeroLengthCurveSegment = file.create("IfcAlignmentSegment", { GlobalId: ifcopenshell.guid.new(), DesignParameters: designParameters });
     }
-    api_nest_assign_object.assignObject(file, [zeroLengthCurveSegment], layout);
+    assignObject(file, [zeroLengthCurveSegment], layout);
   }
   return true;
 }

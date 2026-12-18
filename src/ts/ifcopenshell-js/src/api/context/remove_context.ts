@@ -2,9 +2,9 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_remove_representation from "../../api/geometry/remove_representation.js";
-import * as api_geometry_unassign_representation from "../../api/geometry/unassign_representation.js";
-import * as util_element from "../../util/element.js";
+import { removeRepresentation } from "../../api/geometry/remove_representation.js";
+import { unassignRepresentation } from "../../api/geometry/unassign_representation.js";
+import { getElementsByRepresentation, removeDeep2, replaceAttribute } from "../../util/element.js";
 
 export function removeContext(file: ifcopenshell.File, context: ifcopenshell.EntityInstance): void {
   for (const subcontext of context.HasSubContexts) {
@@ -15,9 +15,9 @@ export function removeContext(file: ifcopenshell.File, context: ifcopenshell.Ent
     for (const inverse of file.getInverse(context)) {
       if (inverse.isA("IfcCoordinateOperation")) {
         inverse.SourceCRS = inverse.TargetCRS;
-        util_element.removeDeep2(file, inverse);
+        removeDeep2(file, inverse);
       } else {
-        util_element.replaceAttribute(inverse, context, new_);
+        replaceAttribute(inverse, context, new_);
       }
     }
     file.remove(context);
@@ -25,10 +25,10 @@ export function removeContext(file: ifcopenshell.File, context: ifcopenshell.Ent
     const representationsInContext = context.RepresentationsInContext;
     file.remove(context);
     for (const rep of representationsInContext) {
-      for (const element of util_element.getElementsByRepresentation(file, rep)) {
-        api_geometry_unassign_representation.unassignRepresentation(file, element, rep);
+      for (const element of getElementsByRepresentation(file, rep)) {
+        unassignRepresentation(file, element, rep);
       }
-      api_geometry_remove_representation.removeRepresentation(file, rep);
+      removeRepresentation(file, rep);
     }
   }
 }

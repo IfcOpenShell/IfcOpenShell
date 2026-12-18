@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_sequence_cascade_schedule from "../../api/sequence/cascade_schedule.js";
-import * as util_element from "../../util/element.js";
+import { cascadeSchedule } from "../../api/sequence/cascade_schedule.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignSequence(file: ifcopenshell.File, relatingProcess: ifcopenshell.EntityInstance, relatedProcess: ifcopenshell.EntityInstance, options: { sequenceType?: string; } = {}): void {
   let { sequenceType = null, } = options;
@@ -17,8 +17,8 @@ export function unassignSequence(file: ifcopenshell.File, relatingProcess: ifcop
     const history = rel.OwnerHistory;
     file.remove(rel);
     if (history) {
-      util_element.removeDeep2(file, history);
+      removeDeep2(file, history);
     }
   }
-  api_sequence_cascade_schedule.cascadeSchedule(file, relatedProcess);
+  cascadeSchedule(file, relatedProcess);
 }

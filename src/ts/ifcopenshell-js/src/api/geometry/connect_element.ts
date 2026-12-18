@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function connectElement(file: ifcopenshell.File, relatingElement: ifcopenshell.EntityInstance, relatedElement: ifcopenshell.EntityInstance, options: { description?: string; } = {}): ifcopenshell.EntityInstance {
   let { description = null, } = options;
@@ -24,7 +24,7 @@ export function connectElement(file: ifcopenshell.File, relatingElement: ifcopen
       const history = connection.OwnerHistory;
       file.remove(connection);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     }
   }
@@ -34,5 +34,5 @@ export function connectElement(file: ifcopenshell.File, relatingElement: ifcopen
       return rel;
     }
   }
-  return file.create("IfcRelConnectsElements", { ...[ifcopenshell.guid.new()], OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), Description: description, RelatingElement: relatingElement, RelatedElement: relatedElement });
+  return file.create("IfcRelConnectsElements", { ...[ifcopenshell.guid.new()], OwnerHistory: createOwnerHistory(file), Description: description, RelatingElement: relatingElement, RelatedElement: relatedElement });
 }

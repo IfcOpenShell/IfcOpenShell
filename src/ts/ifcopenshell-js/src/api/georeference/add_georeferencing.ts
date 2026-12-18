@@ -2,10 +2,10 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_georeference_remove_georeferencing from "../../api/georeference/remove_georeferencing.js";
-import * as api_pset_add_pset from "../../api/pset/add_pset.js";
-import * as api_pset_edit_pset from "../../api/pset/edit_pset.js";
-import * as util_element from "../../util/element.js";
+import { removeGeoreferencing } from "../../api/georeference/remove_georeferencing.js";
+import { addPset } from "../../api/pset/add_pset.js";
+import { editPset } from "../../api/pset/edit_pset.js";
+import { getPset } from "../../util/element.js";
 
 export function addGeoreferencing(file: ifcopenshell.File, options: { ifcClass?: string; name?: string; } = {}): void {
   let { ifcClass = "IfcMapConversion", name = "EPSG:3857", } = options;
@@ -15,13 +15,13 @@ export function addGeoreferencing(file: ifcopenshell.File, options: { ifcClass?:
       return null;
     }
     const project = projects[0];
-    if (Object.keys(util_element.getPset(project, "ePSet_ProjectedCRS") ?? {}).length > 0) {
+    if (Object.keys(getPset(project, "ePSet_ProjectedCRS") ?? {}).length > 0) {
       return null;
     }
-    const conversion = api_pset_add_pset.addPset(file, project, "ePSet_MapConversion");
-    const crs = api_pset_add_pset.addPset(file, project, "ePSet_ProjectedCRS");
-    api_pset_edit_pset.editPset(file, crs, { properties: ({ "Name": name }) });
-    api_pset_edit_pset.editPset(file, conversion, { properties: ({ "Eastings": file.create("IfcLengthMeasure", [0]), "Northings": file.create("IfcLengthMeasure", [0]), "OrthogonalHeight": file.create("IfcLengthMeasure", [0]) }) });
+    const conversion = addPset(file, project, "ePSet_MapConversion");
+    const crs = addPset(file, project, "ePSet_ProjectedCRS");
+    editPset(file, crs, { properties: ({ "Name": name }) });
+    editPset(file, conversion, { properties: ({ "Eastings": file.create("IfcLengthMeasure", [0]), "Northings": file.create("IfcLengthMeasure", [0]), "OrthogonalHeight": file.create("IfcLengthMeasure", [0]) }) });
     return null;
   }
   const hasCrs = Boolean(file.byType("IfcProjectedCRS").length > 0);
@@ -30,7 +30,7 @@ export function addGeoreferencing(file: ifcopenshell.File, options: { ifcClass?:
     return null;
   }
   if ((hasCrs || hasConversion)) {
-    api_georeference_remove_georeferencing.removeGeoreferencing(file);
+    removeGeoreferencing(file);
   }
   let sourceCrs = null;
   for (const context of file.byTypeExclSubtypes("IfcGeometricRepresentationContext")) {

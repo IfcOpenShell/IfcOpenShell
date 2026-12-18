@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_control_unassign_control from "../../api/control/unassign_control.js";
+import { unassignControl } from "../../api/control/unassign_control.js";
 
 export function unassignCostItemQuantity(file: ifcopenshell.File, costItem: ifcopenshell.EntityInstance, products: Array<ifcopenshell.EntityInstance>): void {
   const usecase = new Usecase();
@@ -32,7 +32,7 @@ export class Usecase {
     }
     costItem.CostQuantities = Array.from<any>(quantities);
     for (const product of products) {
-      api_control_unassign_control.unassignControl(this.file, costItem, [product]);
+      unassignControl(this.file, costItem, [product]);
     }
     this.updateCostItemCount(costItem);
   }

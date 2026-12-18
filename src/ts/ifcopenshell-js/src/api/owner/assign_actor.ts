@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 
 export function assignActor(file: ifcopenshell.File, relatingActor: ifcopenshell.EntityInstance, relatedObject: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let rel: any;
@@ -22,9 +22,9 @@ export function assignActor(file: ifcopenshell.File, relatingActor: ifcopenshell
     const relatedObjects = Array.from<any>(rel.RelatedObjects);
     relatedObjects.push(relatedObject);
     rel.RelatedObjects = relatedObjects;
-    api_owner_update_owner_history.updateOwnerHistory(file, rel);
+    updateOwnerHistory(file, rel);
   } else {
-    rel = file.create("IfcRelAssignsToActor", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(file), "RelatedObjects": [relatedObject], "RelatingActor": relatingActor }) });
+    rel = file.create("IfcRelAssignsToActor", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(file), "RelatedObjects": [relatedObject], "RelatingActor": relatingActor }) });
   }
   return rel;
 }

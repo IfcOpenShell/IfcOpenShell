@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment_get_alignment from "../../api/alignment/get_alignment.js";
+import { getAlignment } from "../../api/alignment/get_alignment.js";
 
 export function _getCantSegment(horizontalSegment: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let layout: any;
@@ -31,7 +31,7 @@ export function _getCantSegment(horizontalSegment: ifcopenshell.EntityInstance):
     }
   }
   if ((cantSegment == null)) {
-    const alignment = api_alignment_get_alignment.getAlignment(horizontalLayout);
+    const alignment = getAlignment(horizontalLayout);
     if (!(alignment.IsDecomposedBy.length > 0)) {
       return null;
     }

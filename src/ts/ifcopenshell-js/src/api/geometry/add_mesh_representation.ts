@@ -4,8 +4,8 @@ import * as ifcopenshell from "../../index.js";
 
 import * as ndarray from "../../helpers/ndarray.js";
 import * as np from "numpy-ts";
-import * as util_shape_builder from "../../util/shape_builder.js";
-import * as util_unit from "../../util/unit.js";
+import { ShapeBuilder } from "../../util/shape_builder.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export type T = any;
 
@@ -20,7 +20,7 @@ export function addMeshRepresentation(file: ifcopenshell.File, context: ifcopens
   const usecase = new Usecase();
   usecase.file = file;
   if ((unitScale == null)) {
-    unitScale = util_unit.calculateUnitScale(file);
+    unitScale = calculateUnitScale(file);
   }
   let npVertices = np.multiply(ndarray.array(vertices, "float64"), (1 / unitScale));
   if ((coordinateOffset != null)) {
@@ -36,7 +36,7 @@ export class Usecase {
   vertices!: np.NDArray;
   
   execute(context: ifcopenshell.EntityInstance, vertices: np.NDArray, faces: Array<Array<Array<number>>>, forceFacetedBrep: boolean): ifcopenshell.EntityInstance {
-    this.builder = new util_shape_builder.ShapeBuilder(this.file);
+    this.builder = new ShapeBuilder(this.file);
     this.vertices = vertices;
     this.faces = faces;
     this.context = context;

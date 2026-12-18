@@ -2,10 +2,10 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_assign_representation from "../../api/geometry/assign_representation.js";
-import * as api_geometry_map_representation from "../../api/geometry/map_representation.js";
-import * as api_geometry_remove_representation from "../../api/geometry/remove_representation.js";
-import * as api_geometry_unassign_representation from "../../api/geometry/unassign_representation.js";
+import { assignRepresentation } from "../../api/geometry/assign_representation.js";
+import { mapRepresentation } from "../../api/geometry/map_representation.js";
+import { removeRepresentation } from "../../api/geometry/remove_representation.js";
+import { unassignRepresentation } from "../../api/geometry/unassign_representation.js";
 
 export function mapTypeRepresentations(file: ifcopenshell.File, relatedObject: ifcopenshell.EntityInstance, relatingType: ifcopenshell.EntityInstance): void {
   let representation: any;
@@ -17,12 +17,12 @@ export function mapTypeRepresentations(file: ifcopenshell.File, relatedObject: i
     representations = relatedObject.Representation.Representations;
   }
   for (representation of representations) {
-    api_geometry_unassign_representation.unassignRepresentation(file, relatedObject, representation);
-    api_geometry_remove_representation.removeRepresentation(file, representation);
+    unassignRepresentation(file, relatedObject, representation);
+    removeRepresentation(file, representation);
   }
   for (const representationMap of relatingType.RepresentationMaps) {
     representation = representationMap.MappedRepresentation;
-    const mappedRepresentation = api_geometry_map_representation.mapRepresentation(file, representation);
-    api_geometry_assign_representation.assignRepresentation(file, relatedObject, mappedRepresentation);
+    const mappedRepresentation = mapRepresentation(file, representation);
+    assignRepresentation(file, relatedObject, mappedRepresentation);
   }
 }

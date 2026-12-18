@@ -2,20 +2,20 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment__add_segment_to_curve from "../../api/alignment/_add_segment_to_curve.js";
-import * as api_alignment__get_segment_endpoint from "../../api/alignment/_get_segment_endpoint.js";
-import * as api_alignment__update_zero_length_segment_placement from "../../api/alignment/_update_zero_length_segment_placement.js";
-import * as api_alignment_create_segment_representations from "../../api/alignment/create_segment_representations.js";
-import * as api_alignment_get_alignment from "../../api/alignment/get_alignment.js";
-import * as api_alignment_get_alignment_segment_nest from "../../api/alignment/get_alignment_segment_nest.js";
-import * as api_alignment_get_layout_curve from "../../api/alignment/get_layout_curve.js";
-import * as api_alignment_get_layout_segments from "../../api/alignment/get_layout_segments.js";
-import * as api_alignment_get_mapped_segments from "../../api/alignment/get_mapped_segments.js";
-import * as api_alignment_has_zero_length_segment from "../../api/alignment/has_zero_length_segment.js";
-import * as api_nest_assign_object from "../../api/nest/assign_object.js";
-import * as api_nest_unassign_object from "../../api/nest/unassign_object.js";
-import * as api_root_remove_product from "../../api/root/remove_product.js";
-import * as util_element from "../../util/element.js";
+import { _addSegmentsToCurve } from "../../api/alignment/_add_segment_to_curve.js";
+import { _getSegmentEndpoint } from "../../api/alignment/_get_segment_endpoint.js";
+import { _updateZeroLengthSegmentPlacement } from "../../api/alignment/_update_zero_length_segment_placement.js";
+import { createSegmentRepresentations } from "../../api/alignment/create_segment_representations.js";
+import { getAlignment } from "../../api/alignment/get_alignment.js";
+import { getAlignmentSegmentNest } from "../../api/alignment/get_alignment_segment_nest.js";
+import { getLayoutCurve } from "../../api/alignment/get_layout_curve.js";
+import { getLayoutSegments } from "../../api/alignment/get_layout_segments.js";
+import { _getCurveSegmentCount } from "../../api/alignment/get_mapped_segments.js";
+import { hasZeroLengthSegment } from "../../api/alignment/has_zero_length_segment.js";
+import { assignObject } from "../../api/nest/assign_object.js";
+import { unassignObject } from "../../api/nest/unassign_object.js";
+import { removeProduct } from "../../api/root/remove_product.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function _isZeroLengthSegment(segment: ifcopenshell.EntityInstance): boolean {
   const dp = segment.DesignParameters;
@@ -59,7 +59,7 @@ export function _removeCurveSegment(file: ifcopenshell.File, curveSegment: ifcop
   file.remove(curveSegment);
   for (const part of parts) {
     if (((part != null) && (file.getTotalInverses(part) === 0))) {
-      util_element.removeDeep2(file, part);
+      removeDeep2(file, part);
     }
   }
 }
@@ -70,7 +70,7 @@ export function updateLayoutSegments(file: ifcopenshell.File, layout: ifcopenshe
   if (!expectedTypes.includes(layout.isA())) {
     throw new Error(`Expected entity type to be one of ${expectedTypes}, instead received ${layout.isA()}`);
   }
-  const current = Array.from<any>((api_alignment_get_layout_segments.getLayoutSegments(layout) ?? []));
+  const current = Array.from<any>((getLayoutSegments(layout) ?? []));
   const terminator = (Array.from<any>(current).filter((s: any) => _isZeroLengthSegment(s))[0] ?? null);
   const real = current.filter((s: any) => (s !== terminator));
   const realIds = new Set<any>(Array.from<any>(real).map((s: any) => (s.id())));
@@ -82,15 +82,15 @@ export function updateLayoutSegments(file: ifcopenshell.File, layout: ifcopenshe
   if ((keptIds.size !== kept.length)) {
     throw new Error("An existing segment can only be kept once");
   }
-  const curve = api_alignment_get_layout_curve.getLayoutCurve(layout);
-  const nest = api_alignment_get_alignment_segment_nest.getAlignmentSegmentNest(layout);
+  const curve = getLayoutCurve(layout);
+  const nest = getAlignmentSegmentNest(layout);
   const oldCurveSegments = [];
   if (((curve != null) && (nest != null))) {
     const curveSegments = (curve.Segments ?? []);
     let index = 0;
     for (segment of nest.RelatedObjects) {
       try {
-        count = api_alignment_get_mapped_segments._getCurveSegmentCount(segment);
+        count = _getCurveSegmentCount(segment);
       } catch (error) {
         break;
       }
@@ -105,7 +105,7 @@ export function updateLayoutSegments(file: ifcopenshell.File, layout: ifcopenshe
     hadSegmentRepresentations = Boolean(Number(hadSegmentRepresentations) | Number(_removeSegmentRepresentation(file, segment)));
   }
   if (((t: any) => !(t) ? t : curve.Segments)((curve != null))?.length > 0) {
-    const keepTerminal = api_alignment_has_zero_length_segment.hasZeroLengthSegment(curve);
+    const keepTerminal = hasZeroLengthSegment(curve);
     curve.Segments = (keepTerminal ? [curve.Segments.at(-1)] : []);
   }
   for (const curveSegment of oldCurveSegments) {
@@ -117,11 +117,11 @@ export function updateLayoutSegments(file: ifcopenshell.File, layout: ifcopenshe
       for (const rel of Array.from<any>((segment.PositionedRelativeTo ?? []))) {
         const referent = rel.RelatingPositioningElement;
         if (((referent != null) && referent.isA("IfcReferent"))) {
-          api_root_remove_product.removeProduct(file, referent);
+          removeProduct(file, referent);
         }
       }
     }
-    api_nest_unassign_object.unassignObject(file, removed);
+    unassignObject(file, removed);
     for (segment of removed) {
       if ((segment.DesignParameters != null)) {
         _removeDesignParameters(file, segment.DesignParameters);
@@ -140,24 +140,24 @@ export function updateLayoutSegments(file: ifcopenshell.File, layout: ifcopenshe
       ordered.push(existing);
     } else {
       segment = file.create("IfcAlignmentSegment", { GlobalId: ifcopenshell.guid.new(), DesignParameters: designParameters });
-      api_nest_assign_object.assignObject(file, [segment], layout);
+      assignObject(file, [segment], layout);
       ordered.push(segment);
     }
   }
   if ((nest != null)) {
     nest.RelatedObjects = [...(Array.from<any>(ordered) as any), ...((terminator != null) ? [terminator] : [])];
   }
-  const endPoint = (ordered.length > 0 ? api_alignment__get_segment_endpoint._getSegmentEndpoint(file, ordered.at(-1)) : null);
+  const endPoint = (ordered.length > 0 ? _getSegmentEndpoint(file, ordered.at(-1)) : null);
   if (((t: any) => !(t) ? t : ordered)((curve != null)).length > 0) {
-    api_alignment__add_segment_to_curve._addSegmentsToCurve(file, ordered, curve, endPoint);
+    _addSegmentsToCurve(file, ordered, curve, endPoint);
   }
   if (((terminator != null) && (endPoint != null))) {
-    api_alignment__update_zero_length_segment_placement._updateZeroLengthSegmentPlacement(file, terminator, endPoint);
+    _updateZeroLengthSegmentPlacement(file, terminator, endPoint);
   }
   if (hadSegmentRepresentations) {
-    const alignment = api_alignment_get_alignment.getAlignment(layout);
+    const alignment = getAlignment(layout);
     if ((alignment != null)) {
-      api_alignment_create_segment_representations.createSegmentRepresentations(file, alignment);
+      createSegmentRepresentations(file, alignment);
     }
   }
   return ordered;

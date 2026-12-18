@@ -2,18 +2,18 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as api_alignment_add_zero_length_segment from "../api/alignment/add_zero_length_segment.js";
-import * as api_alignment_create_representation from "../api/alignment/create_representation.js";
-import * as api_alignment_get_alignment_layouts from "../api/alignment/get_alignment_layouts.js";
-import * as api_alignment_get_layout_curve from "../api/alignment/get_layout_curve.js";
-import * as api_alignment_update_fallback_position from "../api/alignment/update_fallback_position.js";
-import * as util_unit from "../util/unit.js";
+import { addZeroLengthSegment } from "../api/alignment/add_zero_length_segment.js";
+import { createRepresentation } from "../api/alignment/create_representation.js";
+import { getAlignmentLayouts } from "../api/alignment/get_alignment_layouts.js";
+import { getLayoutCurve } from "../api/alignment/get_layout_curve.js";
+import { updateFallbackPosition } from "../api/alignment/update_fallback_position.js";
+import { calculateUnitScale, getProjectUnit } from "../util/unit.js";
 
 export function addLinearPlacementFallbackPosition(file: ifcopenshell.File): ifcopenshell.File {
   const patchedFile = ifcopenshell.File.fromString(file.toString());
   const linearPlacements = patchedFile.byType("IfcLinearPlacement");
   for (const lp of linearPlacements) {
-    api_alignment_update_fallback_position.updateFallbackPosition(patchedFile, lp);
+    updateFallbackPosition(patchedFile, lp);
   }
   return patchedFile;
 }
@@ -22,7 +22,7 @@ export function createAlignmentGeometry(file: ifcopenshell.File): ifcopenshell.F
   const patchedFile = ifcopenshell.File.fromString(file.toString());
   const alignments = patchedFile.byType("IfcAlignment");
   for (const alignment of alignments) {
-    api_alignment_create_representation.createRepresentation(patchedFile, alignment);
+    createRepresentation(patchedFile, alignment);
   }
   return patchedFile;
 }
@@ -31,12 +31,12 @@ export function appendZeroLengthSegments(file: ifcopenshell.File): ifcopenshell.
   const patchedFile = ifcopenshell.File.fromString(file.toString());
   const alignments = patchedFile.byType("IfcAlignment");
   for (const alignment of alignments) {
-    const layouts = api_alignment_get_alignment_layouts.getAlignmentLayouts(alignment);
+    const layouts = getAlignmentLayouts(alignment);
     for (const layout of layouts) {
-      api_alignment_add_zero_length_segment.addZeroLengthSegment(patchedFile, layout);
-      const curve = api_alignment_get_layout_curve.getLayoutCurve(layout);
+      addZeroLengthSegment(patchedFile, layout);
+      const curve = getLayoutCurve(layout);
       if (curve) {
-        api_alignment_add_zero_length_segment.addZeroLengthSegment(patchedFile, curve);
+        addZeroLengthSegment(patchedFile, curve);
       }
     }
   }
@@ -45,8 +45,8 @@ export function appendZeroLengthSegments(file: ifcopenshell.File): ifcopenshell.
 
 export function stationAsString(file: ifcopenshell.File, sta: number): any {
   let plusSeperator: any, precision: any, station: any;
-  const unitType = util_unit.getProjectUnit(file, "LENGTHUNIT");
-  const projectUnitToMetres = util_unit.calculateUnitScale(file);
+  const unitType = getProjectUnit(file, "LENGTHUNIT");
+  const projectUnitToMetres = calculateUnitScale(file);
   if (unitType.isA("IfcConversionBasedUnit")) {
     station = ((sta * projectUnitToMetres) / 0.3048);
     plusSeperator = 2;

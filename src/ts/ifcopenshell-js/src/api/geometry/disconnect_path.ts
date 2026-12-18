@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function disconnectPath(file: ifcopenshell.File, options: { element?: ifcopenshell.EntityInstance | null; connectionType?: string; relatingElement?: ifcopenshell.EntityInstance | null; relatedElement?: ifcopenshell.EntityInstance | null; } = {}): void {
   let { element = null, connectionType = null, relatingElement = null, relatedElement = null, } = options;
@@ -18,7 +18,7 @@ export function disconnectPath(file: ifcopenshell.File, options: { element?: ifc
     const history = connection.OwnerHistory;
     file.remove(connection);
     if (history) {
-      util_element.removeDeep2(file, history);
+      removeDeep2(file, history);
     }
   }
 }

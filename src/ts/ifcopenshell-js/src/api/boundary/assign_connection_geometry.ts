@@ -3,20 +3,20 @@
 import * as ifcopenshell from "../../index.js";
 
 import * as np from "numpy-ts";
-import * as util_shape_builder from "../../util/shape_builder.js";
-import * as util_unit from "../../util/unit.js";
+import { V, ifcSafeVectorType } from "../../util/shape_builder.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export function assignConnectionGeometry(file: ifcopenshell.File, relSpaceBoundary: ifcopenshell.EntityInstance, outerBoundary: Array<any> | np.NDArray, location: [number, number, number], axis: [number, number, number], refDirection: [number, number, number], options: { innerBoundaries?: Array<any> | np.NDArray | null; unitScale?: number | null; } = {}): void {
   let { innerBoundaries = null, unitScale = null, } = options;
   const usecase = new Usecase();
   usecase.file = file;
   usecase.rel_space_boundary = relSpaceBoundary;
-  usecase.outer_boundary = util_shape_builder.V(outerBoundary);
-  usecase.inner_boundaries = util_shape_builder.V((innerBoundaries ?? []));
-  usecase.location = util_shape_builder.V(location);
-  usecase.axis = util_shape_builder.V(axis);
-  usecase.ref_direction = util_shape_builder.V(refDirection);
-  usecase.unit_scale = ((unitScale != null) ? unitScale : util_unit.calculateUnitScale(file));
+  usecase.outer_boundary = V(outerBoundary);
+  usecase.inner_boundaries = V((innerBoundaries ?? []));
+  usecase.location = V(location);
+  usecase.axis = V(axis);
+  usecase.ref_direction = V(refDirection);
+  usecase.unit_scale = ((unitScale != null) ? unitScale : calculateUnitScale(file));
   { usecase.execute(); return; }
 }
 
@@ -42,7 +42,7 @@ export class Usecase {
   }
 
   createPoint(point: np.NDArray): ifcopenshell.EntityInstance {
-    return this.file.create("IfcCartesianPoint", [util_shape_builder.ifcSafeVectorType(np.divide(point, this.unit_scale))]);
+    return this.file.create("IfcCartesianPoint", [ifcSafeVectorType(np.divide(point, this.unit_scale))]);
   }
 
   closePolyline(points: any): Array<ifcopenshell.EntityInstance> {
@@ -58,7 +58,7 @@ export class Usecase {
   }
 
   createPlane(location: np.NDArray, axis: np.NDArray, refDirection: np.NDArray): ifcopenshell.EntityInstance {
-    return this.file.create("IfcPlane", [this.file.create("IfcAxis2Placement3D", [this.createPoint(location), this.file.create("IfcDirection", [util_shape_builder.ifcSafeVectorType(axis)]), this.file.create("IfcDirection", [util_shape_builder.ifcSafeVectorType(refDirection)])])]);
+    return this.file.create("IfcPlane", [this.file.create("IfcAxis2Placement3D", [this.createPoint(location), this.file.create("IfcDirection", [ifcSafeVectorType(axis)]), this.file.create("IfcDirection", [ifcSafeVectorType(refDirection)])])]);
   }
 
 }

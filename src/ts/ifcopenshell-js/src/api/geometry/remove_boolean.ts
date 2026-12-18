@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { replaceAttribute } from "../../util/element.js";
 
 export function removeBoolean(file: ifcopenshell.File, item: ifcopenshell.EntityInstance): void {
   let inverse: any;
@@ -29,7 +29,7 @@ export function removeBoolean(file: ifcopenshell.File, item: ifcopenshell.Entity
   const first = item.FirstOperand;
   const second = item.SecondOperand;
   for (inverse of file.getInverse(item)) {
-    util_element.replaceAttribute(inverse, item, first);
+    replaceAttribute(inverse, item, first);
   }
   for (const representation of new Set<any>(representations)) {
     representation.Items = [...Array.from<any>(representation.Items), ...[second]];

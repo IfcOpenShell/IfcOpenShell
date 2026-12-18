@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 
 export function assignControl(file: ifcopenshell.File, relatingControl: ifcopenshell.EntityInstance, relatedObjects: Array<ifcopenshell.EntityInstance>): ifcopenshell.EntityInstance | null {
   let controls: any, objectsToAssign: any, relatedObjectsNew: any;
@@ -29,9 +29,9 @@ export function assignControl(file: ifcopenshell.File, relatingControl: ifcopens
     relatedObjectsNew = Array.from<any>(controls.RelatedObjects);
     relatedObjectsNew.push(...(objectsToAssign as any));
     controls.RelatedObjects = Array.from<any>(relatedObjectsNew);
-    api_owner_update_owner_history.updateOwnerHistory(file, controls);
+    updateOwnerHistory(file, controls);
   } else {
-    controls = file.create("IfcRelAssignsToControl", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(file), "RelatedObjects": Array.from<any>(objectsToAssign), "RelatingControl": relatingControl }) });
+    controls = file.create("IfcRelAssignsToControl", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(file), "RelatedObjects": Array.from<any>(objectsToAssign), "RelatingControl": relatingControl }) });
   }
   return controls;
 }

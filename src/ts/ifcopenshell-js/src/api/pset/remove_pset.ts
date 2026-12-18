@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removePset(file: ifcopenshell.File, product: ifcopenshell.EntityInstance, pset: ifcopenshell.EntityInstance): void {
   let history: any;
@@ -44,14 +44,14 @@ export function removePset(file: ifcopenshell.File, product: ifcopenshell.Entity
     history = ("OwnerHistory" in Object(pset) ? pset["OwnerHistory"] : null);
     file.remove(pset);
     if (history) {
-      util_element.removeDeep2(file, history);
+      removeDeep2(file, history);
     }
   }
   for (const element of toPurge) {
     history = ("OwnerHistory" in Object(element) ? element["OwnerHistory"] : null);
     file.remove(element);
     if (history) {
-      util_element.removeDeep2(file, history);
+      removeDeep2(file, history);
     }
   }
 }

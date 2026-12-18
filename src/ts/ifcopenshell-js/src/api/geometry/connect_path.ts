@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function connectPath(file: ifcopenshell.File, relatingElement: ifcopenshell.EntityInstance, relatedElement: ifcopenshell.EntityInstance, options: { relatingConnection?: string; relatedConnection?: string; description?: string; connectionGeometry?: ifcopenshell.EntityInstance | null; } = {}): ifcopenshell.EntityInstance {
   let { relatingConnection = "NOTDEFINED", relatedConnection = "NOTDEFINED", description = null, connectionGeometry = null, } = options;
@@ -50,9 +50,9 @@ export function connectPath(file: ifcopenshell.File, relatingElement: ifcopenshe
       const history = connection.OwnerHistory;
       file.remove(connection);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     }
   }
-  return file.create("IfcRelConnectsPathElements", { ...[ifcopenshell.guid.new()], OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), Description: description, ConnectionGeometry: connectionGeometry, RelatingElement: relatingElement, RelatedElement: relatedElement, RelatingConnectionType: relatingConnection, RelatedConnectionType: relatedConnection, RelatingPriorities: [], RelatedPriorities: [] });
+  return file.create("IfcRelConnectsPathElements", { ...[ifcopenshell.guid.new()], OwnerHistory: createOwnerHistory(file), Description: description, ConnectionGeometry: connectionGeometry, RelatingElement: relatingElement, RelatedElement: relatedElement, RelatingConnectionType: relatingConnection, RelatedConnectionType: relatedConnection, RelatingPriorities: [], RelatedPriorities: [] });
 }

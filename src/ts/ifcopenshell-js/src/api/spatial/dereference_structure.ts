@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function dereferenceStructure(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, relatingStructure: ifcopenshell.EntityInstance): void {
   const productsSet = new Set<any>(products);
@@ -15,12 +15,12 @@ export function dereferenceStructure(file: ifcopenshell.File, products: Array<if
     relatedElements = ((other: Set<any>) => new Set<any>([...relatedElements].filter((v: any) => !other.has(v))))(new Set<any>(productsSet));
     if ((relatedElements?.size ?? 0) > 0) {
       rel.RelatedElements = Array.from<any>(relatedElements);
-      api_owner_update_owner_history.updateOwnerHistory(file, rel);
+      updateOwnerHistory(file, rel);
     } else {
       const history = rel.OwnerHistory;
       file.remove(rel);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     }
   }

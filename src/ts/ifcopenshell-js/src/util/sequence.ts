@@ -3,8 +3,8 @@
 import * as ifcopenshell from "../index.js";
 
 import * as temporal from "../helpers/temporal.js";
-import * as util_date from "../util/date.js";
-import * as util_element from "../util/element.js";
+import { ifc2datetime } from "../util/date.js";
+import { getComponents } from "../util/element.js";
 
 export type DURATION_TYPE = "ELAPSEDTIME" | "WORKTIME" | "NOTDEFINED";
 
@@ -14,7 +14,7 @@ export function deriveDate(task: ifcopenshell.EntityInstance, attributeName: str
   let { date = null, isEarliest = false, isLatest = false, } = options;
   let currentDate: any;
   if (task.TaskTime) {
-    currentDate = (task.TaskTime[attributeName] ? util_date.ifc2datetime(task.TaskTime[attributeName]) : null);
+    currentDate = (task.TaskTime[attributeName] ? ifc2datetime(task.TaskTime[attributeName]) : null);
     if (currentDate) {
       return currentDate;
     }
@@ -181,7 +181,7 @@ export function isDayInWorkTime(day: any, workTime: ifcopenshell.EntityInstance)
     day = new temporal.Temporal.PlainDate(day.year, day.month, day.day);
   }
   if ((start = (workTime.get(4) as any))) {
-    startDate = util_date.ifc2datetime(start);
+    startDate = ifc2datetime(start);
     if ((temporal.Temporal.PlainDate.compare(day, startDate) > 0)) {
       isDayInWorkTime = true;
     } else {
@@ -189,7 +189,7 @@ export function isDayInWorkTime(day: any, workTime: ifcopenshell.EntityInstance)
     }
   }
   if ((finish = (workTime.get(5) as any))) {
-    finishDate = util_date.ifc2datetime(finish);
+    finishDate = ifc2datetime(finish);
     if ((temporal.Temporal.PlainDate.compare(day, finishDate) < 0)) {
       isDayInWorkTime = true;
     } else {
@@ -271,7 +271,7 @@ export function getTaskWorkSchedule(task: ifcopenshell.EntityInstance): ifcopens
 }
 
 export function getNestedTasks(task: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
-  return util_element.getComponents(task).filter((obj: any) => obj.isA("IfcTask"));
+  return getComponents(task).filter((obj: any) => obj.isA("IfcTask"));
 }
 
 export function getParentTask(task: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null {

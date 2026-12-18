@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment_get_alignment from "../../api/alignment/get_alignment.js";
-import * as api_alignment_get_curve from "../../api/alignment/get_curve.js";
+import { getAlignment } from "../../api/alignment/get_alignment.js";
+import { getCurve } from "../../api/alignment/get_curve.js";
 
 export function getLayoutCurve(layout: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
-  const alignment = api_alignment_get_alignment.getAlignment(layout);
-  let curve = api_alignment_get_curve.getCurve(alignment);
+  const alignment = getAlignment(layout);
+  let curve = getCurve(alignment);
   if (curve) {
     if (layout.isA("IfcAlignmentHorizontal")) {
       if (curve.isA("IfcGradientCurve")) {

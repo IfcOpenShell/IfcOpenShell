@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeCostItem(file: ifcopenshell.File, costItem: ifcopenshell.EntityInstance): void {
   let history: any;
@@ -16,7 +16,7 @@ export function removeCostItem(file: ifcopenshell.File, costItem: ifcopenshell.E
         history = inverse.OwnerHistory;
         file.remove(inverse);
         if (history) {
-          util_element.removeDeep2(file, history);
+          removeDeep2(file, history);
         }
       }
     } else if (inverse.isA("IfcRelAssignsToControl")) {
@@ -26,13 +26,13 @@ export function removeCostItem(file: ifcopenshell.File, costItem: ifcopenshell.E
       history = inverse.OwnerHistory;
       file.remove(inverse);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     }
   }
   history = costItem.OwnerHistory;
   file.remove(costItem);
   if (history) {
-    util_element.removeDeep2(file, history);
+    removeDeep2(file, history);
   }
 }

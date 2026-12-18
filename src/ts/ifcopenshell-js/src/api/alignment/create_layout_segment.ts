@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment__add_segment_to_layout from "../../api/alignment/_add_segment_to_layout.js";
+import { _addSegmentToLayout } from "../../api/alignment/_add_segment_to_layout.js";
 import * as np from "numpy-ts";
 
 export function createLayoutSegment(file: ifcopenshell.File, layout: ifcopenshell.EntityInstance, designParameters: ifcopenshell.EntityInstance): np.NDArray | null {
@@ -18,6 +18,6 @@ export function createLayoutSegment(file: ifcopenshell.File, layout: ifcopenshel
     throw new Error("Expected design_parameters to be IfcAlignmentCantSegment");
   }
   const segment = file.create("IfcAlignmentSegment", { GlobalId: ifcopenshell.guid.new(), DesignParameters: designParameters });
-  const end = api_alignment__add_segment_to_layout._addSegmentToLayout(file, layout, segment);
+  const end = _addSegmentToLayout(file, layout, segment);
   return end;
 }

@@ -2,16 +2,16 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_material_unassign_material from "../../api/material/unassign_material.js";
-import * as util_element from "../../util/element.js";
+import { unassignMaterial } from "../../api/material/unassign_material.js";
+import { getElementsByMaterial, removeDeep2 } from "../../util/element.js";
 
 export function removeMaterialSet(file: ifcopenshell.File, material: ifcopenshell.EntityInstance): void {
   let setItems: any;
   const hasUsages = (material.isA("IfcMaterialLayerSet") || material.isA("IfcMaterialProfileSet"));
   if (hasUsages) {
-    const elements = util_element.getElementsByMaterial(file, material);
+    const elements = getElementsByMaterial(file, material);
     if ((elements?.size ?? 0) > 0) {
-      api_material_unassign_material.unassignMaterial(file, Array.from<any>(elements));
+      unassignMaterial(file, Array.from<any>(elements));
     }
   }
   if (material.isA("IfcMaterialLayerSet")) {
@@ -35,7 +35,7 @@ export function removeMaterialSet(file: ifcopenshell.File, material: ifcopenshel
       const history = inverse.OwnerHistory;
       file.remove(inverse);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     } else if (inverse.isA("IfcMaterialProperties")) {
       for (const prop of (inverse.Properties ?? [])) {

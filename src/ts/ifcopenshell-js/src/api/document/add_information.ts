@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 
 export function addInformation(file: ifcopenshell.File, options: { parent?: ifcopenshell.EntityInstance | null; } = {}): ifcopenshell.EntityInstance {
   let { parent = null, } = options;
@@ -12,7 +12,7 @@ export function addInformation(file: ifcopenshell.File, options: { parent?: ifco
     throw new Error("IfcProject is not found.");
   }
   if ((parent.isA("IfcProject") || parent.isA("IfcContext"))) {
-    file.create("IfcRelAssociatesDocument", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), RelatingDocument: information, RelatedObjects: [parent] });
+    file.create("IfcRelAssociatesDocument", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: createOwnerHistory(file), RelatingDocument: information, RelatedObjects: [parent] });
   } else if (parent.isA("IfcDocumentInformation")) {
     if (parent.IsPointer.length > 0) {
       const rel = parent.IsPointer[0];

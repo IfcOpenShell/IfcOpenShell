@@ -2,13 +2,13 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
-import * as util_resource from "../../util/resource.js";
+import { removeDeep2 } from "../../util/element.js";
+import { RESOURCES_TO_QUANTITIES } from "../../util/resource.js";
 
 export function addResourceQuantity(file: ifcopenshell.File, resource: ifcopenshell.EntityInstance, options: { ifcClass?: string; } = {}): ifcopenshell.EntityInstance {
   let { ifcClass = "IfcQuantityCount", } = options;
   const resourceType = resource.isA();
-  const supportedQuantities = util_resource.RESOURCES_TO_QUANTITIES[resourceType];
+  const supportedQuantities = RESOURCES_TO_QUANTITIES[resourceType];
   if (!supportedQuantities.includes(ifcClass)) {
     throw new Error(`Resource type '${resourceType}' does not support quantity type '${ifcClass}'. Supported quantities: ${supportedQuantities.join(",")}`);
   }
@@ -21,7 +21,7 @@ export function addResourceQuantity(file: ifcopenshell.File, resource: ifcopensh
   const oldQuantity = resource.BaseQuantity;
   resource.BaseQuantity = quantity;
   if (oldQuantity) {
-    util_element.removeDeep2(file, oldQuantity);
+    removeDeep2(file, oldQuantity);
   }
   return quantity;
 }

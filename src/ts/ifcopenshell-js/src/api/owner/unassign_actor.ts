@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignActor(file: ifcopenshell.File, relatingActor: ifcopenshell.EntityInstance, relatedObject: ifcopenshell.EntityInstance): void {
   for (const rel of (relatedObject.HasAssignments ?? [])) {
@@ -14,13 +14,13 @@ export function unassignActor(file: ifcopenshell.File, relatingActor: ifcopenshe
       const history = rel.OwnerHistory;
       file.remove(rel);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
       return null;
     }
     const relatedObjects = Array.from<any>(rel.RelatedObjects);
     ((list: any[], i: number) => { if (i < 0) throw new Error("list.remove(x): x not in list"); list.splice(i, 1); })(relatedObjects, relatedObjects.indexOf(relatedObject));
     rel.RelatedObjects = relatedObjects;
-    api_owner_update_owner_history.updateOwnerHistory(file, rel);
+    updateOwnerHistory(file, rel);
   }
 }

@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_sequence_unassign_recurrence_pattern from "../../api/sequence/unassign_recurrence_pattern.js";
+import { unassignRecurrencePattern } from "../../api/sequence/unassign_recurrence_pattern.js";
 
 export function removeWorkTime(file: ifcopenshell.File, workTime: ifcopenshell.EntityInstance): void {
   let recurrencePattern: any;
   if ((recurrencePattern = workTime.RecurrencePattern)) {
-    api_sequence_unassign_recurrence_pattern.unassignRecurrencePattern(file, recurrencePattern);
+    unassignRecurrencePattern(file, recurrencePattern);
   }
   file.remove(workTime);
 }

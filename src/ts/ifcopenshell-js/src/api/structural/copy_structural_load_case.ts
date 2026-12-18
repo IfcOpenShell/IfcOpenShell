@@ -2,17 +2,17 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_root_create_entity from "../../api/root/create_entity.js";
-import * as api_structural_assign_structural_load_group from "../../api/structural/assign_structural_load_group.js";
-import * as util_element from "../../util/element.js";
-import * as util_structural from "../../util/structural.js";
+import { createEntity } from "../../api/root/create_entity.js";
+import { assignStructuralLoadGroup } from "../../api/structural/assign_structural_load_group.js";
+import { copy as elementCopy, copyDeep } from "../../util/element.js";
+import { getLoadCaseCombinations } from "../../util/structural.js";
 
 export function copyStructuralLoadCase(file: ifcopenshell.File, loadCase: ifcopenshell.EntityInstance, options: { name?: string; } = {}): ifcopenshell.EntityInstance {
   let { name = null, } = options;
   const copy = copyLoadGroup(file, loadCase);
-  const combinations = util_structural.getLoadCaseCombinations(loadCase);
+  const combinations = getLoadCaseCombinations(loadCase);
   for (const model of ((other: Set<any>) => new Set<any>([...new Set<any>(Array.from<any>([...combinations.keys()]).flatMap((combination: any) => Array.from<any>(combination.LoadGroupFor).map((m: any) => (m))))].filter((v: any) => !other.has(v))))(new Set<any>(new Set<any>(copy.LoadGroupFor)))) {
-    api_structural_assign_structural_load_group.assignStructuralLoadGroup(file, [copy], model);
+    assignStructuralLoadGroup(file, [copy], model);
   }
   copy.Name = ((name != null) ? name : getCopyName(file, (loadCase.Name || "Unnamed")));
   return copy;
@@ -29,10 +29,10 @@ export function getCopyName(file: ifcopenshell.File, name: string): string {
 }
 
 export function copyLoadGroup(file: ifcopenshell.File, group: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
-  const copy = util_element.copy(file, group);
+  const copy = elementCopy(file, group);
   copyPsets(file, group, copy);
   for (const model of group.LoadGroupFor) {
-    api_structural_assign_structural_load_group.assignStructuralLoadGroup(file, [copy], model);
+    assignStructuralLoadGroup(file, [copy], model);
   }
   for (const rel of group.IsGroupedBy) {
     const members = [];
@@ -44,7 +44,7 @@ export function copyLoadGroup(file: ifcopenshell.File, group: ifcopenshell.Entit
       }
     }
     if (members.length > 0) {
-      const newRel = util_element.copy(file, rel);
+      const newRel = elementCopy(file, rel);
       newRel.RelatedObjects = members;
       newRel.RelatingGroup = copy;
     }
@@ -53,15 +53,15 @@ export function copyLoadGroup(file: ifcopenshell.File, group: ifcopenshell.Entit
 }
 
 export function copyActivity(file: ifcopenshell.File, activity: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
-  const copy = util_element.copy(file, activity);
+  const copy = elementCopy(file, activity);
   if (copy.ObjectPlacement) {
-    copy.ObjectPlacement = util_element.copyDeep(file, copy.ObjectPlacement, { exclude: ["IfcObjectPlacement"] });
+    copy.ObjectPlacement = copyDeep(file, copy.ObjectPlacement, { exclude: ["IfcObjectPlacement"] });
   }
   if (copy.Representation) {
-    copy.Representation = util_element.copyDeep(file, copy.Representation, { exclude: ["IfcRepresentationContext"] });
+    copy.Representation = copyDeep(file, copy.Representation, { exclude: ["IfcRepresentationContext"] });
   }
   for (const rel of activity.AssignedToStructuralItem) {
-    const newRel = api_root_create_entity.createEntity(file, { ifcClass: "IfcRelConnectsStructuralActivity" });
+    const newRel = createEntity(file, { ifcClass: "IfcRelConnectsStructuralActivity" });
     newRel.RelatingElement = rel.RelatingElement;
     newRel.RelatedStructuralActivity = copy;
   }
@@ -72,9 +72,9 @@ export function copyActivity(file: ifcopenshell.File, activity: ifcopenshell.Ent
 export function copyPsets(file: ifcopenshell.File, element: ifcopenshell.EntityInstance, copy: ifcopenshell.EntityInstance): void {
   for (const rel of element.IsDefinedBy) {
     if (rel.isA("IfcRelDefinesByProperties")) {
-      const newRel = util_element.copy(file, rel);
+      const newRel = elementCopy(file, rel);
       newRel.RelatedObjects = [copy];
-      newRel.RelatingPropertyDefinition = util_element.copyDeep(file, rel.RelatingPropertyDefinition);
+      newRel.RelatingPropertyDefinition = copyDeep(file, rel.RelatingPropertyDefinition);
     }
   }
 }

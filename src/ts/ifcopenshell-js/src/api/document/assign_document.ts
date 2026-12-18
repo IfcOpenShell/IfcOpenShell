@@ -2,13 +2,13 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { getReferencedElements } from "../../util/element.js";
 
 export function assignDocument(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, document: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null {
   let productsSet: any, rel: any;
-  const referencedElements = util_element.getReferencedElements(document);
+  const referencedElements = getReferencedElements(document);
   productsSet = new Set<any>(products);
   productsSet = ((other: Set<any>) => new Set<any>([...productsSet].filter((v: any) => !other.has(v))))(new Set<any>(referencedElements));
   if (!((productsSet?.size ?? 0) > 0)) {
@@ -27,10 +27,10 @@ export function assignDocument(file: ifcopenshell.File, products: Array<ifcopens
     }
   }
   if (!(rel)) {
-    return file.create("IfcRelAssociatesDocument", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), RelatedObjects: Array.from<any>(productsSet), RelatingDocument: document });
+    return file.create("IfcRelAssociatesDocument", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: createOwnerHistory(file), RelatedObjects: Array.from<any>(productsSet), RelatingDocument: document });
   }
   const relatedObjects = new Set<any>([...new Set<any>(rel.RelatedObjects), ...productsSet]);
   rel.RelatedObjects = Array.from<any>(relatedObjects);
-  api_owner_update_owner_history.updateOwnerHistory(file, rel);
+  updateOwnerHistory(file, rel);
   return rel;
 }

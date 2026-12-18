@@ -25,11 +25,15 @@ header: |-
 # Generated modules live in src/util and src/api of the ifcopenshell package; the runtime is in
 # src/helpers: util.x is util/x.ts, api.p.u is api/p/u.ts and api.p is api/p/index.ts.
 import: |-
-  {% if target.startswith("npm:") %}import * as {{ alias }} from "{{ target[4:] }}";{% elif target.startswith("!") %}import * as {{ alias }} from "./{{ target[1:] }}.js";{% else %}{% set there = target.split(".") %}{% set path = there | join("/") ~ ".js" if there[0] in ["util", "helpers", "geom"] or there | length > 2 else there | join("/") ~ "/index.js" %}import * as {{ alias }} from "{{ root }}{{ path }}";{% endif %}
+  {% set what = "{ " ~ names ~ " }" if names else "* as " ~ alias %}{% if target.startswith("npm:") %}import {{ what }} from "{{ target[4:] }}";{% elif target.startswith("!") %}import {{ what }} from "./{{ target[1:] }}.js";{% else %}{% set there = target.split(".") %}{% set path = there | join("/") ~ ".js" if there[0] in ["util", "helpers", "geom"] or there | length > 2 else there | join("/") ~ "/index.js" %}import {{ what }} from "{{ root }}{{ path }}";{% endif %}
 # Settings of the transpiler. These are switches, not rewrite rules.
 settings:
   # A module value that cannot be translated is undefined; the functions that use it become stubs.
   module_value_stubs: true
+  # Import the functions and classes of util and api modules by name (`import { addCostValue }`), not as a
+  # namespace (`import * as api_cost_add_cost_value`). A name that is also a local name, or that two modules
+  # give, gets its module name as a prefix (`nestAssignObject`).
+  named_imports: true
   # Translate the methods of a class one by one: a method that cannot be translated becomes a stub, not its class.
   method_stubs: true
   # Declare locals where they are first bound, when their uses allow it.

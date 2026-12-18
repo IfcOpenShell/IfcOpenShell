@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 
 export function assignProduct(file: ifcopenshell.File, relatingProduct: ifcopenshell.EntityInstance, relatedObject: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let grids: any, rel: any;
@@ -22,7 +22,7 @@ export function assignProduct(file: ifcopenshell.File, relatingProduct: ifcopens
         return null;
       }
     }
-    return file.create("IfcRelAssignsToProduct", { GlobalId: ifcopenshell.guid.new(), Name: axis.AxisTag, OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), RelatedObjects: [relatedObject], RelatingProduct: grid });
+    return file.create("IfcRelAssignsToProduct", { GlobalId: ifcopenshell.guid.new(), Name: axis.AxisTag, OwnerHistory: createOwnerHistory(file), RelatedObjects: [relatedObject], RelatingProduct: grid });
   }
   if (relatedObject.HasAssignments.length > 0) {
     for (rel of relatedObject.HasAssignments) {
@@ -39,9 +39,9 @@ export function assignProduct(file: ifcopenshell.File, relatingProduct: ifcopens
     const relatedObjects = Array.from<any>(referencedBy.RelatedObjects);
     relatedObjects.push(relatedObject);
     referencedBy.RelatedObjects = relatedObjects;
-    api_owner_update_owner_history.updateOwnerHistory(file, referencedBy);
+    updateOwnerHistory(file, referencedBy);
   } else {
-    referencedBy = file.create("IfcRelAssignsToProduct", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), RelatedObjects: [relatedObject], RelatingProduct: relatingProduct });
+    referencedBy = file.create("IfcRelAssignsToProduct", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: createOwnerHistory(file), RelatedObjects: [relatedObject], RelatingProduct: relatingProduct });
   }
   return referencedBy;
 }

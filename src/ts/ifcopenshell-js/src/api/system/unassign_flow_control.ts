@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignFlowControl(file: ifcopenshell.File, relatingFlowElement: ifcopenshell.EntityInstance, relatedFlowControl: ifcopenshell.EntityInstance): void {
   if (!(relatedFlowControl.AssignedToFlowElement.length > 0)) {
@@ -17,12 +17,12 @@ export function unassignFlowControl(file: ifcopenshell.File, relatingFlowElement
     const history = assignment.OwnerHistory;
     file.remove(assignment);
     if (history) {
-      util_element.removeDeep2(file, history);
+      removeDeep2(file, history);
     }
     return null;
   }
   const relatedFlowControls = Array.from<any>(assignment.RelatedControlElements);
   ((list: any[], i: number) => { if (i < 0) throw new Error("list.remove(x): x not in list"); list.splice(i, 1); })(relatedFlowControls, relatedFlowControls.indexOf(relatedFlowControl));
   assignment.RelatedControlElements = relatedFlowControls;
-  api_owner_update_owner_history.updateOwnerHistory(file, assignment);
+  updateOwnerHistory(file, assignment);
 }

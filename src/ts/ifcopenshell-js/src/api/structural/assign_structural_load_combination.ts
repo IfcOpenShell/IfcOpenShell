@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_group_assign_group from "../../api/group/assign_group.js";
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as api_root_create_entity from "../../api/root/create_entity.js";
-import * as api_structural_unassign_structural_load_combination from "../../api/structural/unassign_structural_load_combination.js";
-import * as util_structural from "../../util/structural.js";
+import { assignGroup } from "../../api/group/assign_group.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { createEntity } from "../../api/root/create_entity.js";
+import { unassignStructuralLoadCombination } from "../../api/structural/unassign_structural_load_combination.js";
+import { getCombinationFactorGroups } from "../../util/structural.js";
 
 export function assignStructuralLoadCombination(file: ifcopenshell.File, loadCase: ifcopenshell.EntityInstance, loadCombination: ifcopenshell.EntityInstance, options: { factor?: number; } = {}): ifcopenshell.EntityInstance {
   let { factor = 1.0, } = options;
@@ -24,19 +24,19 @@ export function assignStructuralLoadCombination(file: ifcopenshell.File, loadCas
   if (((rel = _theOnlyPlace(loadCase, loadCombination)) && ((rel.RelatingGroup === loadCombination) && rel.isA("IfcRelAssignsToGroupByFactor") && (rel.Factor === factor)))) {
     return rel;
   }
-  api_structural_unassign_structural_load_combination.unassignStructuralLoadCombination(file, loadCase, loadCombination);
+  unassignStructuralLoadCombination(file, loadCase, loadCombination);
   for (rel of loadCombination.IsGroupedBy) {
     if ((rel.isA("IfcRelAssignsToGroupByFactor") && (rel.Factor === factor))) {
       rel.RelatedObjects = [...rel.RelatedObjects, ...[loadCase]];
-      api_owner_update_owner_history.updateOwnerHistory(file, rel);
+      updateOwnerHistory(file, rel);
       return rel;
     }
   }
-  return file.create("IfcRelAssignsToGroupByFactor", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), RelatedObjects: [loadCase], RelatingGroup: loadCombination, Factor: factor });
+  return file.create("IfcRelAssignsToGroupByFactor", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: createOwnerHistory(file), RelatedObjects: [loadCase], RelatingGroup: loadCombination, Factor: factor });
 }
 
 export function _theOnlyPlace(loadCase: ifcopenshell.EntityInstance, loadCombination: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null {
-  const groups = [...[loadCombination], ...util_structural.getCombinationFactorGroups(loadCombination)];
+  const groups = [...[loadCombination], ...getCombinationFactorGroups(loadCombination)];
   const places = Array.from<any>(groups).flatMap((group: any) => Array.from<any>(group.IsGroupedBy).filter((rel: any) => rel.RelatedObjects.includes(loadCase)).map((rel: any) => (rel)));
   return ((places.length === 1) ? places[0] : null);
 }
@@ -52,16 +52,16 @@ export function _assignByGroup(file: ifcopenshell.File, loadCase: ifcopenshell.E
       return rel;
     }
   }
-  api_structural_unassign_structural_load_combination.unassignStructuralLoadCombination(file, loadCase, loadCombination);
+  unassignStructuralLoadCombination(file, loadCase, loadCombination);
   for (group of Array.from<any>(loadCombination.IsGroupedBy).flatMap((rel: any) => Array.from<any>(rel.RelatedObjects).map((o: any) => (o)))) {
     if (_isOwnFactorGroup(group, loadCombination, factor)) {
-      return api_group_assign_group.assignGroup(file, [loadCase], group);
+      return assignGroup(file, [loadCase], group);
     }
   }
-  group = api_root_create_entity.createEntity(file, { ifcClass: "IfcStructuralLoadGroup", predefinedType: "LOAD_COMBINATION_GROUP", name: `${(loadCombination.Name || "Combination")} x ${((v: number) => { const t = Number(v.toPrecision(6)); const e = t === 0 ? 0 : Math.floor(Math.log10(Math.abs(t))); return e < -4 || e >= 6 ? t.toExponential().replace(/e([+-])(\d)$/, "e$10$2") : String(t); })(factor)}` });
+  group = createEntity(file, { ifcClass: "IfcStructuralLoadGroup", predefinedType: "LOAD_COMBINATION_GROUP", name: `${(loadCombination.Name || "Combination")} x ${((v: number) => { const t = Number(v.toPrecision(6)); const e = t === 0 ? 0 : Math.floor(Math.log10(Math.abs(t))); return e < -4 || e >= 6 ? t.toExponential().replace(/e([+-])(\d)$/, "e$10$2") : String(t); })(factor)}` });
   group.ActionType = "NOTDEFINED";
   group.ActionSource = "NOTDEFINED";
   group.Coefficient = factor;
-  api_group_assign_group.assignGroup(file, [group], loadCombination);
-  return api_group_assign_group.assignGroup(file, [loadCase], group);
+  assignGroup(file, [group], loadCombination);
+  return assignGroup(file, [loadCase], group);
 }

@@ -2,13 +2,13 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_placement from "../../util/placement.js";
+import { getPlacement } from "../../util/placement.js";
 
 export function updateFallbackPosition(file: ifcopenshell.File, lp: ifcopenshell.EntityInstance): any {
   if (!(lp.CartesianPosition)) {
     lp.CartesianPosition = file.create("IfcAxis2Placement3D", { Location: file.create("IfcCartesianPoint", [[0.0, 0.0, 0.0]]) });
   }
-  const p = util_placement.getPlacement({ placement: lp });
+  const p = getPlacement({ placement: lp });
   const x = Number((p.get([0, 3]) as number));
   const y = Number((p.get([1, 3]) as number));
   const z = Number((p.get([2, 3]) as number));

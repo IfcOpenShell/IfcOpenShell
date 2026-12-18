@@ -2,9 +2,9 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as util_cost from "../util/cost.js";
-import * as util_date from "../util/date.js";
-import * as util_element from "../util/element.js";
+import { calculateAppliedValue } from "../util/cost.js";
+import { ifc2datetime } from "../util/date.js";
+import { getPsets } from "../util/element.js";
 
 export type PRODUCTIVITY_PSET_DATA = { [key: string]: any } | null;
 
@@ -12,7 +12,7 @@ export const RESOURCES_TO_QUANTITIES: { [key: string]: Array<string> } = ({ "Ifc
 
 export function getProductivity(resource: ifcopenshell.EntityInstance, options: { shouldInherit?: boolean; } = {}): PRODUCTIVITY_PSET_DATA {
   let { shouldInherit = true, } = options;
-  let productivity = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(util_element.getPsets(resource), "EPset_Productivity");
+  let productivity = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(getPsets(resource), "EPset_Productivity");
   if ((shouldInherit && !(Object.keys(productivity ?? {}).length > 0))) {
     productivity = getParentProductivity(resource);
   }
@@ -24,7 +24,7 @@ export function getParentProductivity(resource: ifcopenshell.EntityInstance): PR
     return null;
   } else {
     const parentResource = resource.Nests[0].RelatingObject;
-    const productivity = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(util_element.getPsets(parentResource), "EPset_Productivity");
+    const productivity = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(getPsets(parentResource), "EPset_Productivity");
     return productivity;
   }
   return null;
@@ -36,7 +36,7 @@ export function getUnitConsumed(productivity: PRODUCTIVITY_PSET_DATA): any | nul
   if (!(duration)) {
     return null;
   }
-  return util_date.ifc2datetime(duration);
+  return ifc2datetime(duration);
 }
 
 export function getQuantityProduced(productivity: PRODUCTIVITY_PSET_DATA): number {
@@ -56,7 +56,7 @@ export function getQuantityProducedName(productivity: PRODUCTIVITY_PSET_DATA): a
 export function getTotalQuantityProduced(resource: ifcopenshell.EntityInstance, quantityNameInProcess: string): number {
   let name: any, product: any, pset: any, psets: any, value: any;
   function getProductQuantity(product: ifcopenshell.EntityInstance, quantityName: string): any {
-    const psets = util_element.getPsets(product);
+    const psets = getPsets(product);
     for (const pset of Object.values<any>(psets)) {
       for (const [name, value] of Object.entries<any>(pset)) {
         if ((name === quantityName)) {
@@ -143,7 +143,7 @@ export function getCost(resource: ifcopenshell.EntityInstance): [number | null, 
   let baseCosts: any, cost: any, unit: any, unitBasis: any, unitComponent: any;
   [cost, unit] = [null, null];
   if ((baseCosts = resource.BaseCosts)?.length > 0) {
-    const costs = baseCosts.map((costValue: any) => (util_cost.calculateAppliedValue(resource, costValue)));
+    const costs = baseCosts.map((costValue: any) => (calculateAppliedValue(resource, costValue)));
     cost = Array.from<any>(costs).reduce((a: any, b: any) => a + b, 0);
     unitBasis = (Array.from<any>(baseCosts).filter((costValue: any) => (unitBasis = costValue.UnitBasis)).map((costValue: any) => (unitBasis))[0] ?? null);
     if ((unitBasis && (unitComponent = unitBasis.UnitComponent).isA("IfcConversionBasedUnit"))) {
@@ -155,7 +155,7 @@ export function getCost(resource: ifcopenshell.EntityInstance): [number | null, 
 
 export function getQuantity(resource: ifcopenshell.EntityInstance): number {
   if ((resource.Usage && resource.Usage.ScheduleWork)) {
-    const duration = util_date.ifc2datetime(resource.Usage.ScheduleWork);
+    const duration = ifc2datetime(resource.Usage.ScheduleWork);
     return ((duration / 1e6) / 3600);
   }
   const quantity = resource.BaseQuantity;

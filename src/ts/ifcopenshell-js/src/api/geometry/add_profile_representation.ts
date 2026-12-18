@@ -3,10 +3,10 @@
 import * as ifcopenshell from "../../index.js";
 
 import * as geom from "../../geom/index.js";
-import * as util_data from "../../util/data.js";
-import * as util_element from "../../util/element.js";
-import * as util_shape from "../../util/shape.js";
-import * as util_unit from "../../util/unit.js";
+import { Clipping as dataClipping } from "../../util/data.js";
+import { copy } from "../../util/element.js";
+import { getX as shapeGetX, getY as shapeGetY } from "../../util/shape.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export type VECTOR_3D = [number, number, number];
 
@@ -18,7 +18,7 @@ export const CARDINAL_POINT_VALUES: Array<CardinalPointString> = ["bottom left",
 
 export type CardinalPoint = CardinalPointNumeric | CardinalPointString;
 
-export function addProfileRepresentation(file: ifcopenshell.File, context: ifcopenshell.EntityInstance, profile: ifcopenshell.EntityInstance, options: { depth?: number; cardinalPoint?: CardinalPoint | null; clippings?: Array<util_data.Clipping | { [key: string]: any }> | null; placementZxAxes?: [VECTOR_3D | null, VECTOR_3D | null]; } = {}): ifcopenshell.EntityInstance {
+export function addProfileRepresentation(file: ifcopenshell.File, context: ifcopenshell.EntityInstance, profile: ifcopenshell.EntityInstance, options: { depth?: number; cardinalPoint?: CardinalPoint | null; clippings?: Array<dataClipping | { [key: string]: any }> | null; placementZxAxes?: [VECTOR_3D | null, VECTOR_3D | null]; } = {}): ifcopenshell.EntityInstance {
   let { depth = 1.0, cardinalPoint = 5, clippings = null, placementZxAxes = [null, null], } = options;
   const usecase = new Usecase();
   usecase.file = file;
@@ -30,17 +30,17 @@ export class Usecase {
   // Python instances accept new attributes at any time.
   [key: string]: any;
   file!: ifcopenshell.File;
-  clippings!: Array<ifcopenshell.EntityInstance | util_data.Clipping>;
-  execute(context: ifcopenshell.EntityInstance, profile: ifcopenshell.EntityInstance, depth: number, cardinalPoint: any, clippings: Array<util_data.Clipping | { [key: string]: any }>, placementZxAxes: [VECTOR_3D | null, VECTOR_3D | null]): ifcopenshell.EntityInstance {
+  clippings!: Array<ifcopenshell.EntityInstance | dataClipping>;
+  execute(context: ifcopenshell.EntityInstance, profile: ifcopenshell.EntityInstance, depth: number, cardinalPoint: any, clippings: Array<dataClipping | { [key: string]: any }>, placementZxAxes: [VECTOR_3D | null, VECTOR_3D | null]): ifcopenshell.EntityInstance {
     if (((typeof cardinalPoint === "number" && Number.isInteger(cardinalPoint)))) {
       cardinalPoint = CARDINAL_POINT_VALUES[(cardinalPoint - 1)];
     }
     this.cardinal_point = cardinalPoint;
     this.profile = profile;
-    this.clippings = clippings.map((c: any) => (util_data.Clipping.parse(c)));
+    this.clippings = clippings.map((c: any) => (dataClipping.parse(c)));
     this.depth = depth;
     this.placement_zx_axes = placementZxAxes;
-    this.unit_scale = util_unit.calculateUnitScale(this.file);
+    this.unit_scale = calculateUnitScale(this.file);
     return this.file.create("IfcShapeRepresentation", [context, context.ContextIdentifier, (this.clippings.length > 0 ? "Clipping" : "SweptSolid"), [this.createItem()]]);
   }
 
@@ -58,7 +58,7 @@ export class Usecase {
     while (this.clippings.length > 0) {
       const clipping = this.clippings.pop();
       if ((clipping instanceof ifcopenshell.EntityInstance)) {
-        const new_ = util_element.copy(this.file, clipping);
+        const new_ = copy(this.file, clipping);
         new_.FirstOperand = firstOperand;
         firstOperand = new_;
       } else {
@@ -122,7 +122,7 @@ export class Usecase {
       const settings = new geom.Settings();
       settings.set("dimensionality", geom.Dimensionality.CURVES_SURFACES_AND_SOLIDS);
       const shape = (geom.createShape(settings, this.profile) as any);
-      return this.convertSiToUnit(util_shape.getX(shape));
+      return this.convertSiToUnit(shapeGetX(shape));
     }
     return 0.0;
   }
@@ -152,7 +152,7 @@ export class Usecase {
       const settings = new geom.Settings();
       settings.set("dimensionality", geom.Dimensionality.CURVES_SURFACES_AND_SOLIDS);
       const shape = (geom.createShape(settings, this.profile) as any);
-      return this.convertSiToUnit(util_shape.getY(shape));
+      return this.convertSiToUnit(shapeGetY(shape));
     }
     return 0.0;
   }

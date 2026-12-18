@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeClassification(file: ifcopenshell.File, classification: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -26,7 +26,7 @@ export class Usecase {
         const history = rel.OwnerHistory;
         this.file.remove(rel);
         if (history) {
-          util_element.removeDeep2(this.file, history);
+          removeDeep2(this.file, history);
         }
       }
     }

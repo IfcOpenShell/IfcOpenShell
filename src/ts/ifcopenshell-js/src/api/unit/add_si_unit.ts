@@ -2,10 +2,10 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_unit from "../../util/unit.js";
+import { siTypeNames } from "../../util/unit.js";
 
 export function addSiUnit(file: ifcopenshell.File, options: { unitType?: string; prefix?: string; } = {}): ifcopenshell.EntityInstance {
   let { unitType = "LENGTHUNIT", prefix = null, } = options;
-  const name = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(util_unit.siTypeNames, unitType);
+  const name = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(siTypeNames, unitType);
   return file.create("IfcSIUnit", { UnitType: unitType, Name: name, Prefix: prefix });
 }

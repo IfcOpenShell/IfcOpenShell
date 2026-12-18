@@ -2,14 +2,14 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_nest_assign_object from "../../api/nest/assign_object.js";
-import * as api_nest_unassign_object from "../../api/nest/unassign_object.js";
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as api_sequence_assign_lag_time from "../../api/sequence/assign_lag_time.js";
-import * as api_sequence_assign_sequence from "../../api/sequence/assign_sequence.js";
-import * as util_date from "../../util/date.js";
-import * as util_element from "../../util/element.js";
+import { assignObject } from "../../api/nest/assign_object.js";
+import { unassignObject } from "../../api/nest/unassign_object.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { assignLagTime } from "../../api/sequence/assign_lag_time.js";
+import { assignSequence } from "../../api/sequence/assign_sequence.js";
+import { ifc2datetime } from "../../util/date.js";
+import { copy, copyDeep } from "../../util/element.js";
 
 export function duplicateTask(file: ifcopenshell.File, task: ifcopenshell.EntityInstance): [Array<ifcopenshell.EntityInstance>, Array<ifcopenshell.EntityInstance>] {
   const usecase = new Usecase();
@@ -32,7 +32,7 @@ export class Usecase {
   }
 
   duplicateTask(task: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
-    const newTask = util_element.copyDeep(this.file, task);
+    const newTask = copyDeep(this.file, task);
     this.current.push(task);
     this.duplicate.push(newTask);
     this.copyIndirectAttributes(task, newTask);
@@ -42,9 +42,9 @@ export class Usecase {
   copyIndirectAttributes(fromElement: ifcopenshell.EntityInstance, toElement: ifcopenshell.EntityInstance): void {
     for (let inverse of this.file.getInverse(fromElement)) {
       if (inverse.isA("IfcRelDefinesByProperties")) {
-        inverse = util_element.copy(this.file, inverse);
+        inverse = copy(this.file, inverse);
         inverse.RelatedObjects = [toElement];
-        const pset = util_element.copyDeep(this.file, inverse.RelatingPropertyDefinition);
+        const pset = copyDeep(this.file, inverse.RelatingPropertyDefinition);
         inverse.RelatingPropertyDefinition = pset;
       } else if ((inverse.isA("IfcRelNests") && (inverse.RelatingObject === fromElement))) {
         const nestedTasks = inverse.RelatedObjects;
@@ -54,11 +54,11 @@ export class Usecase {
             const newTask = this.duplicateTask(t);
             newTasks.push(newTask);
           }
-          inverse = util_element.copy(this.file, inverse);
+          inverse = copy(this.file, inverse);
           inverse.RelatingObject = toElement;
           inverse.RelatedObjects = newTasks;
-          api_nest_unassign_object.unassignObject(this.file, newTasks);
-          api_nest_assign_object.assignObject(this.file, newTasks, toElement);
+          unassignObject(this.file, newTasks);
+          assignObject(this.file, newTasks, toElement);
         }
       } else if ((inverse.isA("IfcRelSequence") && ((inverse.RelatingProcess === fromElement) || (inverse.RelatedProcess === fromElement)))) {
         continue;
@@ -69,7 +69,7 @@ export class Usecase {
       } else {
         for (const [i, value] of Array.from<any>(inverse.entries().map(([, v]) => v)).entries()) {
           if ((value === fromElement)) {
-            const newInverse = util_element.copy(this.file, inverse);
+            const newInverse = copy(this.file, inverse);
             newInverse.set(i, toElement);
           } else if (((Array.isArray(value) || Array.isArray(value)) && value.includes(fromElement))) {
             const newValue = Array.from<any>(value);
@@ -109,9 +109,9 @@ export class Usecase {
             relatingProcess = inverse.RelatingProcess;
           }
           if ((relatingProcess && relatedProcess)) {
-            const rel = api_sequence_assign_sequence.assignSequence(this.file, relatingProcess, relatedProcess, { sequenceType: inverse.SequenceType });
+            const rel = assignSequence(this.file, relatingProcess, relatedProcess, { sequenceType: inverse.SequenceType });
             if (inverse.TimeLag) {
-              api_sequence_assign_lag_time.assignLagTime(this.file, rel, (inverse.TimeLag.LagValue ? util_date.ifc2datetime(inverse.TimeLag.LagValue.wrappedValue) : null), { durationType: inverse.TimeLag.DurationType });
+              assignLagTime(this.file, rel, (inverse.TimeLag.LagValue ? ifc2datetime(inverse.TimeLag.LagValue.wrappedValue) : null), { durationType: inverse.TimeLag.DurationType });
             }
           }
         }
@@ -128,9 +128,9 @@ export class Usecase {
       const relatedObjects = Array.from<any>(referencedBy.RelatedObjects);
       relatedObjects.push(relatedObject);
       referencedBy.RelatedObjects = relatedObjects;
-      api_owner_update_owner_history.updateOwnerHistory(this.file, referencedBy);
+      updateOwnerHistory(this.file, referencedBy);
     } else {
-      referencedBy = this.file.create("IfcRelDefinesByObject", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(this.file), "RelatedObjects": [relatedObject], "RelatingObject": relatingObject }) });
+      referencedBy = this.file.create("IfcRelDefinesByObject", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(this.file), "RelatedObjects": [relatedObject], "RelatingObject": relatingObject }) });
     }
     return referencedBy;
   }

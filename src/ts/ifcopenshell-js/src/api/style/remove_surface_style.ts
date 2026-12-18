@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeSurfaceStyle(file: ifcopenshell.File, style: ifcopenshell.EntityInstance): void {
   let coords: any;
@@ -30,6 +30,6 @@ export function removeSurfaceStyle(file: ifcopenshell.File, style: ifcopenshell.
   }
   file.remove(style);
   for (const element of toDelete) {
-    util_element.removeDeep2(file, element);
+    removeDeep2(file, element);
   }
 }

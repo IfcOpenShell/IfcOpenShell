@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function disconnectElement(file: ifcopenshell.File, relatingElement: ifcopenshell.EntityInstance, relatedElement: ifcopenshell.EntityInstance): void {
   let rel: any;
@@ -32,7 +32,7 @@ export function disconnectElement(file: ifcopenshell.File, relatingElement: ifco
       const history = connection.OwnerHistory;
       file.remove(connection);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     }
   }

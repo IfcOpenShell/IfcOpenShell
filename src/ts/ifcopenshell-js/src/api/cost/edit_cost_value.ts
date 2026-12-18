@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
-import * as util_unit from "../../util/unit.js";
+import { removeDeep2 } from "../../util/element.js";
+import { getUnitMeasureClass } from "../../util/unit.js";
 
 export function editCostValue(file: ifcopenshell.File, costValue: ifcopenshell.EntityInstance, attributes: { [key: string]: any }): void {
   for (let [name, value] of Object.entries<any>(attributes)) {
@@ -12,11 +12,11 @@ export function editCostValue(file: ifcopenshell.File, costValue: ifcopenshell.E
     } else if ((name === "UnitBasis")) {
       const oldUnitBasis = costValue.UnitBasis;
       if (value) {
-        const valueComponent = file.create(util_unit.getUnitMeasureClass(value["UnitComponent"].UnitType), [value["ValueComponent"]]);
+        const valueComponent = file.create(getUnitMeasureClass(value["UnitComponent"].UnitType), [value["ValueComponent"]]);
         value = file.create("IfcMeasureWithUnit", [valueComponent, value["UnitComponent"]]);
       }
       if (oldUnitBasis) {
-        util_element.removeDeep2(file, oldUnitBasis);
+        removeDeep2(file, oldUnitBasis);
       }
     }
     (costValue[name] = value);

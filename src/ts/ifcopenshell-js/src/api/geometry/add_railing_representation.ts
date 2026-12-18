@@ -4,8 +4,8 @@ import * as ifcopenshell from "../../index.js";
 
 import * as tupleKeys from "../../helpers/collections.js";
 import * as np from "numpy-ts";
-import * as util_shape_builder from "../../util/shape_builder.js";
-import * as util_unit from "../../util/unit.js";
+import { NP_XY, NP_YX, NP_Z, PRECISION, ShapeBuilder, V, npAngle, npAngleSigned, npIntersectLineLine, npLerp, npNormal, npNormalized, npTo3d } from "../../util/shape_builder.js";
+import { calculateUnitScale, mmToM } from "../../util/unit.js";
 
 export type TERMINAL_TYPE = "180" | "TO_END_POST" | "TO_WALL" | "TO_FLOOR" | "TO_END_POST_AND_FLOOR" | "NONE";
 
@@ -71,7 +71,7 @@ export class WallMountedHandrailGeometry {
   
 }
 
-export const _Z_DOWN: any = util_shape_builder.V(0, 0, (-1));
+export const _Z_DOWN: any = V(0, 0, (-1));
 
 export const _ARC_MIDDLE_POINT_COS: any = Math.sin(((v: number) => v * Math.PI / 180)(45));
 
@@ -111,30 +111,30 @@ export class _RailingDims {
 }
 
 export function _collinear(d0: np.NDArray, d1: np.NDArray): boolean {
-  return ((np.linalg.norm(np.cross(d0, d1)) as number) < util_shape_builder.PRECISION);
+  return ((np.linalg.norm(np.cross(d0, d1)) as number) < PRECISION);
 }
 
 export function _getFilletPoints(v0: np.NDArray, v1: np.NDArray, v2: np.NDArray, radius: number): Array<np.NDArray> {
-  const dir1 = util_shape_builder.npNormalized(np.subtract(v0, v1));
-  const dir2 = util_shape_builder.npNormalized(np.subtract(v2, v1));
-  const edgeAngle = util_shape_builder.npAngle(dir1, dir2);
+  const dir1 = npNormalized(np.subtract(v0, v1));
+  const dir2 = npNormalized(np.subtract(v2, v1));
+  const edgeAngle = npAngle(dir1, dir2);
   const slideDistance = (radius / Math.tan((edgeAngle / 2)));
   const filletV1co = np.add(v1, np.multiply(dir1, slideDistance));
   const filletV2co = np.add(v1, np.multiply(dir2, slideDistance));
-  const normal = util_shape_builder.npNormal([v0, v1, v2]);
-  const center = util_shape_builder.npIntersectLineLine(filletV1co, np.add(filletV1co, np.cross(normal, dir1)), filletV2co, np.add(filletV2co, np.cross(normal, dir2)))[0];
-  const dir_ = util_shape_builder.npNormalized(np.subtract(util_shape_builder.npLerp(filletV1co, filletV2co, 0.5), center));
+  const normal = npNormal([v0, v1, v2]);
+  const center = npIntersectLineLine(filletV1co, np.add(filletV1co, np.cross(normal, dir1)), filletV2co, np.add(filletV2co, np.cross(normal, dir2)))[0];
+  const dir_ = npNormalized(np.subtract(npLerp(filletV1co, filletV2co, 0.5), center));
   const midpointco = np.add(center, np.multiply(dir_, radius));
   return [filletV1co, midpointco, filletV2co];
 }
 
 export function _makeSupport(point: np.NDArray, railingDirection: np.NDArray, dims: _RailingDims): RailingSupport {
   let supportPoints: any;
-  let orthoDir = np.multiply(railingDirection.iindex(np.asarray(util_shape_builder.NP_YX)), np.asarray([1, (-1)]));
-  orthoDir = util_shape_builder.npNormalized(util_shape_builder.npTo3d(orthoDir));
+  let orthoDir = np.multiply(railingDirection.iindex(np.asarray(NP_YX)), np.asarray([1, (-1)]));
+  orthoDir = npNormalized(npTo3d(orthoDir));
   const arcCenter = np.add(point, np.multiply(orthoDir, dims.support_length));
-  supportPoints = util_shape_builder.V([point, np.add(np.subtract(arcCenter, np.multiply(np.multiply(orthoDir, dims.support_length), Math.cos((Math.PI / 4)))), np.multiply(np.multiply(_Z_DOWN, dims.support_length), Math.sin((Math.PI / 4)))), np.add(arcCenter, np.multiply(_Z_DOWN, dims.support_length))]);
-  const angle = util_shape_builder.npAngleSigned([0, 1], orthoDir.slice(util_shape_builder.NP_XY));
+  supportPoints = V([point, np.add(np.subtract(arcCenter, np.multiply(np.multiply(orthoDir, dims.support_length), Math.cos((Math.PI / 4)))), np.multiply(np.multiply(_Z_DOWN, dims.support_length), Math.sin((Math.PI / 4)))), np.add(arcCenter, np.multiply(_Z_DOWN, dims.support_length))]);
+  const angle = npAngleSigned([0, 1], orthoDir.slice(NP_XY));
   return new RailingSupport(supportPoints, dims.support_arc_radius, supportPoints.slice("-1"), dims.support_disk_radius, dims.support_disk_depth, angle);
 }
 
@@ -145,10 +145,10 @@ export function _addArcsOnTurningPoints(basePoints: np.NDArray, dims: _RailingDi
     return [basePoints, arcPoints];
   }
   outputPoints = Array.from<any>((basePoints.slice(":1") as Iterable<np.NDArray>));
-  let prevDir = util_shape_builder.npNormalized(np.subtract(basePoints.slice("1"), basePoints.slice("0")));
+  let prevDir = npNormalized(np.subtract(basePoints.slice("1"), basePoints.slice("0")));
   let i = 1;
   while ((i < (basePoints.shape[0] - 1))) {
-    const curDir = util_shape_builder.npNormalized(np.subtract(basePoints.slice(`${(i + 1)}`), basePoints.slice(`${i}`)));
+    const curDir = npNormalized(np.subtract(basePoints.slice(`${(i + 1)}`), basePoints.slice(`${i}`)));
     const curDirIsNan = (np.any(np.isnan(curDir)) as boolean);
     if ((curDirIsNan || _collinear(curDir, prevDir))) {
       outputPoints.push(basePoints.slice(`${i}`));
@@ -178,16 +178,16 @@ export function _addArcsOnTurningPoints(basePoints: np.NDArray, dims: _RailingDi
   } else {
     outputPoints.push(basePoints.slice("-1"));
   }
-  return [util_shape_builder.V(outputPoints), arcPoints];
+  return [V(outputPoints), arcPoints];
 }
 
 export function _collectSupports(coords: np.NDArray, manualSupports: boolean, dims: _RailingDims): Array<RailingSupport> {
   let i: any, length: any, nSupports: any, simplifiedCoords: any, supportI: any, supportOffset: any, supports: any, v0: any, v1: any;
   supports = [];
   simplifiedCoords = [coords.slice("0")];
-  let prevDir = util_shape_builder.npNormalized(np.subtract(coords.slice("1"), coords.slice("0")));
+  let prevDir = npNormalized(np.subtract(coords.slice("1"), coords.slice("0")));
   for (i of Array.from({length: (coords.shape[0] - 1) - 1}, (_, i) => 1 + i)) {
-    const curDir = util_shape_builder.npNormalized(np.subtract(coords.slice(`${(i + 1)}`), coords.slice(`${i}`)));
+    const curDir = npNormalized(np.subtract(coords.slice(`${(i + 1)}`), coords.slice(`${i}`)));
     if (!(_collinear(curDir, prevDir))) {
       simplifiedCoords.push(coords.slice(`${i}`));
       prevDir = curDir;
@@ -203,7 +203,7 @@ export function _collectSupports(coords: np.NDArray, manualSupports: boolean, di
     [v0, v1] = simplifiedCoords.slice(i, (i + 2));
     const edge = np.subtract(v1, v0);
     length = (np.linalg.norm(edge) as number);
-    const edgeDir = util_shape_builder.npNormalized(edge);
+    const edgeDir = npNormalized(edge);
     [nSupports, supportOffset] = ((a: number, b: number) => [Math.floor(a / b), a - Math.floor(a / b) * b])(length, dims.support_spacing);
     nSupports = (Math.trunc(Number(nSupports)) + 1);
     supportOffset /= 2;
@@ -227,7 +227,7 @@ export function _cap180(railingCoordsForCap: np.NDArray, startPoint: np.NDArray,
 export function _capToEndPost(railingCoordsForCap: np.NDArray, startPoint: np.NDArray, capDir: np.NDArray, orthoDir: np.NDArray, localZDown: np.NDArray, dims: _RailingDims): [Array<np.NDArray>, Array<np.NDArray>] {
   const arcPoint = np.add(np.add(startPoint, np.multiply(capDir, dims.terminal_radius)), np.multiply(np.asarray(dims.terminal_radius), localZDown));
   const endPoint = railingCoordsForCap.slice("-2").copy();
-  endPoint.set([util_shape_builder.NP_Z], (endPoint.get([util_shape_builder.NP_Z]) as number) - (dims.terminal_radius * 2));
+  endPoint.set([NP_Z], (endPoint.get([NP_Z]) as number) - (dims.terminal_radius * 2));
   const capCoords = [arcPoint, np.add(startPoint, np.multiply(np.asarray((dims.terminal_radius * 2)), localZDown)), endPoint];
   return [capCoords, [arcPoint]];
 }
@@ -249,7 +249,7 @@ export function _capToEndPostAndFloor(railingCoordsForCap: np.NDArray, startPoin
   const firstArcEnd = np.add(np.add(startPoint, np.multiply(capDir, dims.terminal_radius)), np.multiply(np.asarray(dims.terminal_radius), localZDown));
   const firstArcCoords = _getFilletPoints(startPoint, np.add(startPoint, np.multiply(capDir, dims.terminal_radius)), firstArcEnd, dims.terminal_radius);
   const endPoint = railingCoordsForCap.slice("-2").copy();
-  endPoint.set([util_shape_builder.NP_Z], (endPoint.get([util_shape_builder.NP_Z]) as number) - dims.height_below_handrail);
+  endPoint.set([NP_Z], (endPoint.get([NP_Z]) as number) - dims.height_below_handrail);
   const secondArcCoords = _getFilletPoints(firstArcEnd, np.add(firstArcEnd, np.multiply(localZDown, dims.terminal_radius)), endPoint, dims.terminal_radius);
   const capCoords = [...[...[...[startPoint], ...firstArcCoords], ...secondArcCoords], ...[endPoint]];
   return [capCoords, [firstArcCoords[1], secondArcCoords[1]]];
@@ -265,8 +265,8 @@ export function _addCap(railingCoords: any, arcPointsList: Array<np.NDArray>, st
   const railingCoordsForCap = (start ? railingCoords.slice("::-1") : railingCoords);
   arcPointsList = (start ? ((items: any, step: number): any => { const list = Array.from<any>(items); const ordered = step > 0 ? list : list.reverse(); const kept = ordered.filter((_: any, i: number) => i % Math.abs(step) === 0); return typeof items === "string" ? kept.join("") : kept; })(arcPointsList, (-1)) : arcPointsList);
   startPoint = railingCoordsForCap.slice("-1");
-  const capDir = util_shape_builder.npNormalized(np.subtract(railingCoordsForCap.slice("-1"), railingCoordsForCap.slice("-2")));
-  let orthoDir = util_shape_builder.npNormalized(util_shape_builder.npTo3d(np.multiply(capDir.iindex(np.asarray(util_shape_builder.NP_YX)), np.asarray([1, (-1)]))));
+  const capDir = npNormalized(np.subtract(railingCoordsForCap.slice("-1"), railingCoordsForCap.slice("-2")));
+  let orthoDir = npNormalized(npTo3d(np.multiply(capDir.iindex(np.asarray(NP_YX)), np.asarray([1, (-1)]))));
   const localZDown = np.cross(capDir, orthoDir);
   if (start) {
     orthoDir = np.negative(orthoDir);
@@ -312,7 +312,7 @@ export function computeWallMountedHandrailGeometry(options: { railingPath?: Arra
   const railingRadius = (railingDiameter / 2);
   const heightBelowHandrail = (height - railingRadius);
   railingCoords = np.subtract(np.stack(Array.from<any, any>(railingPath, (row: any) => np.asarray(row))), np.multiply(_Z_DOWN, railingRadius));
-  const dims = new _RailingDims(railingRadius, heightBelowHandrail, (util_unit.mmToM(TERMINAL_RADIUS_MM) / unitScale), (util_unit.mmToM(HANDRAIL_FILLET_RADIUS_MM) / unitScale), supportSpacing, (clearWidth + railingRadius), (util_unit.mmToM(SUPPORT_ARC_RADIUS_MM) / unitScale), railingRadius, (util_unit.mmToM(SUPPORT_DISK_DEPTH_MM) / unitScale), clearWidth, terminalType);
+  const dims = new _RailingDims(railingRadius, heightBelowHandrail, (mmToM(TERMINAL_RADIUS_MM) / unitScale), (mmToM(HANDRAIL_FILLET_RADIUS_MM) / unitScale), supportSpacing, (clearWidth + railingRadius), (mmToM(SUPPORT_ARC_RADIUS_MM) / unitScale), railingRadius, (mmToM(SUPPORT_DISK_DEPTH_MM) / unitScale), clearWidth, terminalType);
   if (loopedPath) {
     railingCoords = np.vstack([railingCoords, railingCoords.slice(":2")]);
   }
@@ -329,24 +329,24 @@ export function _resolveDefaultMm(value: number | null, defaultMm: number, unitS
   if ((value != null)) {
     return value;
   }
-  return (util_unit.mmToM(defaultMm) / unitScale);
+  return (mmToM(defaultMm) / unitScale);
 }
 
 export function addRailingRepresentation(file: ifcopenshell.File, options: { context?: ifcopenshell.EntityInstance; railingPath?: Array<any> | np.NDArray; useManualSupports?: boolean; supportSpacing?: number | null; railingDiameter?: number | null; clearWidth?: number | null; terminalType?: string; height?: number | null; loopedPath?: boolean; unitScale?: number | null; } = {}): ifcopenshell.EntityInstance {
   let { context, railingPath, useManualSupports = false, supportSpacing = null, railingDiameter = null, clearWidth = null, terminalType = "180", height = null, loopedPath = false, unitScale = null, } = options;
   let items3d: any;
   if ((unitScale == null)) {
-    unitScale = util_unit.calculateUnitScale(file);
+    unitScale = calculateUnitScale(file);
   }
   if ((railingPath == null)) {
-    railingPath = ((a: any, b: any): any => typeof a === "number" && typeof b === "number" ? a / b : np.divide(np.asarray(a), b))(util_shape_builder.V([[0, 0, 1], [1, 0, 1], [2, 0, 1]]), unitScale);
+    railingPath = ((a: any, b: any): any => typeof a === "number" && typeof b === "number" ? a / b : np.divide(np.asarray(a), b))(V([[0, 0, 1], [1, 0, 1], [2, 0, 1]]), unitScale);
   }
   supportSpacing = _resolveDefaultMm(supportSpacing, DEFAULT_SUPPORT_SPACING_MM, unitScale);
   railingDiameter = _resolveDefaultMm(railingDiameter, DEFAULT_RAILING_DIAMETER_MM, unitScale);
   clearWidth = _resolveDefaultMm(clearWidth, DEFAULT_CLEAR_WIDTH_MM, unitScale);
   height = _resolveDefaultMm(height, DEFAULT_HEIGHT_MM, unitScale);
   const geometry = computeWallMountedHandrailGeometry({ railingPath, supportSpacing, railingDiameter, clearWidth, height, useManualSupports, terminalType, loopedPath, unitScale });
-  const builder = new util_shape_builder.ShapeBuilder(file);
+  const builder = new ShapeBuilder(file);
   items3d = [];
   for (const support of geometry.supports) {
     const supportPolyline = builder.polyline(support.arc_polyline, { closed: false, arcPoints: [1] });

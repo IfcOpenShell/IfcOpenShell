@@ -2,9 +2,9 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_map_representation from "../../api/geometry/map_representation.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { mapRepresentation } from "../../api/geometry/map_representation.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { getMaterial, getType } from "../../util/element.js";
 
 export function assignRepresentation(file: ifcopenshell.File, product: ifcopenshell.EntityInstance, representation: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -19,8 +19,8 @@ export class Usecase {
   execute(product: ifcopenshell.EntityInstance, representation: ifcopenshell.EntityInstance): void {
     let maps: any, material: any, types: any;
     if (product.isA("IfcProduct")) {
-      const productType = util_element.getType(product);
-      if ((productType && productType.RepresentationMaps?.length > 0 && (representation.RepresentationType !== "MappedRepresentation") && !(((material = util_element.getMaterial(productType)) && ["IfcMaterialProfileSet", "IfcMaterialLayerSet"].includes(material.isA()))))) {
+      const productType = getType(product);
+      if ((productType && productType.RepresentationMaps?.length > 0 && (representation.RepresentationType !== "MappedRepresentation") && !(((material = getMaterial(productType)) && ["IfcMaterialProfileSet", "IfcMaterialLayerSet"].includes(material.isA()))))) {
         product = productType;
       }
     }
@@ -44,12 +44,12 @@ export class Usecase {
       }
       if (types.length > 0) {
         for (const element of types[0].RelatedObjects) {
-          const mappedRepresentation = api_geometry_map_representation.mapRepresentation(this.file, representation);
+          const mappedRepresentation = mapRepresentation(this.file, representation);
           this.assignProductRepresentation(element, mappedRepresentation);
         }
       }
     }
-    api_owner_update_owner_history.updateOwnerHistory(this.file, product);
+    updateOwnerHistory(this.file, product);
   }
 
   assignProductRepresentation(product: ifcopenshell.EntityInstance, representation: ifcopenshell.EntityInstance): void {

@@ -2,9 +2,9 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment_get_layout from "../../api/alignment/get_layout.js";
+import { getLayout } from "../../api/alignment/get_layout.js";
 import * as np from "numpy-ts";
-import * as util_unit from "../../util/unit.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export function _cantCrossSlope(placement: np.NDArray): [number, number] {
   let Adx: any, Ady: any, Adz: any, Rdx: any, Rdz: any, cosPhi: any, sinPhi: any;
@@ -17,7 +17,7 @@ export function _cantCrossSlope(placement: np.NDArray): [number, number] {
 
 export function _updateZeroLengthSegmentPlacement(file: ifcopenshell.File, zeroLengthSegment: ifcopenshell.EntityInstance, placement: np.NDArray): void {
   let _: any, cosPhi: any, sinPhi: any, slope: any;
-  const unitScale = util_unit.calculateUnitScale(file);
+  const unitScale = calculateUnitScale(file);
   const x = (Number((placement.get([0, 3]) as number)) / unitScale);
   const y = (Number((placement.get([1, 3]) as number)) / unitScale);
   const z = (Number((placement.get([2, 3]) as number)) / unitScale);
@@ -44,7 +44,7 @@ export function _updateZeroLengthSegmentPlacement(file: ifcopenshell.File, zeroL
     zeroLengthSegment.DesignParameters.EndGradient = zeroLengthSegment.DesignParameters.StartGradient;
   } else {
     [slope, _] = _cantCrossSlope(placement);
-    const layout = api_alignment_get_layout.getLayout(zeroLengthSegment);
+    const layout = getLayout(zeroLengthSegment);
     const railhead = layout.RailHeadDistance;
     zeroLengthSegment.DesignParameters.StartDistAlong = x;
     zeroLengthSegment.DesignParameters.StartCantLeft = (y - ((slope * railhead) / 2.0));

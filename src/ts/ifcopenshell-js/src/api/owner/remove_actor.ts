@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeActor(file: ifcopenshell.File, actor: ifcopenshell.EntityInstance): void {
   const history = actor.OwnerHistory;
   file.remove(actor);
   if (history) {
-    util_element.removeDeep2(file, history);
+    removeDeep2(file, history);
   }
 }

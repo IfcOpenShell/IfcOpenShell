@@ -2,14 +2,14 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_context_add_context from "../../api/context/add_context.js";
-import * as api_geometry_edit_object_placement from "../../api/geometry/edit_object_placement.js";
-import * as api_owner_settings from "../../api/owner/settings.js";
-import * as api_type_assign_type from "../../api/type/assign_type.js";
-import * as util_element from "../../util/element.js";
-import * as util_geolocation from "../../util/geolocation.js";
-import * as util_placement from "../../util/placement.js";
-import * as util_unit from "../../util/unit.js";
+import { addContext } from "../../api/context/add_context.js";
+import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";
+import { factoryReset, restore } from "../../api/owner/settings.js";
+import { assignType } from "../../api/type/assign_type.js";
+import { batchRemoveDeep2, getType, removeDeep2, replaceAttribute } from "../../util/element.js";
+import { autoGlobal2local, autoLocal2global } from "../../util/geolocation.js";
+import { getPlacement } from "../../util/placement.js";
+import { calculateUnitScale, isAttrType } from "../../util/unit.js";
 
 export type APPENDABLE_ASSET = "IfcTypeProduct" | "IfcProduct" | "IfcMaterial" | "IfcCostSchedule" | "IfcProfileDef" | "IfcPresentationStyle";
 
@@ -45,7 +45,7 @@ export class SafeRemovalContext {
     if (!(this.assume_asset_uniqueness_by_name)) {
       return null;
     }
-    util_element.batchRemoveDeep2(this.file);
+    batchRemoveDeep2(this.file);
   }
 
   __exit__(...args: any[]): void {
@@ -291,25 +291,25 @@ export class Usecase {
     this.reuseExistingContexts();
     const placement = newElement.ObjectPlacement;
     if ((placement != null)) {
-      let matrix = util_placement.getPlacement({ placement });
-      matrix = util_geolocation.autoLocal2global(this.library, matrix);
-      matrix = util_geolocation.autoGlobal2local(this.file, matrix);
+      let matrix = getPlacement({ placement });
+      matrix = autoLocal2global(this.library, matrix);
+      matrix = autoGlobal2local(this.file, matrix);
       {
         const manager: any = new SafeRemovalContext(this.file, this.reuse_identities, this.assume_asset_uniqueness_by_name);
         manager.__enter__();
         try {
-          api_geometry_edit_object_placement.editObjectPlacement(this.file, newElement, { matrix, isSi: false });
+          editObjectPlacement(this.file, newElement, { matrix, isSi: false });
         } finally {
           manager.__exit__(null, null, null);
         }
       }
     }
-    const elementType = util_element.getType(element);
+    const elementType = getType(element);
     if (elementType) {
-      api_owner_settings.factoryReset();
+      factoryReset();
       const newType = appendAsset(this.file, this.library, elementType, { reuseIdentities: this.reuse_identities });
-      api_type_assign_type.assignType(this.file, [newElement], newType, { shouldMapRepresentations: false });
-      api_owner_settings.restore();
+      assignType(this.file, [newElement], newType, { shouldMapRepresentations: false });
+      restore();
     }
     return newElement;
   }
@@ -472,7 +472,7 @@ export class Usecase {
         equivalentExistingContext = this.createEquivalentContext(addedContext);
       }
       for (const inverse of this.file.getInverse(addedContext)) {
-        util_element.replaceAttribute(inverse, addedContext, equivalentExistingContext);
+        replaceAttribute(inverse, addedContext, equivalentExistingContext);
       }
     }
     {
@@ -480,7 +480,7 @@ export class Usecase {
       manager.__enter__();
       try {
         for (addedContext of addedContexts) {
-          util_element.removeDeep2(this.file, addedContext);
+          removeDeep2(this.file, addedContext);
         }
       } finally {
         manager.__exit__(null, null, null);
@@ -512,9 +512,9 @@ export class Usecase {
         parent = this.createEquivalentContext(addedContext.ParentContext);
         this.existing_contexts.push(parent);
       }
-      context = api_context_add_context.addContext(this.file, { contextType: addedContext.ContextType, contextIdentifier: addedContext.ContextIdentifier, targetView: addedContext.TargetView, parent });
+      context = addContext(this.file, { contextType: addedContext.ContextType, contextIdentifier: addedContext.ContextIdentifier, targetView: addedContext.TargetView, parent });
     } else {
-      context = api_context_add_context.addContext(this.file, { contextType: addedContext.ContextType, contextIdentifier: addedContext.ContextIdentifier });
+      context = addContext(this.file, { contextType: addedContext.ContextType, contextIdentifier: addedContext.ContextIdentifier });
     }
     this.existing_contexts.push(context);
     return context;
@@ -527,8 +527,8 @@ export class Usecase {
       if ((conversionFactor != null)) {
         return conversionFactor;
       }
-      const libraryScale = util_unit.calculateUnitScale(this.library);
-      const currentScale = util_unit.calculateUnitScale(ifcFile);
+      const libraryScale = calculateUnitScale(this.library);
+      const currentScale = calculateUnitScale(ifcFile);
       conversionFactor = (libraryScale / currentScale);
       return conversionFactor;
     };
@@ -653,7 +653,7 @@ export class Usecase {
     };
 
     const isLengthMeasure = (attribute: any): boolean => {
-      return (util_unit.isAttrType(attribute.typeOfAttribute(), "IfcLengthMeasure") != null);
+      return (isAttrType(attribute.typeOfAttribute(), "IfcLengthMeasure") != null);
     };
 
     const applyToArray = (arr: any, func: any): any => {

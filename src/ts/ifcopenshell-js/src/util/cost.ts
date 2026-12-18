@@ -3,10 +3,10 @@
 import * as ifcopenshell from "../index.js";
 
 import * as costGrammar0 from "./cost_grammar0.js";
-import * as util_attribute from "../util/attribute.js";
-import * as util_doc from "../util/doc.js";
-import * as util_element from "../util/element.js";
-import * as util_unit from "../util/unit.js";
+import { getEnumItems } from "../util/attribute.js";
+import { getPredefinedTypeDoc } from "../util/doc.js";
+import { getComponents, getPsets } from "../util/element.js";
+import { getUnitSymbol } from "../util/unit.js";
 
 export const arithmeticOperatorSymbols: any = ({ "ADD": "+", "DIVIDE": "/", "MULTIPLY": "*", "SUBTRACT": "-" });
 
@@ -230,7 +230,7 @@ export function getNestedCostItems(costItem: ifcopenshell.EntityInstance, option
   if (isDeep) {
     return Array.from<any>(getAllNestedCostItems(costItem));
   } else {
-    return util_element.getComponents(costItem);
+    return getComponents(costItem);
   }
   return null;
 }
@@ -280,7 +280,7 @@ export function getCostValues(costItem: ifcopenshell.EntityInstance): Array<{ [k
       const data = costValue.UnitBasis.getInfo();
       unitData["value_component"] = data["ValueComponent"].wrappedValue;
       unitData["unit_component"] = data["UnitComponent"].id();
-      unitData["unit_symbol"] = util_unit.getUnitSymbol(costValue.UnitBasis.UnitComponent);
+      unitData["unit_symbol"] = getUnitSymbol(costValue.UnitBasis.UnitComponent);
     }
     results.push(({ "id": costValue.id(), "label": label, "name": costValue.Name, "category": costValue.Category, "applied_value": (costValue.AppliedValue ? getPrimitiveAppliedValue(costValue.AppliedValue) : null), "unit_data": unitData }));
   }
@@ -296,8 +296,8 @@ export function getCostScheduleTypes(file: ifcopenshell.File): Array<{ [key: str
   const version = file.schemaIdentifier();
   for (const attribute of declaration.attributes()) {
     if ((attribute.name() === "PredefinedType")) {
-      for (const enumeration of util_attribute.getEnumItems(attribute)) {
-        results.push(({ "name": enumeration, "description": util_doc.getPredefinedTypeDoc(version, "IfcCostSchedule", enumeration) }));
+      for (const enumeration of getEnumItems(attribute)) {
+        results.push(({ "name": enumeration, "description": getPredefinedTypeDoc(version, "IfcCostSchedule", enumeration) }));
       }
       break;
     }
@@ -309,7 +309,7 @@ export function getProductQuantityNames(elements: Array<ifcopenshell.EntityInsta
   let names = new Set<any>();
   for (const element of (elements ?? [])) {
     const potentialNames = new Set<any>();
-    const qtos = util_element.getPsets(element, { qtosOnly: true });
+    const qtos = getPsets(element, { qtosOnly: true });
     for (const [qset, quantities] of Object.entries<any>(qtos)) {
       Object.keys(quantities).forEach((v: any) => potentialNames.add(v));
     }

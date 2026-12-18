@@ -2,11 +2,11 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_pset from "../../util/pset.js";
+import { getPsetTemplateType } from "../../util/pset.js";
 
 export function addPropTemplate(file: ifcopenshell.File, psetTemplate: ifcopenshell.EntityInstance, options: { name?: string; description?: string; templateType?: string; primaryMeasureType?: string; } = {}): ifcopenshell.EntityInstance {
   let { name = "NewProperty", description = null, templateType = null, primaryMeasureType = null, } = options;
-  const assumedPsetType = (util_pset.getPsetTemplateType(psetTemplate) || "PSET");
+  const assumedPsetType = (getPsetTemplateType(psetTemplate) || "PSET");
   if ((templateType == null)) {
     templateType = ((assumedPsetType === "QTO") ? "Q_LENGTH" : "P_SINGLEVALUE");
   }

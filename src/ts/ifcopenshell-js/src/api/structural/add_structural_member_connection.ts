@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_root_create_entity from "../../api/root/create_entity.js";
+import { createEntity } from "../../api/root/create_entity.js";
 
 export function addStructuralMemberConnection(file: ifcopenshell.File, relatingStructuralMember: ifcopenshell.EntityInstance, relatedStructuralConnection: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   for (const connection of (relatedStructuralConnection.ConnectsStructuralMembers ?? [])) {
@@ -10,7 +10,7 @@ export function addStructuralMemberConnection(file: ifcopenshell.File, relatingS
       return connection;
     }
   }
-  const rel = api_root_create_entity.createEntity(file, { ifcClass: "IfcRelConnectsStructuralMember" });
+  const rel = createEntity(file, { ifcClass: "IfcRelConnectsStructuralMember" });
   rel.RelatingStructuralMember = relatingStructuralMember;
   rel.RelatedStructuralConnection = relatedStructuralConnection;
   return rel;

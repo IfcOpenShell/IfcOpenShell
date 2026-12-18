@@ -2,11 +2,11 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
-import * as util_unit from "../../util/unit.js";
+import { removeDeep2 } from "../../util/element.js";
+import { getUnitAssignment } from "../../util/unit.js";
 
 export function removeUnit(file: ifcopenshell.File, unit: ifcopenshell.EntityInstance): void {
-  const unitAssignment = util_unit.getUnitAssignment(file);
+  const unitAssignment = getUnitAssignment(file);
   if ((unitAssignment && unitAssignment.Units.includes(unit))) {
     const units = Array.from<any>(unitAssignment.Units);
     ((list: any[], i: number) => { if (i < 0) throw new Error("list.remove(x): x not in list"); list.splice(i, 1); })(units, units.indexOf(unit));
@@ -16,5 +16,5 @@ export function removeUnit(file: ifcopenshell.File, unit: ifcopenshell.EntityIns
       file.remove(unitAssignment);
     }
   }
-  util_element.removeDeep2(file, unit);
+  removeDeep2(file, unit);
 }

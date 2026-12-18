@@ -2,15 +2,15 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
-import * as util_geolocation from "../../util/geolocation.js";
+import { removeDeep2 } from "../../util/element.js";
+import { angle2yaxis } from "../../util/geolocation.js";
 
 export function editTrueNorth(file: ifcopenshell.File, options: { trueNorth?: any; } = {}): void {
   let { trueNorth = 0.0, } = options;
   let x: any, y: any;
   [x, y] = [null, null];
   if ((typeof trueNorth === "number" || (typeof trueNorth === "number" && Number.isInteger(trueNorth)))) {
-    [x, y] = util_geolocation.angle2yaxis(trueNorth);
+    [x, y] = angle2yaxis(trueNorth);
   } else if ((trueNorth != null)) {
     [x, y] = trueNorth;
   }
@@ -19,7 +19,7 @@ export function editTrueNorth(file: ifcopenshell.File, options: { trueNorth?: an
       const oldTrueNorth = context.TrueNorth;
       context.TrueNorth = null;
       if (!(file.getTotalInverses(oldTrueNorth))) {
-        util_element.removeDeep2(file, oldTrueNorth);
+        removeDeep2(file, oldTrueNorth);
       }
       continue;
     }

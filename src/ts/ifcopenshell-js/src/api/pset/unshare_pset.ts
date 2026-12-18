@@ -2,16 +2,16 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_pset_assign_pset from "../../api/pset/assign_pset.js";
-import * as api_pset_unassign_pset from "../../api/pset/unassign_pset.js";
-import * as util_element from "../../util/element.js";
+import { assignPset } from "../../api/pset/assign_pset.js";
+import { unassignPset } from "../../api/pset/unassign_pset.js";
+import { copy, getElementsByPset } from "../../util/element.js";
 
 export function unsharePset(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, pset: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
   let product: any, productsOccurrences: any, productsTypes: any, psetCopies: any;
   if (!(products.length > 0)) {
     throw new Error("No products provided.");
   }
-  const psetElements = util_element.getElementsByPset(pset);
+  const psetElements = getElementsByPset(pset);
   const productsOriginal = products;
   if (((a: Set<any>, b: Set<any>) => a.size === b.size && [...a].every(v => b.has(v)))(new Set<any>(products), psetElements)) {
     products = products.slice(1);
@@ -28,12 +28,12 @@ export function unsharePset(file: ifcopenshell.File, products: Array<ifcopenshel
       productsOccurrences.add(product);
     }
   }
-  api_pset_unassign_pset.unassignPset(file, products, pset);
+  unassignPset(file, products, pset);
   psetCopies = [];
   for (product of products) {
-    const psetCopy = util_element.copy(file, pset);
+    const psetCopy = copy(file, pset);
     psetCopies.push(psetCopy);
-    api_pset_assign_pset.assignPset(file, [product], psetCopy);
+    assignPset(file, [product], psetCopy);
   }
   return psetCopies;
 }

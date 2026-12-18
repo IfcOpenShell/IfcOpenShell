@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 
 export function addQto(file: ifcopenshell.File, product: ifcopenshell.EntityInstance, name: string): ifcopenshell.EntityInstance {
   const usecase = new Usecase();
@@ -23,7 +23,7 @@ export class Usecase {
         }
       }
       qto = this.createQto(name);
-      this.file.create("IfcRelDefinesByProperties", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(this.file), "RelatedObjects": [product], "RelatingPropertyDefinition": qto }) });
+      this.file.create("IfcRelDefinesByProperties", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(this.file), "RelatedObjects": [product], "RelatingPropertyDefinition": qto }) });
       return qto;
     } else if (product.isA("IfcTypeObject")) {
       for (const definition of (product.HasPropertySets ?? [])) {
@@ -41,7 +41,7 @@ export class Usecase {
   }
 
   createQto(name: string): ifcopenshell.EntityInstance {
-    return this.file.create("IfcElementQuantity", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: api_owner_create_owner_history.createOwnerHistory(this.file), Name: name, MethodOfMeasurement: (name.endsWith("BaseQuantities") ? "BaseQuantities" : null) });
+    return this.file.create("IfcElementQuantity", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: createOwnerHistory(this.file), Name: name, MethodOfMeasurement: (name.endsWith("BaseQuantities") ? "BaseQuantities" : null) });
   }
 
 }

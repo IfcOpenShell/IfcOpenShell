@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignPset(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, pset: ifcopenshell.EntityInstance): void {
   let product: any, productsOccurrences: any, productsTypes: any;
@@ -30,7 +30,7 @@ export function unassignPset(file: ifcopenshell.File, products: Array<ifcopenshe
         const history = rel.OwnerHistory;
         file.remove(rel);
         if (history) {
-          util_element.removeDeep2(file, history);
+          removeDeep2(file, history);
         }
       }
     }

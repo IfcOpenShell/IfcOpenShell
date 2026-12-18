@@ -3,7 +3,7 @@
 import * as ifcopenshell from "../index.js";
 
 import * as tupleKeys from "../helpers/collections.js";
-import * as util_attribute from "../util/attribute.js";
+import { getEnumItems, getPrimitiveType } from "../util/attribute.js";
 
 export const cwd: string = new URL(".", import.meta.url).href;
 
@@ -64,7 +64,7 @@ export function _enumValueOutsideTarget(attribute: any, value: any): boolean {
     return false;
   }
   try {
-    enumItems = util_attribute.getEnumItems(attribute);
+    enumItems = getEnumItems(attribute);
   } catch (error) {
     return false;
   }
@@ -125,8 +125,8 @@ export function reassignClass(ifcFile: ifcopenshell.File | null, element: ifcope
     const name = attribute.name();
     const oldAttribute = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(info, name);
     if ((oldAttribute != null)) {
-      if ((util_attribute.getPrimitiveType(attribute) === "enum")) {
-        if (util_attribute.getEnumItems(attribute).includes((oldAttribute as string))) {
+      if ((getPrimitiveType(attribute) === "enum")) {
+        if (getEnumItems(attribute).includes((oldAttribute as string))) {
           newAttributes[name] = oldAttribute;
         }
       } else {

@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 
 export function assignResource(file: ifcopenshell.File, relatingResource: ifcopenshell.EntityInstance, relatedObject: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   if (relatedObject.HasAssignments.length > 0) {
@@ -21,9 +21,9 @@ export function assignResource(file: ifcopenshell.File, relatingResource: ifcope
     const relatedObjects = Array.from<any>(resourceOf.RelatedObjects);
     relatedObjects.push(relatedObject);
     resourceOf.RelatedObjects = relatedObjects;
-    api_owner_update_owner_history.updateOwnerHistory(file, resourceOf);
+    updateOwnerHistory(file, resourceOf);
   } else {
-    resourceOf = file.create("IfcRelAssignsToResource", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(file), "RelatedObjects": [relatedObject], "RelatingResource": relatingResource }) });
+    resourceOf = file.create("IfcRelAssignsToResource", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(file), "RelatedObjects": [relatedObject], "RelatingResource": relatingResource }) });
   }
   return resourceOf;
 }

@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { replaceAttribute } from "../../util/element.js";
 
 export function addBoolean(file: ifcopenshell.File, firstItem: ifcopenshell.EntityInstance, secondItems: Array<ifcopenshell.EntityInstance>, options: { operator?: string; } = {}): Array<ifcopenshell.EntityInstance> {
   let { operator = "DIFFERENCE", } = options;
@@ -55,7 +55,7 @@ export function addBoolean(file: ifcopenshell.File, firstItem: ifcopenshell.Enti
     booleans.push(first);
   }
   for (inverse of toReplace) {
-    util_element.replaceAttribute(inverse, firstItem, first);
+    replaceAttribute(inverse, firstItem, first);
   }
   return booleans;
 }

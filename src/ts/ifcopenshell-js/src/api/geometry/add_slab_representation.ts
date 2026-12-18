@@ -2,11 +2,11 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_data from "../../util/data.js";
-import * as util_element from "../../util/element.js";
-import * as util_unit from "../../util/unit.js";
+import { Clipping as dataClipping } from "../../util/data.js";
+import { copy } from "../../util/element.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
-export function addSlabRepresentation(file: ifcopenshell.File, context: ifcopenshell.EntityInstance, options: { depth?: number; directionSense?: string; offset?: number; xAngle?: number; clippings?: Array<util_data.Clipping | ifcopenshell.EntityInstance> | null; polyline?: Array<[number, number]> | null; } = {}): ifcopenshell.EntityInstance {
+export function addSlabRepresentation(file: ifcopenshell.File, context: ifcopenshell.EntityInstance, options: { depth?: number; directionSense?: string; offset?: number; xAngle?: number; clippings?: Array<dataClipping | ifcopenshell.EntityInstance> | null; polyline?: Array<[number, number]> | null; } = {}): ifcopenshell.EntityInstance {
   let { depth = 0.2, directionSense = "POSITIVE", offset = 0.0, xAngle = 0.0, clippings = null, polyline = null, } = options;
   const usecase = new Usecase();
   usecase.file = file;
@@ -17,8 +17,8 @@ export class Usecase {
   // Python instances accept new attributes at any time.
   [key: string]: any;
   file!: ifcopenshell.File;
-  execute(context: ifcopenshell.EntityInstance, depth: number, directionSense: string, offset: number, xAngle: number, clippings: Array<util_data.Clipping | ifcopenshell.EntityInstance>, polyline: Array<[number, number]> | null): ifcopenshell.EntityInstance {
-    this.unit_scale = util_unit.calculateUnitScale(this.file);
+  execute(context: ifcopenshell.EntityInstance, depth: number, directionSense: string, offset: number, xAngle: number, clippings: Array<dataClipping | ifcopenshell.EntityInstance>, polyline: Array<[number, number]> | null): ifcopenshell.EntityInstance {
+    this.unit_scale = calculateUnitScale(this.file);
     this.clippings = clippings;
     this.depth = depth;
     this.direction_sense = directionSense;
@@ -69,7 +69,7 @@ export class Usecase {
     while (this.clippings.length > 0) {
       const clipping = this.clippings.pop();
       if ((clipping instanceof ifcopenshell.EntityInstance)) {
-        const new_ = util_element.copy(this.file, clipping);
+        const new_ = copy(this.file, clipping);
         new_.FirstOperand = firstOperand;
         firstOperand = new_;
       } else {

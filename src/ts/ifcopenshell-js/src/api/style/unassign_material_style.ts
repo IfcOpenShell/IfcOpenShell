@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_style_unassign_representation_styles from "../../api/style/unassign_representation_styles.js";
-import * as util_element from "../../util/element.js";
+import { unassignRepresentationStyles } from "../../api/style/unassign_representation_styles.js";
+import { getElementsByMaterial, getShapeAspects } from "../../util/element.js";
 
 export function unassignMaterialStyle(file: ifcopenshell.File, material: ifcopenshell.EntityInstance, style: ifcopenshell.EntityInstance, context: ifcopenshell.EntityInstance): void {
   const settings: any = ({ "material": material, "style": style, "context": context });
@@ -54,17 +54,17 @@ export function unassignMaterialStyle(file: ifcopenshell.File, material: ifcopen
   if (!(materialConstituentsNames.length > 0)) {
     return null;
   }
-  const elements = util_element.getElementsByMaterial(file, settings["material"]);
+  const elements = getElementsByMaterial(file, settings["material"]);
   let shapeAspects = [];
   for (const element of elements) {
-    shapeAspects.push(...util_element.getShapeAspects(element));
+    shapeAspects.push(...getShapeAspects(element));
   }
   for (const shapeAspect of shapeAspects) {
     if (!materialConstituentsNames.includes(shapeAspect.Name)) {
       continue;
     }
     for (const rep of shapeAspect.ShapeRepresentations) {
-      api_style_unassign_representation_styles.unassignRepresentationStyles(file, rep, [settings["style"]]);
+      unassignRepresentationStyles(file, rep, [settings["style"]]);
     }
   }
 }

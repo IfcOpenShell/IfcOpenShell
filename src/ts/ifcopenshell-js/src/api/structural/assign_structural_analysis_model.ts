@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_group_assign_group from "../../api/group/assign_group.js";
+import { assignGroup } from "../../api/group/assign_group.js";
 
 export function assignStructuralAnalysisModel(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, structuralAnalysisModel: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null {
-  return api_group_assign_group.assignGroup(file, products, structuralAnalysisModel);
+  return assignGroup(file, products, structuralAnalysisModel);
 }

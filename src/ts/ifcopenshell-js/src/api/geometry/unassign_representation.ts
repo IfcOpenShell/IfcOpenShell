@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_remove_representation from "../../api/geometry/remove_representation.js";
-import * as util_element from "../../util/element.js";
+import { removeRepresentation } from "../../api/geometry/remove_representation.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignRepresentation(file: ifcopenshell.File, product: ifcopenshell.EntityInstance, representation: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -68,14 +68,14 @@ export class Usecase {
       const representations = shapeAspect.ShapeRepresentations;
       this.file.remove(shapeAspect);
       for (const rep of representations) {
-        api_geometry_remove_representation.removeRepresentation(this.file, rep);
+        removeRepresentation(this.file, rep);
       }
     }
   }
 
   removeRepresentationMapOnly(representationMap: ifcopenshell.EntityInstance): void {
     representationMap.MappedRepresentation = this.file.create("IfcShapeRepresentation");
-    util_element.removeDeep2(this.file, representationMap);
+    removeDeep2(this.file, representationMap);
   }
 
   unassignProductsUsingMappedRepresentation(representationMap: ifcopenshell.EntityInstance): void {
@@ -99,7 +99,7 @@ export class Usecase {
       this.unassignProductRepresentation(item["product"], item["representation"]);
     }
     for (const representation of justRepresentations) {
-      api_geometry_remove_representation.removeRepresentation(this.file, representation);
+      removeRepresentation(this.file, representation);
     }
   }
 

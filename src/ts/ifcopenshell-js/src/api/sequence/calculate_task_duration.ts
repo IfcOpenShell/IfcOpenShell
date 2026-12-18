@@ -2,9 +2,9 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_sequence_add_task_time from "../../api/sequence/add_task_time.js";
-import * as util_date from "../../util/date.js";
-import * as util_element from "../../util/element.js";
+import { addTaskTime } from "../../api/sequence/add_task_time.js";
+import { ifc2datetime } from "../../util/date.js";
+import { getPsets } from "../../util/element.js";
 
 export function calculateTaskDuration(file: ifcopenshell.File, task: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -45,11 +45,11 @@ export class Usecase {
     if (!(workSchedule)) {
       return defaultSecondsPerWorkday;
     }
-    const psets = util_element.getPsets(workSchedule);
+    const psets = getPsets(workSchedule);
     if ((!(Object.keys(psets ?? {}).length > 0) || !Object.hasOwn(psets as object, "Pset_WorkControlCommon") || !Object.hasOwn(psets["Pset_WorkControlCommon"] as object, "WorkDayDuration"))) {
       return defaultSecondsPerWorkday;
     }
-    workDayDuration = util_date.ifc2datetime(psets["Pset_WorkControlCommon"]["WorkDayDuration"]);
+    workDayDuration = ifc2datetime(psets["Pset_WorkControlCommon"]["WorkDayDuration"]);
     return Math.floor((((workDayDuration) % 86400000000) + 86400000000) % 86400000000 / 1000000);
   }
 
@@ -78,7 +78,7 @@ export class Usecase {
       return null;
     }
     const scheduleUsage = (resource.Usage.ScheduleUsage || 1);
-    scheduleDuration = util_date.ifc2datetime(resource.Usage.ScheduleWork);
+    scheduleDuration = ifc2datetime(resource.Usage.ScheduleWork);
     if (isHourlyWork(resource.Usage.ScheduleWork)) {
       scheduleSeconds = ((((Math.floor(scheduleDuration / 86400000000) * 24) * 60) * 60) + Math.floor((((scheduleDuration) % 86400000000) + 86400000000) % 86400000000 / 1000000));
     } else {
@@ -91,7 +91,7 @@ export class Usecase {
   setTaskDuration(duration: number): void {
     let taskTime: any;
     if (!((taskTime = this.task.TaskTime))) {
-      taskTime = api_sequence_add_task_time.addTaskTime(this.file, this.task);
+      taskTime = addTaskTime(this.file, this.task);
     }
     taskTime.ScheduleDuration = `P${duration}D`;
   }

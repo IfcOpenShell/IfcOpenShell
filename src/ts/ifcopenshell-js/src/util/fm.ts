@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as util_attribute from "../util/attribute.js";
+import { getEnumItems } from "../util/attribute.js";
 
 export const cobieTypeClasses: any = ["IfcDoorStyle", "IfcBuildingElementProxyType", "IfcChimneyType", "IfcCoveringType", "IfcDoorType", "IfcFootingType", "IfcPileType", "IfcRoofType", "IfcShadingDeviceType", "IfcWindowType", "IfcDistributionControlElementType", "IfcDistributionChamberElementType", "IfcEnergyConversionDeviceType", "IfcFlowControllerType", "IfcFlowMovingDeviceType", "IfcFlowStorageDeviceType", "IfcFlowTerminalType", "IfcFlowTreatmentDeviceType", "IfcElementAssemblyType", "IfcBuildingElementPartType", "IfcDiscreteAccessoryType", "IfcMechanicalFastenerType", "IfcReinforcingElementType", "IfcVibrationIsolatorType", "IfcFurnishingElementType", "IfcGeographicElementType", "IfcTransportElementType", "IfcSpatialZoneType", "IfcWindowStyle"];
 
@@ -69,7 +69,7 @@ export function getFmhemClasses(options: { schema?: string; } = {}): { [key: str
       let types = [];
       for (const attribute of declaration.asEntity().allAttributes()) {
         if ((attribute.name() === "PredefinedType")) {
-          types = Array.from<any>(util_attribute.getEnumItems(attribute));
+          types = Array.from<any>(getEnumItems(attribute));
           if (types.includes("NOTDEFINED")) {
             if (types.includes("NOTDEFINED")) types.splice(types.indexOf("NOTDEFINED"), 1);
           }

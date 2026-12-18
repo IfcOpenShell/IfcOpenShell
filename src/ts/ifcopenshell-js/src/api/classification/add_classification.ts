@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_date from "../../util/date.js";
-import * as util_schema from "../../util/schema.js";
+import { datetime2ifc, ifc2datetime } from "../../util/date.js";
+import { Migrator } from "../../util/schema.js";
 
 export function addClassification(file: ifcopenshell.File, classification: string | ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   const usecase = new Usecase();
@@ -29,15 +29,15 @@ export class Usecase {
     let editionDate: any;
     editionDate = null;
     if (this.classification.EditionDate) {
-      editionDate = util_date.ifc2datetime(this.classification.EditionDate);
+      editionDate = ifc2datetime(this.classification.EditionDate);
       this.classification.EditionDate = null;
     }
-    const migrator = new util_schema.Migrator();
+    const migrator = new Migrator();
     const result = migrator.migrate(this.classification, this.file);
     if (((this.file.schema() === "IFC2X3") && editionDate)) {
-      result.EditionDate = this.file.create("IfcCalendarDate", { ...util_date.datetime2ifc(editionDate, "IfcCalendarDate") });
+      result.EditionDate = this.file.create("IfcCalendarDate", { ...datetime2ifc(editionDate, "IfcCalendarDate") });
     } else if (editionDate) {
-      result.EditionDate = util_date.datetime2ifc(editionDate, "IfcDate");
+      result.EditionDate = datetime2ifc(editionDate, "IfcDate");
     } else {
       result.EditionDate = null;
     }

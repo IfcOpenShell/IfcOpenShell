@@ -2,10 +2,10 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_aggregate_assign_object from "../../api/aggregate/assign_object.js";
-import * as api_alignment__add_zero_length_segment from "../../api/alignment/_add_zero_length_segment.js";
-import * as api_alignment__create_geometric_representation from "../../api/alignment/_create_geometric_representation.js";
-import * as api_nest_assign_object from "../../api/nest/assign_object.js";
+import { assignObject as aggregateAssignObject } from "../../api/aggregate/assign_object.js";
+import { _addZeroLengthSegment } from "../../api/alignment/_add_zero_length_segment.js";
+import { _createGeometricRepresentation } from "../../api/alignment/_create_geometric_representation.js";
+import { assignObject as nestAssignObject } from "../../api/nest/assign_object.js";
 
 export function create(file: ifcopenshell.File, name: string, options: { includeVertical?: boolean; includeCant?: boolean; includeGeometry?: boolean; } = {}): ifcopenshell.EntityInstance {
   let { includeVertical = false, includeCant = false, includeGeometry = true, } = options;
@@ -18,16 +18,16 @@ export function create(file: ifcopenshell.File, name: string, options: { include
   if (includeCant) {
     alignmentLayouts.push(file.create("IfcAlignmentCant", { GlobalId: ifcopenshell.guid.new(), RailHeadDistance: 1.0 }));
   }
-  api_nest_assign_object.assignObject(file, alignmentLayouts, alignment);
+  nestAssignObject(file, alignmentLayouts, alignment);
   if (includeGeometry) {
-    api_alignment__create_geometric_representation._createGeometricRepresentation(file, alignment);
+    _createGeometricRepresentation(file, alignment);
   }
   for (const layout of alignmentLayouts) {
-    api_alignment__add_zero_length_segment._addZeroLengthSegment(file, layout);
+    _addZeroLengthSegment(file, layout);
   }
   const project = file.byType("IfcProject")[0];
   if (project) {
-    api_aggregate_assign_object.assignObject(file, [alignment], project);
+    aggregateAssignObject(file, [alignment], project);
   }
   return alignment;
 }

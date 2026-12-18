@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignProduct(file: ifcopenshell.File, relatingProduct: ifcopenshell.EntityInstance, relatedObject: ifcopenshell.EntityInstance): void {
   let grids: any;
@@ -26,13 +26,13 @@ export function unassignProduct(file: ifcopenshell.File, relatingProduct: ifcope
       const history = rel.OwnerHistory;
       file.remove(rel);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
       return null;
     }
     const relatedObjects = Array.from<any>(rel.RelatedObjects);
     ((list: any[], i: number) => { if (i < 0) throw new Error("list.remove(x): x not in list"); list.splice(i, 1); })(relatedObjects, relatedObjects.indexOf(relatedObject));
     rel.RelatedObjects = relatedObjects;
-    api_owner_update_owner_history.updateOwnerHistory(file, rel);
+    updateOwnerHistory(file, rel);
   }
 }

@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment_get_layout_curve from "../../api/alignment/get_layout_curve.js";
+import { getLayoutCurve } from "../../api/alignment/get_layout_curve.js";
 
 export function _getCurveSegmentCount(segment: ifcopenshell.EntityInstance): number {
   if (segment.DesignParameters.isA("IfcAlignmentHorizontalSegment")) {
@@ -21,7 +21,7 @@ export function getMappedSegments(layoutSegment: ifcopenshell.EntityInstance): A
     throw new Error(`Expected to see type '${expectedType}', instead received '${layoutSegment.isA()}'.`);
   }
   const layout = layoutSegment.Nests[0].RelatingObject;
-  const curve = api_alignment_get_layout_curve.getLayoutCurve(layout);
+  const curve = getLayoutCurve(layout);
   let index = 0;
   for (const seg of layout.IsNestedBy[0].RelatedObjects) {
     index += _getCurveSegmentCount(seg);

@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_unit from "../../util/unit.js";
+import { getPrefix, getUnitAssignment as unitGetUnitAssignment, getUnitName, siConversions } from "../../util/unit.js";
 
 export type UnitDict = {
   is_metric: boolean;
@@ -38,7 +38,7 @@ export class Usecase {
 
   getUnitAssignment(): ifcopenshell.EntityInstance {
     let unitAssignment: any;
-    if (!((unitAssignment = util_unit.getUnitAssignment(this.file)))) {
+    if (!((unitAssignment = unitGetUnitAssignment(this.file)))) {
       unitAssignment = this.file.create("IfcUnitAssignment");
       this.file.byType("IfcProject")[0].UnitsInContext = unitAssignment;
     }
@@ -61,7 +61,7 @@ export class Usecase {
     } else if ((unitType === "volume")) {
       typePrefix = "CUBIC_";
     }
-    return this.file.create("IfcSIUnit", [null, `${unitType.toUpperCase()}UNIT`, util_unit.getPrefix(data["raw"]), (typePrefix + util_unit.getUnitName(data["raw"]))]);
+    return this.file.create("IfcSIUnit", [null, `${unitType.toUpperCase()}UNIT`, getPrefix(data["raw"]), (typePrefix + getUnitName(data["raw"]))]);
   }
 
   createImperialUnit(unitType: string, data: UnitDict): ifcopenshell.EntityInstance {
@@ -90,7 +90,7 @@ export class Usecase {
     } else {
       if (!(false)) throw new Error(String(data));
     }
-    const valueComponent = this.file.create("IfcReal", { ...({ "wrappedValue": util_unit.siConversions[name] }) });
+    const valueComponent = this.file.create("IfcReal", { ...({ "wrappedValue": siConversions[name] }) });
     const conversionFactor = this.file.create("IfcMeasureWithUnit", [valueComponent, siUnit]);
     return this.file.create("IfcConversionBasedUnit", [dimensionalExponents, `${unitType.toUpperCase()}UNIT`, name, conversionFactor]);
   }

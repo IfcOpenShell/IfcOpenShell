@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_representation from "../../util/representation.js";
+import { getRepresentation } from "../../util/representation.js";
 
 export function assignProfile(file: ifcopenshell.File, materialProfile: ifcopenshell.EntityInstance, profile: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -47,7 +47,7 @@ export class Usecase {
   }
 
   changeProfile(element: ifcopenshell.EntityInstance, profile: ifcopenshell.EntityInstance): void {
-    const representation = util_representation.getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
+    const representation = getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
     if (!(representation)) {
       return null;
     }

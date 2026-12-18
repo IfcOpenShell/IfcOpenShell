@@ -2,9 +2,9 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_resource_remove_resource_quantity from "../../api/resource/remove_resource_quantity.js";
-import * as api_resource_unassign_resource from "../../api/resource/unassign_resource.js";
-import * as util_element from "../../util/element.js";
+import { removeResourceQuantity } from "../../api/resource/remove_resource_quantity.js";
+import { unassignResource } from "../../api/resource/unassign_resource.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeResource(file: ifcopenshell.File, resource: ifcopenshell.EntityInstance): void {
   let history: any, relatedObject: any, relatedObjects: any, usage: any;
@@ -13,7 +13,7 @@ export function removeResource(file: ifcopenshell.File, resource: ifcopenshell.E
     const history = root.OwnerHistory;
     file.remove(root);
     if (history) {
-      util_element.removeDeep2(file, history);
+      removeDeep2(file, history);
     }
   }
 
@@ -39,7 +39,7 @@ export function removeResource(file: ifcopenshell.File, resource: ifcopenshell.E
     } else if (inverse.isA("IfcRelAssignsToResource")) {
       if ((inverse.RelatingResource === settings["resource"])) {
         for (relatedObject of inverse.RelatedObjects) {
-          api_resource_unassign_resource.unassignResource(file, settings["resource"], relatedObject);
+          unassignResource(file, settings["resource"], relatedObject);
         }
       } else if (((a: readonly any[] | null, b: readonly any[] | null) => a != null && b != null && a.length === b.length && a.every((v, i) => v === b[i]))(inverse.RelatedObjects, [resource])) {
         removeConsiderHistory(inverse);
@@ -50,7 +50,7 @@ export function removeResource(file: ifcopenshell.File, resource: ifcopenshell.E
     file.remove(usage);
   }
   if (settings["resource"].BaseQuantity) {
-    api_resource_remove_resource_quantity.removeResourceQuantity(file, settings["resource"]);
+    removeResourceQuantity(file, settings["resource"]);
   }
   removeConsiderHistory(resource);
 }

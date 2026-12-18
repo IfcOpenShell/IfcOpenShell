@@ -2,14 +2,14 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_settings from "../../api/owner/settings.js";
+import { getApplication, getUser } from "../../api/owner/settings.js";
 
 export function createOwnerHistory(file: ifcopenshell.File): ifcopenshell.EntityInstance | null {
-  const user = api_owner_settings.getUser(file);
+  const user = getUser(file);
   if (((file.schema() !== "IFC2X3") && !(user))) {
     return null;
   }
-  const application = api_owner_settings.getApplication(file);
+  const application = getApplication(file);
   if (((file.schema() !== "IFC2X3") && !(application))) {
     return null;
   }

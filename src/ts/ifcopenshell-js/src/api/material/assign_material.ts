@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_material_unassign_material from "../../api/material/unassign_material.js";
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
+import { unassignMaterial } from "../../api/material/unassign_material.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 import * as tupleKeys from "../../helpers/collections.js";
-import * as util_element from "../../util/element.js";
-import * as util_representation from "../../util/representation.js";
+import { getMaterial, getType } from "../../util/element.js";
+import { getRepresentation } from "../../util/representation.js";
 
 export function assignMaterial(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, options: { type?: string; material?: ifcopenshell.EntityInstance | null; } = {}): ifcopenshell.EntityInstance | Array<ifcopenshell.EntityInstance> | null {
   let { type = "IfcMaterial", material = null, } = options;
@@ -27,9 +27,9 @@ export class Usecase {
     if (!((this.products?.size ?? 0) > 0)) {
       return null;
     }
-    const productsToUnassignMaterial = Array.from<any>(this.products).filter((p: any) => util_element.getMaterial(p));
+    const productsToUnassignMaterial = Array.from<any>(this.products).filter((p: any) => getMaterial(p));
     if (productsToUnassignMaterial.length > 0) {
-      api_material_unassign_material.unassignMaterial(this.file, productsToUnassignMaterial);
+      unassignMaterial(this.file, productsToUnassignMaterial);
     }
     if (((type === "IfcMaterial") || (material && !(material.isA("IfcMaterial")) && !(type.endsWith("Usage"))))) {
       return this.assignIfcMaterial(material);
@@ -53,13 +53,13 @@ export class Usecase {
         if ((providedMaterialSet != null)) {
           materialSet = providedMaterialSet;
         } else {
-          elementType = util_element.getType(product);
+          elementType = getType(product);
           if (typesToMaterialSets.has(elementType)) {
             materialSet = typesToMaterialSets.get(elementType);
           } else {
             elementTypeMaterial = null;
             if ((elementType != null)) {
-              elementTypeMaterial = util_element.getMaterial(elementType);
+              elementTypeMaterial = getMaterial(elementType);
             }
             if ((elementTypeMaterial && elementTypeMaterial.isA("IfcMaterialLayerSet"))) {
               materialSet = elementTypeMaterial;
@@ -90,13 +90,13 @@ export class Usecase {
         if ((providedMaterialSet != null)) {
           materialSet = providedMaterialSet;
         } else {
-          elementType = util_element.getType(product);
+          elementType = getType(product);
           if (typesToMaterialSets.has(elementType)) {
             materialSet = typesToMaterialSets.get(elementType);
           } else {
             elementTypeMaterial = null;
             if ((elementType != null)) {
-              elementTypeMaterial = util_element.getMaterial(elementType);
+              elementTypeMaterial = getMaterial(elementType);
             }
             if ((elementTypeMaterial && elementTypeMaterial.isA("IfcMaterialProfileSet"))) {
               materialSet = elementTypeMaterial;
@@ -133,7 +133,7 @@ export class Usecase {
       return null;
     }
     for (const product of products) {
-      const representation = util_representation.getRepresentation(product, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
+      const representation = getRepresentation(product, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
       if (!(representation)) {
         return null;
       }
@@ -162,7 +162,7 @@ export class Usecase {
     }
     const previousRelatedObjects = new Set<any>(rel.RelatedObjects);
     rel.RelatedObjects = Array.from<any>(new Set<any>([...previousRelatedObjects, ...this.products]));
-    api_owner_update_owner_history.updateOwnerHistory(this.file, rel);
+    updateOwnerHistory(this.file, rel);
     return rel;
   }
 
@@ -171,7 +171,7 @@ export class Usecase {
     if ((products == null)) {
       products = Array.from<any>(this.products);
     }
-    return this.file.create("IfcRelAssociatesMaterial", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(this.file), "RelatedObjects": products, "RelatingMaterial": relatingMaterial }) });
+    return this.file.create("IfcRelAssociatesMaterial", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(this.file), "RelatedObjects": products, "RelatingMaterial": relatingMaterial }) });
   }
 
   getRelAssociatesMaterial(material: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null {

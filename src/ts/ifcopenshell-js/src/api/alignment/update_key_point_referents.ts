@@ -2,30 +2,30 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment__get_key_point_tag from "../../api/alignment/_get_key_point_tag.js";
-import * as api_alignment__get_segment_start_point_label from "../../api/alignment/_get_segment_start_point_label.js";
-import * as api_alignment__sort_nest from "../../api/alignment/_sort_nest.js";
-import * as api_alignment_get_alignment from "../../api/alignment/get_alignment.js";
-import * as api_alignment_get_alignment_start_station from "../../api/alignment/get_alignment_start_station.js";
-import * as api_alignment_get_layout_curve from "../../api/alignment/get_layout_curve.js";
-import * as api_alignment_get_layout_segments from "../../api/alignment/get_layout_segments.js";
-import * as api_alignment_has_zero_length_segment from "../../api/alignment/has_zero_length_segment.js";
-import * as api_alignment_update_fallback_position from "../../api/alignment/update_fallback_position.js";
-import * as api_pset_add_pset from "../../api/pset/add_pset.js";
-import * as api_pset_edit_pset from "../../api/pset/edit_pset.js";
-import * as api_pset_remove_pset from "../../api/pset/remove_pset.js";
-import * as util_element from "../../util/element.js";
+import { _getKeyPointTag } from "../../api/alignment/_get_key_point_tag.js";
+import { _getSegmentStartPointLabel } from "../../api/alignment/_get_segment_start_point_label.js";
+import { _sortNest } from "../../api/alignment/_sort_nest.js";
+import { getAlignment } from "../../api/alignment/get_alignment.js";
+import { getAlignmentStartStation } from "../../api/alignment/get_alignment_start_station.js";
+import { getLayoutCurve } from "../../api/alignment/get_layout_curve.js";
+import { getLayoutSegments } from "../../api/alignment/get_layout_segments.js";
+import { hasZeroLengthSegment } from "../../api/alignment/has_zero_length_segment.js";
+import { updateFallbackPosition } from "../../api/alignment/update_fallback_position.js";
+import { addPset } from "../../api/pset/add_pset.js";
+import { editPset } from "../../api/pset/edit_pset.js";
+import { removePset } from "../../api/pset/remove_pset.js";
+import { getPset, removeDeep2 } from "../../util/element.js";
 
 export function _removeReferent(file: ifcopenshell.File, referent: ifcopenshell.EntityInstance): void {
   for (const inverse of Array.from<any>(file.getInverse(referent))) {
     if (inverse.isA("IfcRelDefinesByProperties")) {
-      api_pset_remove_pset.removePset(file, referent, inverse.RelatingPropertyDefinition);
+      removePset(file, referent, inverse.RelatingPropertyDefinition);
     }
   }
   const objectPlacement = referent.ObjectPlacement;
   if ((objectPlacement && (file.getTotalInverses(objectPlacement) === 1))) {
     referent.ObjectPlacement = null;
-    util_element.removeDeep2(file, objectPlacement);
+    removeDeep2(file, objectPlacement);
   }
   file.remove(referent);
 }
@@ -34,14 +34,14 @@ export function _createKeyPointReferent(file: ifcopenshell.File, alignment: ifco
   let objectPlacement: any;
   if ((curve && curve.isA("IfcCompositeCurve") && (0 < curve.Segments.length))) {
     objectPlacement = file.create("IfcLinearPlacement", { RelativePlacement: file.create("IfcAxis2PlacementLinear", { Location: file.create("IfcPointByDistanceExpression", { DistanceAlong: file.create("IfcLengthMeasure", [distanceAlong]), OffsetLateral: null, OffsetVertical: null, OffsetLongitudinal: null, BasisCurve: curve }) }) });
-    api_alignment_update_fallback_position.updateFallbackPosition(file, objectPlacement);
+    updateFallbackPosition(file, objectPlacement);
   } else {
     objectPlacement = file.create("IfcLocalPlacement", { PlacementRelTo: null, RelativePlacement: file.create("IfcAxis2Placement2D", { Location: file.create("IfcCartesianPoint", [alignment.ObjectPlacement.RelativePlacement.Location.Coordinates]) }) });
   }
-  const name = `${alignment.Name} ${api_alignment__get_key_point_tag._getKeyPointTag(file, label, station)}`;
+  const name = `${alignment.Name} ${_getKeyPointTag(file, label, station)}`;
   const referent = file.create("IfcReferent", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: null, Name: name, Description: null, ObjectType: null, ObjectPlacement: objectPlacement, Representation: null, PredefinedType: "POSITION" });
-  const psetStationing = api_pset_add_pset.addPset(file, referent, "Pset_Stationing");
-  api_pset_edit_pset.editPset(file, psetStationing, { properties: ({ "Station": station }) });
+  const psetStationing = addPset(file, referent, "Pset_Stationing");
+  editPset(file, psetStationing, { properties: ({ "Station": station }) });
   return referent;
 }
 
@@ -52,7 +52,7 @@ export function updateKeyPointReferents(file: ifcopenshell.File, layout: ifcopen
   if (!(expectedTypes.includes(layout.isA()))) {
     throw new Error(`Expected entity type to be one of ${expectedTypes}, instead received ${layout.isA()}`);
   }
-  const layoutAlignment = api_alignment_get_alignment.getAlignment(layout);
+  const layoutAlignment = getAlignment(layout);
   if ((layoutAlignment == null)) {
     throw new Error(`${layout.isA()} #${layout.id()} is not nested under an IfcAlignment.`);
   }
@@ -71,16 +71,16 @@ export function updateKeyPointReferents(file: ifcopenshell.File, layout: ifcopen
     }
     relNests.RelatedObjects = [];
   }
-  let segments = Array.from<any>(api_alignment_get_layout_segments.getLayoutSegments(layout));
-  if ((segments.length > 0 && api_alignment_has_zero_length_segment.hasZeroLengthSegment(layout))) {
+  let segments = Array.from<any>(getLayoutSegments(layout));
+  if ((segments.length > 0 && hasZeroLengthSegment(layout))) {
     segments = segments.slice(0, (-1));
   }
   if (!(segments.length > 0)) {
-    api_alignment__sort_nest._sortNest(relNests, ((x: any) => util_element.getPset(x, "Pset_Stationing", { prop: "Station" })));
+    _sortNest(relNests, ((x: any) => getPset(x, "Pset_Stationing", { prop: "Station" })));
     return relNests;
   }
-  const startStation = api_alignment_get_alignment_start_station.getAlignmentStartStation(file, layoutAlignment);
-  const curve = api_alignment_get_layout_curve.getLayoutCurve(layout);
+  const startStation = getAlignmentStartStation(file, layoutAlignment);
+  const curve = getLayoutCurve(layout);
   const isHorizontal = layout.isA("IfcAlignmentHorizontal");
   const newReferents = [];
   let distanceAlong = 0.0;
@@ -88,7 +88,7 @@ export function updateKeyPointReferents(file: ifcopenshell.File, layout: ifcopen
   for (const segment of segments) {
     const dp = segment.DesignParameters;
     const segDistanceAlong = (isHorizontal ? distanceAlong : dp.StartDistAlong);
-    label = api_alignment__get_segment_start_point_label._getSegmentStartPointLabel(prevSegment, segment);
+    label = _getSegmentStartPointLabel(prevSegment, segment);
     station = (startStation + segDistanceAlong);
     newReferents.push(_createKeyPointReferent(file, alignment, curve, label, segDistanceAlong, station));
     if (isHorizontal) {
@@ -98,10 +98,10 @@ export function updateKeyPointReferents(file: ifcopenshell.File, layout: ifcopen
     }
     prevSegment = segment;
   }
-  label = api_alignment__get_segment_start_point_label._getSegmentStartPointLabel(prevSegment, null);
+  label = _getSegmentStartPointLabel(prevSegment, null);
   station = (startStation + distanceAlong);
   newReferents.push(_createKeyPointReferent(file, alignment, curve, label, distanceAlong, station));
   relNests.RelatedObjects = [...(Array.from<any>(relNests.RelatedObjects) as any), ...(Array.from<any>(newReferents) as any)];
-  api_alignment__sort_nest._sortNest(relNests, ((x: any) => util_element.getPset(x, "Pset_Stationing", { prop: "Station" })));
+  _sortNest(relNests, ((x: any) => getPset(x, "Pset_Stationing", { prop: "Station" })));
   return relNests;
 }

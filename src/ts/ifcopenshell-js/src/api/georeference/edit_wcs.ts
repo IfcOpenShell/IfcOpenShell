@@ -2,15 +2,15 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
-import * as util_shape_builder from "../../util/shape_builder.js";
-import * as util_unit from "../../util/unit.js";
+import { removeDeep2 } from "../../util/element.js";
+import { ShapeBuilder } from "../../util/shape_builder.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export function editWcs(file: ifcopenshell.File, options: { x?: number; y?: number; z?: number; rotation?: number; isSi?: boolean; } = {}): void {
   let { x = 0.0, y = 0.0, z = 0.0, rotation = 0.0, isSi = true, } = options;
   let placement: any, point: any, xaxisX: any, xaxisY: any, xyz: any;
-  const unitScale = util_unit.calculateUnitScale(file);
-  const builder = new util_shape_builder.ShapeBuilder(file);
+  const unitScale = calculateUnitScale(file);
+  const builder = new ShapeBuilder(file);
   if ((Math.abs((rotation) - (0)) <= 1e-08 + 1e-05 * Math.abs(0))) {
     xaxisX = 1.0;
     xaxisY = 0.0;
@@ -42,7 +42,7 @@ export function editWcs(file: ifcopenshell.File, options: { x?: number; y?: numb
     }
     context.WorldCoordinateSystem = placement;
     if ((file.getTotalInverses(oldWcs) === 0)) {
-      util_element.removeDeep2(file, oldWcs);
+      removeDeep2(file, oldWcs);
     }
   }
 }

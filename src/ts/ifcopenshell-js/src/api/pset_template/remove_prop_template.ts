@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removePropTemplate(file: ifcopenshell.File, propTemplate: ifcopenshell.EntityInstance): void {
   for (const inverse of file.getInverse(propTemplate)) {
@@ -12,5 +12,5 @@ export function removePropTemplate(file: ifcopenshell.File, propTemplate: ifcope
       inverse.HasPropertyTemplates = hasPropertyTemplates;
     }
   }
-  util_element.removeDeep2(file, propTemplate);
+  removeDeep2(file, propTemplate);
 }

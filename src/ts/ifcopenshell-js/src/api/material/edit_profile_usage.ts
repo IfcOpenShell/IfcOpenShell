@@ -3,8 +3,8 @@
 import * as ifcopenshell from "../../index.js";
 
 import * as geom from "../../geom/index.js";
-import * as util_representation from "../../util/representation.js";
-import * as util_shape from "../../util/shape.js";
+import { getRepresentation } from "../../util/representation.js";
+import { getX, getY } from "../../util/shape.js";
 
 export function editProfileUsage(file: ifcopenshell.File, usage: ifcopenshell.EntityInstance, attributes: { [key: string]: any }): void {
   const usecase = new Usecase();
@@ -94,24 +94,24 @@ export class Usecase {
   }
 
   getBottomLeft(shape: any): ifcopenshell.EntityInstance {
-    const width = util_shape.getX(shape);
-    const height = util_shape.getY(shape);
+    const width = getX(shape);
+    const height = getY(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[((-width) / 2), (height / 2), 0.0]])]);
   }
 
   getBottomCentre(shape: any): ifcopenshell.EntityInstance {
-    const height = util_shape.getY(shape);
+    const height = getY(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[0.0, (height / 2), 0.0]])]);
   }
 
   getBottomRight(shape: any): ifcopenshell.EntityInstance {
-    const width = util_shape.getX(shape);
-    const height = util_shape.getY(shape);
+    const width = getX(shape);
+    const height = getY(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[(width / 2), (height / 2), 0.0]])]);
   }
 
   getMidDepthLeft(shape: any): ifcopenshell.EntityInstance {
-    const width = util_shape.getX(shape);
+    const width = getX(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[((-width) / 2), 0.0, 0.0]])]);
   }
 
@@ -120,29 +120,29 @@ export class Usecase {
   }
 
   getMidDepthRight(shape: any): ifcopenshell.EntityInstance {
-    const width = util_shape.getX(shape);
+    const width = getX(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[(width / 2), 0.0, 0.0]])]);
   }
 
   getTopLeft(shape: any): ifcopenshell.EntityInstance {
-    const width = util_shape.getX(shape);
-    const height = util_shape.getY(shape);
+    const width = getX(shape);
+    const height = getY(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[((-width) / 2), ((-height) / 2), 0.0]])]);
   }
 
   getTopCentre(shape: any): ifcopenshell.EntityInstance {
-    const height = util_shape.getY(shape);
+    const height = getY(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[0.0, ((-height) / 2), 0.0]])]);
   }
 
   getTopRight(shape: any): ifcopenshell.EntityInstance {
-    const width = util_shape.getX(shape);
-    const height = util_shape.getY(shape);
+    const width = getX(shape);
+    const height = getY(shape);
     return this.file.create("IfcAxis2Placement3D", [this.file.create("IfcCartesianPoint", [[(width / 2), ((-height) / 2), 0.0]])]);
   }
 
   updateRepresentation(element: ifcopenshell.EntityInstance): void {
-    const representation = util_representation.getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
+    const representation = getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
     if (!(representation)) {
       return null;
     }

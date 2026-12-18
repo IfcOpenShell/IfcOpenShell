@@ -5,7 +5,7 @@ import * as ifcopenshell from "../index.js";
 import * as geom from "../geom/index.js";
 import * as ndarray from "../helpers/ndarray.js";
 import * as np from "numpy-ts";
-import * as util_unit from "../util/unit.js";
+import { calculateUnitScale } from "../util/unit.js";
 
 export type MatrixType = np.NDArray;
 
@@ -29,7 +29,7 @@ export function getPlacement(options: { placement?: ifcopenshell.EntityInstance 
   }
   mat4 = ndarray.asarray(geom.matrixComponents(geom.mapShape(new geom.Settings(), placement)));
   if (!(shouldReturnSi)) {
-    const factor = util_unit.calculateUnitScale(placement.file());
+    const factor = calculateUnitScale(placement.file());
     ((view: any) => np.copyto(view, np.divide(view, factor)))(mat4.slice(":3", "3"));
   }
   return mat4;
@@ -41,7 +41,7 @@ export function _operatorPlacement(inst: ifcopenshell.EntityInstance, shouldRetu
   coordinates = inst.LocalOrigin.Coordinates;
   np.copyto(origin.slice(`:${coordinates.length}`), np.asarray(coordinates));
   if (shouldReturnSi) {
-    origin = np.multiply(origin, util_unit.calculateUnitScale(inst.file()));
+    origin = np.multiply(origin, calculateUnitScale(inst.file()));
   }
   const axes = (np.eye(3) as np.NDArray);
   directions = [inst.Axis1, inst.Axis2, ("Axis3" in Object(inst) ? inst["Axis3"] : null)];
@@ -133,7 +133,7 @@ export function getGridAxisCoordinates(axis: ifcopenshell.EntityInstance): np.ND
     throw new Error(`IfcGridAxis #${axis.id()} ${JSON.stringify(axis.AxisTag)} has an AxisCurve that can not be interpreted: ${error}`);
   }
   const local = (np.ones([points.length, 4]) as np.NDArray);
-  np.copyto(local.slice(":", ":3"), np.divide(np.stack(Array.from<any, any>(points, (row: any) => np.asarray(row))), util_unit.calculateUnitScale(axis.file())));
+  np.copyto(local.slice(":", ":3"), np.divide(np.stack(Array.from<any, any>(points, (row: any) => np.asarray(row))), calculateUnitScale(axis.file())));
   const matrix = getPlacement({ placement: grids[0].ObjectPlacement });
   return np.matmul(matrix, local.T).T.slice(":", ":3");
 }

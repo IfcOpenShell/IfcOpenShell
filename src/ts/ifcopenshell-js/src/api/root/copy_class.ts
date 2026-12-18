@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_edit_object_placement from "../../api/geometry/edit_object_placement.js";
-import * as api_material_copy_material from "../../api/material/copy_material.js";
-import * as api_system_disconnect_port from "../../api/system/disconnect_port.js";
-import * as api_system_unassign_port from "../../api/system/unassign_port.js";
-import * as util_element from "../../util/element.js";
-import * as util_placement from "../../util/placement.js";
+import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";
+import { copyMaterial } from "../../api/material/copy_material.js";
+import { disconnectPort } from "../../api/system/disconnect_port.js";
+import { unassignPort } from "../../api/system/unassign_port.js";
+import { copy, copyDeep } from "../../util/element.js";
+import { getPlacement } from "../../util/placement.js";
 
 export function copyClass(file: ifcopenshell.File, product: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   const usecase = new Usecase();
@@ -20,7 +20,7 @@ export class Usecase {
   [key: string]: any;
   file!: ifcopenshell.File;
   execute(product: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
-    const result = util_element.copy(this.file, product);
+    const result = copy(this.file, product);
     this.copyDirectAttributes(result);
     this.copyIndirectAttributes(product, result);
     return result;
@@ -36,9 +36,9 @@ export class Usecase {
     let ports: any;
     for (let inverse of this.file.getInverse(fromElement)) {
       if (inverse.isA("IfcRelDefinesByProperties")) {
-        inverse = util_element.copy(this.file, inverse);
+        inverse = copy(this.file, inverse);
         inverse.RelatedObjects = [toElement];
-        const pset = util_element.copyDeep(this.file, inverse.RelatingPropertyDefinition);
+        const pset = copyDeep(this.file, inverse.RelatingPropertyDefinition);
         inverse.RelatingPropertyDefinition = pset;
       } else if (((inverse.isA("IfcRelNests") && (inverse.RelatingObject === fromElement)) || (inverse.isA("IfcRelConnectsPortToElement") && (inverse.RelatedElement === fromElement)))) {
         if (inverse.isA("IfcRelNests")) {
@@ -50,7 +50,7 @@ export class Usecase {
           continue;
         }
         const newPorts = ports.map((p: any) => (copyClass(this.file, p)));
-        inverse = util_element.copy(this.file, inverse);
+        inverse = copy(this.file, inverse);
         if (inverse.isA("IfcRelNests")) {
           inverse.RelatingObject = toElement;
           inverse.RelatedObjects = newPorts;
@@ -59,10 +59,10 @@ export class Usecase {
           inverse.RelatingPort = newPorts[0];
         }
         for (const port of newPorts) {
-          api_system_unassign_port.unassignPort(this.file, fromElement, port);
-          api_system_disconnect_port.disconnectPort(this.file, port);
-          const matrix = util_placement.getPlacement({ placement: port.ObjectPlacement });
-          api_geometry_edit_object_placement.editObjectPlacement(this.file, port, { matrix, isSi: false, shouldTransformChildren: false });
+          unassignPort(this.file, fromElement, port);
+          disconnectPort(this.file, port);
+          const matrix = getPlacement({ placement: port.ObjectPlacement });
+          editObjectPlacement(this.file, port, { matrix, isSi: false, shouldTransformChildren: false });
         }
       } else if ((inverse.isA("IfcRelAggregates") && (inverse.RelatingObject === fromElement))) {
         continue;
@@ -81,7 +81,7 @@ export class Usecase {
             }
           }
           if (opening.Representation) {
-            newOpening.Representation = util_element.copyDeep(this.file, opening.Representation, { exclude: ["IfcGeometricRepresentationContext"] });
+            newOpening.Representation = copyDeep(this.file, opening.Representation, { exclude: ["IfcGeometricRepresentationContext"] });
           }
         }
       } else if (inverse.isA("IfcRelFillsElement")) {
@@ -91,17 +91,17 @@ export class Usecase {
       } else if (inverse.isA("IfcRelConnectsStructuralActivity")) {
         continue;
       } else if ((inverse.isA("IfcRelAssociatesMaterial") && inverse.RelatingMaterial.isA().includes("Usage"))) {
-        inverse = util_element.copy(this.file, inverse);
-        inverse.RelatingMaterial = util_element.copy(this.file, inverse.RelatingMaterial);
+        inverse = copy(this.file, inverse);
+        inverse.RelatingMaterial = copy(this.file, inverse.RelatingMaterial);
         inverse.RelatedObjects = [toElement];
       } else if ((inverse.isA("IfcRelAssociatesMaterial") && inverse.RelatingMaterial.isA().includes("Set"))) {
-        inverse = util_element.copy(this.file, inverse);
-        inverse.RelatingMaterial = api_material_copy_material.copyMaterial(this.file, inverse.RelatingMaterial);
+        inverse = copy(this.file, inverse);
+        inverse.RelatingMaterial = copyMaterial(this.file, inverse.RelatingMaterial);
         inverse.RelatedObjects = [toElement];
       } else {
         for (const [i, value] of Array.from<any>(inverse.entries().map(([, v]) => v)).entries()) {
           if ((value === fromElement)) {
-            const newInverse = util_element.copy(this.file, inverse);
+            const newInverse = copy(this.file, inverse);
             newInverse.set(i, toElement);
           } else if (((Array.isArray(value) || Array.isArray(value)) && value.includes(fromElement))) {
             const newValue = Array.from<any>(value);
@@ -125,15 +125,15 @@ export class Usecase {
     if ((!(element.isA("IfcProduct")) || !(element.ObjectPlacement))) {
       return null;
     }
-    element.ObjectPlacement = util_element.copy(this.file, element.ObjectPlacement);
-    element.ObjectPlacement.RelativePlacement = util_element.copyDeep(this.file, element.ObjectPlacement.RelativePlacement);
+    element.ObjectPlacement = copy(this.file, element.ObjectPlacement);
+    element.ObjectPlacement.RelativePlacement = copyDeep(this.file, element.ObjectPlacement.RelativePlacement);
   }
 
   copyPsets(element: ifcopenshell.EntityInstance): void {
     if ((!(element.isA("IfcTypeObject")) || !(element.HasPropertySets?.length > 0))) {
       return null;
     }
-    element.HasPropertySets = element.HasPropertySets.map((pset: any) => (util_element.copyDeep(this.file, pset)));
+    element.HasPropertySets = element.HasPropertySets.map((pset: any) => (copyDeep(this.file, pset)));
   }
 
 }

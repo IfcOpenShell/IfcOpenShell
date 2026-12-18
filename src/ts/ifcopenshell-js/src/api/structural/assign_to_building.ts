@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 
 export function assignToBuilding(file: ifcopenshell.File, structuralAnalysisModel: ifcopenshell.EntityInstance, building: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   for (const rel of (structuralAnalysisModel.ServicesBuildings ?? [])) {
@@ -12,5 +12,5 @@ export function assignToBuilding(file: ifcopenshell.File, structuralAnalysisMode
     rel.RelatedBuildings = [...Array.from<any>(rel.RelatedBuildings), ...[building]];
     return rel;
   }
-  return file.create("IfcRelServicesBuildings", { ...[ifcopenshell.guid.new()], OwnerHistory: api_owner_create_owner_history.createOwnerHistory(file), RelatingSystem: structuralAnalysisModel, RelatedBuildings: [building] });
+  return file.create("IfcRelServicesBuildings", { ...[ifcopenshell.guid.new()], OwnerHistory: createOwnerHistory(file), RelatingSystem: structuralAnalysisModel, RelatedBuildings: [building] });
 }

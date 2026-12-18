@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_unit from "../../util/unit.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export type COORD = [number, number] | [number, number, number];
 
@@ -19,7 +19,7 @@ export class Usecase {
   unit_scale!: number;
   execute(context: ifcopenshell.EntityInstance, axis: [COORD, COORD]): ifcopenshell.EntityInstance {
     let curve: any;
-    this.unit_scale = util_unit.calculateUnitScale(this.file);
+    this.unit_scale = calculateUnitScale(this.file);
     const is2d = (axis[0].length === 2);
     const points = axis.map((p: any) => (this.convertSiToUnit(p)));
     if ((this.file.schema() === "IFC2X3")) {

@@ -2,18 +2,18 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_add_shape_aspect from "../../api/geometry/add_shape_aspect.js";
-import * as api_geometry_add_window_representation from "../../api/geometry/add_window_representation.js";
+import { addShapeAspect } from "../../api/geometry/add_shape_aspect.js";
+import { createIfcWindow } from "../../api/geometry/add_window_representation.js";
 import * as tupleKeys from "../../helpers/collections.js";
 import * as np from "numpy-ts";
-import * as util_shape_builder from "../../util/shape_builder.js";
-import * as util_unit from "../../util/unit.js";
+import { ShapeBuilder, V } from "../../util/shape_builder.js";
+import { calculateUnitScale, mmToM } from "../../util/unit.js";
 
 export type DOOR_TYPE = "SINGLE_SWING_LEFT" | "SINGLE_SWING_RIGHT" | "DOUBLE_SWING_RIGHT" | "DOUBLE_SWING_LEFT" | "DOUBLE_DOOR_SINGLE_SWING" | "DOUBLE_DOOR_DOUBLE_SWING" | "SLIDING_TO_LEFT" | "SLIDING_TO_RIGHT" | "DOUBLE_DOOR_SLIDING";
 
 export const SUPPORTED_DOOR_TYPES: any = ["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT", "DOUBLE_SWING_RIGHT", "DOUBLE_SWING_LEFT", "DOUBLE_DOOR_SINGLE_SWING", "DOUBLE_DOOR_DOUBLE_SWING", "SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"];
 
-export function createIfcDoorLining(builder: util_shape_builder.ShapeBuilder, size: np.NDArray, thickness: any, options: { position?: any; } = {}): ifcopenshell.EntityInstance {
+export function createIfcDoorLining(builder: ShapeBuilder, size: np.NDArray, thickness: any, options: { position?: any; } = {}): ifcopenshell.EntityInstance {
   let { position = null, } = options;
   let npX: any, npY: any, npZ: any, points: any, thSide: any, thUp: any;
   [npX, npY, npZ] = [0, 1, 2];
@@ -22,7 +22,7 @@ export function createIfcDoorLining(builder: util_shape_builder.ShapeBuilder, si
     thickness = [thickness, thickness];
   }
   [thSide, thUp] = thickness;
-  points = util_shape_builder.V([[0.0, 0.0, 0.0], [0.0, 0.0, (size.get([npZ]) as number)], [(size.get([npX]) as number), 0.0, (size.get([npZ]) as number)], [(size.get([npX]) as number), 0.0, 0.0], [((size.get([npX]) as number) - thSide), 0.0, 0.0], [((size.get([npX]) as number) - thSide), 0.0, ((size.get([npZ]) as number) - thUp)], [thSide, 0.0, ((size.get([npZ]) as number) - thUp)], [thSide, 0.0, 0.0]]);
+  points = V([[0.0, 0.0, 0.0], [0.0, 0.0, (size.get([npZ]) as number)], [(size.get([npX]) as number), 0.0, (size.get([npZ]) as number)], [(size.get([npX]) as number), 0.0, 0.0], [((size.get([npX]) as number) - thSide), 0.0, 0.0], [((size.get([npX]) as number) - thSide), 0.0, ((size.get([npZ]) as number) - thUp)], [thSide, 0.0, ((size.get([npZ]) as number) - thUp)], [thSide, 0.0, 0.0]]);
   points = points.slice(":", npXZ);
   let doorLining = builder.polyline(points, { closed: true });
   doorLining = builder.extrude(doorLining, { magnitude: (size.get([npY]) as number), ...{ ...tupleKeys.keywords(builder.extrudeKwargs("Y"), []) } });
@@ -33,7 +33,7 @@ export function createIfcDoorLining(builder: util_shape_builder.ShapeBuilder, si
   return doorLining;
 }
 
-export function createIfcBox(builder: util_shape_builder.ShapeBuilder, size: np.NDArray, options: { position?: any; } = {}): ifcopenshell.EntityInstance {
+export function createIfcBox(builder: ShapeBuilder, size: np.NDArray, options: { position?: any; } = {}): ifcopenshell.EntityInstance {
   let { position = null, } = options;
   let npXY: any, npZ: any;
   [npZ, npXY] = [2, `:${2}`];
@@ -96,7 +96,7 @@ export class DoorLiningProperties {
   
   initializeProperties(unitScale: number): void {
     let defaultValues: any;
-    defaultValues = ({ "LiningDepth": util_unit.mmToM(50), "LiningThickness": util_unit.mmToM(50), "LiningOffset": 0.0, "LiningToPanelOffsetX": util_unit.mmToM(25), "LiningToPanelOffsetY": util_unit.mmToM(25), "TransomThickness": 0.0, "TransomOffset": util_unit.mmToM(1525), "CasingDepth": util_unit.mmToM(5), "CasingThickness": util_unit.mmToM(75), "ThresholdDepth": util_unit.mmToM(100), "ThresholdThickness": util_unit.mmToM(25), "ThresholdOffset": 0.0 });
+    defaultValues = ({ "LiningDepth": mmToM(50), "LiningThickness": mmToM(50), "LiningOffset": 0.0, "LiningToPanelOffsetX": mmToM(25), "LiningToPanelOffsetY": mmToM(25), "TransomThickness": 0.0, "TransomOffset": mmToM(1525), "CasingDepth": mmToM(5), "CasingThickness": mmToM(75), "ThresholdDepth": mmToM(100), "ThresholdThickness": mmToM(25), "ThresholdOffset": 0.0 });
     const siConversion = (1 / unitScale);
     for (const [attr, defaultValue] of Object.entries<any>(defaultValues)) {
       if ((this[attr] != null)) {
@@ -141,7 +141,7 @@ export class DoorPanelProperties {
   
   initializeProperties(unitScale: number): void {
     let defaultValues: any;
-    defaultValues = ({ "PanelDepth": util_unit.mmToM(35), "FrameDepth": util_unit.mmToM(35), "FrameThickness": util_unit.mmToM(35) });
+    defaultValues = ({ "PanelDepth": mmToM(35), "FrameDepth": mmToM(35), "FrameThickness": mmToM(35) });
     const siConversion = (1 / unitScale);
     for (const [attr, defaultValue] of Object.entries<any>(defaultValues)) {
       if ((this[attr] != null)) {
@@ -157,7 +157,7 @@ export function addDoorRepresentation(file: ifcopenshell.File, options: { contex
   let { context, overallHeight = null, overallWidth = null, operationType = "SINGLE_SWING_LEFT", liningProperties = null, panelProperties = null, partOfProduct = null, unitScale = null, } = options;
   const usecase = new Usecase();
   usecase.file = file;
-  unitScale = ((unitScale == null) ? util_unit.calculateUnitScale(file) : unitScale);
+  unitScale = ((unitScale == null) ? calculateUnitScale(file) : unitScale);
   if ((liningProperties == null)) {
     liningProperties = new DoorLiningProperties();
   } else if (!((liningProperties instanceof DoorLiningProperties))) {
@@ -188,7 +188,7 @@ export class Usecase {
     if ((overallWidth == null)) {
       overallWidth = this.convertSiToUnit(0.9);
     }
-    const builder = new util_shape_builder.ShapeBuilder(this.file);
+    const builder = new ShapeBuilder(this.file);
     [npX, npY, npZ] = [0, 1, 2];
     const npXY = `:${2}`;
     const npYX = [1, 0];
@@ -232,9 +232,9 @@ export class Usecase {
     frameThickness = panelProperties["FrameThickness"];
     const frameHeight = (windowLiningHeight - (liningToPanelOffsetX * 2));
     const glassThickness = this.convertSiToUnit(0.01);
-    const handleSize = this.convertSiToUnit(np.multiply(util_shape_builder.V(120, 40, 20), 0.001));
-    const handleOffset = this.convertSiToUnit(np.multiply(util_shape_builder.V(60, 0, 1000), 0.001));
-    const handleCenterOffset = np.divide(util_shape_builder.V(((handleSize.get([npY]) as number) / 2), 0, (handleSize.get([npZ]) as number)), 2);
+    const handleSize = this.convertSiToUnit(np.multiply(V(120, 40, 20), 0.001));
+    const handleOffset = this.convertSiToUnit(np.multiply(V(60, 0, 1000), 0.001));
+    const handleCenterOffset = np.divide(V(((handleSize.get([npY]) as number) / 2), 0, (handleSize.get([npZ]) as number)), 2);
     const sliderArrowSymbolSize = this.convertSiToUnit((30 * 0.001));
     if (transfomOffset) {
       panelHeight = (((transfomOffset + transomThickness) - liningToPanelOffsetX) - thresholdThickness);
@@ -243,7 +243,7 @@ export class Usecase {
       panelHeight = ((overallHeight - liningToPanelOffsetX) - thresholdThickness);
       liningHeight = overallHeight;
     }
-    const liningSize = util_shape_builder.V(overallWidth, liningDepth, liningHeight);
+    const liningSize = V(overallWidth, liningDepth, liningHeight);
     const liningThickness = [sideLiningThickness, topLiningThickness];
     const lShapeCheck = (liningThickness: Array<number>): boolean => {
       return ((liningToPanelOffsetYFull < liningDepth) && Array.from<any>(liningThickness).map((th: any) => ((liningToPanelOffsetX < th))).some(Boolean));
@@ -251,11 +251,11 @@ export class Usecase {
 
     if ((context.TargetView === "PLAN_VIEW")) {
       items2d = [];
-      panelSize = util_shape_builder.V(panelWidth, panelDepth);
+      panelSize = V(panelWidth, panelDepth);
       if (!(slidingDoor)) {
-        panelPosition = util_shape_builder.V(liningToPanelOffsetX, liningDepth);
+        panelPosition = V(liningToPanelOffsetX, liningDepth);
       } else {
-        panelPosition = util_shape_builder.V(liningToPanelOffsetX, (-(panelSize.get([npY]) as number)));
+        panelPosition = V(liningToPanelOffsetX, (-(panelSize.get([npY]) as number)));
       }
       if ((context.ContextIdentifier === "Annotation")) {
         if (!(slidingDoor)) {
@@ -278,7 +278,7 @@ export class Usecase {
         lining = builder.rectangle({ size: [sideLiningThickness, liningDepth] });
       }
       items2d.push(lining);
-      items2d.push(builder.mirror(lining, { mirrorAxes: util_shape_builder.V(1, 0), mirrorPoint: util_shape_builder.V((overallWidth / 2), 0), createCopy: true }));
+      items2d.push(builder.mirror(lining, { mirrorAxes: V(1, 0), mirrorPoint: V((overallWidth / 2), 0), createCopy: true }));
       const createIfcDoorPanel2d = (panelSize: np.NDArray, panelPosition: np.NDArray, doorSwingType: string, options: { sliding?: boolean; } = {}): Array<ifcopenshell.EntityInstance> => {
         let { sliding = false, } = options;
         let doorItems: any, trimPointsMask: any;
@@ -319,7 +319,7 @@ export class Usecase {
       if (doubleDoor) {
         panelSize.set([npX], ((panelSize.get([npX]) as number) / 2));
         doorItems.push(...(createIfcDoorPanel2d(panelSize, panelPosition, "LEFT", { sliding: slidingDoor }) as any));
-        mirrorPoint = np.add(panelPosition, util_shape_builder.V((doorOpeningWidth / 2), 0));
+        mirrorPoint = np.add(panelPosition, V((doorOpeningWidth / 2), 0));
         doorItems.push(...(builder.mirror(doorItems, { mirrorAxes: [1, 0], mirrorPoint, createCopy: true }) as any));
       } else {
         doorSwingType = (operationType.endsWith("LEFT") ? "LEFT" : "RIGHT");
@@ -337,7 +337,7 @@ export class Usecase {
       mainLiningSize.set([npY], liningToPanelOffsetYFull);
       const secondLiningSize = liningSize.copy();
       secondLiningSize.set([npY], ((liningSize.get([npY]) as number) - liningToPanelOffsetYFull));
-      const secondLiningPosition = util_shape_builder.V(0, liningToPanelOffsetYFull, 0);
+      const secondLiningPosition = V(0, liningToPanelOffsetYFull, 0);
       const secondLiningThickness = liningThickness.map((th: any) => (Math.min(th, liningToPanelOffsetX)));
       const secondLining = createIfcDoorLining(builder, secondLiningSize, secondLiningThickness, { position: secondLiningPosition });
       liningItems.push(secondLining);
@@ -347,8 +347,8 @@ export class Usecase {
     if (!(thresholdThickness)) {
       thresholdItems = [];
     } else {
-      const thresholdSize = util_shape_builder.V(thresholdWidth, thresholdDepth, thresholdThickness);
-      const thresholdPosition = util_shape_builder.V(sideLiningThickness, thresholdOffset, 0);
+      const thresholdSize = V(thresholdWidth, thresholdDepth, thresholdThickness);
+      const thresholdPosition = V(sideLiningThickness, thresholdOffset, 0);
       thresholdItems = [createIfcBox(builder, thresholdSize, { position: thresholdPosition })];
     }
     casingItems = [];
@@ -356,11 +356,11 @@ export class Usecase {
       const casingWallOverlap = Math.max((casingThickness - liningThicknessDefault), 0);
       const innerCasingThickness = [(casingThickness - panelLiningOverlapX), (casingThickness - panelTopLiningOverlapX)];
       const outerCasingThickness = (doubleSwingDoor ? [...innerCasingThickness] : casingThickness);
-      const casingSize = util_shape_builder.V((overallWidth + (casingWallOverlap * 2)), casingDepth, (overallHeight + casingWallOverlap));
-      const casingPosition = util_shape_builder.V((-casingWallOverlap), (-casingDepth), 0);
+      const casingSize = V((overallWidth + (casingWallOverlap * 2)), casingDepth, (overallHeight + casingWallOverlap));
+      const casingPosition = V((-casingWallOverlap), (-casingDepth), 0);
       const outerCasing = createIfcDoorLining(builder, casingSize, outerCasingThickness, { position: casingPosition });
       casingItems.push(outerCasing);
-      const innerCasingPosition = util_shape_builder.V((-casingWallOverlap), liningDepth, 0);
+      const innerCasingPosition = V((-casingWallOverlap), liningDepth, 0);
       const innerCasing = createIfcDoorLining(builder, casingSize, innerCasingThickness, { position: innerCasingPosition });
       casingItems.push(innerCasing);
     }
@@ -382,13 +382,13 @@ export class Usecase {
     };
 
     doorItems = [];
-    panelSize = util_shape_builder.V(panelWidth, panelDepth, panelHeight);
-    panelPosition = util_shape_builder.V(liningToPanelOffsetX, liningToPanelOffsetYFull, thresholdThickness);
+    panelSize = V(panelWidth, panelDepth, panelHeight);
+    panelPosition = V(liningToPanelOffsetX, liningToPanelOffsetYFull, thresholdThickness);
     if (doubleDoor) {
       const doubleDoorOffset = this.convertSiToUnit(0.001);
       panelSize.set([npX], (((panelSize.get([npX]) as number) / 2) - doubleDoorOffset));
       doorItems.push(...(createIfcDoorPanel(panelSize, panelPosition, "LEFT") as any));
-      mirrorPoint = np.add(panelPosition, util_shape_builder.V((doorOpeningWidth / 2), 0, 0));
+      mirrorPoint = np.add(panelPosition, V((doorOpeningWidth / 2), 0, 0));
       doorItems.push(...(builder.mirror(doorItems, { mirrorAxes: [1, 0], mirrorPoint: mirrorPoint.slice(npXY), createCopy: true }) as any));
     } else {
       doorSwingType = (operationType.endsWith("LEFT") ? "LEFT" : "RIGHT");
@@ -400,10 +400,10 @@ export class Usecase {
       glassItems = [];
     } else {
       const windowLiningThickness = [sideLiningThickness, liningThicknessDefault, sideLiningThickness, transomThickness];
-      const windowLiningSize = util_shape_builder.V(overallWidth, liningDepth, windowLiningHeight);
-      const windowPosition = util_shape_builder.V(0, 0, (overallHeight - windowLiningHeight));
-      const frameSize = util_shape_builder.V(doorOpeningWidth, frameDepth, frameHeight);
-      const currentWindowItems = api_geometry_add_window_representation.createIfcWindow(builder, windowLiningSize, windowLiningThickness, liningToPanelOffsetX, liningToPanelOffsetYFull, frameSize, frameThickness, glassThickness, windowPosition);
+      const windowLiningSize = V(overallWidth, liningDepth, windowLiningHeight);
+      const windowPosition = V(0, 0, (overallHeight - windowLiningHeight));
+      const frameSize = V(doorOpeningWidth, frameDepth, frameHeight);
+      const currentWindowItems = createIfcWindow(builder, windowLiningSize, windowLiningThickness, liningToPanelOffsetX, liningToPanelOffsetYFull, frameSize, frameThickness, glassThickness, windowPosition);
       windowLiningItems = currentWindowItems["Lining"];
       frameItems = currentWindowItems["Framing"];
       glassItems = currentWindowItems["Glazing"];
@@ -413,10 +413,10 @@ export class Usecase {
     const outputItems = [...[...liningOffsetItems, ...thresholdItems], ...casingItems];
     const representation = builder.getRepresentation(context, outputItems);
     if (partOfProduct) {
-      api_geometry_add_shape_aspect.addShapeAspect(this.file, "Lining", [...[...[...liningItems, ...windowLiningItems], ...thresholdItems], ...casingItems], representation, partOfProduct);
-      api_geometry_add_shape_aspect.addShapeAspect(this.file, "Framing", [...doorItems, ...frameItems], representation, partOfProduct);
+      addShapeAspect(this.file, "Lining", [...[...[...liningItems, ...windowLiningItems], ...thresholdItems], ...casingItems], representation, partOfProduct);
+      addShapeAspect(this.file, "Framing", [...doorItems, ...frameItems], representation, partOfProduct);
       if (glassItems.length > 0) {
-        api_geometry_add_shape_aspect.addShapeAspect(this.file, "Glazing", glassItems, representation, partOfProduct);
+        addShapeAspect(this.file, "Glazing", glassItems, representation, partOfProduct);
       }
     }
     return representation;

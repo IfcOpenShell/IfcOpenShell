@@ -3,8 +3,8 @@
 import * as ifcopenshell from "../../index.js";
 
 import * as temporal from "../../helpers/temporal.js";
-import * as util_element from "../../util/element.js";
-import * as util_pset from "../../util/pset.js";
+import { copyDeep, removeDeep2 } from "../../util/element.js";
+import { getTemplate } from "../../util/pset.js";
 
 export const _NO_UNIT: any = ({});
 
@@ -38,7 +38,7 @@ export class Usecase {
     if (psetTemplate) {
       return psetTemplate;
     }
-    const psetqto = util_pset.getTemplate(this.file.schemaIdentifier());
+    const psetqto = getTemplate(this.file.schemaIdentifier());
     return psetqto.getByName(pset.Name);
   }
 
@@ -117,11 +117,11 @@ export class Usecase {
       let propReference = prop.EnumerationReference;
       if ((valueReference == null)) {
         if (propReference) {
-          util_element.removeDeep2(this.file, propReference);
+          removeDeep2(this.file, propReference);
         }
         prop.EnumerationReference = null;
       } else if ((propReference == null)) {
-        propReference = util_element.copyDeep(this.file, valueReference);
+        propReference = copyDeep(this.file, valueReference);
         prop.EnumerationReference = propReference;
       } else {
         propReference.Name = valueReference.Name;

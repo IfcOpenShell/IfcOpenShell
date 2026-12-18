@@ -2,10 +2,10 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_sequence_edit_task_time from "../../api/sequence/edit_task_time.js";
+import { editTaskTime } from "../../api/sequence/edit_task_time.js";
 import * as temporal from "../../helpers/temporal.js";
-import * as util_date from "../../util/date.js";
-import * as util_sequence from "../../util/sequence.js";
+import { datetime2ifc, ifc2datetime } from "../../util/date.js";
+import { countWorkingDays, deriveCalendar, getSequenceAssignment, getStartOrFinishDate, offsetDate as sequenceOffsetDate } from "../../util/sequence.js";
 
 export function recalculateSchedule(file: ifcopenshell.File, workSchedule: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -126,22 +126,22 @@ export class Usecase {
       return null;
     }
     if ((task.TaskTime && task.TaskTime.ScheduleDuration)) {
-      scheduleDuration = util_date.ifc2datetime(task.TaskTime.ScheduleDuration);
+      scheduleDuration = ifc2datetime(task.TaskTime.ScheduleDuration);
       duration = Math.floor(scheduleDuration / 86400000000);
       durationType = task.TaskTime.DurationType;
     } else {
       duration = 0;
       durationType = "ELAPSEDTIME";
     }
-    this.addGraphNode(task.id(), ({ "duration": duration, "duration_type": durationType, "calendar": util_sequence.deriveCalendar(task) }));
-    this.edges.push(...(util_sequence.getSequenceAssignment(task, { sequence: "predecessor" }).map((rel: any) => ([rel.RelatingProcess.id(), task.id(), ({ "lag_time": (!(rel.TimeLag) ? 0 : Math.floor((util_date.ifc2datetime(rel.TimeLag.LagValue.wrappedValue) as number) / 86400000000)), "type": this.sequence_type_map[rel.SequenceType] })])) as any));
-    const predecessorTypes = util_sequence.getSequenceAssignment(task, { sequence: "predecessor" }).map((rel: any) => (rel.SequenceType));
-    const successorTypes = util_sequence.getSequenceAssignment(task, { sequence: "successor" }).map((rel: any) => (rel.SequenceType));
+    this.addGraphNode(task.id(), ({ "duration": duration, "duration_type": durationType, "calendar": deriveCalendar(task) }));
+    this.edges.push(...(getSequenceAssignment(task, { sequence: "predecessor" }).map((rel: any) => ([rel.RelatingProcess.id(), task.id(), ({ "lag_time": (!(rel.TimeLag) ? 0 : Math.floor((ifc2datetime(rel.TimeLag.LagValue.wrappedValue) as number) / 86400000000)), "type": this.sequence_type_map[rel.SequenceType] })])) as any));
+    const predecessorTypes = getSequenceAssignment(task, { sequence: "predecessor" }).map((rel: any) => (rel.SequenceType));
+    const successorTypes = getSequenceAssignment(task, { sequence: "successor" }).map((rel: any) => (rel.SequenceType));
     if (!(predecessorTypes.length > 0)) {
       this.edges.push(["start", task.id(), ({ "lag_time": 0, "type": "FS" })]);
       if ((task.TaskTime && task.TaskTime.ScheduleStart)) {
-        this.start_dates.push(util_date.ifc2datetime(task.TaskTime.ScheduleStart));
-        this.nodes.get(task.id())["early_start"] = util_date.ifc2datetime(task.TaskTime.ScheduleStart);
+        this.start_dates.push(ifc2datetime(task.TaskTime.ScheduleStart));
+        this.nodes.get(task.id())["early_start"] = ifc2datetime(task.TaskTime.ScheduleStart);
       }
     }
     if (!(successorTypes.length > 0)) {
@@ -159,12 +159,12 @@ export class Usecase {
       if (!(task.TaskTime)) {
         continue;
       }
-      api_sequence_edit_task_time.editTaskTime(this.file, task.TaskTime, ({ "FreeFloat": util_date.datetime2ifc(data["free_float"], "IfcDuration"), "TotalFloat": util_date.datetime2ifc(data["total_float"], "IfcDuration"), "IsCritical": (Math.floor(data["total_float"] / 86400000000) === 0), "EarlyStart": util_date.datetime2ifc(data["early_start"], "IfcDateTime"), "EarlyFinish": util_date.datetime2ifc(data["early_finish"], "IfcDateTime"), "LateStart": util_date.datetime2ifc(data["late_start"], "IfcDateTime"), "LateFinish": util_date.datetime2ifc(data["late_finish"], "IfcDateTime") }));
+      editTaskTime(this.file, task.TaskTime, ({ "FreeFloat": datetime2ifc(data["free_float"], "IfcDuration"), "TotalFloat": datetime2ifc(data["total_float"], "IfcDuration"), "IsCritical": (Math.floor(data["total_float"] / 86400000000) === 0), "EarlyStart": datetime2ifc(data["early_start"], "IfcDateTime"), "EarlyFinish": datetime2ifc(data["early_finish"], "IfcDateTime"), "LateStart": datetime2ifc(data["late_start"], "IfcDateTime"), "LateFinish": datetime2ifc(data["late_finish"], "IfcDateTime") }));
     }
   }
 
   offsetDate(date: (temporal.Temporal.PlainDate | temporal.Temporal.PlainDateTime), days: number, node: NodeData): temporal.Temporal.PlainDateTime {
-    return util_sequence.offsetDate(date, Math.round((days) * 86400000000 + 0), node["duration_type"], node["calendar"]);
+    return sequenceOffsetDate(date, Math.round((days) * 86400000000 + 0), node["duration_type"], node["calendar"]);
   }
 
   forwardPass(node: NodeId): boolean {
@@ -178,7 +178,7 @@ export class Usecase {
       finishes = [];
       starts = [];
       if (((data["early_start"] ?? null) != null)) {
-        data["early_finish"] = util_sequence.getStartOrFinishDate(data["early_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
+        data["early_finish"] = getStartOrFinishDate(data["early_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
         return true;
       }
       for (const predecessor of predecessors) {
@@ -241,11 +241,11 @@ export class Usecase {
       if ((!(starts.length > 0) ? starts : finishes).length > 0) {
         data["early_start"] = ((items: any[]) => items.length === 0 ? (() => { throw new Error("ValueError: max() arg is an empty sequence"); })() : items.reduce((x: any, y: any) => (temporal.Temporal.PlainDateTime.compare((y), (x))) > 0 ? y : x))([...starts]);
         data["early_finish"] = ((items: any[]) => items.length === 0 ? (() => { throw new Error("ValueError: max() arg is an empty sequence"); })() : items.reduce((x: any, y: any) => (temporal.Temporal.PlainDateTime.compare((y), (x))) > 0 ? y : x))([...finishes]);
-        potentialFinish = util_sequence.getStartOrFinishDate(data["early_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
+        potentialFinish = getStartOrFinishDate(data["early_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
         if ((temporal.Temporal.PlainDateTime.compare(potentialFinish, data["early_finish"]) > 0)) {
           data["early_finish"] = potentialFinish;
         } else {
-          data["early_start"] = util_sequence.getStartOrFinishDate(data["early_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
+          data["early_start"] = getStartOrFinishDate(data["early_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
         }
       } else if (finishes.length > 0) {
         data["early_finish"] = ((items: any[]) => items.length === 0 ? (() => { throw new Error("ValueError: max() arg is an empty sequence"); })() : items.reduce((x: any, y: any) => (temporal.Temporal.PlainDateTime.compare((y), (x))) > 0 ? y : x))([...finishes]);
@@ -256,9 +256,9 @@ export class Usecase {
       }
     }
     if (((data["early_finish"] ?? null) == null)) {
-      data["early_finish"] = util_sequence.getStartOrFinishDate(data["early_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
+      data["early_finish"] = getStartOrFinishDate(data["early_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
     } else if (((data["early_start"] ?? null) == null)) {
-      data["early_start"] = util_sequence.getStartOrFinishDate(data["early_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
+      data["early_start"] = getStartOrFinishDate(data["early_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
     }
     return true;
   }
@@ -339,9 +339,9 @@ export class Usecase {
         data["late_start"] = ((items: any[]) => items.length === 0 ? (() => { throw new Error("ValueError: min() arg is an empty sequence"); })() : items.reduce((x: any, y: any) => (temporal.Temporal.PlainDateTime.compare((y), (x))) < 0 ? y : x))([...starts]);
         data["late_finish"] = ((items: any[]) => items.length === 0 ? (() => { throw new Error("ValueError: min() arg is an empty sequence"); })() : items.reduce((x: any, y: any) => (temporal.Temporal.PlainDateTime.compare((y), (x))) < 0 ? y : x))([...finishes]);
         if ((temporal.Temporal.PlainDateTime.compare(this.offsetDate(data["late_start"], data["duration"], data), data["late_finish"]) < 0)) {
-          data["late_finish"] = util_sequence.getStartOrFinishDate(data["late_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
+          data["late_finish"] = getStartOrFinishDate(data["late_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
         } else {
-          data["late_start"] = util_sequence.getStartOrFinishDate(data["late_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
+          data["late_start"] = getStartOrFinishDate(data["late_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
         }
       } else if (finishes.length > 0) {
         data["late_finish"] = ((items: any[]) => items.length === 0 ? (() => { throw new Error("ValueError: min() arg is an empty sequence"); })() : items.reduce((x: any, y: any) => (temporal.Temporal.PlainDateTime.compare((y), (x))) < 0 ? y : x))([...finishes]);
@@ -352,12 +352,12 @@ export class Usecase {
       }
     }
     if (((data["late_finish"] ?? null) == null)) {
-      data["late_finish"] = util_sequence.getStartOrFinishDate(data["late_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
+      data["late_finish"] = getStartOrFinishDate(data["late_start"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "FINISH" });
     } else if (((data["late_start"] ?? null) == null)) {
-      data["late_start"] = util_sequence.getStartOrFinishDate(data["late_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
+      data["late_start"] = getStartOrFinishDate(data["late_finish"], Math.round((data["duration"]) * 86400000000 + 0), data["duration_type"], data["calendar"], { dateType: "START" });
     }
     if ((data["duration_type"] === "WORKTIME")) {
-      data["total_float"] = Math.round((util_sequence.countWorkingDays(data["early_finish"], data["late_finish"], data["calendar"])) * 86400000000 + 0);
+      data["total_float"] = Math.round((countWorkingDays(data["early_finish"], data["late_finish"], data["calendar"])) * 86400000000 + 0);
     } else {
       data["total_float"] = data["early_finish"].until(data["late_finish"], { largestUnit: "days" }).total({ unit: "microseconds" });
       if ((Math.floor((((data["total_float"]) % 86400000000) + 86400000000) % 86400000000 / 1000000) === ((60 * 60) * 8))) {
@@ -379,7 +379,7 @@ export class Usecase {
       minSuccessorDate = ((items: any[]) => items.length === 0 ? (() => { throw new Error("ValueError: min() arg is an empty sequence"); })() : items.reduce((x: any, y: any) => (temporal.Temporal.PlainDateTime.compare((y), (x))) < 0 ? y : x))([...[this.offsetDate(successorDate, (-lagTime), predecessorData), this.offsetDate(successorDate, (-lagTime), successorData)]]);
     }
     if ((predecessorData["duration_type"] === "WORKTIME")) {
-      return Math.round((util_sequence.countWorkingDays(predecessorDate, minSuccessorDate, predecessorData["calendar"])) * 86400000000 + 0);
+      return Math.round((countWorkingDays(predecessorDate, minSuccessorDate, predecessorData["calendar"])) * 86400000000 + 0);
     }
     return predecessorDate.until(minSuccessorDate, { largestUnit: "days" }).total({ unit: "microseconds" });
   }

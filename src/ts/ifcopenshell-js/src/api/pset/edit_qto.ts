@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_pset from "../../util/pset.js";
+import { getTemplate } from "../../util/pset.js";
 
 export const FLOAT_TYPE_KEYWORDS: any = [["Area", ["area"]], ["Volume", ["volume"]], ["Weight", ["weight", "mass"]], ["Length", ["length", "width", "height", "depth", "distance"]], ["Time", ["time", "duration"]]];
 
@@ -51,7 +51,7 @@ export class Usecase {
     if (psetTemplate) {
       return psetTemplate;
     }
-    const psetqto = util_pset.getTemplate(this.file.schemaIdentifier());
+    const psetqto = getTemplate(this.file.schemaIdentifier());
     return psetqto.getByName(qto.Name);
   }
 

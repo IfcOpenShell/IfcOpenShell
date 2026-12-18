@@ -2391,11 +2391,55 @@ class Transpiler:
             if functions:
                 self.symbols = globals_
         header = [self.render(self.rules["header"], {})] if "header" in self.rules else []
+        names = {}
+        if self.settings.get("named_imports"):
+            output, names = named_imports(output, self.imports)
         imports = [
-            self.render(self.rules["import"], {"target": target, "alias": alias})
+            self.render(self.rules["import"], {"target": target, "alias": alias, "names": names.get(target)})
             for target, alias in sorted(self.imports.items())
         ]
         return "\n\n".join(header + (["\n".join(imports)] if imports else []) + output) + "\n"
+
+
+# A name that starts here: not after a letter or a dot, but after the dots of a spread.
+START = r"(?<![\w$])(?:(?<=\.\.\.)|(?<!\.))"
+
+
+def named_imports(output, imports):
+    """Replace `alias.member` of the util and api modules in `output` with `member`, imported by name.
+
+    Returns the new output and, for each of these modules, the text between the braces of its import. A module
+    whose alias is used other than as `alias.member`, or is assigned to, keeps its namespace import."""
+    body = "\n\n".join(output)
+    used = {}
+    for target, alias in imports.items():
+        members = set(re.findall(rf"{START}{alias}\.([A-Za-z_$][\w$]*)", body))
+        other = rf"{START}{alias}(?![\w$.])|{START}{alias}\.[\w$]+\s*=(?!=)"
+        if target.startswith(("util.", "api.")) and members and not re.search(other, body):
+            used[target] = members
+    counts = collections.Counter(member for members in used.values() for member in members)
+    aliases = set(imports.values())
+    names = {}
+    given = set()
+
+    def camel(text):
+        return re.sub(r"_+(\w)", lambda m: m.group(1).upper(), text.strip("_"))
+
+    for target in sorted(used):
+        parts = target.split(".")
+        local = {}
+        for member in sorted(used[target]):
+            name = member
+            if counts[member] > 1 or member in aliases or re.search(rf"{START}{re.escape(member)}(?![\w$])", body):
+                # The package of a usecase, or the util module; the whole module path if two modules share that.
+                name = camel(parts[1] if parts[0] == "api" else parts[-1]) + member[0].upper() + member[1:]
+                if name in given:
+                    name = camel("_".join(parts)) + member[0].upper() + member[1:]
+            given.add(name)
+            local[member] = name
+        body = re.sub(rf"{START}{imports[target]}\.([A-Za-z_$][\w$]*)", lambda m: local[m.group(1)], body)
+        names[target] = ", ".join(member if member == name else f"{member} as {name}" for member, name in local.items())
+    return [body], names
 
 
 if __name__ == "__main__":

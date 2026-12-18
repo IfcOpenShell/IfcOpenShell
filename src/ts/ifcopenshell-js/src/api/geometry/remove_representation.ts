@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeRepresentation(file: ifcopenshell.File, representation: ifcopenshell.EntityInstance, options: { shouldKeepNamedProfiles?: boolean; } = {}): void {
   let { shouldKeepNamedProfiles = true, } = options;
@@ -40,12 +40,12 @@ export function removeRepresentation(file: ifcopenshell.File, representation: if
   alsoConsider.push(...(((other: Set<any>) => new Set<any>([...presentationLayerAssignmentsItems].filter((v: any) => !other.has(v))))(new Set<any>(presentationLayerAssignmentsReps)) as any));
   alsoConsider.push(...(styledItems as any));
   alsoConsider.push(...(textures as any));
-  util_element.removeDeep2(file, representation, { alsoConsider, doNotDelete });
+  removeDeep2(file, representation, { alsoConsider, doNotDelete });
   for (const texture of textures) {
-    util_element.removeDeep2(file, texture);
+    removeDeep2(file, texture);
   }
   for (const colour of colours) {
-    util_element.removeDeep2(file, colour);
+    removeDeep2(file, colour);
   }
   const toDelete = (((file.toDelete?.size ?? 0) > 0) ? file.toDelete : new Set<any>());
   for (element of styledItems) {

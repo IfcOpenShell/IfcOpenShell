@@ -5,24 +5,24 @@ import * as ifcopenshell from "../index.js";
 import * as selectorGrammar0 from "./selector_grammar0.js";
 import * as selectorGrammar1 from "./selector_grammar1.js";
 import * as selectorGrammar2 from "./selector_grammar2.js";
-import * as api_geometry_edit_object_placement from "../api/geometry/edit_object_placement.js";
-import * as api_pset_add_pset from "../api/pset/add_pset.js";
-import * as api_pset_add_qto from "../api/pset/add_qto.js";
-import * as api_pset_edit_pset from "../api/pset/edit_pset.js";
-import * as api_pset_edit_qto from "../api/pset/edit_qto.js";
+import { editObjectPlacement } from "../api/geometry/edit_object_placement.js";
+import { addPset } from "../api/pset/add_pset.js";
+import { addQto } from "../api/pset/add_qto.js";
+import { editPset } from "../api/pset/edit_pset.js";
+import { editQto } from "../api/pset/edit_qto.js";
 import * as lark from "../helpers/lark.js";
 import * as np from "numpy-ts";
-import * as util_attribute from "../util/attribute.js";
-import * as util_classification from "../util/classification.js";
-import * as util_element from "../util/element.js";
-import * as util_geolocation from "../util/geolocation.js";
-import * as util_placement from "../util/placement.js";
-import * as util_pset from "../util/pset.js";
-import * as util_schema from "../util/schema.js";
-import * as util_shape from "../util/shape.js";
-import * as util_shape_builder from "../util/shape_builder.js";
-import * as util_system from "../util/system.js";
-import * as util_unit from "../util/unit.js";
+import { getEnumItems, getPrimitiveType } from "../util/attribute.js";
+import { getReferences } from "../util/classification.js";
+import { getAggregate, getContainer, getDecomposition, getGroups, getMaterial, getMaterials, getParent, getPredefinedType, getPset, getPsets, getStyles, getType, getTypes } from "../util/element.js";
+import { autoXyz2enh } from "../util/geolocation.js";
+import { getPlacement } from "../util/placement.js";
+import { getTemplate } from "../util/pset.js";
+import { reassignClass } from "../util/schema.js";
+import { getProfiles, isX } from "../util/shape.js";
+import { npMatrixToEuler } from "../util/shape_builder.js";
+import { getElementSystems, getElementZones } from "../util/system.js";
+import { formatLength as unitFormatLength } from "../util/unit.js";
 
 export const filterElementsGrammar: any = selectorGrammar0.get_parser();
 
@@ -228,7 +228,7 @@ export class FormatTransformer extends lark.Transformer {
   metricLength(args: Array<any>): any {
     let decimalPlaces: any, precision: any, value: any;
     [value, precision, decimalPlaces] = args;
-    return util_unit.formatLength(Number(value), Number(precision), { decimalPlaces: Math.trunc(Number(decimalPlaces)), unitSystem: "metric" });
+    return unitFormatLength(Number(value), Number(precision), { decimalPlaces: Math.trunc(Number(decimalPlaces)), unitSystem: "metric" });
   }
 
   imperialLength(args: Array<any>): any {
@@ -251,7 +251,7 @@ export class FormatTransformer extends lark.Transformer {
       inputUnit = ((inputUnit === "inch") ? "inch" : "foot");
       outputUnit = ((outputUnit === "inch") ? "inch" : "foot");
     }
-    return util_unit.formatLength(Number(value), Math.trunc(Number(precision)), { suppressZeroInches: ((suppressZeroInches != null) ? suppressZeroInches : false), unitSystem: "imperial", inputUnit, outputUnit });
+    return unitFormatLength(Number(value), Math.trunc(Number(precision)), { suppressZeroInches: ((suppressZeroInches != null) ? suppressZeroInches : false), unitSystem: "imperial", inputUnit, outputUnit });
   }
 
   int(args: Array<string>): string {
@@ -313,15 +313,15 @@ export function _getElementValue(element: ifcopenshell.EntityInstance, keys: Arr
       return null;
     }
     if ((key === "type")) {
-      value = util_element.getType(value);
+      value = getType(value);
     } else if (["material", "mat"].includes(key as any)) {
-      value = util_element.getMaterial(value, { shouldSkipUsage: true });
+      value = getMaterial(value, { shouldSkipUsage: true });
     } else if (["materials", "mats"].includes(key as any)) {
-      value = util_element.getMaterials(value);
+      value = getMaterials(value);
     } else if ((key === "profiles")) {
-      value = util_shape.getProfiles(value);
+      value = getProfiles(value);
     } else if ((key === "styles")) {
-      value = util_element.getStyles(value);
+      value = getStyles(value);
     } else if (["item", "i"].includes(key as any)) {
       if (value.isA("IfcMaterialLayerSet")) {
         value = value.MaterialLayers;
@@ -331,19 +331,19 @@ export function _getElementValue(element: ifcopenshell.EntityInstance, keys: Arr
         value = value.MaterialConstituents;
       }
     } else if ((key === "container")) {
-      value = util_element.getContainer(value);
+      value = getContainer(value);
     } else if ((key === "space")) {
-      value = util_element.getParent(value, { ifcClass: "IfcSpace" });
+      value = getParent(value, { ifcClass: "IfcSpace" });
     } else if ((key === "storey")) {
-      value = util_element.getParent(value, { ifcClass: "IfcBuildingStorey" });
+      value = getParent(value, { ifcClass: "IfcBuildingStorey" });
     } else if ((key === "building")) {
-      value = util_element.getParent(value, { ifcClass: "IfcBuilding" });
+      value = getParent(value, { ifcClass: "IfcBuilding" });
     } else if ((key === "site")) {
-      value = util_element.getParent(value, { ifcClass: "IfcSite" });
+      value = getParent(value, { ifcClass: "IfcSite" });
     } else if ((key === "parent")) {
-      value = util_element.getParent(value);
+      value = getParent(value);
     } else if (["types", "occurrences"].includes(key as any)) {
-      value = util_element.getTypes(value);
+      value = getTypes(value);
     } else if ((key === "count")) {
       if ((value instanceof Set || Array.isArray(value) || Array.isArray(value))) {
         counted = value;
@@ -354,25 +354,25 @@ export function _getElementValue(element: ifcopenshell.EntityInstance, keys: Arr
     } else if ((key === "class")) {
       value = value.isA();
     } else if ((key === "predefined_type")) {
-      value = util_element.getPredefinedType(value);
+      value = getPredefinedType(value);
     } else if ((key === "id")) {
       value = value.id();
     } else if ((key === "classification")) {
-      value = util_classification.getReferences(value);
+      value = getReferences(value);
     } else if ((key === "group")) {
-      value = util_element.getGroups(value);
+      value = getGroups(value);
     } else if ((key === "system")) {
-      value = util_system.getElementSystems(value);
+      value = getElementSystems(value);
     } else if ((key === "zone")) {
-      value = util_system.getElementZones(value);
+      value = getElementZones(value);
     } else if ((["x", "y", "z", "easting", "northing", "elevation"].includes(key as any) && ("ObjectPlacement" in Object(value)))) {
       if (("ObjectPlacement" in Object(value) ? value["ObjectPlacement"] : null)) {
-        matrix = util_placement.getPlacement({ placement: value.ObjectPlacement });
+        matrix = getPlacement({ placement: value.ObjectPlacement });
         const xyz = matrix.slice(":", "3").slice(":3");
         if (["x", "y", "z"].includes(key as any)) {
           value = (xyz.get(["xyz".indexOf(String(key))]) as number);
         } else {
-          const enh = util_geolocation.autoXyz2enh(element.file(), (xyz.get([0]) as number), (xyz.get([1]) as number), (xyz.get([2]) as number));
+          const enh = autoXyz2enh(element.file(), (xyz.get([0]) as number), (xyz.get([1]) as number), (xyz.get([2]) as number));
           value = enh[["easting", "northing", "elevation"].indexOf((key as any))];
         }
       } else {
@@ -380,8 +380,8 @@ export function _getElementValue(element: ifcopenshell.EntityInstance, keys: Arr
       }
     } else if ((["rotation_x", "rotation_y", "rotation_z"].includes(key as any) && ("ObjectPlacement" in Object(value)))) {
       if (("ObjectPlacement" in Object(value) ? value["ObjectPlacement"] : null)) {
-        matrix = util_placement.getPlacement({ placement: value.ObjectPlacement });
-        const euler = util_shape_builder.npMatrixToEuler(matrix);
+        matrix = getPlacement({ placement: value.ObjectPlacement });
+        const euler = npMatrixToEuler(matrix);
         value = Number(((v: number) => v * 180 / Math.PI)(euler[["rotation_x", "rotation_y", "rotation_z"].indexOf((key as any))]));
       } else {
         value = null;
@@ -399,7 +399,7 @@ export function _getElementValue(element: ifcopenshell.EntityInstance, keys: Arr
         value = attribute;
       } else if ((key instanceof RegExp)) {
         matchingPsets = [];
-        for (const [psetName, pset] of Object.entries<any>(util_element.getPsets(entity))) {
+        for (const [psetName, pset] of Object.entries<any>(getPsets(entity))) {
           if (new RegExp("^(?:" + key.source + ")", key.flags).exec(psetName)) {
             delete pset["id"];
             matchingPsets.push(pset);
@@ -407,7 +407,7 @@ export function _getElementValue(element: ifcopenshell.EntityInstance, keys: Arr
         }
         value = ((matchingPsets.length === 1) ? matchingPsets[0] : ((matchingPsets.length > 0) ? matchingPsets : null));
       } else {
-        result = util_element.getPset(entity, key);
+        result = getPset(entity, key);
         if (Object.keys(result ?? {}).length > 0) {
           delete result["id"];
         }
@@ -492,13 +492,13 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
       return null;
     }
     if ((key === "type")) {
-      element = util_element.getType(element);
+      element = getType(element);
     } else if (["material", "mat"].includes(key as any)) {
-      element = util_element.getMaterial(element, { shouldSkipUsage: true });
+      element = getMaterial(element, { shouldSkipUsage: true });
     } else if (["materials", "mats"].includes(key as any)) {
-      element = util_element.getMaterials(element);
+      element = getMaterials(element);
     } else if ((key === "styles")) {
-      element = util_element.getStyles(element);
+      element = getStyles(element);
     } else if (["item", "i"].includes(key as any)) {
       if (element.isA("IfcMaterialLayerSet")) {
         element = element.MaterialLayers;
@@ -508,26 +508,26 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
         element = element.MaterialConstituents;
       }
     } else if ((key === "container")) {
-      element = util_element.getContainer(element);
+      element = getContainer(element);
     } else if ((key === "space")) {
-      element = util_element.getContainer(element, { ifcClass: "IfcSpace" });
+      element = getContainer(element, { ifcClass: "IfcSpace" });
     } else if ((key === "storey")) {
-      element = util_element.getContainer(element, { ifcClass: "IfcBuildingStorey" });
+      element = getContainer(element, { ifcClass: "IfcBuildingStorey" });
     } else if ((key === "building")) {
-      element = util_element.getContainer(element, { ifcClass: "IfcBuilding" });
+      element = getContainer(element, { ifcClass: "IfcBuilding" });
     } else if ((key === "site")) {
-      element = util_element.getContainer(element, { ifcClass: "IfcSite" });
+      element = getContainer(element, { ifcClass: "IfcSite" });
     } else if ((key === "parent")) {
-      element = util_element.getParent(element);
+      element = getParent(element);
     } else if ((key === "class")) {
       if ((element.isA().toLowerCase() !== value.toLowerCase())) {
-        { util_schema.reassignClass(ifcFile, element, value); return; }
+        { reassignClass(ifcFile, element, value); return; }
       }
       return null;
     } else if ((key === "id")) {
       return null;
     } else if ((key === "predefined_type")) {
-      currentValue = util_element.getPredefinedType(element);
+      currentValue = getPredefinedType(element);
       if ((currentValue === value)) {
         return null;
       }
@@ -536,7 +536,7 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
         const predefinedType = element.PredefinedType;
         const entity: any = element.declaration().asEntity();
         const enumAttr = ((a: any[]) => { if (!a.length) throw new Error("StopIteration"); return a[0]; })(Array.from<any>(entity.attributes()).filter((attr: any) => (attr.name() === "PredefinedType")));
-        const enumItems = util_attribute.getEnumItems(enumAttr);
+        const enumItems = getEnumItems(enumAttr);
         if ([null, "NOTDEFINED", "USERDEFINED"].includes(value as any)) {
           element.PredefinedType = "NOTDEFINED";
           (element[(isType ? "ElementType" : "ObjectType")] = null);
@@ -554,14 +554,14 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
         return null;
       }
 
-      if ((elementType = util_element.getType(element))) {
+      if ((elementType = getType(element))) {
         setPredefinedType(elementType, value, { isType: true });
         return null;
       }
       setPredefinedType(element, value, { isType: false });
       return null;
     } else if ((key === "classification")) {
-      element = util_classification.getReferences(element);
+      element = getReferences(element);
     } else if ((["x", "y", "z", "easting", "northing", "elevation", "rotation_x", "rotation_y", "rotation_z"].includes(key as any) && ("ObjectPlacement" in Object(element)))) {
       if (["easting", "northing", "elevation", "rotation_x", "rotation_y", "rotation_z"].includes(key as any)) {
         return null;
@@ -570,17 +570,17 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
       if ((placement == null)) {
         matrix = (np.eye(4) as np.NDArray);
       } else {
-        matrix = util_placement.getPlacement({ placement });
+        matrix = getPlacement({ placement });
       }
       const coordI = "xyz".indexOf(String(key));
       const prevValue = (matrix.slice(`${coordI}`).get([3]) as number);
       coordinate = value;
       newValue = (coordinate ? Number(coordinate) : 0.0);
-      if (util_shape.isX(newValue, prevValue)) {
+      if (isX(newValue, prevValue)) {
         return null;
       }
       matrix.slice(`${coordI}`).set([3], newValue);
-      api_geometry_edit_object_placement.editObjectPlacement(ifcFile, element, { matrix, isSi: false });
+      editObjectPlacement(ifcFile, element, { matrix, isSi: false });
       return null;
     } else if ((element instanceof ifcopenshell.EntityInstance)) {
       if (((key === "Name") && element.isA("IfcMaterialLayerSet"))) {
@@ -597,7 +597,7 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
           try {
             { (element[key] = value); return; }
           } catch (error) {
-            const dataType: any = util_attribute.getPrimitiveType(element.declaration().asEntity().attributeByIndex(element.getArgumentIndex(key)));
+            const dataType: any = getPrimitiveType(element.declaration().asEntity().attributeByIndex(element.getArgumentIndex(key)));
             if ((dataType === "string")) {
               value = String(value);
             } else if ((dataType === "float")) {
@@ -625,21 +625,21 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
       } else {
         if ((key instanceof RegExp)) {
           matchingPsets = [];
-          for ([psetName, pset] of Object.entries<any>(util_element.getPsets(element))) {
+          for ([psetName, pset] of Object.entries<any>(getPsets(element))) {
             if (new RegExp("^(?:" + key.source + ")", key.flags).exec(psetName)) {
               matchingPsets.push(pset);
             }
           }
           result = ((matchingPsets.length === 1) ? matchingPsets[0] : ((matchingPsets.length > 0) ? matchingPsets : null));
         } else {
-          foundPset = util_element.getPset(element, key);
+          foundPset = getPset(element, key);
           result = foundPset;
           newValue = value;
           if ((newValue && !(Object.keys(foundPset ?? {}).length > 0) && (keys.length === (i + 2)))) {
             if ((key.toLowerCase().includes("qto") || key.toLowerCase().includes("quantity") || key.toLowerCase().includes("quantities"))) {
-              pset = api_pset_add_qto.addQto(ifcFile, element, key);
+              pset = addQto(ifcFile, element, key);
             } else {
-              pset = api_pset_add_pset.addPset(ifcFile, element, key);
+              pset = addPset(ifcFile, element, key);
             }
             result = ({ "id": pset.id() });
           }
@@ -653,9 +653,9 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
         for ([prop, propValue] of Object.entries<any>(psetData)) {
           if (new RegExp("^(?:" + key.source + ")", key.flags).exec(prop)) {
             if ((pset.isA("IfcPropertySet") && (propValue !== value))) {
-              api_pset_edit_pset.editPset(ifcFile, pset, { properties: ({ [prop]: value }) });
+              editPset(ifcFile, pset, { properties: ({ [prop]: value }) });
             } else if ((pset.isA("IfcElementQuantity") && (propValue !== Number(value)))) {
-              api_pset_edit_qto.editQto(ifcFile, pset, { properties: ({ [prop]: Number(value) }) });
+              editQto(ifcFile, pset, { properties: ({ [prop]: Number(value) }) });
             }
           }
         }
@@ -675,7 +675,7 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
               return [false, value];
             }
           }
-          const template = util_pset.getTemplate(ifcFile.schemaIdentifier());
+          const template = getTemplate(ifcFile.schemaIdentifier());
           const psetTemplate = template.getByName(pset.Name);
           if ((psetTemplate == null)) {
             return [true, value];
@@ -709,12 +709,12 @@ export function setElementValue(ifcFile: ifcopenshell.File, element: any, query:
         if (!(shouldEdit)) {
           return null;
         }
-        api_pset_edit_pset.editPset(ifcFile, pset, { properties: ({ [key]: value }) });
+        editPset(ifcFile, pset, { properties: ({ [key]: value }) });
       } else if (pset.isA("IfcElementQuantity")) {
         try {
           value = Number(value);
           if ((((d: any, k: any) => (k in Object(d) ? d[k] : null))(psetData, key) !== value)) {
-            api_pset_edit_qto.editQto(ifcFile, pset, { properties: ({ [key]: value }) });
+            editQto(ifcFile, pset, { properties: ({ [key]: value }) });
           }
         } catch (error) {
           
@@ -849,7 +849,7 @@ export class FacetTransformer extends lark.Transformer {
     const filterFunction = (element: ifcopenshell.EntityInstance): boolean => {
       let elementValue: any;
       if ((name === "PredefinedType")) {
-        elementValue = util_element.getPredefinedType(element);
+        elementValue = getPredefinedType(element);
       } else {
         elementValue = (name in Object(element) ? element[name] : null);
       }
@@ -865,7 +865,7 @@ export class FacetTransformer extends lark.Transformer {
     let comparison: any, elementType: any, value: any;
     [comparison, value] = args;
     const filterFunction = (element: ifcopenshell.EntityInstance): boolean => {
-      const elementType = util_element.getType(element);
+      const elementType = getType(element);
       return (this.compare(("Name" in Object(elementType) ? elementType["Name"] : null), comparison, value) || this.compare(("GlobalId" in Object(elementType) ? elementType["GlobalId"] : null), comparison, value));
     };
 
@@ -878,7 +878,7 @@ export class FacetTransformer extends lark.Transformer {
     let comparison: any, material: any, materials: any, result: any, value: any;
     [comparison, value] = args;
     const filterFunction = (element: ifcopenshell.EntityInstance): boolean => {
-      const materials = util_element.getMaterials(element);
+      const materials = getMaterials(element);
       let result = (materials.length > 0 ? false : null);
       for (const material of materials) {
         if (this.compare(material.Name, comparison, value)) {
@@ -905,17 +905,17 @@ export class FacetTransformer extends lark.Transformer {
     const filterFunction = (element: ifcopenshell.EntityInstance): boolean => {
       let elementProp: any, elementProps: any, elementPset: any, elementValue: any;
       if (((typeof pset === "string") && (typeof prop === "string"))) {
-        elementValue = util_element.getPset(element, pset, { prop });
+        elementValue = getPset(element, pset, { prop });
         return this.compare(elementValue, comparison, value);
       } else if (((typeof pset === "string") && (prop instanceof RegExp))) {
-        elementProps = ((t: any) => (Object.keys(t ?? {}).length > 0) ? t : ({  }))(util_element.getPset(element, pset));
+        elementProps = ((t: any) => (Object.keys(t ?? {}).length > 0) ? t : ({  }))(getPset(element, pset));
         for ([elementProp, elementValue] of Object.entries<any>(elementProps)) {
           if (new RegExp("^(?:" + prop.source + ")", prop.flags).exec(elementProp)) {
             return this.compare(elementValue, comparison, value);
           }
         }
       } else if ((pset instanceof RegExp)) {
-        const elementPsets = util_element.getPsets(element);
+        const elementPsets = getPsets(element);
         for ([elementPset, elementProps] of Object.entries<any>(elementPsets)) {
           if (!(new RegExp("^(?:" + pset.source + ")", pset.flags).exec(elementPset))) {
             continue;
@@ -946,7 +946,7 @@ export class FacetTransformer extends lark.Transformer {
     let comparison: any, reference: any, references: any, result: any, value: any;
     [comparison, value] = args;
     const filterFunction = (element: ifcopenshell.EntityInstance): boolean => {
-      const references = util_classification.getReferences(element);
+      const references = getReferences(element);
       let result = ((references?.size ?? 0) > 0 ? false : null);
       for (const reference of references) {
         if (this.compare(reference.Name, comparison, value)) {
@@ -971,9 +971,9 @@ export class FacetTransformer extends lark.Transformer {
     let comparison: any, container: any, containers: any, result: any, value: any;
     [comparison, value] = args;
     const filterFunction = (element: ifcopenshell.EntityInstance): boolean => {
-      let container = util_element.getContainer(element);
+      let container = getContainer(element);
       if (!(container)) {
-        container = util_element.getAggregate(element);
+        container = getAggregate(element);
       }
       const containers = this.getContainerTree(container);
       let result = (containers.length > 0 ? false : null);
@@ -1051,7 +1051,7 @@ export class FacetTransformer extends lark.Transformer {
     }
     children = new Set<any>();
     for (parent of parents) {
-      Array.from<any>(new Set<any>(util_element.getDecomposition(parent))).forEach((v: any) => children.add(v));
+      Array.from<any>(new Set<any>(getDecomposition(parent))).forEach((v: any) => children.add(v));
     }
     const result = new Set<any>([...parents, ...children]);
     this.addDefaultElements();
@@ -1087,7 +1087,7 @@ export class FacetTransformer extends lark.Transformer {
         break;
       }
       tree.push(container);
-      container = util_element.getAggregate(container);
+      container = getAggregate(container);
     }
     for (const [i, item] of Array.from<any>(tree).entries()) {
       this.container_trees.set(item, tree.slice(i));

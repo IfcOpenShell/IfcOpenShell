@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment__map_alignment_segment from "../../api/alignment/_map_alignment_segment.js";
-import * as api_alignment_get_layout from "../../api/alignment/get_layout.js";
+import { _mapAlignmentSegment } from "../../api/alignment/_map_alignment_segment.js";
+import { getLayout } from "../../api/alignment/get_layout.js";
 import * as geom from "../../geom/index.js";
 import * as np from "numpy-ts";
 
@@ -15,8 +15,8 @@ export function _getSegmentEndpoint(file: ifcopenshell.File, segment: ifcopenshe
   file.beginTransaction();
   let curveSegment = segment;
   if (segment.isA("IfcAlignmentSegment")) {
-    const layout = api_alignment_get_layout.getLayout(segment);
-    const mappedSegments = api_alignment__map_alignment_segment._mapAlignmentSegment(file, layout, segment);
+    const layout = getLayout(segment);
+    const mappedSegments = _mapAlignmentSegment(file, layout, segment);
     curveSegment = ((mappedSegments[1] == null) ? mappedSegments[0] : mappedSegments[1]);
     if (layout.isA("IfcAlignmentVertical")) {
       const gc = file.create("IfcGradientCurve", { Segments: [curveSegment] });

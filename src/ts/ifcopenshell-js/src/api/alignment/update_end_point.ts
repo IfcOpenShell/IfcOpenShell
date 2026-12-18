@@ -2,17 +2,17 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment_add_zero_length_segment from "../../api/alignment/add_zero_length_segment.js";
-import * as api_alignment_has_zero_length_segment from "../../api/alignment/has_zero_length_segment.js";
-import * as util_placement from "../../util/placement.js";
+import { addZeroLengthSegment } from "../../api/alignment/add_zero_length_segment.js";
+import { hasZeroLengthSegment } from "../../api/alignment/has_zero_length_segment.js";
+import { getPlacement } from "../../util/placement.js";
 
 export function updateEndPoint(file: ifcopenshell.File, curve: ifcopenshell.EntityInstance): any {
   const expectedTypes = ["IfcGradientCurve", "IfcSegmentedReferenceCurve"];
   if (!(expectedTypes.includes(curve.isA()))) {
     throw new Error(`Expected entity type to be one of ${expectedTypes}, instead received '${curve.isA()}`);
   }
-  if (!(api_alignment_has_zero_length_segment.hasZeroLengthSegment(curve))) {
-    api_alignment_add_zero_length_segment.addZeroLengthSegment(file, curve);
+  if (!(hasZeroLengthSegment(curve))) {
+    addZeroLengthSegment(file, curve);
   }
   const zeroLengthSegment = curve.Segments.at(-1);
   if (!(curve.EndPoint)) {
@@ -22,7 +22,7 @@ export function updateEndPoint(file: ifcopenshell.File, curve: ifcopenshell.Enti
       curve.EndPoint = file.create("IfcAxis2Placement3D", { Location: file.create("IfcCartesianPoint", [[0.0, 0.0, 0.0]]), RefDirection: file.create("IfcDirection", [[1.0, 0.0, 0.0]]), Axis: file.create("IfcDirection", [[0.0, 0.0, 1.0]]) });
     }
   }
-  const p = util_placement.getPlacement({ placement: zeroLengthSegment.Placement }).copy();
+  const p = getPlacement({ placement: zeroLengthSegment.Placement }).copy();
   const x = Number((p.get([0, 3]) as number));
   const y = Number((p.get([1, 3]) as number));
   const z = Number((p.get([2, 3]) as number));

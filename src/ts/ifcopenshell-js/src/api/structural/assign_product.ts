@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_root_create_entity from "../../api/root/create_entity.js";
+import { createEntity } from "../../api/root/create_entity.js";
 
 export function assignProduct(file: ifcopenshell.File, relatingProduct: ifcopenshell.EntityInstance, relatedObject: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let rel: any;
@@ -18,7 +18,7 @@ export function assignProduct(file: ifcopenshell.File, relatingProduct: ifcopens
     rel.RelatedObjects = relatedObjects;
     return rel;
   }
-  rel = api_root_create_entity.createEntity(file, { ifcClass: "IfcRelAssignsToProduct" });
+  rel = createEntity(file, { ifcClass: "IfcRelAssignsToProduct" });
   rel.RelatingProduct = relatingProduct;
   rel.RelatedObjects = [relatedObject];
   return rel;

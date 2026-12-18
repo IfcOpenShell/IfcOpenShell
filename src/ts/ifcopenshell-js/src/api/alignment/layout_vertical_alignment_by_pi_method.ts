@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment_create_layout_segment from "../../api/alignment/create_layout_segment.js";
+import { createLayoutSegment } from "../../api/alignment/create_layout_segment.js";
 
 export function layoutVerticalAlignmentByPiMethod(file: ifcopenshell.File, layout: ifcopenshell.EntityInstance, vpoints: Array<Array<number>>, lengths: Array<number>): void {
   let designParameters: any, gradientLength: any, xPBG: any, xPFG: any, xPVI: any, yPBG: any, yPFG: any, yPVI: any;
@@ -26,14 +26,14 @@ export function layoutVerticalAlignmentByPiMethod(file: ifcopenshell.File, layou
     gradientLength = (dxBG - (length / 2.0));
     if ((0.001 < gradientLength)) {
       designParameters = file.create("IfcAlignmentVerticalSegment", { StartTag: null, EndTag: null, StartDistAlong: xPBG, HorizontalLength: gradientLength, StartHeight: yPBG, StartGradient: startSlope, EndGradient: startSlope, RadiusOfCurvature: null, PredefinedType: "CONSTANTGRADIENT" });
-      api_alignment_create_layout_segment.createLayoutSegment(file, layout, designParameters);
+      createLayoutSegment(file, layout, designParameters);
     }
     if ((0.0 < length)) {
       const k = ((endSlope - startSlope) / length);
       const xBVC = (xPVI - (length / 2.0));
       const yBVC = (yPVI - ((startSlope * length) / 2.0));
       designParameters = file.create("IfcAlignmentVerticalSegment", { StartTag: null, EndTag: null, StartDistAlong: xBVC, HorizontalLength: length, StartHeight: yBVC, StartGradient: startSlope, EndGradient: endSlope, RadiusOfCurvature: (1 / k), PredefinedType: "PARABOLICARC" });
-      api_alignment_create_layout_segment.createLayoutSegment(file, layout, designParameters);
+      createLayoutSegment(file, layout, designParameters);
     }
     xPBG = xEVC;
     yPBG = yEVC;
@@ -46,6 +46,6 @@ export function layoutVerticalAlignmentByPiMethod(file: ifcopenshell.File, layou
   gradientLength = dx;
   if ((0.001 < gradientLength)) {
     designParameters = file.create("IfcAlignmentVerticalSegment", { StartTag: null, EndTag: null, StartDistAlong: xPBG, HorizontalLength: gradientLength, StartHeight: yPBG, StartGradient: slope, EndGradient: slope, RadiusOfCurvature: null, PredefinedType: "CONSTANTGRADIENT" });
-    api_alignment_create_layout_segment.createLayoutSegment(file, layout, designParameters);
+    createLayoutSegment(file, layout, designParameters);
   }
 }

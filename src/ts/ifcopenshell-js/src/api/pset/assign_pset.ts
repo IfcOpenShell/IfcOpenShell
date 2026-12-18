@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 
 export function assignPset(file: ifcopenshell.File, products: Array<ifcopenshell.EntityInstance>, pset: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null {
   let product: any, productsOccurrences: any, productsTypes: any;
@@ -24,7 +24,7 @@ export function assignPset(file: ifcopenshell.File, products: Array<ifcopenshell
       const objs = new Set<any>([...new Set<any>(rel.RelatedObjects), ...productsOccurrences]);
       rel.RelatedObjects = Array.from<any>(objs);
     } else {
-      rel = file.create("IfcRelDefinesByProperties", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(file), "RelatedObjects": Array.from<any>(productsOccurrences), "RelatingPropertyDefinition": pset }) });
+      rel = file.create("IfcRelDefinesByProperties", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(file), "RelatedObjects": Array.from<any>(productsOccurrences), "RelatingPropertyDefinition": pset }) });
     }
   }
   for (product of productsTypes) {

@@ -2,11 +2,11 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_data from "../../util/data.js";
-import * as util_element from "../../util/element.js";
-import * as util_unit from "../../util/unit.js";
+import { Clipping as dataClipping } from "../../util/data.js";
+import { copy } from "../../util/element.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
-export function addWallRepresentation(file: ifcopenshell.File, context: ifcopenshell.EntityInstance, options: { length?: number; height?: number; directionSense?: string; offset?: number; thickness?: number; xAngle?: number; clippings?: Array<util_data.Clipping | { [key: string]: any }> | null; booleans?: Array<ifcopenshell.EntityInstance> | null; } = {}): ifcopenshell.EntityInstance {
+export function addWallRepresentation(file: ifcopenshell.File, context: ifcopenshell.EntityInstance, options: { length?: number; height?: number; directionSense?: string; offset?: number; thickness?: number; xAngle?: number; clippings?: Array<dataClipping | { [key: string]: any }> | null; booleans?: Array<ifcopenshell.EntityInstance> | null; } = {}): ifcopenshell.EntityInstance {
   let { length = 1.0, height = 3.0, directionSense = "POSITIVE", offset = 0.0, thickness = 0.2, xAngle = 0.0, clippings = null, booleans = null, } = options;
   const usecase = new Usecase();
   usecase.file = file;
@@ -18,10 +18,10 @@ export class Usecase {
   [key: string]: any;
   file!: ifcopenshell.File;
   unit_scale!: number;
-  execute(context: ifcopenshell.EntityInstance, length: number, height: number, directionSense: string, offset: number, thickness: number, xAngle: number, clippings: Array<util_data.Clipping | { [key: string]: any }>, booleans: Array<ifcopenshell.EntityInstance>): ifcopenshell.EntityInstance {
+  execute(context: ifcopenshell.EntityInstance, length: number, height: number, directionSense: string, offset: number, thickness: number, xAngle: number, clippings: Array<dataClipping | { [key: string]: any }>, booleans: Array<ifcopenshell.EntityInstance>): ifcopenshell.EntityInstance {
     let curve: any, extrusionDirection: any;
-    this.unit_scale = util_unit.calculateUnitScale(this.file);
-    const parsedClippings = clippings.map((c: any) => (util_data.Clipping.parse(c)));
+    this.unit_scale = calculateUnitScale(this.file);
+    const parsedClippings = clippings.map((c: any) => (dataClipping.parse(c)));
     length = this.convertSiToUnit(length);
     thickness = this.convertSiToUnit(thickness);
     thickness *= (1 / Math.cos(xAngle));
@@ -57,10 +57,10 @@ export class Usecase {
     return firstOperand;
   }
 
-  applyClippings(firstOperand: any, clippings: Array<ifcopenshell.EntityInstance | util_data.Clipping>): ifcopenshell.EntityInstance {
+  applyClippings(firstOperand: any, clippings: Array<ifcopenshell.EntityInstance | dataClipping>): ifcopenshell.EntityInstance {
     for (const clipping of Array.from<any>(clippings).reverse()) {
       if ((clipping instanceof ifcopenshell.EntityInstance)) {
-        const new_ = util_element.copy(this.file, clipping);
+        const new_ = copy(this.file, clipping);
         new_.FirstOperand = firstOperand;
         firstOperand = new_;
       } else {

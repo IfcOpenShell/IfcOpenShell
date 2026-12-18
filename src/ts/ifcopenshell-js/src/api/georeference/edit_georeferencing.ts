@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_pset_edit_pset from "../../api/pset/edit_pset.js";
-import * as util_element from "../../util/element.js";
+import { editPset } from "../../api/pset/edit_pset.js";
+import { getPset } from "../../util/element.js";
 
 export function editGeoreferencing(file: ifcopenshell.File, options: { coordinateOperation?: { [key: string]: any } | null; projectedCrs?: { [key: string]: any } | null; } = {}): void {
   let { coordinateOperation = null, projectedCrs = null, } = options;
@@ -14,7 +14,7 @@ export function editGeoreferencing(file: ifcopenshell.File, options: { coordinat
     }
     const project = projects[0];
     if (Object.keys(projectedCrs ?? {}).length > 0) {
-      if (Object.keys((crs = util_element.getPset(project, "ePSet_ProjectedCRS")) ?? {}).length > 0) {
+      if (Object.keys((crs = getPset(project, "ePSet_ProjectedCRS")) ?? {}).length > 0) {
         crs = file.byId(crs["id"]);
         for ([k, v] of Object.entries<any>(projectedCrs)) {
           if ((k === "Description")) {
@@ -25,11 +25,11 @@ export function editGeoreferencing(file: ifcopenshell.File, options: { coordinat
             v = file.create("IfcIdentifier", [v]);
           }
         }
-        api_pset_edit_pset.editPset(file, crs, { properties: projectedCrs });
+        editPset(file, crs, { properties: projectedCrs });
       }
     }
     if (Object.keys(coordinateOperation ?? {}).length > 0) {
-      if (Object.keys((conversion = util_element.getPset(project, "ePSet_MapConversion")) ?? {}).length > 0) {
+      if (Object.keys((conversion = getPset(project, "ePSet_MapConversion")) ?? {}).length > 0) {
         conversion = file.byId(conversion["id"]);
         for ([k, v] of Object.entries<any>(coordinateOperation)) {
           if (["XAxisAbscissa", "XAxisOrdinate", "Scale"].includes(k as any)) {
@@ -38,7 +38,7 @@ export function editGeoreferencing(file: ifcopenshell.File, options: { coordinat
             v = file.create("IfcLengthMeasure", [v]);
           }
         }
-        api_pset_edit_pset.editPset(file, conversion, { properties: coordinateOperation });
+        editPset(file, conversion, { properties: coordinateOperation });
       }
     }
     return null;

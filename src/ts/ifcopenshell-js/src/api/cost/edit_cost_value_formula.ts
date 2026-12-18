@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_cost_add_cost_value from "../../api/cost/add_cost_value.js";
-import * as util_cost from "../../util/cost.js";
+import { addCostValue } from "../../api/cost/add_cost_value.js";
+import { unserialiseCostValue } from "../../util/cost.js";
 
 export function editCostValueFormula(file: ifcopenshell.File, costValue: ifcopenshell.EntityInstance, formula: string): void {
   const usecase = new Usecase();
@@ -18,7 +18,7 @@ export class Usecase {
   execute(costValue: ifcopenshell.EntityInstance, formula: string): void {
     let data: any;
     try {
-      data = util_cost.unserialiseCostValue(formula, costValue);
+      data = unserialiseCostValue(formula, costValue);
     } catch (error) {
       return null;
     }
@@ -30,7 +30,7 @@ export class Usecase {
     let appliedValue: any, ifc: any;
     ifc = ((d: any, k: any) => (k in Object(d) ? d[k] : null))(data, "ifc");
     if (!(ifc)) {
-      ifc = api_cost_add_cost_value.addCostValue(this.file, parent);
+      ifc = addCostValue(this.file, parent);
     }
     if (Object.hasOwn(data as object, "AppliedValue")) {
       appliedValue = data["AppliedValue"];

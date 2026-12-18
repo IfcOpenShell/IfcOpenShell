@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeStructuralAnalysisModel(file: ifcopenshell.File, structuralAnalysisModel: ifcopenshell.EntityInstance): void {
   let history: any;
@@ -10,12 +10,12 @@ export function removeStructuralAnalysisModel(file: ifcopenshell.File, structura
     history = rel.OwnerHistory;
     file.remove(rel);
     if (history) {
-      util_element.removeDeep2(file, history);
+      removeDeep2(file, history);
     }
   }
   history = structuralAnalysisModel.OwnerHistory;
   file.remove(structuralAnalysisModel);
   if (history) {
-    util_element.removeDeep2(file, history);
+    removeDeep2(file, history);
   }
 }

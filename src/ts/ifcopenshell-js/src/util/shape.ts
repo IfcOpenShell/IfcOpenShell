@@ -5,9 +5,9 @@ import * as ifcopenshell from "../index.js";
 import * as tupleKeys from "../helpers/collections.js";
 import * as ndarray from "../helpers/ndarray.js";
 import * as np from "numpy-ts";
-import * as util_element from "../util/element.js";
-import * as util_placement from "../util/placement.js";
-import * as util_representation from "../util/representation.js";
+import { getMaterial } from "../util/element.js";
+import { getPlacement } from "../util/placement.js";
+import { getRepresentation, resolveRepresentation } from "../util/representation.js";
 
 export type AXIS_LITERAL = "X" | "Y" | "Z";
 
@@ -98,7 +98,7 @@ export function getElementBboxCentroid(element: ifcopenshell.EntityInstance, geo
   if ((!(element.ObjectPlacement) || !(element.ObjectPlacement.isA("IfcLocalPlacement")))) {
     return centroid.copy();
   }
-  const mat = util_placement.getPlacement({ placement: element.ObjectPlacement, shouldReturnSi: isSi });
+  const mat = getPlacement({ placement: element.ObjectPlacement, shouldReturnSi: isSi });
   return np.matmul(mat, ndarray.asarray([...centroid, 1.0])).slice("0:3");
 }
 
@@ -159,7 +159,7 @@ export function getElementVertices(element: ifcopenshell.EntityInstance, geometr
   if ((!(element.ObjectPlacement) || !(element.ObjectPlacement.isA("IfcLocalPlacement")))) {
     return verts;
   }
-  const mat = util_placement.getPlacement({ placement: element.ObjectPlacement, shouldReturnSi: isSi });
+  const mat = getPlacement({ placement: element.ObjectPlacement, shouldReturnSi: isSi });
   return np.delete(np.matmul(mat, np.hstack([verts, (np.ones([verts.shape[0], 1]) as np.NDArray)]).T).T, (-1), 1);
 }
 
@@ -284,7 +284,7 @@ export function getFootprintPerimeter(geometry: any): number {
 }
 
 export function getProfiles(element: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
-  const material = util_element.getMaterial(element, { shouldSkipUsage: true });
+  const material = getMaterial(element, { shouldSkipUsage: true });
   if ((material && material.isA("IfcMaterialProfileSet"))) {
     return material.MaterialProfiles.map((mp: any) => (mp.Profile));
   }
@@ -292,11 +292,11 @@ export function getProfiles(element: ifcopenshell.EntityInstance): Array<ifcopen
 }
 
 export function getExtrusions(element: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> | null {
-  let representation = util_representation.getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
+  let representation = getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
   if (!(representation)) {
     return null;
   }
-  representation = util_representation.resolveRepresentation(representation);
+  representation = resolveRepresentation(representation);
   const extrusions = [];
   for (let item of representation.Items) {
     while (true) {
@@ -315,11 +315,11 @@ export function getExtrusions(element: ifcopenshell.EntityInstance): Array<ifcop
 
 export function getBaseExtrusions(element: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> | null {
   let rep: any;
-  if (!((rep = util_representation.getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" })))) {
+  if (!((rep = getRepresentation(element, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" })))) {
     return null;
   }
   const extrusions = [];
-  for (let item of util_representation.resolveRepresentation(rep).Items) {
+  for (let item of resolveRepresentation(rep).Items) {
     while (item.isA("IfcBooleanResult")) {
       item = item.FirstOperand;
     }

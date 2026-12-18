@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_add_boolean from "../../api/geometry/add_boolean.js";
-import * as util_representation from "../../util/representation.js";
+import { addBoolean } from "../../api/geometry/add_boolean.js";
+import { guessType } from "../../util/representation.js";
 
 export function validateType(file: ifcopenshell.File, representation: ifcopenshell.EntityInstance, options: { preferredItem?: any; } = {}): boolean {
   let { preferredItem = null, } = options;
@@ -23,7 +23,7 @@ export function validateType(file: ifcopenshell.File, representation: ifcopenshe
     }
   }
   if (!(hasBoolean)) {
-    const result = util_representation.guessType(representation.Items);
+    const result = guessType(representation.Items);
     if (result) {
       representation.RepresentationType = result;
       return true;
@@ -45,10 +45,10 @@ export function validateType(file: ifcopenshell.File, representation: ifcopenshe
     remainingItems = remainingItems.filter((i: any) => (i !== preferredItem));
   }
   if (remainingItems.length > 0) {
-    api_geometry_add_boolean.addBoolean(file, preferredItem, remainingItems, { operator: "UNION" });
+    addBoolean(file, preferredItem, remainingItems, { operator: "UNION" });
     representation.Items = representation.Items.filter((i: any) => !remainingItems.includes(i));
   }
-  representation.RepresentationType = util_representation.guessType(representation.Items);
+  representation.RepresentationType = guessType(representation.Items);
   if ((representation.RepresentationType === "CSG")) {
     return true;
   }

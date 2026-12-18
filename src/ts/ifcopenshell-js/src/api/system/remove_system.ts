@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_pset_remove_pset from "../../api/pset/remove_pset.js";
-import * as util_element from "../../util/element.js";
+import { removePset } from "../../api/pset/remove_pset.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeSystem(file: ifcopenshell.File, system: ifcopenshell.EntityInstance): void {
   let history: any, inverse: any;
@@ -14,19 +14,19 @@ export function removeSystem(file: ifcopenshell.File, system: ifcopenshell.Entit
       continue;
     }
     if (inverse.isA("IfcRelDefinesByProperties")) {
-      api_pset_remove_pset.removePset(file, system, inverse.RelatingPropertyDefinition);
+      removePset(file, system, inverse.RelatingPropertyDefinition);
     } else if (inverse.isA("IfcRelAssignsToGroup")) {
       if ((inverse.RelatingGroup === system)) {
         history = inverse.OwnerHistory;
         file.remove(inverse);
         if (history) {
-          util_element.removeDeep2(file, history);
+          removeDeep2(file, history);
         }
       } else if ((inverse.RelatedObjects.length === 1)) {
         history = inverse.OwnerHistory;
         file.remove(inverse);
         if (history) {
-          util_element.removeDeep2(file, history);
+          removeDeep2(file, history);
         }
       }
     }
@@ -34,6 +34,6 @@ export function removeSystem(file: ifcopenshell.File, system: ifcopenshell.Entit
   history = system.OwnerHistory;
   file.remove(system);
   if (history) {
-    util_element.removeDeep2(file, history);
+    removeDeep2(file, history);
   }
 }

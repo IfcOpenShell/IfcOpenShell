@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeMaterial(file: ifcopenshell.File, material: ifcopenshell.EntityInstance): void {
   let props: any;
@@ -19,7 +19,7 @@ export function removeMaterial(file: ifcopenshell.File, material: ifcopenshell.E
       const history = inverse.OwnerHistory;
       file.remove(inverse);
       if (history) {
-        util_element.removeDeep2(file, history);
+        removeDeep2(file, history);
       }
     } else if (inverse.isA("IfcMaterialProperties")) {
       if ((file.schema() !== "IFC2X3")) {

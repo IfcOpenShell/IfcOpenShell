@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeResourceQuantity(file: ifcopenshell.File, resource: ifcopenshell.EntityInstance): void {
   const oldQuantity = resource.BaseQuantity;
   resource.BaseQuantity = null;
   if (oldQuantity) {
-    util_element.removeDeep2(file, oldQuantity);
+    removeDeep2(file, oldQuantity);
   }
 }

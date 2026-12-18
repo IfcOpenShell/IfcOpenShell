@@ -2,14 +2,14 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { getReferencedElements, removeDeep2 } from "../../util/element.js";
 
 export function removeReference(file: ifcopenshell.File, reference: ifcopenshell.EntityInstance, products: Array<ifcopenshell.EntityInstance>): void {
   let nonRootedProducts: any, product: any, referenceRels: any, rel: any, relatedObjects: any, rootedProducts: any;
   const isIfc2x3 = (file.schema() === "IFC2X3");
   let productsSet = new Set<any>(products);
-  const referenced = util_element.getReferencedElements(reference);
+  const referenced = getReferencedElements(reference);
   Array.from<any>(productsSet.difference(referenced)).forEach((v: any) => productsSet.delete(v));
   if (!((productsSet?.size ?? 0) > 0)) {
     return null;
@@ -36,12 +36,12 @@ export function removeReference(file: ifcopenshell.File, reference: ifcopenshell
       relatedObjects = ((other: Set<any>) => new Set<any>([...new Set<any>(rel.RelatedObjects)].filter((v: any) => !other.has(v))))(new Set<any>(rootedProducts));
       if ((relatedObjects?.size ?? 0) > 0) {
         rel.RelatedObjects = Array.from<any>(relatedObjects);
-        api_owner_update_owner_history.updateOwnerHistory(file, rel);
+        updateOwnerHistory(file, rel);
       } else {
         const history = rel.OwnerHistory;
         file.remove(rel);
         if (history) {
-          util_element.removeDeep2(file, history);
+          removeDeep2(file, history);
         }
       }
     }
@@ -65,7 +65,7 @@ export function removeReference(file: ifcopenshell.File, reference: ifcopenshell
       }
     }
   }
-  const referencedElements = util_element.getReferencedElements(reference);
+  const referencedElements = getReferencedElements(reference);
   if (!((referencedElements?.size ?? 0) > 0)) {
     file.remove(reference);
   }

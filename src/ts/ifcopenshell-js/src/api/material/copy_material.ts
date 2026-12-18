@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { copy, copyDeep } from "../../util/element.js";
 
 export function copyMaterial(file: ifcopenshell.File, material: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let new_: any;
@@ -36,10 +36,10 @@ export function copyMaterial(file: ifcopenshell.File, material: ifcopenshell.Ent
 
 export function _copyMaterialWithInverses(file: ifcopenshell.File, material: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let props: any;
-  const new_ = util_element.copy(file, material);
+  const new_ = copy(file, material);
   for (let inverse of file.getInverse(material)) {
     if (inverse.isA("IfcMaterialProperties")) {
-      inverse = util_element.copy(file, inverse);
+      inverse = copy(file, inverse);
       inverse.Material = new_;
       let propsAttribute = "Properties";
       if ((file.schema() === "IFC2X3")) {
@@ -54,11 +54,11 @@ export function _copyMaterialWithInverses(file: ifcopenshell.File, material: ifc
       }
       const copiedProps = [];
       for (const pset of props) {
-        copiedProps.push(util_element.copyDeep(file, pset));
+        copiedProps.push(copyDeep(file, pset));
       }
       (inverse[propsAttribute] = copiedProps);
     } else if (inverse.isA("IfcMaterialDefinitionRepresentation")) {
-      inverse = util_element.copyDeep(file, inverse, { exclude: ["IfcRepresentationContext", "IfcMaterial", "IfcPresentationStyle"] });
+      inverse = copyDeep(file, inverse, { exclude: ["IfcRepresentationContext", "IfcMaterial", "IfcPresentationStyle"] });
       inverse.RepresentedMaterial = new_;
     }
   }

@@ -2,14 +2,14 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_aggregate_unassign_object from "../../api/aggregate/unassign_object.js";
-import * as api_project_unassign_declaration from "../../api/project/unassign_declaration.js";
-import * as api_sequence_remove_task from "../../api/sequence/remove_task.js";
-import * as util_element from "../../util/element.js";
+import { unassignObject } from "../../api/aggregate/unassign_object.js";
+import { unassignDeclaration } from "../../api/project/unassign_declaration.js";
+import { removeTask } from "../../api/sequence/remove_task.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeWorkSchedule(file: ifcopenshell.File, workSchedule: ifcopenshell.EntityInstance): void {
   let history: any;
-  api_project_unassign_declaration.unassignDeclaration(file, [workSchedule], file.byType("IfcContext")[0]);
+  unassignDeclaration(file, [workSchedule], file.byType("IfcContext")[0]);
   if (workSchedule.Declares.length > 0) {
     for (const rel of workSchedule.Declares) {
       for (const workSchedule_ of rel.RelatedObjects) {
@@ -18,7 +18,7 @@ export function removeWorkSchedule(file: ifcopenshell.File, workSchedule: ifcope
     }
   }
   if (workSchedule.Decomposes.length > 0) {
-    api_aggregate_unassign_object.unassignObject(file, [workSchedule]);
+    unassignObject(file, [workSchedule]);
   }
   for (const inverse of file.getInverse(workSchedule)) {
     if (inverse.isA("IfcRelDefinesByObject")) {
@@ -26,7 +26,7 @@ export function removeWorkSchedule(file: ifcopenshell.File, workSchedule: ifcope
         history = inverse.OwnerHistory;
         file.remove(inverse);
         if (history) {
-          util_element.removeDeep2(file, history);
+          removeDeep2(file, history);
         }
       } else {
         const relatedObjects = Array.from<any>(inverse.RelatedObjects);
@@ -34,12 +34,12 @@ export function removeWorkSchedule(file: ifcopenshell.File, workSchedule: ifcope
         inverse.RelatedObjects = relatedObjects;
       }
     } else if (inverse.isA("IfcRelAssignsToControl")) {
-      inverse.RelatedObjects.filter((relatedObject: any) => relatedObject.isA("IfcTask")).map((relatedObject: any) => (api_sequence_remove_task.removeTask(file, relatedObject)));
+      inverse.RelatedObjects.filter((relatedObject: any) => relatedObject.isA("IfcTask")).map((relatedObject: any) => (removeTask(file, relatedObject)));
     }
   }
   history = workSchedule.OwnerHistory;
   file.remove(workSchedule);
   if (history) {
-    util_element.removeDeep2(file, history);
+    removeDeep2(file, history);
   }
 }

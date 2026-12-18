@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_geolocation from "../../util/geolocation.js";
+import { dms2dd } from "../../util/geolocation.js";
 
 export function bearing2dd(bearing: any): number {
   let angle: any, dms: any, sign: any;
@@ -59,7 +59,7 @@ export function bearing2dd(bearing: any): number {
     if (!(false)) throw new Error(String([cY, cX]));
   }
   try {
-    dms = util_geolocation.dms2dd(d, m, s, { us: ms });
+    dms = dms2dd(d, m, s, { us: ms });
   } catch (error) {
     throw new Error(errorMsg);
   }

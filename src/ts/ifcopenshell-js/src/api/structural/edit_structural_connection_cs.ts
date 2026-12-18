@@ -3,7 +3,7 @@
 import * as ifcopenshell from "../../index.js";
 
 import * as np from "numpy-ts";
-import * as util_shape_builder from "../../util/shape_builder.js";
+import { ifcSafeVectorType } from "../../util/shape_builder.js";
 
 export function editStructuralConnectionCs(file: ifcopenshell.File, structuralItem: ifcopenshell.EntityInstance, options: { axis?: Array<number> | any | np.NDArray; refDirection?: Array<number> | any | np.NDArray; } = {}): void {
   let { axis = [0.0, 0.0, 1.0], refDirection = [1.0, 0.0, 0.0], } = options;
@@ -17,11 +17,11 @@ export function editStructuralConnectionCs(file: ifcopenshell.File, structuralIt
   if (((currentAxis = ccs.Axis) && (file.getTotalInverses(currentAxis) === 1))) {
     file.remove(currentAxis);
   }
-  ccs.Axis = file.create("IfcDirection", [util_shape_builder.ifcSafeVectorType(axis)]);
+  ccs.Axis = file.create("IfcDirection", [ifcSafeVectorType(axis)]);
   if (((prevRefDirection = ccs.RefDirection) && (file.getTotalInverses(prevRefDirection) === 1))) {
     file.remove(prevRefDirection);
   }
-  ccs.RefDirection = file.create("IfcDirection", [util_shape_builder.ifcSafeVectorType(refDirection)]);
+  ccs.RefDirection = file.create("IfcDirection", [ifcSafeVectorType(refDirection)]);
 }
 
 export function _getReferencePoint(structuralItem: ifcopenshell.EntityInstance): [number, number, number] {

@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function connectPort(file: ifcopenshell.File, port1: ifcopenshell.EntityInstance, port2: ifcopenshell.EntityInstance, options: { direction?: string; element?: ifcopenshell.EntityInstance | null; } = {}): void {
   let { direction = "NOTDEFINED", element = null, } = options;
@@ -51,7 +51,7 @@ export class Usecase {
         history = rel.OwnerHistory;
         this.file.remove(rel);
         if (history) {
-          util_element.removeDeep2(this.file, history);
+          removeDeep2(this.file, history);
         }
       }
     }
@@ -60,7 +60,7 @@ export class Usecase {
         history = rel.OwnerHistory;
         this.file.remove(rel);
         if (history) {
-          util_element.removeDeep2(this.file, history);
+          removeDeep2(this.file, history);
         }
       }
     }
@@ -69,7 +69,7 @@ export class Usecase {
         history = rel.OwnerHistory;
         this.file.remove(rel);
         if (history) {
-          util_element.removeDeep2(this.file, history);
+          removeDeep2(this.file, history);
         }
       }
     }
@@ -78,7 +78,7 @@ export class Usecase {
         history = rel.OwnerHistory;
         this.file.remove(rel);
         if (history) {
-          util_element.removeDeep2(this.file, history);
+          removeDeep2(this.file, history);
         }
       }
     }
@@ -88,14 +88,14 @@ export class Usecase {
     if (port1.ConnectedTo.length > 0) {
       return null;
     }
-    this.file.create("IfcRelConnectsPorts", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: api_owner_create_owner_history.createOwnerHistory(this.file), RelatingPort: port1, RelatedPort: port2 });
+    this.file.create("IfcRelConnectsPorts", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: createOwnerHistory(this.file), RelatingPort: port1, RelatedPort: port2 });
   }
 
   setConnectedFrom(port1: ifcopenshell.EntityInstance, port2: ifcopenshell.EntityInstance): void {
     if (port1.ConnectedFrom.length > 0) {
       return null;
     }
-    this.file.create("IfcRelConnectsPorts", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: api_owner_create_owner_history.createOwnerHistory(this.file), RelatingPort: port2, RelatedPort: port1 });
+    this.file.create("IfcRelConnectsPorts", { GlobalId: ifcopenshell.guid.new(), OwnerHistory: createOwnerHistory(this.file), RelatingPort: port2, RelatedPort: port1 });
   }
 
   purgeConnectedTo(port1: ifcopenshell.EntityInstance): void {
@@ -103,7 +103,7 @@ export class Usecase {
       const history = rel.OwnerHistory;
       this.file.remove(rel);
       if (history) {
-        util_element.removeDeep2(this.file, history);
+        removeDeep2(this.file, history);
       }
     }
   }
@@ -113,7 +113,7 @@ export class Usecase {
       const history = rel.OwnerHistory;
       this.file.remove(rel);
       if (history) {
-        util_element.removeDeep2(this.file, history);
+        removeDeep2(this.file, history);
       }
     }
   }

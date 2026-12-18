@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { getType } from "../../util/element.js";
 
 export function editAttributes(file: ifcopenshell.File, product: ifcopenshell.EntityInstance, attributes: { [key: string]: any }): void {
   let elementType: any, objectType: any, predefinedType: any;
@@ -22,7 +22,7 @@ export function editAttributes(file: ifcopenshell.File, product: ifcopenshell.En
         product.PredefinedType = "USERDEFINED";
       }
     } else if (((objectType = getattrSafe(product, "ObjectType")) !== undefined)) {
-      const relatingType = util_element.getType(product);
+      const relatingType = getType(product);
       if ((relatingType && !["NOTDEFINED", null].includes(relatingType.PredefinedType))) {
         product.ObjectType = null;
         product.PredefinedType = null;
@@ -34,6 +34,6 @@ export function editAttributes(file: ifcopenshell.File, product: ifcopenshell.En
     }
   }
   if (("OwnerHistory" in Object(product))) {
-    api_owner_update_owner_history.updateOwnerHistory(file, product);
+    updateOwnerHistory(file, product);
   }
 }

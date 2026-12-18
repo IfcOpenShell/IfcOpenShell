@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
-import * as api_pset_assign_pset from "../../api/pset/assign_pset.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
+import { assignPset } from "../../api/pset/assign_pset.js";
 
 export function addPset(file: ifcopenshell.File, product: ifcopenshell.EntityInstance, name: string, options: { ifc2x3Subclass?: string; } = {}): ifcopenshell.EntityInstance {
   let { ifc2x3Subclass = null, } = options;
@@ -15,8 +15,8 @@ export function addPset(file: ifcopenshell.File, product: ifcopenshell.EntityIns
         return rel.RelatingPropertyDefinition;
       }
     }
-    pset = file.create("IfcPropertySet", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(file), "Name": name }) });
-    api_pset_assign_pset.assignPset(file, [product], pset);
+    pset = file.create("IfcPropertySet", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(file), "Name": name }) });
+    assignPset(file, [product], pset);
     return pset;
   } else if (product.isA("IfcTypeObject")) {
     for (definition of (product.HasPropertySets ?? [])) {
@@ -24,8 +24,8 @@ export function addPset(file: ifcopenshell.File, product: ifcopenshell.EntityIns
         return definition;
       }
     }
-    pset = file.create("IfcPropertySet", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(file), "Name": name }) });
-    api_pset_assign_pset.assignPset(file, [product], pset);
+    pset = file.create("IfcPropertySet", { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(file), "Name": name }) });
+    assignPset(file, [product], pset);
     return pset;
   } else if ((product.isA("IfcMaterialDefinition") || product.isA("IfcMaterial"))) {
     kwargs = ({ "Material": product });

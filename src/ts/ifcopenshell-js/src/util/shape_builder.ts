@@ -6,10 +6,10 @@ import * as tupleKeys from "../helpers/collections.js";
 import * as derived from "../helpers/derived.js";
 import * as ndarray from "../helpers/ndarray.js";
 import * as np from "numpy-ts";
-import * as util_element from "../util/element.js";
-import * as util_placement from "../util/placement.js";
-import * as util_representation from "../util/representation.js";
-import * as util_unit from "../util/unit.js";
+import { copyDeep, getMaterial } from "../util/element.js";
+import { getPlacement } from "../util/placement.js";
+import { getContext, guessType } from "../util/representation.js";
+import { calculateUnitScale } from "../util/unit.js";
 
 export const PRECISION: any = 1e-05;
 
@@ -505,7 +505,7 @@ export class ShapeBuilder {
     processedObjects = [];
     for (let c of curveOrItem) {
       if (createCopy) {
-        c = util_element.copyDeep(this.file, c);
+        c = copyDeep(this.file, c);
       }
       if (["IfcIndexedPolyCurve", "IfcPolyline"].includes(c.isA())) {
         let coords = this.getPolylineCoords(c);
@@ -555,7 +555,7 @@ export class ShapeBuilder {
     processedObjects = [];
     for (let c of curveOrItem) {
       if (createCopy) {
-        c = util_element.copyDeep(this.file, c);
+        c = copyDeep(this.file, c);
       }
       if (["IfcIndexedPolyCurve", "IfcPolyline"].includes(c.isA())) {
         const originalCoords = this.getPolylineCoords(c);
@@ -756,7 +756,7 @@ export class ShapeBuilder {
     processedObjects = [];
     for (const curveOrItemEl of curveOrItem) {
       for (mirrorAxes of mirrorAxesData) {
-        const c = (createCopy ? util_element.copyDeep(this.file, curveOrItemEl) : curveOrItemEl);
+        const c = (createCopy ? copyDeep(this.file, curveOrItemEl) : curveOrItemEl);
         if (["IfcIndexedPolyCurve", "IfcPolyline"].includes(c.isA())) {
           const originalCoords = this.getPolylineCoords(c);
           invertedPlacementMatrix = ((placementMatrix != null) ? np.linalg.inv(np.ascontiguousarray(placementMatrix)) : null);
@@ -780,7 +780,7 @@ export class ShapeBuilder {
           newPosition = this.mirror2dPoint(basePosition, { mirrorAxes, mirrorPoint });
           c.Position.Location.Coordinates = ifcSafeVectorType(newPosition);
         } else if (c.isA("IfcExtrudedAreaSolid")) {
-          const placementMatrix_ = util_placement.getPlacement({ placement: c.Position }).slice(":3", ":3");
+          const placementMatrix_ = getPlacement({ placement: c.Position }).slice(":3", ":3");
           basePosition = c.Position.Location.Coordinates;
           newPosition = this.mirror2dPoint(basePosition[npXY], { mirrorAxes, mirrorPoint });
           newPosition = npTo3d(newPosition, { z: basePosition[npZ] });
@@ -867,13 +867,13 @@ export class ShapeBuilder {
       items = [items];
     }
     if (!(representationType)) {
-      representationType = util_representation.guessType(items);
+      representationType = guessType(items);
     }
     return this.file.create((["Vertex", "Edge", "Path", "Face", "Shell"].includes(representationType as any) ? "IfcTopologyRepresentation" : "IfcShapeRepresentation"), { ContextOfItems: context, RepresentationIdentifier: context.ContextIdentifier, RepresentationType: representationType, Items: items });
   }
 
   deepCopy(element: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
-    return util_element.copyDeep(this.file, element);
+    return copyDeep(this.file, element);
   }
 
   extrudeKwargs(axis: string): { [key: string]: [number, number, number] } {
@@ -1113,7 +1113,7 @@ export class ShapeBuilder {
     let { angle = 30.0, profileOffset = [0.0, 0.0], } = options;
     let angles: any, circleProfile: any, dim: any, endPoints: any, faces: any, i: any, material: any, offsets: any, points: any, rectProfile: any, startPoints: any, verts: any;
     const getProfile = (element: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null => {
-      const material = util_element.getMaterial(element, { shouldSkipUsage: true });
+      const material = getMaterial(element, { shouldSkipUsage: true });
       if ((material && material.isA("IfcMaterialProfileSet") && (material.MaterialProfiles.length === 1))) {
         return material.MaterialProfiles[0].Profile;
       }
@@ -1223,7 +1223,7 @@ export class ShapeBuilder {
     }
     const faceSet = this.polygonalFaceSet(points, faces);
     transitionItems.push(faceSet);
-    const body = util_representation.getContext(this.file, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
+    const body = getContext(this.file, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
     if (!(body)) throw new Error("AssertionError: body");
     const representation = this.getRepresentation(body, transitionItems, { representationType: "Tessellation" });
     const transitionData: any = ({ "start_length": startLength, "end_length": endLength, "angle": angle, "profile_offset": profileOffset, "transition_length": transitionLength, "full_transition_length": ((startLength + transitionLength) + endLength) });
@@ -1374,7 +1374,7 @@ export class ShapeBuilder {
   mepBendShape(segment: any, startLength: number, endLength: number, angle: number, radius: number, bendVector: VectorType, flipZAxis: boolean): [ifcopenshell.EntityInstance, { [key: string]: any }] {
     let angles: any, arcPoints: any, bend: any, bendPath: any, extrusionKwargs: any, innerPoints: any, material: any, offset: any, outerPoints: any, outerR: any, points: any, polylinePoints: any, profile: any, profileCurve: any, r: any, repItems: any, tangent: any, thetaSegments: any, xAxis: any;
     const getProfile = (element: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance | null => {
-      const material = util_element.getMaterial(element, { shouldSkipUsage: true });
+      const material = getMaterial(element, { shouldSkipUsage: true });
       if ((material && material.isA("IfcMaterialProfileSet") && (material.MaterialProfiles.length === 1))) {
         return material.MaterialProfiles[0].Profile;
       }
@@ -1391,7 +1391,7 @@ export class ShapeBuilder {
     };
 
     const npZ = 2;
-    const siConversion = util_unit.calculateUnitScale(this.file);
+    const siConversion = calculateUnitScale(this.file);
     profile = getProfile(segment);
     if (!(profile)) throw new Error("AssertionError: profile");
     const isCircularProfile = profile.isA("IfcCircleProfileDef");
@@ -1475,7 +1475,7 @@ export class ShapeBuilder {
       extrudeKwargs["position_x_axis"] = xAxis;
       repItems.push(this.extrude(profile, { magnitude: endLength, position: endPosition, ...{ ...tupleKeys.keywords(extrudeKwargs, []) } }));
     }
-    const body = util_representation.getContext(this.file, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
+    const body = getContext(this.file, "Model", { subcontext: "Body", targetView: "MODEL_VIEW" });
     if (!(body)) throw new Error("AssertionError: body");
     const rep = this.getRepresentation(body, repItems);
     const bendData: any = ({ "start_length": startLength, "end_length": endLength, "radius": radius, "angle": ((v: number) => v * 180 / Math.PI)(theta), "lateral_axis": lateralAxis, "lateral_sign": lateralSign, "z_axis_sign": (flipZAxis ? (-1) : 1), "main_profile_dimension": (profileDim.get([lateralAxis]) as number) });

@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_element from "../../util/element.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeStructuralConnectionCondition(file: ifcopenshell.File, relation: ifcopenshell.EntityInstance): void {
   let condition: any;
@@ -12,6 +12,6 @@ export function removeStructuralConnectionCondition(file: ifcopenshell.File, rel
   const history = relation.OwnerHistory;
   file.remove(relation);
   if (history) {
-    util_element.removeDeep2(file, history);
+    removeDeep2(file, history);
   }
 }

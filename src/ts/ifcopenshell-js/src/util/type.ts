@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as util_schema from "../util/schema.js";
+import { getSubtypes, getSupertypes, isA } from "../util/schema.js";
 
 export type ApplicableOccurrence = { ifc_class: string; predefined_type: string | null; }; export const ApplicableOccurrence = (ifcClass: string, predefinedType: string | null): ApplicableOccurrence => ({ ifc_class: ifcClass, predefined_type: predefinedType });
 
@@ -38,7 +38,7 @@ export function getSameNamedTypes(schema: any, name: string): Array<any> {
     } catch (error) {
       continue;
     }
-    if (util_schema.isA(declaration, "IfcTypeObject")) {
+    if (isA(declaration, "IfcTypeObject")) {
       declarations.push(declaration);
     }
   }
@@ -49,16 +49,16 @@ export function getApplicableSchemaTypes(schema: any, declaration: any): Array<s
   let ancestor: any, typeDeclaration: any;
   const rules = getCorrectTypeAssignedRules(schema.name());
   const occurrenceClass = declaration.name();
-  const ancestors = util_schema.getSupertypes(declaration);
+  const ancestors = getSupertypes(declaration);
   for (ancestor of [...[declaration], ...ancestors]) {
     if (Object.hasOwn(rules as object, ancestor.name())) {
       typeDeclaration = schema.declarationByName(rules[ancestor.name()]);
-      return util_schema.getSubtypes(typeDeclaration).map((d: any) => (d.name()));
+      return getSubtypes(typeDeclaration).map((d: any) => (d.name()));
     }
   }
   const types = [];
   for (typeDeclaration of getSameNamedTypes(schema, occurrenceClass)) {
-    types.push(...(util_schema.getSubtypes(typeDeclaration).map((d: any) => (d.name())) as any));
+    types.push(...(getSubtypes(typeDeclaration).map((d: any) => (d.name())) as any));
   }
   for (ancestor of ancestors) {
     const genericTypes = getSameNamedTypes(schema, ancestor.name()).filter((d: any) => !(d.asEntity().isAbstract())).map((d: any) => (d.name()));
@@ -81,7 +81,7 @@ export function getTypeMapsUncached(schemaName: string): [{ [key: string]: Array
   let declaration: any, entity: any, typeClass: any, typeToEntityMap: any, types: any;
   const schema: any = ifcopenshell.schemaByName(schemaName);
   const rules = getCorrectTypeAssignedRules(schema.name());
-  const entityToTypeMap: any = Object.fromEntries(Array.from<any>(util_schema.getSubtypes(schema.declarationByName("IfcObject"))).map((declaration: any) => [declaration.name(), getApplicableSchemaTypes(schema, declaration)]));
+  const entityToTypeMap: any = Object.fromEntries(Array.from<any>(getSubtypes(schema.declarationByName("IfcObject"))).map((declaration: any) => [declaration.name(), getApplicableSchemaTypes(schema, declaration)]));
   function isPrimary(entity: string, typeClass: string): boolean {
     return (((rules[entity] ?? null) === typeClass) || new Set<any>(Array.from<any>(getSameNamedTypes(schema, entity)).map((d: any) => (d.name()))).has(typeClass));
   }

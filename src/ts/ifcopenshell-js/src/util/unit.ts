@@ -2,12 +2,12 @@
 
 import * as ifcopenshell from "../index.js";
 
-import * as api_georeference_edit_georeferencing from "../api/georeference/edit_georeferencing.js";
-import * as api_unit_add_conversion_based_unit from "../api/unit/add_conversion_based_unit.js";
-import * as api_unit_add_si_unit from "../api/unit/add_si_unit.js";
-import * as api_unit_assign_unit from "../api/unit/assign_unit.js";
-import * as util_element from "../util/element.js";
-import * as util_geolocation from "../util/geolocation.js";
+import { editGeoreferencing } from "../api/georeference/edit_georeferencing.js";
+import { addConversionBasedUnit } from "../api/unit/add_conversion_based_unit.js";
+import { addSiUnit } from "../api/unit/add_si_unit.js";
+import { assignUnit } from "../api/unit/assign_unit.js";
+import { getPset, removeDeep2 } from "../util/element.js";
+import { getHelmertTransformationParameters } from "../util/geolocation.js";
 
 export type DimensionalExponents = [number, number, number, number, number, number, number];
 
@@ -565,13 +565,13 @@ export function convertFileLengthUnits(ifcFile: ifcopenshell.File, options: { ta
   const filePatched = ifcopenshell.File.fromString(ifcFile.toString());
   const oldLength = getProjectUnit(filePatched, "LENGTHUNIT");
   if (siUnit) {
-    newLength = api_unit_add_si_unit.addSiUnit(filePatched, { unitType: "LENGTHUNIT", prefix });
+    newLength = addSiUnit(filePatched, { unitType: "LENGTHUNIT", prefix });
   } else {
     targetUnits = targetUnits.toLowerCase();
     if (((imperialTypes[targetUnits] ?? null) !== "LENGTHUNIT")) {
       throw new Error(`Couldn't identify target units "${targetUnits}". The method supports singular unit names like "CENTIMETER", "METER", "FOOT", etc.`);
     }
-    newLength = api_unit_add_conversion_based_unit.addConversionBasedUnit(filePatched, { name: targetUnits });
+    newLength = addConversionBasedUnit(filePatched, { name: targetUnits });
   }
   function convertValue(value: FloatOrSequenceOfFloats): any {
     if (!((Array.isArray(value)))) {
@@ -594,17 +594,17 @@ export function convertFileLengthUnits(ifcFile: ifcopenshell.File, options: { ta
     }
   }
   let hasMapUnit = false;
-  if ((((ifcFile.schema() === "IFC2X3") && Object.keys((crs = util_element.getPset(ifcFile.byType("IfcProject")[0], "ePSet_ProjectedCRS")) ?? {}).length > 0 && ((crs["MapUnit"] ?? null) != null)) || ((ifcFile.schema() !== "IFC2X3") && (crss = ifcFile.byType("IfcProjectedCRS")).length > 0 && crss[0].MapUnit))) {
+  if ((((ifcFile.schema() === "IFC2X3") && Object.keys((crs = getPset(ifcFile.byType("IfcProject")[0], "ePSet_ProjectedCRS")) ?? {}).length > 0 && ((crs["MapUnit"] ?? null) != null)) || ((ifcFile.schema() !== "IFC2X3") && (crss = ifcFile.byType("IfcProjectedCRS")).length > 0 && crss[0].MapUnit))) {
     hasMapUnit = true;
   }
   if (hasMapUnit) {
-    const parameters = util_geolocation.getHelmertTransformationParameters(ifcFile);
-    api_georeference_edit_georeferencing.editGeoreferencing(filePatched, { coordinateOperation: ({ "Eastings": parameters.e, "Northings": parameters.n, "OrthogonalHeight": parameters.h, "Scale": (parameters.scale / convertValue(1)) }) });
+    const parameters = getHelmertTransformationParameters(ifcFile);
+    editGeoreferencing(filePatched, { coordinateOperation: ({ "Eastings": parameters.e, "Northings": parameters.n, "OrthogonalHeight": parameters.h, "Scale": (parameters.scale / convertValue(1)) }) });
   }
   const unitAssignment = getUnitAssignment(filePatched);
   unitAssignment.Units = [newLength, ...Array.from<any>(unitAssignment.Units).filter((u: any) => (("UnitType" in Object(u) ? u["UnitType"] : null) !== newLength.UnitType))];
   if (!(filePatched.getTotalInverses(oldLength))) {
-    util_element.removeDeep2(filePatched, oldLength);
+    removeDeep2(filePatched, oldLength);
   }
   return filePatched;
 }
@@ -620,9 +620,9 @@ export function convertFileUnits(ifcFile: ifcopenshell.File, unitType: string, n
   const filePatched = ifcopenshell.File.fromString(ifcFile.toString());
   const oldUnit = getProjectUnit(filePatched, unitType);
   if (unitNames.includes(name.toUpperCase())) {
-    newUnit = api_unit_add_si_unit.addSiUnit(filePatched, { unitType, prefix });
+    newUnit = addSiUnit(filePatched, { unitType, prefix });
   } else if (((imperialTypes[name] ?? null) === unitType)) {
-    newUnit = api_unit_add_conversion_based_unit.addConversionBasedUnit(filePatched, { name });
+    newUnit = addConversionBasedUnit(filePatched, { name });
   } else {
     throw new Error(`Couldn't identify ${unitType} "${name}".`);
   }
@@ -659,12 +659,12 @@ export function convertFileUnits(ifcFile: ifcopenshell.File, unitType: string, n
     }
   }
   if (!((unitAssignment = getUnitAssignment(filePatched)))) {
-    api_unit_assign_unit.assignUnit(filePatched, { units: [newUnit] });
+    assignUnit(filePatched, { units: [newUnit] });
     return filePatched;
   }
   unitAssignment.Units = [newUnit, ...Array.from<any>(unitAssignment.Units).filter((u: any) => (("UnitType" in Object(u) ? u["UnitType"] : null) !== unitType))];
   if ((oldUnit && !(filePatched.getTotalInverses(oldUnit)))) {
-    util_element.removeDeep2(filePatched, oldUnit);
+    removeDeep2(filePatched, oldUnit);
   }
   return filePatched;
 }

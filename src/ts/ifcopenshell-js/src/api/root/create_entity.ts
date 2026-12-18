@@ -2,7 +2,7 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_create_owner_history from "../../api/owner/create_owner_history.js";
+import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 
 export function createEntity(file: ifcopenshell.File, options: { ifcClass?: string; predefinedType?: string; name?: string; } = {}): ifcopenshell.EntityInstance {
   let { ifcClass = "IfcBuildingElementProxy", predefinedType = null, name = null, } = options;
@@ -17,7 +17,7 @@ export class Usecase {
   file!: ifcopenshell.File;
   execute(ifcClass: string, options: { predefinedType?: string; name?: string; } = {}): ifcopenshell.EntityInstance {
     let { predefinedType = null, name = null, } = options;
-    const element = this.file.create(ifcClass, { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": api_owner_create_owner_history.createOwnerHistory(this.file) }) });
+    const element = this.file.create(ifcClass, { ...({ "GlobalId": ifcopenshell.guid.new(), "OwnerHistory": createOwnerHistory(this.file) }) });
     element.Name = (name || null);
     if (predefinedType) {
       if (("PredefinedType" in Object(element))) {

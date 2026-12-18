@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_style_assign_representation_styles from "../../api/style/assign_representation_styles.js";
-import * as util_element from "../../util/element.js";
+import { assignRepresentationStyles } from "../../api/style/assign_representation_styles.js";
+import { getElementsByMaterial, getShapeAspects } from "../../util/element.js";
 
 export function assignMaterialStyle(file: ifcopenshell.File, material: ifcopenshell.EntityInstance, style: ifcopenshell.EntityInstance, context: ifcopenshell.EntityInstance, options: { shouldUsePresentationStyleAssignment?: boolean; } = {}): void {
   let { shouldUsePresentationStyleAssignment = false, } = options;
@@ -36,17 +36,17 @@ export class Usecase {
     if (!(materialConstituentsNames.length > 0)) {
       return null;
     }
-    const elements = util_element.getElementsByMaterial(this.file, material);
+    const elements = getElementsByMaterial(this.file, material);
     let shapeAspects = [];
     for (const element of elements) {
-      shapeAspects.push(...util_element.getShapeAspects(element));
+      shapeAspects.push(...getShapeAspects(element));
     }
     for (const shapeAspect of shapeAspects) {
       if (!materialConstituentsNames.includes(shapeAspect.Name)) {
         continue;
       }
       for (const rep of shapeAspect.ShapeRepresentations) {
-        api_style_assign_representation_styles.assignRepresentationStyles(this.file, rep, [this.item_style]);
+        assignRepresentationStyles(this.file, rep, [this.item_style]);
       }
     }
   }

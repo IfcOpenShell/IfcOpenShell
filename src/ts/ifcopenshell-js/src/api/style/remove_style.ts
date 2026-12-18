@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_style_remove_surface_style from "../../api/style/remove_surface_style.js";
-import * as util_element from "../../util/element.js";
+import { removeSurfaceStyle } from "../../api/style/remove_surface_style.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function removeStyle(file: ifcopenshell.File, style: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -22,11 +22,11 @@ export class Usecase {
     const ifcClass = style.isA();
     if ((ifcClass === "IfcSurfaceStyle")) {
       for (style_ of style.Styles) {
-        api_style_remove_surface_style.removeSurfaceStyle(this.file, style_);
+        removeSurfaceStyle(this.file, style_);
       }
     } else if ((ifcClass === "IfcFillAreaStyle")) {
       for (style_ of style.FillStyles) {
-        util_element.removeDeep2(this.file, style_, { alsoConsider: [style], doNotDelete: Array.from<any>(doNotDelete) });
+        removeDeep2(this.file, style_, { alsoConsider: [style], doNotDelete: Array.from<any>(doNotDelete) });
       }
     }
     this.file.remove(style);
@@ -68,7 +68,7 @@ export class Usecase {
         this.execute(inverse, { doNotDelete: [fillAreaStyleHatching, style] });
       }
     }
-    util_element.removeDeep2(this.file, fillAreaStyleHatching, { doNotDelete: [style] });
+    removeDeep2(this.file, fillAreaStyleHatching, { doNotDelete: [style] });
   }
 
 }

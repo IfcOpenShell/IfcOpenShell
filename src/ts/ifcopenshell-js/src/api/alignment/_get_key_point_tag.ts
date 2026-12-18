@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as util_alignment from "../../util/alignment.js";
+import { stationAsString } from "../../util/alignment.js";
 
 export function _getKeyPointTag(file: ifcopenshell.File, label: string, station: number): string {
-  return `${util_alignment.stationAsString(file, station)} (${label})`;
+  return `${stationAsString(file, station)} (${label})`;
 }

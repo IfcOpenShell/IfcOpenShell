@@ -2,9 +2,9 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_alignment__get_cant_segment from "../../api/alignment/_get_cant_segment.js";
+import { _getCantSegment } from "../../api/alignment/_get_cant_segment.js";
 import * as geom from "../../geom/index.js";
-import * as util_unit from "../../util/unit.js";
+import { calculateUnitScale } from "../../util/unit.js";
 
 export const SPIRALS: any = ["CLOTHOID", "CUBIC", "HELMERTCURVE", "BLOSSCURVE", "COSINECURVE", "SINECURVE"];
 
@@ -27,7 +27,7 @@ export function _mapLine(file: ifcopenshell.File, designParameters: ifcopenshell
   const startPoint = designParameters.StartPoint;
   let startDirection = designParameters.StartDirection;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   const parentCurve = file.create("IfcLine", { Pnt: file.create("IfcCartesianPoint", { Coordinates: [0.0, 0.0] }), Dir: file.create("IfcVector", { Orientation: file.create("IfcDirection", { DirectionRatios: [1.0, 0.0] }), Magnitude: 1.0 }) });
@@ -40,7 +40,7 @@ export function _mapCircularArc(file: ifcopenshell.File, designParameters: ifcop
   let startDirection = designParameters.StartDirection;
   const startRadius = designParameters.StartRadiusOfCurvature;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   const parentCurve = file.create("IfcCircle", { Position: file.create("IfcAxis2Placement2D", { Location: file.create("IfcCartesianPoint", [[0.0, 0.0]]), RefDirection: file.create("IfcDirection", [[1.0, 0.0]]) }), Radius: Math.abs(startRadius) });
@@ -55,7 +55,7 @@ export function _mapClothoid(file: ifcopenshell.File, designParameters: ifcopens
   const startRadius = designParameters.StartRadiusOfCurvature;
   const endRadius = designParameters.EndRadiusOfCurvature;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   const f = _getCurveFactor(designParameters);
@@ -76,7 +76,7 @@ export function _mapCubic(file: ifcopenshell.File, designParameters: ifcopenshel
   const startRadius = designParameters.StartRadiusOfCurvature;
   const endRadius = designParameters.EndRadiusOfCurvature;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   let offset = 0.0;
@@ -107,7 +107,7 @@ export function _mapHelmertCurve(file: ifcopenshell.File, designParameters: ifco
   const startRadius = designParameters.StartRadiusOfCurvature;
   const endRadius = designParameters.EndRadiusOfCurvature;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   const f = _getCurveFactor(designParameters);
@@ -142,7 +142,7 @@ export function _mapBlossCurve(file: ifcopenshell.File, designParameters: ifcope
   let startDirection = designParameters.StartDirection;
   const startRadius = designParameters.StartRadiusOfCurvature;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   const f = _getCurveFactor(designParameters);
@@ -164,7 +164,7 @@ export function _mapCosineCurve(file: ifcopenshell.File, designParameters: ifcop
   let startDirection = designParameters.StartDirection;
   const startRadius = designParameters.StartRadiusOfCurvature;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   const f = _getCurveFactor(designParameters);
@@ -182,7 +182,7 @@ export function _mapSineCurve(file: ifcopenshell.File, designParameters: ifcopen
   let startDirection = designParameters.StartDirection;
   const startRadius = designParameters.StartRadiusOfCurvature;
   const length = designParameters.SegmentLength;
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
   const f = _getCurveFactor(designParameters);
@@ -205,10 +205,10 @@ export function _mapVienneseBend(file: ifcopenshell.File, segment: ifcopenshell.
   const startRadius = designParameters.StartRadiusOfCurvature;
   const length = designParameters.SegmentLength;
   const gravityCenterlineHeight = ((designParameters.GravityCenterLineHeight != null) ? designParameters.GravityCenterLineHeight : 0.0);
-  const angleUnitScale = util_unit.calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
+  const angleUnitScale = calculateUnitScale(file, { unitType: "PLANEANGLEUNIT" });
   startDirection *= angleUnitScale;
   const transition = "DISCONTINUOUS";
-  const cantSegment = api_alignment__get_cant_segment._getCantSegment(segment);
+  const cantSegment = _getCantSegment(segment);
   if (cantSegment) {
     startCantLeft = cantSegment.DesignParameters.StartCantLeft;
     endCantLeft = (cantSegment.DesignParameters.EndCantLeft ? cantSegment.DesignParameters.EndCantLeft : 0.0);

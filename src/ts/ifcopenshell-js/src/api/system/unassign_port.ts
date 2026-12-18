@@ -2,8 +2,8 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_owner_update_owner_history from "../../api/owner/update_owner_history.js";
-import * as util_element from "../../util/element.js";
+import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
+import { removeDeep2 } from "../../util/element.js";
 
 export function unassignPort(file: ifcopenshell.File, element: ifcopenshell.EntityInstance, port: ifcopenshell.EntityInstance): void {
   const usecase = new Usecase();
@@ -27,14 +27,14 @@ export class Usecase {
           const history = rel.OwnerHistory;
           this.file.remove(rel);
           if (history) {
-            util_element.removeDeep2(this.file, history);
+            removeDeep2(this.file, history);
           }
           return null;
         }
         const relatedObjects = ((t: any) => ((t?.size ?? 0) > 0) ? t : new Set<any>())(new Set<any>(rel.RelatedObjects));
         relatedObjects.delete(port);
         rel.RelatedObjects = Array.from<any>(relatedObjects);
-        api_owner_update_owner_history.updateOwnerHistory(this.file, rel);
+        updateOwnerHistory(this.file, rel);
       }
     }
   }
@@ -45,7 +45,7 @@ export class Usecase {
         const history = rel.OwnerHistory;
         this.file.remove(rel);
         if (history) {
-          util_element.removeDeep2(this.file, history);
+          removeDeep2(this.file, history);
         }
         return null;
       }

@@ -2,17 +2,17 @@
 
 import * as ifcopenshell from "../../index.js";
 
-import * as api_geometry_add_shape_aspect from "../../api/geometry/add_shape_aspect.js";
+import { addShapeAspect } from "../../api/geometry/add_shape_aspect.js";
 import * as tupleKeys from "../../helpers/collections.js";
 import * as np from "numpy-ts";
-import * as util_shape_builder from "../../util/shape_builder.js";
-import * as util_unit from "../../util/unit.js";
+import { ShapeBuilder, V } from "../../util/shape_builder.js";
+import { calculateUnitScale, mmToM } from "../../util/unit.js";
 
 export type WINDOW_TYPE = "SINGLE_PANEL" | "DOUBLE_PANEL_HORIZONTAL" | "DOUBLE_PANEL_VERTICAL" | "TRIPLE_PANEL_BOTTOM" | "TRIPLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_LEFT" | "TRIPLE_PANEL_RIGHT" | "TRIPLE_PANEL_TOP" | "TRIPLE_PANEL_VERTICAL";
 
 export const DEFAULT_PANEL_SCHEMAS: any = ({ "SINGLE_PANEL": [[0]], "DOUBLE_PANEL_HORIZONTAL": [[0], [1]], "DOUBLE_PANEL_VERTICAL": [[0, 1]], "TRIPLE_PANEL_BOTTOM": [[0, 1], [2, 2]], "TRIPLE_PANEL_TOP": [[0, 0], [1, 2]], "TRIPLE_PANEL_LEFT": [[0, 1], [0, 2]], "TRIPLE_PANEL_RIGHT": [[0, 1], [2, 1]], "TRIPLE_PANEL_HORIZONTAL": [[0], [1], [2]], "TRIPLE_PANEL_VERTICAL": [[0, 1, 2]] });
 
-export function createIfcWindowFrameSimple(builder: util_shape_builder.ShapeBuilder, size: np.NDArray, thickness: any, options: { position?: any; } = {}): Array<ifcopenshell.EntityInstance> {
+export function createIfcWindowFrameSimple(builder: ShapeBuilder, size: np.NDArray, thickness: any, options: { position?: any; } = {}): Array<ifcopenshell.EntityInstance> {
   let { position = null, } = options;
   let curSegment: any, i: any, inner: any, npX: any, npY: any, npZ: any, outer: any, panelProfile: any, points: any, segments: any, segmentsItems: any, side: any, thBottom: any, thLeft: any, thRight: any, thUp: any, thickness_: any;
   if (!((Array.isArray(thickness)))) {
@@ -97,7 +97,7 @@ export function windowLShapeCheck(liningToPanelOffsetYFull: number, liningDepth:
   return lShapeCheck;
 }
 
-export function createIfcWindow(builder: util_shape_builder.ShapeBuilder, liningSize: np.NDArray, liningThickness: Array<number>, liningToPanelOffsetX: number, liningToPanelOffsetYFull: number, frameSize: np.NDArray, frameThickness: number, glassThickness: number, position: np.NDArray, options: { xOffsets?: Array<number> | null; } = {}): { [key: string]: Array<ifcopenshell.EntityInstance> } {
+export function createIfcWindow(builder: ShapeBuilder, liningSize: np.NDArray, liningThickness: Array<number>, liningToPanelOffsetX: number, liningToPanelOffsetYFull: number, frameSize: np.NDArray, frameThickness: number, glassThickness: number, position: np.NDArray, options: { xOffsets?: Array<number> | null; } = {}): { [key: string]: Array<ifcopenshell.EntityInstance> } {
   let { xOffsets = null, } = options;
   let liningItems: any;
   liningItems = [];
@@ -112,16 +112,16 @@ export function createIfcWindow(builder: util_shape_builder.ShapeBuilder, lining
     mainLiningSize.set([npY], liningToPanelOffsetYFull);
     const secondLiningSize = liningSize.copy();
     secondLiningSize.set([npY], ((liningSize.get([npY]) as number) - liningToPanelOffsetYFull));
-    const secondLiningPosition = util_shape_builder.V(0, liningToPanelOffsetYFull, 0);
+    const secondLiningPosition = V(0, liningToPanelOffsetYFull, 0);
     const secondLiningThickness = Array.from<any>(((...lists: any[][]) => Array.from({ length: Math.min(...lists.map((list) => list.length)) }, (_, i) => lists.map((list) => list[i])))(Array.from<any>(liningThickness), Array.from<any>(xOffsets))).map(([th, xOffset]: any) => (Math.min(th, xOffset)));
     const secondLiningItems = createIfcWindowFrameSimple(builder, secondLiningSize, secondLiningThickness, { position: secondLiningPosition });
     liningItems.push(...(secondLiningItems as any));
   }
   const mainLiningItems = createIfcWindowFrameSimple(builder, mainLiningSize, liningThickness);
   liningItems.push(...(mainLiningItems as any));
-  const framePosition = util_shape_builder.V(xOffsets[0], liningToPanelOffsetYFull, xOffsets[3]);
+  const framePosition = V(xOffsets[0], liningToPanelOffsetYFull, xOffsets[3]);
   const frameExtrudedItems = createIfcWindowFrameSimple(builder, frameSize, frameThickness, { position: framePosition });
-  const glassPosition = np.add(framePosition, util_shape_builder.V(0, (((frameSize.get([npY]) as number) / 2) - (glassThickness / 2)), 0));
+  const glassPosition = np.add(framePosition, V(0, (((frameSize.get([npY]) as number) / 2) - (glassThickness / 2)), 0));
   const glassRect = builder.deepCopy(frameExtrudedItems[0].SweptArea.InnerCurves[0]);
   const glass = builder.extrude(glassRect, { magnitude: glassThickness, position: glassPosition, ...{ ...tupleKeys.keywords(builder.extrudeKwargs("Y"), []) } });
   const outputItems = [liningItems, frameExtrudedItems, [glass]];
@@ -177,7 +177,7 @@ export class WindowLiningProperties {
   
   initializeProperties(unitScale: number): void {
     let defaultValues: any;
-    defaultValues = ({ "LiningDepth": util_unit.mmToM(50), "LiningThickness": util_unit.mmToM(50), "LiningOffset": util_unit.mmToM(50), "LiningToPanelOffsetX": util_unit.mmToM(25), "LiningToPanelOffsetY": util_unit.mmToM(25), "MullionThickness": util_unit.mmToM(50), "FirstMullionOffset": util_unit.mmToM(300), "SecondMullionOffset": util_unit.mmToM(450), "TransomThickness": util_unit.mmToM(50), "FirstTransomOffset": util_unit.mmToM(300), "SecondTransomOffset": util_unit.mmToM(600) });
+    defaultValues = ({ "LiningDepth": mmToM(50), "LiningThickness": mmToM(50), "LiningOffset": mmToM(50), "LiningToPanelOffsetX": mmToM(25), "LiningToPanelOffsetY": mmToM(25), "MullionThickness": mmToM(50), "FirstMullionOffset": mmToM(300), "SecondMullionOffset": mmToM(450), "TransomThickness": mmToM(50), "FirstTransomOffset": mmToM(300), "SecondTransomOffset": mmToM(600) });
     const siConversion = (1 / unitScale);
     for (const [attr, defaultValue] of Object.entries<any>(defaultValues)) {
       if ((this[attr] != null)) {
@@ -216,7 +216,7 @@ export class WindowPanelProperties {
   
   initializeProperties(unitScale: number): void {
     let defaultValues: any;
-    defaultValues = ({ "FrameDepth": util_unit.mmToM(35), "FrameThickness": util_unit.mmToM(35) });
+    defaultValues = ({ "FrameDepth": mmToM(35), "FrameThickness": mmToM(35) });
     const siConversion = (1 / unitScale);
     for (const [attr, defaultValue] of Object.entries<any>(defaultValues)) {
       if ((this[attr] != null)) {
@@ -233,7 +233,7 @@ export function addWindowRepresentation(file: ifcopenshell.File, options: { cont
   let i: any;
   const usecase = new Usecase();
   usecase.file = file;
-  unitScale = ((unitScale == null) ? util_unit.calculateUnitScale(file) : unitScale);
+  unitScale = ((unitScale == null) ? calculateUnitScale(file) : unitScale);
   if ((liningProperties == null)) {
     liningProperties = new WindowLiningProperties();
   } else if (!((liningProperties instanceof WindowLiningProperties))) {
@@ -268,10 +268,10 @@ export class Usecase {
     if ((overallWidth == null)) {
       overallWidth = this.convertSiToUnit(0.6);
     }
-    const builder = new util_shape_builder.ShapeBuilder(this.file);
+    const builder = new ShapeBuilder(this.file);
     [npX, npY, npZ] = [0, 1, 2];
     if ((context.TargetView === "ELEVATION_VIEW")) {
-      const rect = builder.rectangle({ size: util_shape_builder.V(overallWidth, 0, overallHeight) });
+      const rect = builder.rectangle({ size: V(overallWidth, 0, overallHeight) });
       const representationEvelevation = builder.getRepresentation(context, rect);
       return representationEvelevation;
     }
@@ -433,12 +433,12 @@ export class Usecase {
         currentOffsetX = ((baseFrameClear - frameThickness) + mullionThickness);
         const currentOffsetZ = ((baseFrameClear - frameThickness) + transomThickness);
         xOffsets = [(rightToMullion ? currentOffsetX : liningToPanelOffsetX), (bottomToTransom ? currentOffsetZ : liningToPanelOffsetX), (leftToMullion ? currentOffsetX : liningToPanelOffsetX), (topToTransom ? currentOffsetZ : liningToPanelOffsetX)];
-        const windowLiningSize = util_shape_builder.V(panelWidth, liningDepth, panelHeight);
+        const windowLiningSize = V(panelWidth, liningDepth, panelHeight);
         const frameSize = windowLiningSize.copy();
         frameSize.set([npY], frameDepth);
         frameSize.set([npX], (frameSize.get([npX]) as number) - (xOffsets[0] + xOffsets[2]));
         frameSize.set([npZ], (frameSize.get([npZ]) as number) - (xOffsets[1] + xOffsets[3]));
-        const windowPanelPosition = util_shape_builder.V(accumulatedWidth, 0, accumulatedHeight[columnI]);
+        const windowPanelPosition = V(accumulatedWidth, 0, accumulatedHeight[columnI]);
         const currentWindowItems = createIfcWindow(builder, windowLiningSize, windowLiningThickness, liningToPanelOffsetX, liningToPanelOffsetYFull, frameSize, frameThickness, glassThickness, windowPanelPosition, { xOffsets });
         builtPanels.push(panelI);
         windowItems.push(...(Array.from<any>(Object.values<any>(currentWindowItems)).flatMap((v: any) => [...v]) as any));
@@ -452,9 +452,9 @@ export class Usecase {
     builder.translate(windowItems, [0, liningOffset, 0]);
     const representation = builder.getRepresentation(context, windowItems);
     if (partOfProduct) {
-      api_geometry_add_shape_aspect.addShapeAspect(this.file, "Lining", liningItems, representation, partOfProduct);
-      api_geometry_add_shape_aspect.addShapeAspect(this.file, "Framing", framingItems, representation, partOfProduct);
-      api_geometry_add_shape_aspect.addShapeAspect(this.file, "Glazing", glazingItems, representation, partOfProduct);
+      addShapeAspect(this.file, "Lining", liningItems, representation, partOfProduct);
+      addShapeAspect(this.file, "Framing", framingItems, representation, partOfProduct);
+      addShapeAspect(this.file, "Glazing", glazingItems, representation, partOfProduct);
     }
     return representation;
   }

@@ -3,9 +3,9 @@
 import * as ifcopenshell from "../../index.js";
 
 import * as assignCostItemQuantityGrammar0 from "./assign_cost_item_quantity_grammar0.js";
-import * as api_control_assign_control from "../../api/control/assign_control.js";
-import * as api_cost_add_cost_item_quantity from "../../api/cost/add_cost_item_quantity.js";
-import * as util_element from "../../util/element.js";
+import { assignControl } from "../../api/control/assign_control.js";
+import { addCostItemQuantity } from "../../api/cost/add_cost_item_quantity.js";
+import { getPset, getPsets } from "../../util/element.js";
 
 export function assignCostItemQuantity(file: ifcopenshell.File, costItem: ifcopenshell.EntityInstance, products: Array<ifcopenshell.EntityInstance>, options: { propName?: string; formula?: string; ifcClass?: string; } = {}): void {
   let { propName = "", formula = "", ifcClass = "IfcQuantityLength", } = options;
@@ -29,7 +29,7 @@ export class Usecase {
       if ((product.isA("IfcSpatialElement") && !(product.isA("IfcSpace")))) {
         continue;
       }
-      api_control_assign_control.assignControl(this.file, costItem, [product]);
+      assignControl(this.file, costItem, [product]);
       if (formula) {
         const tree = formulaGrammar.parse(formula);
         const variables = getFormulaVariables(tree);
@@ -78,13 +78,13 @@ export class Usecase {
 
   getValueFromPset(product: ifcopenshell.EntityInstance, v: string): number | null {
     const psetName = v.split(".")[0];
-    const pset = util_element.getPset(product, psetName);
+    const pset = getPset(product, psetName);
     const psetPropertyName = v.split(".")[1];
     return ((d: any, k: any) => (k in Object(d) ? d[k] : null))(((Object.keys(pset ?? {}).length > 0) ? pset : ({  })), psetPropertyName);
   }
 
   getValueFromQset(product: ifcopenshell.EntityInstance, v: string): number | null {
-    const qtos = util_element.getPsets(product, { qtosOnly: true });
+    const qtos = getPsets(product, { qtosOnly: true });
     const quantities = ((r: IteratorResult<any>) => (r.done ? ({  }) : r.value))(Object.values<any>(qtos)[Symbol.iterator]().next());
     return ((d: any, k: any) => (k in Object(d) ? d[k] : null))(((Object.keys(quantities ?? {}).length > 0) ? quantities : ({  })), v);
   }
@@ -111,7 +111,7 @@ export class Usecase {
   updateCostItemCount(): any {
     const costItem = this.cost_item;
     if (!(costItem.CostQuantities?.length > 0)) {
-      api_cost_add_cost_item_quantity.addCostItemQuantity(this.file, costItem, { ifcClass: "IfcQuantityCount" });
+      addCostItemQuantity(this.file, costItem, { ifcClass: "IfcQuantityCount" });
     }
     if ((costItem.CostQuantities.length === 1)) {
       const quantity = costItem.CostQuantities[0];
