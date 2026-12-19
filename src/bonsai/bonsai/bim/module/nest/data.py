@@ -49,7 +49,7 @@ class NestData:
         return cls.get_relating_object() is not None
 
     @classmethod
-    def get_relating_object_label(cls) -> str:
+    def get_relating_object_label(cls) -> str | None:
         nest = cls.get_relating_object()
         if nest:
             return f"{nest.is_a()}/{nest.Name or ''}"
