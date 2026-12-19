@@ -29,7 +29,6 @@ import bmesh
 import bpy
 import ifcopenshell
 import ifcopenshell.util.element
-import ifcopenshell.util.selector
 import ifcopenshell.util.unit
 import svgwrite
 import svgwrite.container
@@ -198,10 +197,8 @@ def parse_markdown_it(text: str) -> list[dict[str, Union[str, None]]]:
 
 class SvgWriter:
     metadata: list[str]
-    # Resources in MULTI_PATH_RESOURCES are stored as a list of paths, other resources as a single path.
+    # Resources in tool.Drawing.MULTI_PATH_RESOURCES are stored as a list of paths, other resources as a single path.
     resource_paths: dict[tool.Drawing.ResourceType, Union[str, list[str], None]]
-    # Resources that support multiple comma-separated paths.
-    MULTI_PATH_RESOURCES = ("Stylesheet",)
 
     def __init__(
         self,
@@ -245,20 +242,13 @@ class SvgWriter:
         return self
 
     def setup_drawing_resource_paths(self, element: ifcopenshell.entity_instance) -> None:
-        pset = ifcopenshell.util.element.get_pset(element, "EPset_Drawing")
-        for resource in tool.Drawing.RESOURCE_TYPES:
-            resource_path = pset.get(resource)
-            if not resource_path:
+        for resource, paths in tool.Drawing.get_drawing_resource_paths(element).items():
+            if isinstance(paths, list):
+                self.resource_paths[resource] = [self.prepare_resource_path(resource, p) for p in paths]
+            elif paths:
+                self.resource_paths[resource] = self.prepare_resource_path(resource, paths)
+            else:
                 self.resource_paths[resource] = None
-                continue
-            if resource in self.MULTI_PATH_RESOURCES:
-                # Paths need to be split before they're resolved,
-                # otherwise the entire string is resolved as a single path.
-                self.resource_paths[resource] = [
-                    self.prepare_resource_path(resource, p) for p in resource_path.split(",") if p.strip()
-                ]
-                continue
-            self.resource_paths[resource] = self.prepare_resource_path(resource, resource_path)
 
     def prepare_resource_path(self, resource: tool.Drawing.ResourceType, resource_path: str) -> str:
         """Resolve resource path relative to the IFC file, copying the OOTB resource, if it's missing."""
@@ -550,21 +540,7 @@ class SvgWriter:
     def get_attribute_classes(self, obj: bpy.types.Object) -> list[str]:
         element = tool.Ifc.get_entity(obj)
         assert element
-        global_id = "GlobalId-{}".format(element.GlobalId)
-        predefined_type = "PredefinedType-" + tool.Drawing.canonicalise_class_name(
-            str(ifcopenshell.util.element.get_predefined_type(element))
-        )
-        classes = [global_id, element.is_a(), predefined_type]
-        custom_classes: str = ifcopenshell.util.element.get_pset(element, "EPset_Annotation", "Classes")
-        if custom_classes:
-            classes.extend(custom_classes.split())
-        for key in self.metadata:
-            value = ifcopenshell.util.selector.get_element_value(element, key)
-            if value:
-                classes.append(
-                    tool.Drawing.canonicalise_class_name(key) + "-" + tool.Drawing.canonicalise_class_name(str(value))
-                )
-        return classes
+        return tool.Drawing.get_annotation_classes(element, self.metadata)
 
     def draw_line_annotation(self, obj: bpy.types.Object) -> None:
         # TODO: properly scope these offsets
