@@ -138,6 +138,7 @@ SETTING = Literal[
     "svg-prefilter",
     "svg-project",
     "svg-render-crease-edges",
+    "svg-render-hidden-edges",
     "svg-render-sharp-edges",
     "svg-ridge-angle-min-degrees",
     "svg-segment-projection",

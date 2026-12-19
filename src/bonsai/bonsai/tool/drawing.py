@@ -78,6 +78,10 @@ if TYPE_CHECKING:
     from bonsai.bim.module.drawing.prop import Drawing as DrawingProperties
 
 
+SVG_NS = "http://www.w3.org/2000/svg"
+IFC_NS = "http://www.ifcopenshell.org/ns"
+
+
 class Drawing(bonsai.core.tool.Drawing):
     ANNOTATION_DATA_TYPE = Literal["empty", "curve", "mesh"]
     PERSPECTIVE_CAMERA_SHIFT_PROPERTIES = ("PerspectiveShiftX", "PerspectiveShiftY")
@@ -2876,6 +2880,140 @@ class Drawing(bonsai.core.tool.Drawing):
         direction = end - start
         offset = distance * (direction / np.linalg.norm(direction))
         return (start - offset).tolist(), (end + offset).tolist()
+
+    @classmethod
+    def is_hidden_path(cls, path: etree._Element) -> bool:
+        return "hidden" in path.get("class", "").split()
+
+    @classmethod
+    def get_projection_groups(cls, root: etree._Element) -> list[etree._Element]:
+        return [g for g in root.iter(f"{{{SVG_NS}}}g") if "projection" in g.get("class", "").split()]
+
+    @classmethod
+    def filter_hidden_linework(cls, root: etree._Element, guids: set[str]) -> None:
+        """Remove hidden linework from every projected element whose GlobalId is not in guids.
+
+        The serializer emits hidden linework for every projected element; EPset_Drawing.HiddenLinework
+        decides which elements actually show it.
+        """
+        for group in cls.get_projection_groups(root):
+            if group.get(f"{{{IFC_NS}}}guid") in guids:
+                continue
+            for path in group.findall(f"{{{SVG_NS}}}path"):
+                if cls.is_hidden_path(path):
+                    group.remove(path)
+
+    @classmethod
+    def parse_svg_path_lines(cls, d: str) -> Optional[list[shapely.LineString]]:
+        """Parse a serializer path made of M, L and Z commands into line strings.
+
+        Returns None for anything else, such as arcs, so callers can leave that path alone.
+        """
+        lines = []
+        coords = []
+        for token in d.split():
+            command, value = token[0], token[1:]
+            if command == "M":
+                if len(coords) > 1:
+                    lines.append(shapely.LineString(coords))
+                coords = [[float(o) for o in value.split(",")]]
+            elif command == "L" and coords:
+                coords.append([float(o) for o in value.split(",")])
+            elif command in "Zz" and not value and coords:
+                coords.append(coords[0])
+            else:
+                return None
+        if len(coords) > 1:
+            lines.append(shapely.LineString(coords))
+        return lines
+
+    @classmethod
+    def get_projection_bbox(cls, group: etree._Element) -> Optional[tuple[float, float, float, float]]:
+        lines = []
+        for path in group.findall(f"{{{SVG_NS}}}path"):
+            lines.extend(cls.parse_svg_path_lines(path.get("d", "")) or [])
+        if not lines:
+            return None
+        return shapely.MultiLineString(lines).bounds
+
+    @classmethod
+    def batch_non_overlapping(
+        cls, bboxes: dict[str, Optional[tuple[float, float, float, float]]], margin: float = 0.1
+    ) -> list[list[str]]:
+        """Group keys so that no two bounding boxes in a group overlap.
+
+        Elements whose projections don't overlap cannot hide each other, so they can share one
+        serializer pass when working out what each element hides of itself.
+        """
+
+        def overlaps(a, b):
+            return not (
+                a[2] + margin < b[0] or b[2] + margin < a[0] or a[3] + margin < b[1] or b[3] + margin < a[1]
+            )
+
+        batches: list[tuple[list[str], list[tuple]]] = []
+        for key in sorted(bboxes):
+            bbox = bboxes[key]
+            if bbox is None:
+                continue
+            for keys, batch_bboxes in batches:
+                if not any(overlaps(bbox, other) for other in batch_bboxes):
+                    keys.append(key)
+                    batch_bboxes.append(bbox)
+                    break
+            else:
+                batches.append(([key], [bbox]))
+        return [keys for keys, _ in batches]
+
+    @classmethod
+    def remove_self_hidden_linework(
+        cls, group: etree._Element, self_hidden: list[shapely.LineString], tolerance: float = 0.05
+    ) -> None:
+        """Keep only the hidden linework of an element that other elements hide.
+
+        group is the element's projection group from the whole drawing, whose hidden paths are
+        hidden by anything, the element itself included. self_hidden is the linework the element
+        hides when drawn on its own. Subtracting it leaves what other elements hide. Tolerance is
+        in drawing units (mm on paper).
+        """
+        if not self_hidden:
+            return
+        mask = shapely.union_all(self_hidden).buffer(tolerance, cap_style="flat")
+        for path in group.findall(f"{{{SVG_NS}}}path"):
+            if not cls.is_hidden_path(path):
+                continue
+            lines = cls.parse_svg_path_lines(path.get("d", ""))
+            if lines is None:
+                continue
+            remainder = shapely.union_all(lines).difference(mask)
+            pieces = [
+                g
+                for g in getattr(remainder, "geoms", [remainder])
+                if isinstance(g, shapely.LineString) and g.length > tolerance * 2
+            ]
+            for piece in pieces:
+                new_path = etree.Element(path.tag, attrib=dict(path.attrib))
+                new_path.set("d", "M" + " L".join(f"{x:.4f},{y:.4f}" for x, y in piece.coords))
+                path.addprevious(new_path)
+            group.remove(path)
+
+    @classmethod
+    def extract_hidden_linework(cls, root: etree._Element) -> list[etree._Element]:
+        """Move hidden paths out of projection groups into detached copies of those groups.
+
+        Used around processing which rebuilds projection groups and would otherwise lose them.
+        """
+        extracted = []
+        for group in cls.get_projection_groups(root):
+            hidden = [p for p in group.findall(f"{{{SVG_NS}}}path") if cls.is_hidden_path(p)]
+            if not hidden:
+                continue
+            copy = etree.Element(group.tag, attrib=dict(group.attrib))
+            for path in hidden:
+                group.remove(path)
+                copy.append(path)
+            extracted.append(copy)
+        return extracted
 
     @classmethod
     def get_sheet_references(cls, drawing: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:

@@ -79,7 +79,9 @@ class Search(bonsai.core.tool.Search):
                 else:
                     ifc_filter.filter_mode = "ADD"
 
-    FilterModule = Union[Literal["search", "csv", "diff", "drawing_include", "drawing_exclude"], str]
+    FilterModule = Union[
+        Literal["search", "csv", "diff", "drawing_include", "drawing_exclude", "drawing_hidden_linework"], str
+    ]
 
     @classmethod
     def get_filter_groups(cls, module: FilterModule) -> bpy.types.bpy_prop_collection_idprop[BIMFilterGroup]:
@@ -95,6 +97,9 @@ class Search(bonsai.core.tool.Search):
         elif module == "drawing_exclude":
             assert (scene := bpy.context.scene) and (camera_obj := (scene.camera))
             return tool.Drawing.get_camera_props(camera_obj).exclude_filter_groups
+        elif module == "drawing_hidden_linework":
+            assert (scene := bpy.context.scene) and (camera_obj := (scene.camera))
+            return tool.Drawing.get_camera_props(camera_obj).hidden_linework_filter_groups
         elif module.startswith("clash"):
             _, clash_set_index, ab, clash_source_index = module.split("_")
             props = tool.Clash.get_clash_props()
