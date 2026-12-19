@@ -19,6 +19,7 @@
 # This file was modified with the assistance of an AI coding tool.
 
 import importlib.util
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -207,6 +208,7 @@ class TestGetDebugInfo(NewFile):
         "bonsai_commit_hash",
         "bonsai_commit_date",
         "bonsai_git_branch",
+        "dev_environment",
         "last_actions",
         "last_error",
     }
@@ -260,6 +262,13 @@ class TestFatalErrorPanel(NewFile):
         advice = " ".join(self.draw_box_labels(monkeypatch, error, {"binary_python_version": "2.7"}))
         assert "wrong Python version" in advice
         assert "restart Blender" not in advice
+
+
+class TestDevLinkedPackages:
+    def test_matches_dev_environment_script(self):
+        script = Path(__file__).parents[2] / "scripts" / "dev_environment.py"
+        linked = set(re.findall(r'PACKAGE_PATH / "([^"]+)",', script.read_text(encoding="utf-8")))
+        assert linked == {"bonsai", *bonsai.DEV_LINKED_PACKAGES}
 
 
 class TestNpFrombufferLegacy(NewFile):
