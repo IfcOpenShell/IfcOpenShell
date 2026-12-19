@@ -790,6 +790,28 @@ class TestApplyStructuralLoadAxes(NewFile):
             activity=activity.id(), load_group=case, initial_load_group=case, **values
         )
 
+    def test_removing_the_applied_load_being_edited(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        activity = self.get_activity(member)
+        load, case = activity.AppliedLoad, ifcopenshell.util.structural.get_activity_load_cases(activity)[0]
+        self.edit_activity(activity, remove=True, z=-3.0)
+        assert not ifcopenshell.util.structural.get_item_activities(member)
+        assert not [o for rel in case.IsGroupedBy for o in rel.RelatedObjects]
+        assert load.LinearForceZ == -2.0  # The load definition is kept, unchanged.
+
+    def test_removing_applies_only_to_an_applied_load(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        activity = self.get_activity(member)
+        bpy.ops.bim.edit_structural_load_values(structural_load=activity.AppliedLoad.id(), remove=True, z=-3.0)
+        assert self.get_activity(member) == activity
+        assert activity.AppliedLoad.LinearForceZ == -3.0
+
+    def test_the_remove_choice_is_not_remembered(self):
+        properties = bpy.ops.bim.edit_structural_load_values.get_rna_type().properties
+        assert properties["remove"].is_skip_save
+
     def test_editing_a_load_to_per_true_length(self):
         ifc, member = self.make_item("IfcStructuralCurveMember")
         bpy.ops.bim.apply_structural_load(load_group="0", projected=True, z=-2.0)
