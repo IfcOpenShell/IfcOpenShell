@@ -88,7 +88,7 @@ invalid-type-form = "ignore"
 
 # Non-structural rules:
 # Conflicts with `ifcopenshell.api.geometry.add_representation` type of callables we have, confusing them with a module.
-call-non-callable = "ignore"
+not-callable = "ignore"
 # bpy is missing some context manager implementations.
 invalid-context-manager = "ignore"
 # Doesn't go well with `bpy.ops.xxx.yyy`.
@@ -102,8 +102,8 @@ invalid-parameter-default = "ignore"
 missing-override-decorator = "ignore"
 invalid-yield = "ignore"
 unsound-yield = "ignore"
-invalid-return-type = "ignore"
-unsound-return-statement = "ignore"
+invalid-explicit-return = "ignore"
+unsound-return = "ignore"
 non-callable-init-subclass = "ignore"
 not-iterable = "ignore"
 possibly-missing-attribute = "ignore"
