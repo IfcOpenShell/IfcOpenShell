@@ -23,7 +23,7 @@ from functools import cache
 from math import acos, atan, cos, degrees, pi, radians, sin
 from pathlib import Path
 from timeit import default_timer as timer
-from typing import Optional
+from typing import Any, Optional
 
 import blf
 import bmesh
@@ -40,6 +40,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
 
 import bonsai.bim.module.drawing.helper as helper
+import bonsai.bim.module.drawing.svg_style as svg_style
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 from bonsai.bim.module.drawing.helper import format_distance
@@ -74,6 +75,11 @@ class profile_consequential:
         assert (wm := bpy.context.window_manager)
         wm.clipboard = lines
         cls.lines = []
+
+
+@cache
+def load_font(path: str) -> int:
+    return blf.load(path)
 
 
 def worldspace_to_winspace(verts: list[Vector], context: bpy.types.Context) -> list[Vector]:
@@ -326,7 +332,7 @@ class BaseDecorator:
         context: bpy.types.Context,
         obj: Optional[bpy.types.Object],
         vertices: list[Vector],
-        indices: list[tuple[int, int]],
+        indices: Optional[list[tuple[int, int]]],
         color: Optional[tuple[float, float, float, float]] = None,
         line_width: float = 1.0,
     ) -> None:
@@ -342,6 +348,59 @@ class BaseDecorator:
         self.line_shader.uniform_float("lineWidth", line_width)
         gpu.state.blend_set("ALPHA")
         self.draw_batch("LINES", vertices, color, indices)
+
+    def draw_styled_polylines(
+        self,
+        context: bpy.types.Context,
+        style: svg_style.DrawingStyle,
+        tag: str,
+        classes: list[str],
+        polylines: list[list[Vector]],
+    ) -> None:
+        """Draw winspace polylines like SvgWriter's ``tag`` elements, with the stylesheet's stroke width and markers."""
+        element_style = style.compute(tag, classes)
+        # get_viewport_drawing_scale is px per 0.25 paper mm.
+        px_per_mm = self.get_viewport_drawing_scale(context) * 4
+        stroke_width = svg_style.parse_length(element_style.get("stroke-width"))
+        stroke_width = 1.0 if stroke_width is None else stroke_width
+        markers = [style.get_marker(element_style.get(f"marker-{p}")) for p in ("start", "mid", "end")]
+
+        # LINES vertex pairs per pixel width, so each width is a single batch.
+        batches: dict[float, list[svg_style.Vertex]] = {}
+        line_verts = batches.setdefault(stroke_width * px_per_mm, [])
+        fill_verts: list[svg_style.Vertex] = []
+        marker_units = {"strokeWidth": px_per_mm * stroke_width, "userSpaceOnUse": px_per_mm}
+        for polyline in polylines:
+            points = [(v.x, v.y) for v in polyline]
+            line_verts.extend((x, y, 0.0) for p0, p1 in zip(points, points[1:]) for x, y in (p0, p1))
+            for instance in svg_style.get_marker_instances(points, *markers):
+                placed = svg_style.place_marker(instance, marker_units[instance.marker.units])
+                fill_verts.extend(placed.triangles)
+                for width, verts in placed.segments.items():
+                    batches.setdefault(width, []).extend(verts)
+
+        if fill_verts:
+            # SVG paints fills under strokes.
+            gpu.state.blend_set("ALPHA")
+            self.base_shader.bind()
+            self.draw_batch("TRIS", fill_verts, tool.Blender.get_addon_preferences().decorations_colour)
+        for width, verts in batches.items():
+            self.draw_lines(context, None, verts, None, line_width=max(width, 1.0))
+
+    def get_styled_font(self, style: svg_style.DrawingStyle, classes: list[str], px_per_mm: float) -> dict[str, Any]:
+        """``draw_label`` font overrides matching SvgWriter text with these classes.
+
+        Uses the first CSS font family installed on the system, as an SVG renderer would, at the CSS size.
+        """
+        font = {}
+        if size := style.get_text_font_size(classes):
+            font["font_size_px"] = size * px_per_mm
+        families = style.get_text_font_families(classes)
+        if (path := svg_style.find_font_file(families, svg_style.get_system_font_dirs())) and (
+            font_id := load_font(path)
+        ) != -1:
+            font["font_id"] = font_id
+        return font
 
     def get_viewport_drawing_scale(self, context: bpy.types.Context) -> float:
         # Horrific prototype code
@@ -367,10 +426,14 @@ class BaseDecorator:
         box_alignment=None,
         multiline=False,
         multiline_to_bottom=True,
+        font_id=None,
+        font_size_px=None,
     ):
         """Draw text label
 
         :param pos: bottom-center
+        :param font_id: overrides the decorator's font
+        :param font_size_px: overrides ``font_size_mm``, bypassing the font scale preference
         :param multiline: ``\n`` characters will be interpreted as line breaks
             aligned and centered at segment middle
 
@@ -395,11 +458,13 @@ class BaseDecorator:
                     font_size_mm=font_size_mm,
                     line_no=line_no,
                     box_alignment=box_alignment,
+                    font_id=font_id,
+                    font_size_px=font_size_px,
                 )
                 line_no += 1 if multiline_to_bottom else -1
             return
 
-        font_id = self.font_id
+        font_id = self.font_id if font_id is None else font_id
 
         color = tool.Blender.get_addon_preferences().decorations_colour
 
@@ -418,9 +483,10 @@ class BaseDecorator:
         # font_size = 16 <-- this is a good default
         # TODO: need to synchronize it better with svg
 
-        prefs = tool.Blender.get_addon_preferences()
-        magic_font_scale = prefs.doc.magic_font_scale
-        font_size_px = int(magic_font_scale * mm_to_px) * font_size_mm / 2.5
+        if font_size_px is None:
+            prefs = tool.Blender.get_addon_preferences()
+            magic_font_scale = prefs.doc.magic_font_scale
+            font_size_px = int(magic_font_scale * mm_to_px) * font_size_mm / 2.5
         pos = pos - line_no * font_size_px * rotation_matrix[1]
 
         blf.size(font_id, font_size_px)
@@ -649,13 +715,21 @@ class DimensionDecorator(BaseDecorator):
         verts_original, edges_original, _ = self.get_path_geom(obj, topo=False)
         if not edges_original:
             return
-        winspace_verts = worldspace_to_winspace(verts_original, context)
-        viewportDrawingScale = self.get_viewport_drawing_scale(context)
-
-        # setup geometry parameters
         dimension_data = DecoratorData.data["dimension"].get(obj.name, None)
         if not dimension_data:
             return
+        winspace_verts = worldspace_to_winspace(verts_original, context)
+
+        if style := DecoratorData.get_drawing_style():
+            # SvgWriter writes each segment as its own <line>.
+            segments = [[winspace_verts[i0], winspace_verts[i1]] for i0, i1 in edges_original]
+            self.draw_styled_polylines(context, style, "line", dimension_data["classes"], segments)
+        else:
+            self.draw_default_symbols(context, obj, winspace_verts, edges_original, dimension_data)
+        self.draw_labels(context, obj, verts_original, edges_original)
+
+    def draw_default_symbols(self, context, obj, winspace_verts, edges_original, dimension_data):
+        viewportDrawingScale = self.get_viewport_drawing_scale(context)
         dimension_style = dimension_data["dimension_style"]
         if dimension_style == "oblique":
             size = viewportDrawingScale * 10  # OLBIQUE_SYMBOL_SIZE
@@ -710,7 +784,6 @@ class DimensionDecorator(BaseDecorator):
                 add_verts_sequence([v0 + head[0], v1 - head[0]], start_i + 6, **out_kwargs)
 
         self.draw_lines(context, obj, output_verts, output_edges)
-        self.draw_labels(context, obj, verts_original, edges_original)
 
     def draw_labels(self, context, obj, vertices, indices):
         region = context.region
@@ -726,6 +799,12 @@ class DimensionDecorator(BaseDecorator):
         text_suffix = dimension_data["text_suffix"]
         viewportDrawingScale = self.get_viewport_drawing_scale(context)
         text_offset_value = viewportDrawingScale * 3
+        # get_viewport_drawing_scale is px per 0.25 paper mm.
+        px_per_mm = viewportDrawingScale * 4
+        label_font = {}
+        if style := DecoratorData.get_drawing_style():
+            text_offset_value = px_per_mm  # SvgWriter offsets dimension text by 1 paper mm.
+            label_font = self.get_styled_font(style, ["DIMENSION"], px_per_mm)
 
         for i0, i1 in indices:
             v0 = Vector(vertices[i0])
@@ -744,8 +823,12 @@ class DimensionDecorator(BaseDecorator):
                 "context": context,
                 "multiline": True,
                 "text_dir": text_dir,
+                **label_font,
             }
             base_pos = p0 + text_dir * 0.5
+            if style and text_dir.length <= 5 * px_per_mm:
+                # Like SvgWriter, text of dimensions too short to hold it moves 3 paper mm past the end.
+                base_pos = p1 + text_dir.normalized() * 3 * px_per_mm
 
             if not show_description_only:
                 length = (v1 - v0).length
