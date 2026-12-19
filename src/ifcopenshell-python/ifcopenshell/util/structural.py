@@ -169,7 +169,7 @@ def get_combination_factors(
         the groups in it still count.
     :return: The factor of each load case in the combination
     """
-    factors = {}
+    factors: dict[ifcopenshell.entity_instance, float] = {}
     # A group reached by two ways counts for each, but one that groups itself, in a faulty file, only once.
     pending = [(combination, 1.0, frozenset([combination]))]
     while pending:
@@ -277,7 +277,8 @@ def get_activity_load_cases(activity: ifcopenshell.entity_instance) -> list[ifco
     :param activity: An IfcStructuralActivity
     :return: Its load cases, IfcStructuralLoadGroups of type LOAD_CASE
     """
-    cases = {}
+    # Load cases in the order they are found (a dict keeps the order, a set does not).
+    cases: dict[ifcopenshell.entity_instance, None] = {}
     groups, seen = _load_groups_of(activity), set()
     while groups:
         group = groups.pop(0)
@@ -291,7 +292,7 @@ def get_activity_load_cases(activity: ifcopenshell.entity_instance) -> list[ifco
     return list(cases)
 
 
-def get_global_axes(activity: ifcopenshell.entity_instance) -> np.ndarray:
+def get_global_axes(activity: ifcopenshell.entity_instance) -> ifcopenshell.util.placement.MatrixType:
     """The axes that an activity's loads in global coordinates are given in
 
     IFC calls the coordinate system of an analysis model "global": loads

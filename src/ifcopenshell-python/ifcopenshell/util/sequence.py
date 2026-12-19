@@ -41,20 +41,20 @@ RECURRENCE_TYPE = Literal[
 def derive_date(
     task: ifcopenshell.entity_instance,
     attribute_name: str,
-    date=None,
+    date: Optional[datetime.datetime] = None,
     is_earliest: bool = False,
     is_latest: bool = False,
-):
+) -> Optional[datetime.datetime]:
     """
 
     :param task: IfcTask.
 
     """
     if task.TaskTime:
-        current_date = (
+        current_date: Optional[datetime.datetime] = (
             ifcopenshell.util.date.ifc2datetime(getattr(task.TaskTime, attribute_name))
             if getattr(task.TaskTime, attribute_name)
-            else ""
+            else None
         )
         if current_date:
             return current_date
@@ -93,7 +93,7 @@ def get_calendar(task: ifcopenshell.entity_instance) -> Union[ifcopenshell.entit
         return calendar[0]
 
 
-def count_working_days(start, finish, calendar: ifcopenshell.entity_instance) -> int:
+def count_working_days(start: datetime.date, finish: datetime.date, calendar: ifcopenshell.entity_instance) -> int:
     result = 0
     if start == finish:
         return 0
@@ -109,8 +109,8 @@ def count_working_days(start, finish, calendar: ifcopenshell.entity_instance) ->
 
 
 def get_start_or_finish_date(
-    start,
-    duration,
+    start: datetime.date,
+    duration: datetime.timedelta,
     duration_type: DURATION_TYPE,
     calendar: ifcopenshell.entity_instance,
     date_type: Literal["START", "FINISH"] = "FINISH",
@@ -132,7 +132,12 @@ def get_start_or_finish_date(
     return datetime.datetime.combine(result, datetime.time(17))
 
 
-def offset_date(start, duration, duration_type: DURATION_TYPE, calendar: ifcopenshell.entity_instance):
+def offset_date(
+    start: datetime.date,
+    duration: datetime.timedelta,
+    duration_type: DURATION_TYPE,
+    calendar: ifcopenshell.entity_instance,
+):
     current_date = start
     months = getattr(duration, "months", 0)
     years = getattr(duration, "years", 0)
@@ -152,7 +157,7 @@ def offset_date(start, duration, duration_type: DURATION_TYPE, calendar: ifcopen
     return current_date
 
 
-def get_soonest_working_day(start, duration_type: DURATION_TYPE, calendar: ifcopenshell.entity_instance):
+def get_soonest_working_day(start: datetime.date, duration_type: DURATION_TYPE, calendar: ifcopenshell.entity_instance):
     if duration_type == "ELAPSEDTIME" or not is_calendar_applicable(start, calendar):
         return start
     while not is_working_day(start, calendar):
@@ -162,7 +167,7 @@ def get_soonest_working_day(start, duration_type: DURATION_TYPE, calendar: ifcop
     return start
 
 
-def get_recent_working_day(start, duration_type: DURATION_TYPE, calendar: ifcopenshell.entity_instance):
+def get_recent_working_day(start: datetime.date, duration_type: DURATION_TYPE, calendar: ifcopenshell.entity_instance):
     if duration_type == "ELAPSEDTIME" or not is_calendar_applicable(start, calendar):
         return start
     while not is_working_day(start, calendar):
@@ -173,7 +178,7 @@ def get_recent_working_day(start, duration_type: DURATION_TYPE, calendar: ifcope
 
 
 @cache
-def is_working_day(day, calendar: ifcopenshell.entity_instance) -> bool:
+def is_working_day(day: datetime.date, calendar: ifcopenshell.entity_instance) -> bool:
     is_working_day = False
     for work_time in calendar.WorkingTimes or []:
         if is_work_time_applicable_to_day(work_time, day):
@@ -189,7 +194,7 @@ def is_working_day(day, calendar: ifcopenshell.entity_instance) -> bool:
 
 
 @cache
-def is_calendar_applicable(day, calendar: ifcopenshell.entity_instance) -> bool:
+def is_calendar_applicable(day: datetime.date, calendar: ifcopenshell.entity_instance) -> bool:
     if not calendar or not calendar.WorkingTimes:
         return False
     is_applicable = False
@@ -200,28 +205,28 @@ def is_calendar_applicable(day, calendar: ifcopenshell.entity_instance) -> bool:
     return is_applicable
 
 
-def is_day_in_work_time(day, work_time: ifcopenshell.entity_instance) -> bool:
+def is_day_in_work_time(day: datetime.date, work_time: ifcopenshell.entity_instance) -> bool:
     is_day_in_work_time = True
     if isinstance(day, datetime.datetime):
         day = datetime.date(day.year, day.month, day.day)
     # 4 IfcWorktime Start
     if start := work_time[4]:
-        start = ifcopenshell.util.date.ifc2datetime(start)
-        if day > start:
+        start_date: datetime.date = ifcopenshell.util.date.ifc2datetime(start)
+        if day > start_date:
             is_day_in_work_time = True
         else:
             is_day_in_work_time = False
     # 5 IfcWorktime Finish
     if finish := work_time[5]:
-        finish = ifcopenshell.util.date.ifc2datetime(finish)
-        if day < finish:
+        finish_date: datetime.date = ifcopenshell.util.date.ifc2datetime(finish)
+        if day < finish_date:
             is_day_in_work_time = True
         else:
             is_day_in_work_time = False
     return is_day_in_work_time
 
 
-def is_work_time_applicable_to_day(work_time: ifcopenshell.entity_instance, day) -> bool:
+def is_work_time_applicable_to_day(work_time: ifcopenshell.entity_instance, day: datetime.date) -> bool:
     if not is_day_in_work_time(day, work_time):
         return False
     if not work_time.RecurrencePattern:
@@ -231,6 +236,9 @@ def is_work_time_applicable_to_day(work_time: ifcopenshell.entity_instance, day)
         day = datetime.date(day.year, day.month, day.day)
     recurrence = work_time.RecurrencePattern
     recurrence_type: RECURRENCE_TYPE = recurrence.RecurrenceType
+    day_components: tuple[int, ...] = recurrence.DayComponent
+    weekday_components: tuple[int, ...] = recurrence.WeekdayComponent
+    month_components: tuple[int, ...] = recurrence.MonthComponent
     if recurrence_type == "DAILY":
         if not recurrence.Interval and not recurrence.Occurrences:
             return True
@@ -240,30 +248,28 @@ def is_work_time_applicable_to_day(work_time: ifcopenshell.entity_instance, day)
         return False  # TODO
     elif recurrence_type == "WEEKLY":
         if not recurrence.Interval and not recurrence.Occurrences:
-            return (day.weekday() + 1) in recurrence.WeekdayComponent
+            return (day.weekday() + 1) in weekday_components
         # 4 IfcWorktime Start
         if not work_time[4]:
             return False
         return False  # TODO
     elif recurrence_type == "MONTHLY_BY_DAY_OF_MONTH":
         if not recurrence.Interval and not recurrence.Occurrences:
-            return day.day in recurrence.DayComponent
+            return day.day in day_components
         return False  # TODO
     elif recurrence_type == "MONTHLY_BY_POSITION":
         if not recurrence.Interval and not recurrence.Occurrences:
-            return (day.weekday() + 1) in recurrence.WeekdayComponent and floor(day.day / 7) + 1 == recurrence[
-                "Position"
-            ]
+            return (day.weekday() + 1) in weekday_components and floor(day.day / 7) + 1 == recurrence["Position"]
         return False  # TODO
     elif recurrence_type == "YEARLY_BY_DAY_OF_MONTH":
         if not recurrence.Interval and not recurrence.Occurrences:
-            return day.month in recurrence.MonthComponent and day.day in recurrence.DayComponent
+            return day.month in month_components and day.day in day_components
         return False  # TODO
     elif recurrence_type == "YEARLY_BY_POSITION":
         if not recurrence.Interval and not recurrence.Occurrences:
             return (
-                day.month in recurrence.MonthComponent
-                and (day.weekday() + 1) in recurrence.WeekdayComponent
+                day.month in month_components
+                and (day.weekday() + 1) in weekday_components
                 and floor(day.day / 7) + 1 == recurrence.Position
             )
         return False  # TODO
@@ -394,13 +400,15 @@ def get_tasks_for_product(
     return inputs, outputs
 
 
-def get_sequence_assignment(task: ifcopenshell.entity_instance, sequence="successor"):
+def get_sequence_assignment(
+    task: ifcopenshell.entity_instance, sequence: str = "successor"
+) -> tuple[ifcopenshell.entity_instance, ...]:
     if sequence == "successor":
         relationship_attr = "IsPredecessorTo"
     elif sequence == "predecessor":
         relationship_attr = "IsSuccessorFrom"
     else:
-        return []
+        return ()
 
     relationship = getattr(task, relationship_attr, None)
     if relationship:
@@ -411,7 +419,7 @@ def get_sequence_assignment(task: ifcopenshell.entity_instance, sequence="succes
         if result:
             return result
 
-    return []
+    return ()
 
 
 def get_related_products(

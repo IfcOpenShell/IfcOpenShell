@@ -18,8 +18,6 @@
 
 from typing import Union
 
-import numpy as np
-
 import ifcopenshell
 import ifcopenshell.api.alignment
 import ifcopenshell.api.nest
@@ -27,11 +25,12 @@ from ifcopenshell import entity_instance
 from ifcopenshell.api.alignment._add_segment_to_curve import _add_segment_to_curve
 from ifcopenshell.api.alignment._get_segment_endpoint import _get_segment_endpoint
 from ifcopenshell.api.alignment._update_zero_length_segment_placement import _update_zero_length_segment_placement
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
 def _add_segment_to_layout(
     file: ifcopenshell.file, layout: entity_instance, layout_segment: entity_instance
-) -> Union[np.array, None]:
+) -> Union[MatrixArray, None]:
     """
     Adds an IfcAlignmentSegment to a layout alignment (IfcAlignmentHorizontal/Vertical/Cant). This segment is added at the end
     of the layout, before the manditory zero length segment (if it exists).

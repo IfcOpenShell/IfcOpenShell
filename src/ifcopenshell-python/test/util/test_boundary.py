@@ -29,6 +29,7 @@ import ifcopenshell.geom
 import ifcopenshell.util.boundary as subject
 import ifcopenshell.util.shape
 import test.bootstrap
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
 def _add_extruded_body(ifc_file, element, coords_2d, depth, z_offset=0.0, direction=(0.0, 0.0, 1.0)):
@@ -137,7 +138,7 @@ def _boundary_polygon_3d(boundary):
     z = np.array(position.Axis.DirectionRatios if position.Axis else [0, 0, 1], dtype=float)
     x = np.array(position.RefDirection.DirectionRatios if position.RefDirection else [1, 0, 0], dtype=float)
     y = np.cross(z, x)
-    points = np.array([[p.Coordinates[0], p.Coordinates[1]] for p in surface.OuterBoundary.Points])
+    points: MatrixArray = np.array([[p.Coordinates[0], p.Coordinates[1]] for p in surface.OuterBoundary.Points])
     return origin + points[:, 0, None] * x + points[:, 1, None] * y
 
 

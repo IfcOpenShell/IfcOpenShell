@@ -64,7 +64,7 @@ def _real_segments(layout):
     return segments[:-1] if ifcopenshell.api.alignment.has_zero_length_segment(layout) else segments
 
 
-def _label(tag):
+def _label(tag: str) -> str:
     return tag.rsplit("(", 1)[1].rstrip(")")
 
 

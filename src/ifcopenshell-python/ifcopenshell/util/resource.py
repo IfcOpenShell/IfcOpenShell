@@ -16,7 +16,8 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import Any, Union
+import datetime
+from typing import Any, Optional, Union
 
 import ifcopenshell.util.cost
 import ifcopenshell.util.date
@@ -57,7 +58,7 @@ def get_parent_productivity(resource: ifcopenshell.entity_instance) -> PRODUCTIV
 
 
 def get_unit_consumed(productivity: PRODUCTIVITY_PSET_DATA) -> Union[Any, None]:
-    duration = productivity.get("BaseQuantityConsumed", None)
+    duration: Optional[str] = productivity.get("BaseQuantityConsumed", None)
     if not duration:
         return
     return ifcopenshell.util.date.ifc2datetime(duration)
@@ -116,13 +117,16 @@ def get_resource_required_work(resource: ifcopenshell.entity_instance) -> Union[
     productivity = get_productivity(resource)
     if productivity:
         quantity_produced = get_quantity_produced(productivity)
-        time_consumed = get_unit_consumed(productivity)
+        # An isodate Duration (ifc2datetime) or a timedelta: its timedelta part.
+        unit_consumed = get_unit_consumed(productivity)
+        time_consumed: Optional[datetime.timedelta] = getattr(unit_consumed, "tdelta", unit_consumed)
         quantity_name_in_process = get_quantity_produced_name(productivity)
         total_quantity_to_produce = get_total_quantity_produced(resource, quantity_name_in_process)
         if not time_consumed or not quantity_produced or not total_quantity_to_produce:
             return
         iso_string = ""
-        if "T" in productivity.get("BaseQuantityConsumed", ""):
+        base_quantity_consumed: str = productivity.get("BaseQuantityConsumed", "") or ""
+        if "T" in base_quantity_consumed:
             seconds = (time_consumed.days * 24 * 60 * 60) + time_consumed.seconds
             productivity_ratio = seconds / quantity_produced
             required_work = total_quantity_to_produce * productivity_ratio

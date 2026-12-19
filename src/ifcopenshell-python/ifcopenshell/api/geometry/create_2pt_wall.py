@@ -16,9 +16,10 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import Any
+from typing import Union, overload
 
 import numpy as np
+import numpy.typing as npt
 
 import ifcopenshell.api.geometry
 import ifcopenshell.util.unit
@@ -88,5 +89,11 @@ def create_2pt_wall(
     return representation
 
 
-def convert_unit_to_si(co: Any, si_conversion: float) -> Any:
+@overload
+def convert_unit_to_si(co: float, si_conversion: float) -> float: ...
+@overload
+def convert_unit_to_si(co: npt.NDArray[np.float64], si_conversion: float) -> npt.NDArray[np.float64]: ...
+def convert_unit_to_si(
+    co: Union[float, npt.NDArray[np.float64]], si_conversion: float
+) -> Union[float, npt.NDArray[np.float64]]:
     return co * si_conversion
