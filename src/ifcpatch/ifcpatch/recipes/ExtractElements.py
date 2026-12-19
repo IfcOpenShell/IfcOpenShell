@@ -94,6 +94,7 @@ class Patcher(ifcpatch.BasePatcher):
         for element in ifcopenshell.util.selector.filter_elements(self.file, self.query):
             self.add_element(element)
         self.create_spatial_tree()
+        self.copy_relationships_between_elements()
         self.file = self.new
 
     def add_element(self, element: ifcopenshell.entity_instance) -> None:
@@ -142,6 +143,43 @@ class Patcher(ifcpatch.BasePatcher):
             self.aggregates.setdefault(parent.GlobalId, set()).add(new_element)
             self.add_decomposition_parents(parent, new_parent)
             self.add_spatial_structures(parent, new_parent)
+
+    def copy_relationships_between_elements(self) -> None:
+        """Copy the fills and path connections whose two ends were both extracted.
+
+        append_asset copies an element with what it depends on, including its openings, but not
+        relationships to other elements: a window arrives without the opening it fills, a wall
+        without its joins to other walls. Where both ends are in the new file, copy the
+        relationship, keeping its GlobalId."""
+
+        def get_new(element: ifcopenshell.entity_instance) -> Union[ifcopenshell.entity_instance, None]:
+            try:
+                return self.new.by_guid(element.GlobalId)
+            except RuntimeError:
+                return None
+
+        for rel in self.file.by_type("IfcRelFillsElement"):
+            opening, filling = get_new(rel.RelatingOpeningElement), get_new(rel.RelatedBuildingElement)
+            if opening and filling and not get_new(rel):
+                self.new.createIfcRelFillsElement(
+                    rel.GlobalId, self.owner_history, rel.Name, rel.Description, opening, filling
+                )
+        for rel in self.file.by_type("IfcRelConnectsPathElements"):
+            relating, related = get_new(rel.RelatingElement), get_new(rel.RelatedElement)
+            if relating and related and not get_new(rel):
+                self.new.createIfcRelConnectsPathElements(
+                    rel.GlobalId,
+                    self.owner_history,
+                    rel.Name,
+                    rel.Description,
+                    self.new.add(rel.ConnectionGeometry) if rel.ConnectionGeometry else None,
+                    relating,
+                    related,
+                    rel.RelatingPriorities,
+                    rel.RelatedPriorities,
+                    rel.RelatedConnectionType,
+                    rel.RelatingConnectionType,
+                )
 
     def create_spatial_tree(self) -> None:
         for relating_structure_guid, related_elements in self.contained_ins.items():
