@@ -343,3 +343,48 @@ class TestFonts:
         style = svg_style.load_drawing_style([str(ASSETS / "default.css")], str(ASSETS / "markers.svg"))
         families = style.get_text_font_families(["DIMENSION"])
         assert families[:2] == ("OpenGost Type B TT", "DejaVu Sans Condensed")
+
+
+class TestColours:
+    INK = (0.9, 0.9, 0.9, 1.0)
+
+    def style(self, css):
+        return svg_style.DrawingStyle(svg_style.parse_css(css), {})
+
+    def test_hex_short_and_long(self):
+        assert svg_style.parse_colour("#777777") == pytest.approx((0x77 / 255,) * 3 + (1.0,))
+        assert svg_style.parse_colour("#f00") == (1.0, 0.0, 0.0, 1.0)
+
+    def test_rgb_and_named(self):
+        assert svg_style.parse_colour("rgb(255, 0, 0)") == (1.0, 0.0, 0.0, 1.0)
+        assert svg_style.parse_colour("Red") == (1.0, 0.0, 0.0, 1.0)
+
+    def test_none_and_unknown(self):
+        assert svg_style.parse_colour("none") is None
+        assert svg_style.parse_colour(None) is None
+        assert svg_style.parse_colour("hsl(0, 100%, 50%)") is None
+
+    def test_black_is_ink(self):
+        assert self.style(".a { stroke: black; }").get_stroke_colour("line", ["a"], self.INK) == self.INK
+
+    def test_missing_or_unknown_stroke_is_ink(self):
+        assert self.style(".b { stroke: red; }").get_stroke_colour("line", ["a"], self.INK) == self.INK
+        assert self.style(".a { stroke: currentColor; }").get_stroke_colour("line", ["a"], self.INK) == self.INK
+
+    def test_colour_and_opacity(self):
+        style = self.style(".a { stroke: #ff0000; stroke-opacity: 0.5; }")
+        assert style.get_stroke_colour("line", ["a"], self.INK) == (1.0, 0.0, 0.0, 0.5)
+
+    def test_black_ink_keeps_opacity(self):
+        style = self.style(".a { stroke: black; stroke-opacity: 0.4; }")
+        assert style.get_stroke_colour("line", ["a"], self.INK) == pytest.approx((0.9, 0.9, 0.9, 0.4))
+
+    def test_stroke_none_is_not_drawn(self):
+        assert self.style(".a { stroke: none; }").get_stroke_colour("line", ["a"], self.INK) is None
+
+    def test_default_linework_classes(self):
+        style = svg_style.load_drawing_style([str(ASSETS / "default.css")], str(ASSETS / "markers.svg"))
+        fine = style.get_stroke_colour("line", ["IfcAnnotation", "PredefinedType-LINEWORK", "fine"], self.INK)
+        boundary = style.get_stroke_colour("line", ["IfcAnnotation", "PredefinedType-BOUNDARY"], self.INK)
+        assert fine == pytest.approx((0x77 / 255,) * 3 + (1.0,))
+        assert boundary == (1.0, 0.0, 0.0, 1.0)

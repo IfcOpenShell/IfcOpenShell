@@ -36,8 +36,9 @@ from typing import Literal, NamedTuple, Optional, Union
 
 Point = tuple[float, float]
 Vertex = tuple[float, float, float]
+Colour = tuple[float, float, float, float]
 
-INHERITED_PROPERTIES = ("stroke-width", "font-size", "font-family", "fill", "stroke")
+INHERITED_PROPERTIES = ("stroke-width", "font-size", "font-family", "fill", "stroke", "stroke-opacity")
 PRESENTATION_ATTRIBUTES = ("stroke-width", "fill", "stroke")
 CIRCLE_SEGMENTS = 24
 # The viewport has no paper, so fills that only mask it are not drawn.
@@ -47,6 +48,21 @@ _SELECTOR_RE = re.compile(r"^(\*|[A-Za-z][\w-]*)?((?:\.[\w-]+)*)$")
 _PATH_TOKEN_RE = re.compile(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _URL_RE = re.compile(r"url\(\s*['\"]?#([^'\")\s]+)['\"]?\s*\)")
+_HEX_RE = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$")
+_RGB_RE = re.compile(r"^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$")
+NAMED_COLOURS = {
+    "black": (0, 0, 0),
+    "white": (255, 255, 255),
+    "red": (255, 0, 0),
+    "green": (0, 128, 0),
+    "blue": (0, 0, 255),
+    "grey": (128, 128, 128),
+    "gray": (128, 128, 128),
+    "yellow": (255, 255, 0),
+    "cyan": (0, 255, 255),
+    "magenta": (255, 0, 255),
+    "orange": (255, 165, 0),
+}
 
 
 @dataclass
@@ -167,6 +183,24 @@ def parse_length(value: Optional[str]) -> Optional[float]:
         return float(value)
     except ValueError:
         return None
+
+
+@functools.cache
+def parse_colour(value: Optional[str]) -> Optional[Colour]:
+    """RGBA of a CSS colour: ``#rgb``, ``#rrggbb``, ``rgb(r, g, b)`` or a basic name; None if unsupported."""
+    value = (value or "").strip().lower()
+    if match := _HEX_RE.match(value):
+        digits = match.group(1)
+        if len(digits) == 3:
+            digits = "".join(c * 2 for c in digits)
+        rgb = [int(digits[i : i + 2], 16) for i in (0, 2, 4)]
+    elif match := _RGB_RE.match(value):
+        rgb = [min(int(c), 255) for c in match.groups()]
+    elif value in NAMED_COLOURS:
+        rgb = NAMED_COLOURS[value]
+    else:
+        return None
+    return (rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1.0)
 
 
 def parse_url_id(value: Optional[str]) -> Optional[str]:
@@ -452,6 +486,24 @@ class DrawingStyle:
 
     def get_marker(self, value: Optional[str]) -> Optional[Marker]:
         return self.markers.get(parse_url_id(value) or "")
+
+    def get_stroke_colour(self, tag: str, classes: Union[list[str], tuple[str, ...]], ink: Colour) -> Optional[Colour]:
+        """Stroke RGBA of an element, or None if it has no stroke.
+
+        Black, and colours that are missing or unsupported, use ``ink``: the viewport is not white paper.
+        """
+        element_style = self.compute(tag, classes)
+        stroke = element_style.get("stroke")
+        if stroke is not None and stroke.strip().lower() == "none":
+            return None
+        colour = parse_colour(stroke)
+        if colour is None or colour[:3] == (0.0, 0.0, 0.0):
+            colour = tuple(ink)
+        try:
+            opacity = float(element_style.get("stroke-opacity", 1.0))
+        except ValueError:
+            opacity = 1.0
+        return (colour[0], colour[1], colour[2], colour[3] * opacity)
 
     def get_text_style(self, classes: Union[list[str], tuple[str, ...]]) -> dict[str, str]:
         """Style of a ``<text><tspan>`` pair with the same classes, as written by SvgWriter."""
