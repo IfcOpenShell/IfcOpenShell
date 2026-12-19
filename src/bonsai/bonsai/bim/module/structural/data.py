@@ -574,6 +574,8 @@ class StructuralLoadsData:
         length_unit = ifcopenshell.util.unit.get_project_unit(ifc_file, "LENGTHUNIT")
         length = ifcopenshell.util.unit.get_unit_symbol(length_unit) if length_unit else "m"
         results = {}
+        if ifc_file.schema == "IFC2X3":
+            return results  # IFC2X3 has no load configurations.
         for configuration in ifc_file.by_type("IfcStructuralLoadConfiguration"):
             locations = configuration.Locations or ()
             parts = []

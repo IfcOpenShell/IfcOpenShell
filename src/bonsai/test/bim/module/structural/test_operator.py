@@ -23,6 +23,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.structural.data import (
     LoadGroupDecorationData,
     StructuralLoadCasesData,
+    StructuralLoadCombinationsData,
     StructuralLoadsData,
     StructuralMemberData,
 )
@@ -274,6 +275,89 @@ class TestStructuralAnalysisModelsIFC2X3(NewFile):
         props.structural_analysis_model_attributes["Name"].string_value = "Frame"
         bpy.ops.bim.edit_structural_analysis_model()
         assert model.Name == "Frame"
+
+
+class TestStructuralLoadPanelsIFC2X3(NewFile):
+    # IFC2X3 types load groups by PredefinedType and has no load configurations.
+    class Layout(mock.MagicMock):
+        def panel(self, *args, **kwargs):
+            return mock.MagicMock(), mock.MagicMock()
+
+    def setup_project(self) -> ifcopenshell.entity_instance:
+        tool.Project.get_project_props().export_schema = "IFC2X3"
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.add_structural_analysis_model()
+        (model,) = tool.Ifc.get().by_type("IfcStructuralAnalysisModel")
+        bpy.ops.bim.set_current_structural_analysis_model(structural_analysis_model=model.id())
+        tool.Structural.get_structural_props().structural_item_class = "IfcStructuralCurveMember"
+        bpy.ops.bim.add_structural_item()
+        obj = bpy.context.active_object
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        return model
+
+    def draw(self, panel_class) -> None:
+        for data in (StructuralLoadCasesData, StructuralLoadCombinationsData, StructuralLoadsData):
+            data.is_loaded = False
+        panel = mock.MagicMock()
+        panel.layout = self.Layout()
+        for name in dir(panel_class):
+            if name.startswith("draw_"):
+                setattr(panel, name, getattr(panel_class, name).__get__(panel))
+        assert panel_class.poll(bpy.context)
+        panel_class.draw(panel, bpy.context)
+
+    def get_groups(self, predefined_type: str) -> list[ifcopenshell.entity_instance]:
+        groups = tool.Ifc.get().by_type("IfcStructuralLoadGroup")
+        return [g for g in groups if g.PredefinedType == predefined_type]
+
+    def test_load_cases(self):
+        model = self.setup_project()
+        bpy.ops.bim.add_structural_load_case()
+        (case,) = self.get_groups("LOAD_CASE")
+        bpy.ops.bim.add_structural_load_group(load_case=case.id())
+        (group,) = self.get_groups("LOAD_GROUP")
+        bpy.ops.bim.apply_structural_load(load_group=str(group.id()), z=-2.0)
+        bpy.ops.bim.enable_editing_structural_load_case(load_case=case.id())
+        bpy.ops.bim.enable_editing_structural_load_group_activities(load_group=group.id())
+        self.draw(ui.BIM_PT_structural_load_cases)
+        tool.Structural.get_structural_props().load_case_attributes["Name"].string_value = "Wind"
+        bpy.ops.bim.edit_structural_load_case()
+        assert case.Name == "Wind"
+        bpy.ops.bim.duplicate_structural_load_case(load_case=case.id())
+        assert len(self.get_groups("LOAD_CASE")) == 2
+        bpy.ops.bim.unassign_structural_load_case(load_case=case.id(), structural_analysis_model=model.id())
+        assert case not in model.LoadedBy
+        bpy.ops.bim.assign_structural_load_case(load_case=case.id(), structural_analysis_model=model.id())
+        assert case in model.LoadedBy
+        bpy.ops.bim.remove_structural_load_case(load_case=case.id())
+        assert len(self.get_groups("LOAD_CASE")) == 1
+        self.draw(ui.BIM_PT_structural_load_cases)
+
+    def test_load_combinations(self):
+        self.setup_project()
+        bpy.ops.bim.add_structural_load_combination()
+        (combination,) = self.get_groups("LOAD_COMBINATION")
+        bpy.ops.bim.enable_editing_structural_load_combination(load_combination=combination.id())
+        self.draw(ui.BIM_PT_structural_load_combinations)
+        bpy.ops.bim.edit_structural_load_combination()
+        bpy.ops.bim.remove_structural_load_combination(load_combination=combination.id())
+        assert not self.get_groups("LOAD_COMBINATION")
+
+    def test_show_loads(self):
+        self.setup_project()
+        self.draw(ui.BIM_PT_show_structural_activities)
+
+    def test_load_definitions(self):
+        self.setup_project()
+        bpy.ops.bim.load_structural_loads()
+        bpy.ops.bim.add_structural_load(ifc_class="IfcStructuralLoadLinearForce")
+        (load,) = tool.Ifc.get().by_type("IfcStructuralLoadLinearForce")
+        bpy.ops.bim.enable_editing_structural_load(structural_load=load.id())
+        self.draw(ui.BIM_PT_structural_loads)
+        bpy.ops.bim.edit_structural_load()
+        bpy.ops.bim.remove_structural_load(structural_load=load.id())
+        assert not tool.Ifc.get().by_type("IfcStructuralLoadLinearForce")
 
 
 class TestToggleStructuralItems(NewFile):
