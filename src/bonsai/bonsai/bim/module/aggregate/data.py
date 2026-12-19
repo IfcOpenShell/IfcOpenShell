@@ -52,7 +52,7 @@ class AggregateData:
         return cls.get_relating_object() is not None
 
     @classmethod
-    def get_relating_object_label(cls) -> str:
+    def get_relating_object_label(cls) -> str | None:
         aggregate = cls.get_relating_object()
         if aggregate:
             return f"{aggregate.is_a()}/{aggregate.Name or ''}"
