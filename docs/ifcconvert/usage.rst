@@ -240,6 +240,11 @@ CLI Manual
                                             purposes
       --boolean-attempt-2d                  Do not attempt to process boolean 
                                             subtractions in 2D.
+      --eliminate-slivers                   Remove solids from a boolean 
+                                            subtraction result that are glued to 
+                                            a thicker solid along an edge and are
+                                            thinner than ten times the precision.
+                                            Such solids are always reported.
       --surface-colour                      Prioritizes the surface color instead 
                                             of using diffuse.
       --weld-vertices                       Specifies whether vertices are welded, 
