@@ -1,5 +1,5 @@
 ruff==0.17.8
 poethepoet
-ty==0.0.100
+ty==1.4.0
 gersemi==0.29.2
 zizmor==1.33.1
