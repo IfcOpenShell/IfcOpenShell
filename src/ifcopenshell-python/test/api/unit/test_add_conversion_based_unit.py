@@ -43,8 +43,8 @@ class TestAddConversionBasedUnitIFC2X3(test.bootstrap.IFC2X3):
     def test_adding_mass_units_creates_proper_massunit(self):
         mass_units = [
             ("tonne", 1000.0),
-            ("pound", 0.454),
-            ("ounce", 0.02835),
+            ("pound", 0.45359237),
+            ("ounce", 0.028349523125),
             ("ton UK", 1016.0469088),
             ("ton US", 907.18474),
         ]
