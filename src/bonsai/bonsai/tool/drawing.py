@@ -164,6 +164,20 @@ class Drawing(bonsai.core.tool.Drawing):
         return data.BIMCameraProperties  # pyright: ignore[reportAttributeAccessIssue]
 
     @classmethod
+    def sync_active_drawing_style(cls, camera: bpy.types.Object) -> None:
+        """Highlight the drawing style named in EPset_Drawing.CurrentShadingStyle.
+
+        Rebuilding a drawing camera creates a new Camera datablock, which resets
+        ``active_drawing_style_index`` to 0, and the underlay renders with that style.
+        """
+        if not (drawing := tool.Ifc.get_entity(camera)):
+            return
+        current_style = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "CurrentShadingStyle")
+        style_names = [style.name for style in cls.get_document_props().drawing_styles]
+        if current_style in style_names:
+            cls.get_camera_props(camera).active_drawing_style_index = style_names.index(current_style)
+
+    @classmethod
     def get_object_assigned_product_props(cls, obj: bpy.types.Object) -> BIMAssignedProductProperties:
         return obj.BIMAssignedProductProperties  # pyright: ignore[reportAttributeAccessIssue]
 
