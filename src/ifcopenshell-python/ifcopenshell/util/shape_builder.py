@@ -393,6 +393,18 @@ def polygonal_face_set_to_faceted_brep(face_set: ifcopenshell.entity_instance) -
         raise ValueError(f"{face_set.is_a()} #{face_set.id()} has no Coordinates point list.")
     ifc_file = face_set.file
     coords = face_set.Coordinates.CoordList
+    index_list = "CoordList"
+    if pn_index := face_set.PnIndex:
+        # With PnIndex the faces index into PnIndex, whose 1-based entries
+        # pick the points out of CoordList.
+        for index in pn_index:
+            if not 1 <= index <= len(coords):
+                raise ValueError(
+                    f"{face_set.is_a()} #{face_set.id()} PnIndex references vertex {index}, "
+                    f"outside CoordList range 1..{len(coords)}."
+                )
+        coords = [coords[index - 1] for index in pn_index]
+        index_list = "PnIndex"
     vertex_count = len(coords)
     ifc_points = [ifc_file.createIfcCartesianPoint(tuple(c)) for c in coords]
 
@@ -405,7 +417,7 @@ def polygonal_face_set_to_faceted_brep(face_set: ifcopenshell.entity_instance) -
             if not 1 <= index <= vertex_count:
                 raise ValueError(
                     f"{face_set.is_a()} #{face_set.id()} face references vertex {index}, "
-                    f"outside CoordList range 1..{vertex_count}."
+                    f"outside {index_list} range 1..{vertex_count}."
                 )
             out.append(ifc_points[index - 1])
         return out
