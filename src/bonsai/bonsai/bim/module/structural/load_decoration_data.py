@@ -18,7 +18,7 @@
 
 import math
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from math import sin
 from typing import Literal, TypedDict, Union
 
@@ -660,8 +660,9 @@ class ShaderInfo:
             return
         forces = [force for force, _ in kept]
         activities = [activity for _, activity in kept]
-        # Arrows can be picked to edit their load only when they stand for one applied load.
+        # An arrow that stands for one applied load edits it when picked; one that sums several offers them.
         single = activities[0] if len(activities) == 1 else 0
+        choices = activities if len(activities) > 1 and all(activities) else []
         resultant = sum(forces)
 
         # All forces share one scale so that their lengths compare, as in a graphical solution.
@@ -698,7 +699,9 @@ class ShaderInfo:
 
         for vector, color in vectors:
             label = f"{np.linalg.norm(vector):.{props.force_decimals}f} {self.force_unit}"
-            self.add_force_arrow(location, location + vector * scale, color, label, size, activity=single)
+            self.add_force_arrow(
+                location, location + vector * scale, color, label, size, activity=single, choices=choices
+            )
 
         if show_resultant:
             label = f"{'R = ' if len(forces) > 1 else ''}{np.linalg.norm(resultant):.{props.force_decimals}f} {self.force_unit}"
@@ -715,6 +718,7 @@ class ShaderInfo:
                 spacing=0.3,
                 label_away=self.get_label_side(resultant, np.array((0, 0, 1.0))),
                 activity=single,
+                choices=choices,
             )
 
     def get_label_side(self, vector: np.ndarray, towards: np.ndarray) -> np.ndarray:
@@ -744,6 +748,7 @@ class ShaderInfo:
         label_away: Union[np.ndarray, None] = None,
         label_at_middle: bool = False,
         activity: int = 0,
+        choices: Sequence[int] = (),
     ) -> None:
         """Add an arrow from tail to tip, its head and shaft sized to size, the longest arrow drawn with it.
 
@@ -751,6 +756,7 @@ class ShaderInfo:
         label_away: the direction its label keeps to, along the arrow if None
         label_at_middle: label it at its middle rather than its tip, as a tip-to-tail chain's arrows are
         activity: the id of the applied load it is, if one, so that picking it edits that load
+        choices: the ids of the applied loads it sums, if several, so that picking it offers them
         """
         length = np.linalg.norm(tip - tail)
         if not length:
@@ -788,6 +794,9 @@ class ShaderInfo:
         )
         if activity:
             pickable = {"tail": tail, "tip": tip, "activity": activity, "info": len(self.info) - 1}
+            self.pickables.append(pickable)
+        elif choices:
+            pickable = {"tail": tail, "tip": tip, "activity": 0, "choices": list(choices), "info": len(self.info) - 1}
             self.pickables.append(pickable)
         # Labelled beside the tip, as arrows often share their tail.
         away = direction if label_away is None else label_away
