@@ -121,7 +121,8 @@ option(BUILD_BONSAIVIEWER "Build Bonsai Viewer" OFF) # Requires Qt6 + OpenGL 4.5
 option(BUILD_IFCOPENSHELL_PARSE_TESTS "Build C++ unit tests for IfcParse (fetches Catch2 v3)" OFF)
 option(BUILD_IFCOPENSHELL_GEOMETRY_TESTS "Build C++ unit tests for IfcGeom (fetches Catch2 v3)" OFF)
 option(BUILD_BONSAIVIEWER_TESTS "Build unit tests for Bonsai Viewer core (fetches Catch2 v3)" OFF)
-option(BUILD_BONSAIVIEWER_WGPU "Build the experimental wgpu backend (fetches wgpu-native binary release)" OFF)
+option(BUILD_BONSAIVIEWER_WGPU "Build the experimental wgpu backend" OFF)
+option(USE_SYSTEM_WGPU_NATIVE "Use system wgpu-native (found with pkg-config) instead of fetching a prebuilt release." OFF)
 # IfcViewer (the GL static lib) now links against IfcViewerWgpu because
 # SceneLoader drives the wgpu viewport. Auto-enable the wgpu subproject
 # whenever BUILD_BONSAIVIEWER is on so the link target exists.
