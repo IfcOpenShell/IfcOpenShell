@@ -1629,7 +1629,12 @@ class Blender(bonsai.core.tool.Blender):
 
         @classmethod
         def is_eligible_for_stair_modifier(cls, obj: bpy.types.Object) -> bool:
-            return tool.Blender.is_object_an_ifc_class(obj, _STAIR_MODIFIER_IFC_CLASSES)
+            if tool.Blender.is_object_an_ifc_class(obj, _STAIR_MODIFIER_IFC_CLASSES):
+                return True
+            # A parametric stair may have been reclassed (e.g. to IfcGeographicElement).
+            if not tool.Ifc.get() or not (element := tool.Ifc.get_entity(obj)):
+                return False
+            return bool(ifcopenshell.util.element.get_pset(element, "BBIM_Stair"))
 
         @classmethod
         def is_eligible_for_window_modifier(cls, obj: bpy.types.Object) -> bool:
