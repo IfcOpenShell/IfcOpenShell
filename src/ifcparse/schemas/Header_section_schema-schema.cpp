@@ -26,16 +26,17 @@
 
 #include "../../ifcparse/schema.h"
 #include "../../ifcparse/schemas/Header_section_schema.h"
+#include <iterator>
 #include <string>
+#include <vector>
 
-using namespace std::string_literals;
 using namespace ifcopenshell;
 
 declaration* HEADER_SECTION_SCHEMA_types[5] = {nullptr};
-ifcopenshell::schema_definition* HEADER_SECTION_SCHEMA_populate_schema() {
 
-const std::string strings[] = {"schema_name"s,"time_stamp_text"s,"file_description"s,"file_name"s,"file_schema"s,"description"s,"implementation_level"s,"name"s,"time_stamp"s,"author"s,"organization"s,"preprocessor_version"s,"originating_system"s,"authorization"s,"schema_identifiers"s,"HEADER_SECTION_SCHEMA"s};
+static const char* const string_literals[] = {"schema_name","time_stamp_text","file_description","file_name","file_schema","description","implementation_level","name","time_stamp","author","organization","preprocessor_version","originating_system","authorization","schema_identifiers","HEADER_SECTION_SCHEMA"};
 
+static void HEADER_SECTION_SCHEMA_populate_schema_0(const std::vector<std::string>& strings) {
     HEADER_SECTION_SCHEMA_types[3] = new type_declaration(strings[0], 3, new simple_type(simple_type::string_type));
     HEADER_SECTION_SCHEMA_types[4] = new type_declaration(strings[1], 4, new simple_type(simple_type::string_type));
     HEADER_SECTION_SCHEMA_types[0] = new entity(strings[2], false, 0, (entity*) 0);
@@ -44,6 +45,11 @@ const std::string strings[] = {"schema_name"s,"time_stamp_text"s,"file_descripti
     ((entity*)HEADER_SECTION_SCHEMA_types[0])->set_attributes({new attribute(strings[5], new aggregation_type(aggregation_type::list_type, 1, -1, new simple_type(simple_type::string_type)), false),new attribute(strings[6], new simple_type(simple_type::string_type), false)}, {false,false});
     ((entity*)HEADER_SECTION_SCHEMA_types[1])->set_attributes({new attribute(strings[7], new simple_type(simple_type::string_type), false),new attribute(strings[8], new named_type(HEADER_SECTION_SCHEMA_types[4]), false),new attribute(strings[9], new aggregation_type(aggregation_type::list_type, 1, -1, new simple_type(simple_type::string_type)), false),new attribute(strings[10], new aggregation_type(aggregation_type::list_type, 1, -1, new simple_type(simple_type::string_type)), false),new attribute(strings[11], new simple_type(simple_type::string_type), false),new attribute(strings[12], new simple_type(simple_type::string_type), false),new attribute(strings[13], new simple_type(simple_type::string_type), false)}, {false,false,false,false,false,false,false});
     ((entity*)HEADER_SECTION_SCHEMA_types[2])->set_attributes({new attribute(strings[14], new aggregation_type(aggregation_type::list_type, 1, -1, new named_type(HEADER_SECTION_SCHEMA_types[3])), false)}, {false});
+}
+
+ifcopenshell::schema_definition* HEADER_SECTION_SCHEMA_populate_schema() {
+    const std::vector<std::string> strings(std::begin(string_literals), std::end(string_literals));
+    HEADER_SECTION_SCHEMA_populate_schema_0(strings);
     return new schema_definition(strings[15], {HEADER_SECTION_SCHEMA_types[0],HEADER_SECTION_SCHEMA_types[1],HEADER_SECTION_SCHEMA_types[2],HEADER_SECTION_SCHEMA_types[3],HEADER_SECTION_SCHEMA_types[4]});
 }
 static std::unique_ptr<schema_definition> schema;
