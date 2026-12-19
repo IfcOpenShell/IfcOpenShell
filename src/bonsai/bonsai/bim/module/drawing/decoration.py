@@ -356,14 +356,20 @@ class BaseDecorator:
         tag: str,
         classes: list[str],
         polylines: list[list[Vector]],
+        alpha: float = 1.0,
     ) -> None:
-        """Draw winspace polylines like SvgWriter's ``tag`` elements, with the stylesheet's stroke width and markers."""
+        """Draw winspace polylines like SvgWriter's ``tag`` elements, with the stylesheet's stroke and markers."""
+        colour = style.get_stroke_colour(tag, classes, tool.Blender.get_addon_preferences().decorations_colour)
+        if colour is None:
+            return
+        colour = (*colour[:3], colour[3] * alpha)
         element_style = style.compute(tag, classes)
         # get_viewport_drawing_scale is px per 0.25 paper mm.
         px_per_mm = self.get_viewport_drawing_scale(context) * 4
         stroke_width = svg_style.parse_length(element_style.get("stroke-width"))
         stroke_width = 1.0 if stroke_width is None else stroke_width
         markers = [style.get_marker(element_style.get(f"marker-{p}")) for p in ("start", "mid", "end")]
+        has_markers = any(markers)
 
         # LINES vertex pairs per pixel width, so each width is a single batch.
         batches: dict[float, list[svg_style.Vertex]] = {}
@@ -373,6 +379,8 @@ class BaseDecorator:
         for polyline in polylines:
             points = [(v.x, v.y) for v in polyline]
             line_verts.extend((x, y, 0.0) for p0, p1 in zip(points, points[1:]) for x, y in (p0, p1))
+            if not has_markers:
+                continue
             for instance in svg_style.get_marker_instances(points, *markers):
                 placed = svg_style.place_marker(instance, marker_units[instance.marker.units])
                 fill_verts.extend(placed.triangles)
@@ -383,9 +391,31 @@ class BaseDecorator:
             # SVG paints fills under strokes.
             gpu.state.blend_set("ALPHA")
             self.base_shader.bind()
-            self.draw_batch("TRIS", fill_verts, tool.Blender.get_addon_preferences().decorations_colour)
+            self.draw_batch("TRIS", fill_verts, colour)
         for width, verts in batches.items():
-            self.draw_lines(context, None, verts, None, line_width=max(width, 1.0))
+            self.draw_lines(context, None, verts, None, colour, line_width=max(width, 1.0))
+
+    def draw_styled_edges(self, context: bpy.types.Context, obj: bpy.types.Object, alpha: float = 1.0) -> bool:
+        """Draw mesh edges like SvgWriter's ``<line>`` per edge; False if there is no style to draw with."""
+        style = DecoratorData.get_drawing_style()
+        classes = DecoratorData.data.get("annotation_classes", {}).get(obj.name)
+        if not (style and classes):
+            return False
+        verts, idxs = self.get_mesh_geom(obj)
+        winspace_verts = worldspace_to_winspace(verts, context)
+        element_style = style.compute("line", classes)
+        if any(element_style.get(f"marker-{p}") for p in ("start", "mid", "end")):
+            segments = [[winspace_verts[i0], winspace_verts[i1]] for i0, i1 in idxs]
+            self.draw_styled_polylines(context, style, "line", classes, segments, alpha)
+            return True
+        # Without markers, draw the indexed mesh edges directly: much faster than rebuilding the vertex pairs.
+        colour = style.get_stroke_colour("line", classes, tool.Blender.get_addon_preferences().decorations_colour)
+        if colour is not None:
+            stroke_width = svg_style.parse_length(element_style.get("stroke-width"))
+            px_per_mm = self.get_viewport_drawing_scale(context) * 4
+            line_width = max((1.0 if stroke_width is None else stroke_width) * px_per_mm, 1.0)
+            self.draw_lines(context, obj, winspace_verts, idxs, (*colour[:3], colour[3] * alpha), line_width)
+        return True
 
     def get_styled_font(self, style: svg_style.DrawingStyle, classes: list[str], px_per_mm: float) -> dict[str, Any]:
         """``draw_label`` font overrides matching SvgWriter text with these classes.
@@ -1183,6 +1213,8 @@ class MiscDecorator(BaseDecorator):
     objecttype = "MISC"
 
     def decorate(self, context: bpy.types.Context, obj: bpy.types.Object):
+        if self.draw_styled_edges(context, obj):
+            return
         if obj.data.is_editmode:
             verts, idxs = self.get_editmesh_geom(obj)
         else:
@@ -1195,6 +1227,8 @@ class RevisionCloudDecorator(BaseDecorator):
     objecttype = "REVISION_CLOUD"
 
     def decorate(self, context, obj):
+        if self.draw_styled_edges(context, obj):
+            return
         if obj.data.is_editmode:
             verts, idxs = self.get_editmesh_geom(obj)
         else:
@@ -1209,6 +1243,9 @@ class HiddenDecorator(BaseDecorator):
     objecttype = "HIDDEN_LINE"
 
     def decorate(self, context, obj):
+        # Half alpha hints at dashes, which are not drawn yet.
+        if self.draw_styled_edges(context, obj, alpha=0.5):
+            return
         if obj.data.is_editmode:
             verts, idxs = self.get_editmesh_geom(obj)
         else:

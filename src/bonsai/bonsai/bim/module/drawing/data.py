@@ -256,6 +256,7 @@ class DecoratorData:
         dimension = {}
         fall = {}
         symbol = {}
+        annotation_classes = {}
         drawing_resources = {}
         drawing_metadata = []
         drawing = tool.Drawing.get_document_props().get_active_drawing()
@@ -279,11 +280,14 @@ class DecoratorData:
                 fall[obj.name] = cls.get_fall_data(obj)
             elif tool.Drawing.is_annotation_object_type(element, ("SYMBOL",)):
                 symbol[obj.name] = cls.get_symbol_data(obj)
+            elif drawing_resources and element.is_a("IfcAnnotation"):
+                annotation_classes[obj.name] = tool.Drawing.get_annotation_classes(element, drawing_metadata)
         cls.data = {
             "text": text,
             "dimension": dimension,
             "fall": fall,
             "symbol": symbol,
+            "annotation_classes": annotation_classes,
             "drawing_resources": drawing_resources,
             # Stylesheet edits show up when decorations reload, e.g. after activating the drawing.
             "drawing_style": svg_style.load_drawing_style(
