@@ -184,6 +184,45 @@ END-ISO-10303-21;`));
     expect((wall as unknown as Record<symbol, unknown>)[tag]).toBe(1);
   });
 
+  const model = (data: string) => new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${data}
+ENDSEC;
+END-ISO-10303-21;`);
+
+  it('opens lazily with the same content as a full parse', () => {
+    const bytes = model(`#1=IFCBUILDING('2O2Fr$t4X7Zf8NOew3FNr2',$,'Building',$,$,$,$,$,$,$,$,$);
+#2=IFCWALL('1kTvXnbbzCWw8lcMd1dR4o',$,'Wall',$,$,$,$,$,$);
+#3=IFCRELAGGREGATES('0eA6m4fELI9QBIhP3wiLAp',$,$,$,#1,(#2));`);
+    using strict = ifcopenshell.open(bytes);
+    using lazy = ifcopenshell.open(bytes, 'model.ifc', { lazy: true });
+    expect(strict.lazyLoading()).toBe(false);
+    expect(lazy.lazyLoading()).toBe(true);
+    expect(lazy.ids).toEqual(strict.ids);
+    expect(lazy.byType('IfcWall').map(wall => wall.id())).toEqual([2]);
+    for (const id of strict.ids) {
+      expect(lazy.byId(id).getInfo({ recursive: true })).toEqual(strict.byId(id).getInfo({ recursive: true }));
+    }
+    const wall = lazy.byGuid('1kTvXnbbzCWw8lcMd1dR4o');
+    expect(wall.get('Name')).toBe('Wall');
+    expect([...lazy.getInverse(wall)].map(inverse => inverse.id())).toEqual([3]);
+    wall.set('Name', 'Edited');
+    lazy.create('IfcWall', { Name: 'New' });
+    expect(lazy.byType('IfcWall').map(item => item.get('Name'))).toEqual(['Edited', 'New']);
+  });
+
+  it('parses in full when the lazy index pass finds syntax it does not handle', () => {
+    using file = ifcopenshell.open(model(`#1=IFCCARTESIANPOINT((0.;0.));
+#2=IFCWALL('1kTvXnbbzCWw8lcMd1dR4o',$,'Wall',$,$,$,$,$,$);`), 'model.ifc', { lazy: true });
+    expect(file.lazyLoading()).toBe(false);
+    expect(file.byId(2).get('Name')).toBe('Wall');
+  });
+
   it('returns ordinary arrays and reserves Disposable for model owners', () => {
     using file = new ifcopenshell.File('IFC4');
     const wall = file.create('IfcWall');
