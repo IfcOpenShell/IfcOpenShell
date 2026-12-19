@@ -154,6 +154,7 @@
 %ignore MesherLinearDeflection;
 %ignore MesherAngularDeflection;
 %ignore ReorientShells;
+%ignore MaxFacesToReorient;
 %ignore LengthUnit;
 %ignore PlaneUnit;
 %ignore Precision;
