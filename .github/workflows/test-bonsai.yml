@@ -108,6 +108,7 @@ jobs:
           blender --command extension list
 
       - name: Set up pytest inside Blender
+        id: setup-pytest
         run: |
           set -x -e
           cd src/bonsai
@@ -121,9 +122,9 @@ jobs:
         run: cd src/bonsai && make test-core
 
       - name: test-tool
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.setup-pytest.outcome == 'success' }}
         run: cd src/bonsai && make test-tool
 
       - name: test-bim
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.setup-pytest.outcome == 'success' }}
         run: cd src/bonsai && make test-bim
