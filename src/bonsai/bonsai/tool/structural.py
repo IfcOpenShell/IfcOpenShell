@@ -599,7 +599,8 @@ class Structural(bonsai.core.tool.Structural):
             data["OrientationOf2DPlane"] = (
                 ifc_model.OrientationOf2DPlane.id() if ifc_model.OrientationOf2DPlane else None
             )
-            data["SharedPlacement"] = ifc_model.SharedPlacement.id() if ifc_model.SharedPlacement else None
+            if ifc_model.file.schema != "IFC2X3":  # IFC2X3 has no SharedPlacement.
+                data["SharedPlacement"] = ifc_model.SharedPlacement.id() if ifc_model.SharedPlacement else None
             return data
 
     @classmethod

@@ -527,7 +527,8 @@ class ShaderInfo:
 
     def get_point_connection_rotation(self, point_connection: ifcopenshell.entity_instance) -> np.ndarray:
         """returns the rotation matrix of a structural point connection"""
-        if point_connection.ConditionCoordinateSystem is not None:
+        # IFC2X3 has no ConditionCoordinateSystem.
+        if getattr(point_connection, "ConditionCoordinateSystem", None) is not None:
             placement = ifcopenshell.util.placement.get_placement(point_connection.ConditionCoordinateSystem)
         else:
             placement = np.eye(4)
