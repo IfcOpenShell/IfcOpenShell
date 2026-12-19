@@ -731,7 +731,12 @@ class Structural(bonsai.core.tool.Structural):
                 new.string_value = "" if new.is_null else value
                 new.data_type = "string"
             else:
-                enum_items = [s.name() for s in ifcopenshell.util.attribute.get_select_items(attribute)]
+                named = attribute.type_of_attribute().as_named_type()
+                if named and named.declared_type().as_select_type():
+                    enum_items = [s.name() for s in ifcopenshell.util.attribute.get_select_items(attribute)]
+                else:
+                    # IFC2X3 gives each stiffness as a plain number of one measure type.
+                    enum_items = [named.declared_type().name()]
                 new.enum_items = json.dumps(enum_items)
                 if isinstance(value, bool):
                     new.bool_value = False if new.is_null else value
