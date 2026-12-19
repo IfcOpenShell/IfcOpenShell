@@ -203,6 +203,7 @@ class ShaderInfo:
         self.get_point_loads()
         self.get_planar_loads()
         self.get_temperature_loads()
+        self.get_connection_eccentricities()
         self.tag_new_entries(None)
         if len(self.info) or len(self.text_info):
             self.is_empty = False
@@ -1151,6 +1152,77 @@ class ShaderInfo:
             func += load["constant"] + value
             outline.append((start + x_axis * x, direction * func))
         return outline
+
+    def get_connection_eccentricities(self) -> None:
+        """Draw rigid offset arms for IfcRelConnectsWithEccentricity point connections from their two points."""
+        ifc_file = tool.Ifc.get()
+        if not ifc_file:
+            return
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "LENGTHUNIT")
+        ecc_color = (0.1, 0.85, 0.85, 1.0)
+
+        def _point_coords(pt) -> np.ndarray | None:
+            if not pt:
+                return None
+            if pt.is_a("IfcVertexPoint") and getattr(pt, "VertexGeometry", None):
+                coords = tuple(float(c) for c in pt.VertexGeometry.Coordinates)
+                return np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
+            if pt.is_a("IfcCartesianPoint"):
+                coords = tuple(float(c) for c in pt.Coordinates)
+                return np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
+            return None
+
+        for rel in ifc_file.by_type("IfcRelConnectsWithEccentricity"):
+            constraint = getattr(rel, "ConnectionConstraint", None)
+            if not constraint or not constraint.is_a("IfcConnectionPointEccentricity"):
+                continue
+            member = rel.RelatingStructuralMember
+            connection = rel.RelatedStructuralConnection
+            conn_obj = tool.Ifc.get_object(connection)
+            member_obj = tool.Ifc.get_object(member)
+            if not conn_obj or not member_obj:
+                continue
+
+            p_rel = _point_coords(constraint.PointOnRelatingElement)
+            p_conn = _point_coords(constraint.PointOnRelatedElement)
+            if p_rel is None or p_conn is None:
+                continue
+
+            # PointOnRelatedElement in world coordinates (connection local space)
+            arm_end = np.array(conn_obj.matrix_world @ Vector(tuple(p_conn * unit_scale)), dtype=float)
+
+            # PointOnRelatingElement in world coordinates (member local axes for curve members)
+            arm_start = None
+            if member.is_a("IfcStructuralCurveMember"):
+                edge_start = None
+                if getattr(member, "Representation", None):
+                    for rep in member.Representation.Representations or ():
+                        for item in getattr(rep, "Items", None) or ():
+                            if (
+                                item.is_a("IfcEdge")
+                                and getattr(item, "EdgeStart", None)
+                                and getattr(item.EdgeStart, "VertexGeometry", None)
+                            ):
+                                coords = tuple(float(c) for c in item.EdgeStart.VertexGeometry.Coordinates)
+                                edge_start = np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
+                                break
+                        if edge_start is not None:
+                            break
+                rot = self.get_curve_member_rotation(member)
+                if edge_start is not None and rot is not None:
+                    origin_world = np.array(
+                        member_obj.matrix_world @ Vector(tuple(edge_start * unit_scale)), dtype=float
+                    )
+                    arm_start = origin_world + rot @ (p_rel * unit_scale)
+            if arm_start is None:
+                arm_start = np.array(member_obj.matrix_world @ Vector(tuple(p_rel * unit_scale)), dtype=float)
+
+            arm_len = float(np.linalg.norm(arm_end - arm_start))
+            if arm_len <= 1e-9:
+                continue
+            self.tag_new_entries(member_obj)
+            self.add_dashed_line(arm_start, arm_end, size=max(arm_len * 2.0, 1.0), color=ecc_color, dashed=False)
+        self.tag_new_entries(None)
 
     def get_temperature_loads(self) -> None:
         props = tool.Structural.get_structural_props()

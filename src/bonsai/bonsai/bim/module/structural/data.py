@@ -154,6 +154,9 @@ class ConnectedStructuralMembersData:
         results = []
         assert obj
         props = tool.Structural.get_object_structural_props(obj)
+        unit = ifcopenshell.util.unit.get_project_unit(tool.Ifc.get(), "LENGTHUNIT")
+        length_unit = ifcopenshell.util.unit.get_unit_symbol(unit) if unit else ""
+        is_point = element.is_a("IfcStructuralPointConnection")
         for rel in element.ConnectsStructuralMembers or []:
             condition = rel.AppliedCondition
             if condition:
@@ -164,12 +167,25 @@ class ConnectedStructuralMembersData:
                     attributes.append({"name": name, "value": value, "is_bool": isinstance(value, bool)})
                 condition = {"id": condition.id(), "type": condition.is_a(), "attributes": attributes}
 
+            eccentricity = None
+            if rel.is_a("IfcRelConnectsWithEccentricity"):
+                constraint = rel.ConnectionConstraint
+                if constraint and constraint.is_a("IfcConnectionPointEccentricity"):
+                    eccentricity = (
+                        constraint.EccentricityInX or 0.0,
+                        constraint.EccentricityInY or 0.0,
+                        constraint.EccentricityInZ or 0.0,
+                    )
+
             results.append(
                 {
                     "id": rel.id(),
                     "member_name": rel.RelatingStructuralMember.Name or "Unnamed",
                     "is_active_condition": bool(condition and props.active_boundary_condition == condition["id"]),
                     "condition": condition,
+                    "is_point_connection": is_point,
+                    "eccentricity": eccentricity,
+                    "length_unit": length_unit,
                 }
             )
         return results
