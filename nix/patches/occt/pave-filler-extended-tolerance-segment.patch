@@ -1,0 +1,148 @@
+--- a/src/BOPAlgo/BOPAlgo_PaveFiller.hxx
++++ b/src/BOPAlgo/BOPAlgo_PaveFiller.hxx
+@@ -301,10 +301,14 @@
+   //! 1 - checks only EE;
+   //! 2 - checks only EF;
+   //! other - checks both types of intersections.
++  //! theP1/theP2, when given, receive the ends of the common part the
++  //! extension was derived from.
+   Standard_EXPORT Standard_Boolean ExtendedTolerance (const Standard_Integer nV,
+                                                       const TColStd_MapOfInteger& aMI,
+                                                       Standard_Real& aTolVExt,
+-                                                      const Standard_Integer aType = 0);
++                                                      const Standard_Integer aType = 0,
++                                                      gp_Pnt* theP1 = NULL,
++                                                      gp_Pnt* theP2 = NULL);
+   
+   Standard_EXPORT void PutBoundPaveOnCurve(const TopoDS_Face& theF1,
+                                            const TopoDS_Face& theF2,
+--- a/src/BOPAlgo/BOPAlgo_PaveFiller_6.cxx
++++ b/src/BOPAlgo/BOPAlgo_PaveFiller_6.cxx
+@@ -49,6 +49,10 @@
+ #include <Geom_Curve.hxx>
+ #include <Geom2d_Curve.hxx>
+ #include <GeomAPI_ProjectPointOnCurve.hxx>
++#include <Extrema_ExtCC.hxx>
++#include <Geom_Line.hxx>
++#include <GeomAdaptor_Curve.hxx>
++#include <gp_Lin.hxx>
+ #include <GeomAPI_ProjectPointOnSurf.hxx>
+ #include <gp_Pnt.hxx>
+ #include <IntSurf_ListOfPntOn2S.hxx>
+@@ -2250,7 +2254,9 @@
+   (const Standard_Integer nV,
+    const TColStd_MapOfInteger& aMI,
+    Standard_Real& aTolVExt,
+-   const Standard_Integer aType)
++   const Standard_Integer aType,
++   gp_Pnt* theP1,
++   gp_Pnt* theP2)
+ {
+   Standard_Boolean bFound = Standard_False;
+   if (!(myDS->IsNewShape(nV))) {
+@@ -2297,6 +2303,8 @@
+           if (aD>aTolVExt) {
+             aTolVExt=aD;
+           }
++          if (theP1) *theP1 = aP11;
++          if (theP2) *theP2 = aP12;
+           return !bFound;
+         }//if (aMI.Contains(aEF.Index1()) && aMI.Contains(aEF.Index2())) {
+       }//if (aInt->IndexNew() == nV) {
+@@ -2636,6 +2644,68 @@
+ }
+ 
+ //=======================================================================
++//function : DistanceOfCurveToSegment
++//purpose  : Closest approach between a curve and the segment [P1, P2].
++//=======================================================================
++static Standard_Boolean DistanceOfCurveToSegment(const Handle(Geom_Curve)& theC,
++                                                 const gp_Pnt& theP1,
++                                                 const gp_Pnt& theP2,
++                                                 Standard_Real& theDist)
++{
++  Standard_Boolean bFound = Standard_False;
++  theDist = RealLast();
++  GeomAdaptor_Curve aGAC(theC);
++  const Standard_Real aT1 = aGAC.FirstParameter(), aT2 = aGAC.LastParameter();
++  // the ends of the segment against the curve
++  for (Standard_Integer k = 0; k < 2; ++k)
++  {
++    GeomAPI_ProjectPointOnCurve aProj(k ? theP2 : theP1, theC, aT1, aT2);
++    if (aProj.NbPoints() && aProj.LowerDistance() < theDist)
++    {
++      theDist = aProj.LowerDistance();
++      bFound = Standard_True;
++    }
++  }
++  const Standard_Real aLen = theP1.Distance(theP2);
++  if (aLen <= gp::Resolution())
++    return bFound;
++  gp_Lin aLin(theP1, gp_Dir(gp_Vec(theP1, theP2)));
++  // the ends of the curve against the segment
++  for (Standard_Integer k = 0; k < 2; ++k)
++  {
++    const Standard_Real aT = k ? aT2 : aT1;
++    if (Precision::IsInfinite(aT))
++      continue;
++    gp_Pnt aPC = aGAC.Value(aT);
++    Standard_Real aPar = gp_Vec(theP1, aPC).Dot(aLin.Direction());
++    aPar = Max(0., Min(aLen, aPar));
++    const Standard_Real aD = aPC.Distance(theP1.Translated(aPar * gp_Vec(aLin.Direction())));
++    if (aD < theDist)
++    {
++      theDist = aD;
++      bFound = Standard_True;
++    }
++  }
++  // interior extrema
++  Handle(Geom_Line) aGL = new Geom_Line(aLin);
++  GeomAdaptor_Curve aGAL(aGL, 0., aLen);
++  Extrema_ExtCC anExt(aGAC, aGAL);
++  if (anExt.IsDone() && !anExt.IsParallel())
++  {
++    for (Standard_Integer i = 1; i <= anExt.NbExt(); ++i)
++    {
++      const Standard_Real aD = sqrt(anExt.SquareDistance(i));
++      if (aD < theDist)
++      {
++        theDist = aD;
++        bFound = Standard_True;
++      }
++    }
++  }
++  return bFound;
++}
++
++//=======================================================================
+ //function : PutPaveOnCurve
+ //purpose  : 
+ //=======================================================================
+@@ -2661,11 +2731,26 @@
+   if (!bIsVertexOnLine && iCheckExtend && !myVertsToAvoidExtension.Contains(nV))
+   {
+     Standard_Real anExtraTol = aTolV;
+-    if (ExtendedTolerance(nV, aMI, anExtraTol, iCheckExtend))
++    gp_Pnt aPExt1, aPExt2;
++    if (ExtendedTolerance(nV, aMI, anExtraTol, iCheckExtend, &aPExt1, &aPExt2))
+     {
+       bIsVertexOnLine = myContext->IsVertexOnLine(aV, anExtraTol, aIC, aTolR3D + myFuzzyValue, aT);
+       if (bIsVertexOnLine)
+       {
++        // The extended tolerance is the half-length of the edge-edge or
++        // edge-face common part the vertex stands for: the real intersection
++        // point lies somewhere on that segment, not anywhere in a ball of that
++        // radius around the vertex. Accept the curve only if it actually comes
++        // within the normal tolerance of the segment.
++        Standard_Real aDSeg;
++        const Standard_Real aTolSeg = 2. * (aTolV + aTolR3D + myFuzzyValue);
++        if (!DistanceOfCurveToSegment(aIC.Curve(), aPExt1, aPExt2, aDSeg) || aDSeg > aTolSeg)
++        {
++          bIsVertexOnLine = Standard_False;
++        }
++      }
++      if (bIsVertexOnLine)
++      {
+         gp_Pnt aPOnC;
+         aIC.D0(aT, aPOnC);
+         aTolV = aPOnC.Distance(BRep_Tool::Pnt(aV));
