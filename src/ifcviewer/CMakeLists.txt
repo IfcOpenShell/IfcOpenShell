@@ -32,13 +32,21 @@ endif()
 # everywhere a 4x4 transform shows up. Header-only, works under Emscripten.
 find_package(Eigen3 ${EIGEN_MIN_VERSION} REQUIRED)
 
-# wgpu-native — fetched as a pre-built binary release from upstream.
+# wgpu-native — fetched as a pre-built binary release from upstream, or
+# found with pkg-config if USE_SYSTEM_WGPU_NATIVE is enabled.
 # Under Emscripten this whole block is skipped; the web build links
 # against Dawn's webgpu.h via the emdawnwebgpu port instead. The
 # `wgpu_native` link target is created as an INTERFACE in that branch
 # (see the end of this block) so consumers' target_link_libraries lines
 # work uniformly.
-if(NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN AND USE_SYSTEM_WGPU_NATIVE)
+    if(WIN32)
+        message(FATAL_ERROR "USE_SYSTEM_WGPU_NATIVE is not supported on Windows.")
+    endif()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WGPU_NATIVE REQUIRED IMPORTED_TARGET GLOBAL wgpu-native)
+    add_library(wgpu_native ALIAS PkgConfig::WGPU_NATIVE)
+elseif(NOT EMSCRIPTEN)
 # Pin the version with WGPU_NATIVE_VERSION; bump to pull a newer release.
 set(WGPU_NATIVE_VERSION "v29.0.0.0" CACHE STRING "wgpu-native release tag")
 
@@ -342,7 +350,9 @@ install(FILES ${IFCVIEWER_H_FILES}
 # INSTALL_RPATH is set to @executable_path/../Frameworks — together
 # they resolve at launch without depending on macdeployqt to follow
 # non-Qt @rpath references.
-if(WIN32)
+if(USE_SYSTEM_WGPU_NATIVE)
+    # Nothing to install, system wgpu-native is installed by its own package.
+elseif(WIN32)
     install(FILES "${wgpu_native_SOURCE_DIR}/lib/${_wgpu_runtime}" DESTINATION bin)
 elseif(APPLE AND BUILD_BONSAIVIEWER)
     install(FILES "${wgpu_native_SOURCE_DIR}/lib/${_wgpu_lib}"
