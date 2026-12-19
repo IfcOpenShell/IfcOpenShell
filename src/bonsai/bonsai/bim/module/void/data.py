@@ -41,8 +41,20 @@ class VoidsData:
             "fillings": cls.fillings(),
             "voided_element": cls.voided_element(),
             "filled_voids": cls.filled_voids(),
+            "active_opening_infill": cls.active_opening_infill(),
         }
         cls.is_loaded = True
+
+    @classmethod
+    def active_opening_infill(cls) -> Union[int, None]:
+        if (element := cls.element) and element.is_a("IfcOpeningElement"):
+            return cls.get_infill_id(element)
+
+    @classmethod
+    def get_infill_id(cls, opening: ifcopenshell.entity_instance) -> Union[int, None]:
+        from bonsai.bim.module.void.demolition_infill import get_infill
+
+        return infill.id() if (infill := get_infill(opening)) else None
 
     @classmethod
     def get_element_data(cls, element: ifcopenshell.entity_instance) -> dict[str, Any]:
@@ -73,6 +85,7 @@ class VoidsData:
                 cls.get_element_data(opening)
                 | {
                     "HasFillings": has_fillings,
+                    "infill": cls.get_infill_id(opening),
                 }
             )
         return results
@@ -110,6 +123,7 @@ class VoidsData:
         opening = fills_voids[0].RelatingOpeningElement
         result = cls.get_element_data(opening) | {
             "VoidsElements": cls.get_voided_element_data(opening),
+            "infill": cls.get_infill_id(opening),
         }
         return result
 

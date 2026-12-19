@@ -18,9 +18,12 @@
 
 import bpy
 
-from . import operator, prop, ui
+from . import demolition_infill, operator, prop, ui
 
 classes = (
+    demolition_infill.AddDemolitionInfill,
+    demolition_infill.RemoveDemolitionInfill,
+    demolition_infill.UpdateDemolitionInfills,
     operator.AddFilling,
     operator.AddOpening,
     operator.BooleansMarkAsManual,

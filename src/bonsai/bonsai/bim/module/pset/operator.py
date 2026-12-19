@@ -143,6 +143,14 @@ class EditPset(bpy.types.Operator, tool.Ifc.Operator):
                 properties=properties,
                 pset_template=bonsai.bim.schema.ifc.psetqto.get_by_name(props.active_pset_name),
             )
+            if "Status" in properties:
+                # A new opening in an existing host may now want a demolition infill, or no longer (#7472).
+                from bonsai.bim.module.void.demolition_infill import sync_auto_infills
+
+                if element.is_a("IfcTypeObject"):
+                    sync_auto_infills(ifcopenshell.util.element.get_types(element))
+                else:
+                    sync_auto_infills([element])
         else:
             for key, value in properties.items():
                 if value is None:
