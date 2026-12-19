@@ -45,6 +45,7 @@ from bonsai.bim.module.structural.load_decoration_data import (
     ShaderInfo,
     box_crosses_segments,
 )
+from bonsai.bim.module.structural.operator import draw_load_choices
 from bonsai.bim.module.structural.shader import ARROW_HEAD_FLARE
 from test.bim.bootstrap import NewFile, NewIfc
 
@@ -842,3 +843,47 @@ class TestLoadsRebuiltOnlyWhenTheIfcChanges(NewIfc):
         tool.Ifc.set(ifcopenshell.file())
         bonsai.bim.handler.refresh_ui_data()
         installed.assert_called_once()
+
+
+class TestPickingSeveralPointForces(TestPickingLineAndAreaLoads):
+    """Arrows summing several point forces at a point offer them all to choose from"""
+
+    def draw_points(self):
+        info = ShaderInfo()
+        info.shader = MagicMock()
+        info.get_force_units()
+        info.get_structural_elements_and_activities()
+        info.get_point_loads()
+        return info
+
+    @pytest.mark.parametrize("mode", ["COMPONENTS", "RESULTANT", "BOTH"])
+    def test_every_arrow_offers_every_load(self, mode):
+        point = self.make_item("IfcStructuralPointConnection")
+        self.apply(z=-5.0)
+        self.apply(x=3.0, z=-4.0)
+        props = tool.Structural.get_structural_props()
+        props.reference_frame = "GLOBAL_COORDS"
+        props.force_display = mode
+        pickables = self.draw_points().pickables
+        assert pickables
+        for pickable in pickables:
+            assert pickable["activity"] == 0
+            assert sorted(pickable["choices"]) == sorted(self.activities(point))
+
+    def test_one_load_is_edited_at_once(self):
+        point = self.make_item("IfcStructuralPointConnection")
+        self.apply(z=-5.0)
+        tool.Structural.get_structural_props().reference_frame = "GLOBAL_COORDS"
+        (pickable,) = self.draw_points().pickables
+        assert pickable["activity"] in self.activities(point)
+        assert "choices" not in pickable
+
+    def test_the_choices_name_each_load_and_its_load_case(self):
+        point = self.make_item("IfcStructuralPointConnection")
+        self.apply(z=-5.0, load_name="Snow")
+        self.apply(x=3.0, load_name="Wind")
+        layout = MagicMock()
+        draw_load_choices(layout, self.activities(point))
+        (case,) = tool.Ifc.get().by_type("IfcStructuralLoadCase")
+        texts = sorted(c.kwargs["text"] for c in layout.operator.mock_calls if "text" in c.kwargs)
+        assert texts == [f"Snow ({case.Name})", f"Wind ({case.Name})"]
