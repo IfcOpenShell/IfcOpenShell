@@ -1034,8 +1034,7 @@ class BIM_PT_boundary_conditions(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not BoundaryConditionsData.is_loaded:
