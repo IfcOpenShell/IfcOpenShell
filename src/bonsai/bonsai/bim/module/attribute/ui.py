@@ -26,6 +26,7 @@ from bpy.types import Panel
 import bonsai.bim.helper
 import bonsai.tool as tool
 from bonsai.bim.module.attribute.data import AttributesData
+from bonsai.tool import numbering_storage
 
 if TYPE_CHECKING:
     from bonsai.bim.module.attribute.prop import BIMExplorerProperties, ExplorerEntity
@@ -41,8 +42,22 @@ def draw_ui(context: bpy.types.Context, layout: bpy.types.UILayout, attributes) 
         row.operator("bim.edit_attributes", icon="CHECKMARK", text="Save Attributes")
         row.operator("bim.disable_editing_attributes", icon="CANCEL", text="")
 
+        element = tool.Ifc.get_entity(obj)
+        writable = set()
+        if element and not element.is_a("IfcTypeObject"):
+            writable = numbering_storage.writable_text_attributes(tool.Ifc.get().schema_identifier, element.is_a())
+
+        def numbering_button(attribute, row):
+            if attribute.name in writable:
+                op = row.operator("bim.numbering_dialog", text="", icon="LINENUMBERS_ON")
+                op.save_type, op.attribute_name = "Attribute", attribute.name
+
         bonsai.bim.helper.draw_attributes(
-            props.attributes, layout, copy_operator="bim.copy_attribute_to_selection", enable_search=True
+            props.attributes,
+            layout,
+            copy_operator="bim.copy_attribute_to_selection",
+            callback=numbering_button,
+            enable_search=True,
         )
     else:
         row = layout.row()
