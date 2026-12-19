@@ -464,6 +464,7 @@ class BIM_MT_add_representation_item(Menu):
         self.layout.operator(
             "bim.add_swept_area_solid_item", icon="MESH_CYLINDER", text="Extruded Area Solid Cylinder"
         ).shape = "CYLINDER"
+        self.layout.operator("bim.add_revolved_area_solid_item", icon="MESH_TORUS", text="Revolved Area Solid...")
 
 
 class CreateObjectUI:

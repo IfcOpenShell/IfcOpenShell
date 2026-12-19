@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 from collections.abc import Sequence
+from math import radians, tau
 from time import time
 from typing import (
     TYPE_CHECKING,
@@ -40,6 +41,7 @@ import ifcopenshell.api.material
 import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.style
+import ifcopenshell.geom
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.representation
@@ -59,8 +61,10 @@ import bonsai.core.nest
 import bonsai.core.root
 import bonsai.core.spatial
 import bonsai.tool as tool
+from bonsai.bim.helper import prop_with_search
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model import preview_base
+from bonsai.bim.module.model.data import ItemData
 from bonsai.bim.module.model.decorator import ProfileDecorator
 
 if TYPE_CHECKING:
@@ -3811,6 +3815,126 @@ class AddSweptAreaSolidItem(bpy.types.Operator, tool.Ifc.Operator):
         tool.Geometry.import_item(obj)
         tool.Geometry.import_item_attributes(obj)
         tool.Root.reload_item_decorator()
+
+
+def get_revolve_profiles(self, context):
+    if not ItemData.is_loaded:
+        ItemData.load()
+    return ItemData.data["revolve_profiles_enum"]
+
+
+class AddRevolvedAreaSolidItem(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.add_revolved_area_solid_item"
+    bl_label = "Add Revolved Area Solid Item"
+    bl_description = (
+        "Add an item that revolves a profile around a vertical axis at the 3D cursor. "
+        "Revolve a new profile, or an existing named one"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+    profile: bpy.props.EnumProperty(name="Profile", items=get_revolve_profiles)
+    profile_name: bpy.props.StringProperty(
+        name="Name",
+        description="Name the new profile so other items can use it too. Leave it empty to keep it to this item",
+    )
+    angle: bpy.props.FloatProperty(
+        name="Angle", subtype="ANGLE", default=tau, min=radians(1), max=tau, step=1500
+    )
+
+    if TYPE_CHECKING:
+        profile: str
+        profile_name: str
+        angle: float
+
+    def invoke(self, context, event):
+        ItemData.load()  # Offer profiles named since the last refresh
+        return context.window_manager.invoke_props_dialog(self)
+
+    def draw(self, context):
+        prop_with_search(self.layout, self, "profile", original_operator_path=f"{__name__}.AddRevolvedAreaSolidItem")
+        if self.profile.startswith("NEW_"):
+            self.layout.prop(self, "profile_name")
+        self.layout.prop(self, "angle")
+
+    def _execute(self, context):
+        props = tool.Geometry.get_geometry_props()
+        ifc_file = tool.Ifc.get()
+        builder = ifcopenshell.util.shape_builder.ShapeBuilder(ifc_file)
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
+
+        if self.profile == "NEW_RECTANGLE":
+            curve = builder.rectangle(size=Vector((0.25, 0.5)) / unit_scale, position=Vector((0.25, 0)) / unit_scale)
+            profile = builder.profile(curve)
+        elif self.profile == "NEW_CIRCLE":
+            curve = builder.circle(center=Vector((0.375, 0.25)) / unit_scale, radius=0.125 / unit_scale)
+            profile = builder.profile(curve)
+        else:
+            profile = ifc_file.by_id(int(self.profile))
+        if self.profile.startswith("NEW_") and (name := self.profile_name.strip()):
+            profile.ProfileName = name
+
+        # The axis runs up the profile's Y axis, at the profile's left edge if it would otherwise cut through it
+        if (min_x := self.get_profile_min_x(profile)) is None:
+            self.report({"ERROR"}, f"Can't find the extent of {profile.is_a()} {profile.ProfileName or ''}")
+            return {"CANCELLED"}
+        axis_x = min(0.0, min_x)
+
+        mesh = bpy.data.meshes.new("Tmp")
+        obj = bpy.data.objects.new("Tmp", mesh)
+        context.scene.collection.objects.link(obj)
+        context.view_layer.objects.active = obj
+        obj.select_set(True)
+
+        matrix = props.representation_obj.matrix_world.copy()
+        matrix.translation = context.scene.cursor.location
+        rep_matrix = tool.Geometry.get_true_matrix_world(props.representation_obj)
+        local_matrix = np.linalg.inv(rep_matrix) @ np.array(matrix)
+        obj.show_in_front = True
+        obj.matrix_world = matrix
+        tool.Geometry.record_object_position(obj)
+
+        # The profile stands upright: its X along the representation's X, its Y along the representation's Z
+        position = builder.create_axis2_placement_3d(
+            local_matrix[:3, 3] / unit_scale, -local_matrix[:3, 1], local_matrix[:3, 0]
+        )
+        axis = ifc_file.createIfcAxis1Placement(
+            ifc_file.createIfcCartesianPoint((axis_x, 0.0, 0.0)), ifc_file.createIfcDirection((0.0, 1.0, 0.0))
+        )
+        angle_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "PLANEANGLEUNIT")
+        # Blender stores the angle as a 32 bit float, so a full turn reads as a hair over 2 pi, which the kernel rejects
+        angle = tau if self.angle > tau - 1e-5 else self.angle
+        item = ifc_file.createIfcRevolvedAreaSolid(profile, position, axis, angle / angle_scale)
+
+        representation = tool.Geometry.get_active_representation(props.representation_obj)
+        representation = ifcopenshell.util.representation.resolve_representation(representation)
+        props.add_item_object(obj, item)
+        representation.Items = list(representation.Items) + [item]
+        tool.Geometry.reload_representation(props.representation_obj)
+
+        tool.Geometry.name_item_object(obj, item)
+        assert isinstance(obj.data, bpy.types.Mesh)
+        tool.Ifc.link(item, obj.data)
+        tool.Geometry.import_item(obj)
+        ItemData.load()  # The item profile dropdown has to list a newly named profile
+        tool.Geometry.import_item_attributes(obj)
+        tool.Root.reload_item_decorator()
+
+    def get_profile_min_x(self, profile: ifcopenshell.entity_instance) -> Union[float, None]:
+        """The profile's smallest X, in project units."""
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        if (profile_obj := tool.Model.import_profile(profile)) is not None:
+            xs = [v.co.x for v in profile_obj.data.vertices]
+            profile_mesh = profile_obj.data
+            bpy.data.objects.remove(profile_obj)
+            bpy.data.meshes.remove(profile_mesh)
+            if xs:
+                return min(xs) / unit_scale
+        try:
+            settings = ifcopenshell.geom.settings()
+            shape = ifcopenshell.geom.create_shape(settings, profile)
+            xs = shape.verts[0::3]
+        except Exception:
+            return None
+        return min(xs) / unit_scale if xs else None
 
 
 class AddCurvelikeItem(bpy.types.Operator, tool.Ifc.Operator):
