@@ -78,6 +78,8 @@ class IfcStore:
     classification_file: Optional[ifcopenshell.file] = None
     library_path: str = ""
     library_file: Optional[ifcopenshell.file] = None
+    # Every loaded library file by path, including the active one above.
+    library_files: dict[str, ifcopenshell.file] = {}
     current_transaction = ""
     last_transaction = ""
     history: list[TransactionStep] = []
@@ -98,6 +100,7 @@ class IfcStore:
         IfcStore.pset_template_file = None
         IfcStore.library_path = ""
         IfcStore.library_file = None
+        IfcStore.library_files = {}
         IfcStore.last_transaction = ""
         IfcStore.history = []
         IfcStore.future = []
