@@ -1,0 +1,37 @@
+// Written by src/transpiler/generate.py.
+
+export * as aggregate from "./aggregate/index.js";
+export * as alignment from "./alignment/index.js";
+export * as attribute from "./attribute/index.js";
+export * as boundary from "./boundary/index.js";
+export * as classification from "./classification/index.js";
+export * as cogo from "./cogo/index.js";
+export * as constraint from "./constraint/index.js";
+export * as context from "./context/index.js";
+export * as control from "./control/index.js";
+export * as cost from "./cost/index.js";
+export * as document from "./document/index.js";
+export * as drawing from "./drawing/index.js";
+export * as feature from "./feature/index.js";
+export * as geometry from "./geometry/index.js";
+export * as georeference from "./georeference/index.js";
+export * as grid from "./grid/index.js";
+export * as group from "./group/index.js";
+export * as layer from "./layer/index.js";
+export * as library from "./library/index.js";
+export * as material from "./material/index.js";
+export * as nest from "./nest/index.js";
+export * as owner from "./owner/index.js";
+export * as profile from "./profile/index.js";
+export * as project from "./project/index.js";
+export * as pset from "./pset/index.js";
+export * as pset_template from "./pset_template/index.js";
+export * as resource from "./resource/index.js";
+export * as root from "./root/index.js";
+export * as sequence from "./sequence/index.js";
+export * as spatial from "./spatial/index.js";
+export * as structural from "./structural/index.js";
+export * as style from "./style/index.js";
+export * as system from "./system/index.js";
+export * as type from "./type/index.js";
+export * as unit from "./unit/index.js";

@@ -1,0 +1,35 @@
+// Written by src/transpiler/generate.py.
+
+export { addStructuralActivity } from "./add_structural_activity.js";
+export { addStructuralAnalysisModel } from "./add_structural_analysis_model.js";
+export { addStructuralBoundaryCondition } from "./add_structural_boundary_condition.js";
+export { addStructuralLoad } from "./add_structural_load.js";
+export { addStructuralLoadCase } from "./add_structural_load_case.js";
+export { addStructuralLoadCombination } from "./add_structural_load_combination.js";
+export { addStructuralLoadGroup } from "./add_structural_load_group.js";
+export { addStructuralMemberConnection } from "./add_structural_member_connection.js";
+export { assignProduct } from "./assign_product.js";
+export { assignStructuralAnalysisModel } from "./assign_structural_analysis_model.js";
+export { assignStructuralLoadCombination } from "./assign_structural_load_combination.js";
+export { assignStructuralLoadGroup } from "./assign_structural_load_group.js";
+export { assignToBuilding } from "./assign_to_building.js";
+export { copyStructuralLoadCase } from "./copy_structural_load_case.js";
+export { editStructuralActivity } from "./edit_structural_activity.js";
+export { editStructuralAnalysisModel } from "./edit_structural_analysis_model.js";
+export { editStructuralBoundaryCondition } from "./edit_structural_boundary_condition.js";
+export { editStructuralConnectionCs } from "./edit_structural_connection_cs.js";
+export { editStructuralItemAxis } from "./edit_structural_item_axis.js";
+export { editStructuralLoad } from "./edit_structural_load.js";
+export { editStructuralLoadCase } from "./edit_structural_load_case.js";
+export { removeStructuralActivity } from "./remove_structural_activity.js";
+export { removeStructuralAnalysisModel } from "./remove_structural_analysis_model.js";
+export { removeStructuralBoundaryCondition } from "./remove_structural_boundary_condition.js";
+export { removeStructuralConnectionCondition } from "./remove_structural_connection_condition.js";
+export { removeStructuralLoad } from "./remove_structural_load.js";
+export { removeStructuralLoadCase } from "./remove_structural_load_case.js";
+export { removeStructuralLoadGroup } from "./remove_structural_load_group.js";
+export { unassignFromBuilding } from "./unassign_from_building.js";
+export { unassignProduct } from "./unassign_product.js";
+export { unassignStructuralAnalysisModel } from "./unassign_structural_analysis_model.js";
+export { unassignStructuralLoadCombination } from "./unassign_structural_load_combination.js";
+export { unassignStructuralLoadGroup } from "./unassign_structural_load_group.js";

@@ -29,9 +29,11 @@ from ifcopenshell.util.shape_builder import (
     NP_YX,
     NP_Z,
     PRECISION,
+    MatrixArray,
     SequenceOfVectors,
     ShapeBuilder,
     V,
+    VectorArray,
     np_angle,
     np_angle_signed,
     np_intersect_line_line,
@@ -77,9 +79,9 @@ class RailingSupport:
     All values are in IFC project units.
     """
 
-    arc_polyline: np.ndarray  # shape (3, 3)
+    arc_polyline: MatrixArray  # shape (3, 3)
     arc_radius: float
-    disk_position: np.ndarray  # shape (3,) — equal to arc_polyline[-1]
+    disk_position: VectorArray  # shape (3,) — equal to arc_polyline[-1]
     disk_radius: float
     disk_depth: float
     disk_z_rotation: float  # rotation around Z applied to the disk's "Y" extrude axis
@@ -97,7 +99,7 @@ class WallMountedHandrailGeometry:
     All values are in IFC project units.
     """
 
-    handrail_polyline: np.ndarray  # shape (N, 3)
+    handrail_polyline: MatrixArray  # shape (N, 3)
     handrail_arc_point_indices: list[int]
     handrail_radius: float
     supports: list[RailingSupport] = field(default_factory=list)
@@ -127,7 +129,7 @@ class _RailingDims:
     cap_type: TERMINAL_TYPE
 
 
-def _collinear(d0: np.ndarray, d1: np.ndarray) -> bool:
+def _collinear(d0: VectorArray, d1: VectorArray) -> bool:
     # Cross-product magnitude is linear near zero, so the test stays
     # numerically stable for near-parallel unit vectors. The natural
     # arccos(dot) formulation is not stable here: sub-ulp overshoot of
@@ -138,7 +140,7 @@ def _collinear(d0: np.ndarray, d1: np.ndarray) -> bool:
     return bool(np.linalg.norm(np.cross(d0, d1)) < PRECISION)
 
 
-def _get_fillet_points(v0: np.ndarray, v1: np.ndarray, v2: np.ndarray, radius: float) -> list[np.ndarray]:
+def _get_fillet_points(v0: VectorArray, v1: VectorArray, v2: VectorArray, radius: float) -> list[VectorArray]:
     """Fillet arc points between edges v0v1 and v1v2.
 
     Raises ``ZeroDivisionError`` / ``FloatingPointError`` (and may return
@@ -166,12 +168,12 @@ def _get_fillet_points(v0: np.ndarray, v1: np.ndarray, v2: np.ndarray, radius: f
     return [fillet_v1co, midpointco, fillet_v2co]
 
 
-def _make_support(point: np.ndarray, railing_direction: np.ndarray, dims: _RailingDims) -> RailingSupport:
+def _make_support(point: VectorArray, railing_direction: VectorArray, dims: _RailingDims) -> RailingSupport:
     """Build a pure-geometry support description from a point + railing direction."""
     ortho_dir = railing_direction[NP_YX] * (1, -1)
     ortho_dir = np_normalized(np_to_3d(ortho_dir))
     arc_center = point + ortho_dir * dims.support_length
-    support_points = V(
+    support_points: MatrixArray = V(
         [
             point,
             arc_center - ortho_dir * dims.support_length * cos(pi / 4) + _Z_DOWN * dims.support_length * sin(pi / 4),
@@ -190,18 +192,18 @@ def _make_support(point: np.ndarray, railing_direction: np.ndarray, dims: _Raili
 
 
 def _add_arcs_on_turning_points(
-    base_points: np.ndarray, dims: _RailingDims, looped_path: bool
-) -> tuple[np.ndarray, list[np.ndarray]]:
+    base_points: MatrixArray, dims: _RailingDims, looped_path: bool
+) -> tuple[MatrixArray, list[VectorArray]]:
     """Add 3-point fillet arcs on turning points of the railing path.
 
     Returns ``(polyline_with_arcs, arc_midpoints)``.
     """
-    arc_points: list[np.ndarray] = []
+    arc_points: list[VectorArray] = []
     if len(base_points) < 3:
         return base_points, arc_points
 
     # looking for turning points by checking non-collinear edges
-    output_points: list[np.ndarray] = list(base_points[:1])
+    output_points: list[VectorArray] = list(base_points[:1])
     prev_dir = np_normalized(base_points[1] - base_points[0])
     i = 1
     while i < len(base_points) - 1:
@@ -220,16 +222,15 @@ def _add_arcs_on_turning_points(
             # zero-length edges from coincident vertices). Falling back to a
             # sharp turn at the original vertex keeps the rest of the
             # polyline real-valued instead of poisoning it with NaN.
-            fillet_points: Optional[list[np.ndarray]]
+            fillet_points: Optional[list[VectorArray]]
             try:
                 fillet_points = _get_fillet_points(
                     base_points[i - 1], base_points[i], base_points[i + 1], dims.fillet_radius
                 )
             except (ZeroDivisionError, FloatingPointError):
                 fillet_points = None
-            else:
-                if any(np.any(np.isnan(fp)) or np.any(np.isinf(fp)) for fp in fillet_points):
-                    fillet_points = None
+            if fillet_points is not None and any(np.any(np.isnan(fp)) or np.any(np.isinf(fp)) for fp in fillet_points):
+                fillet_points = None
 
             if fillet_points is None:
                 output_points.append(base_points[i])
@@ -251,11 +252,11 @@ def _add_arcs_on_turning_points(
     return V(output_points), arc_points
 
 
-def _collect_supports(coords: np.ndarray, manual_supports: bool, dims: _RailingDims) -> list[RailingSupport]:
+def _collect_supports(coords: MatrixArray, manual_supports: bool, dims: _RailingDims) -> list[RailingSupport]:
     """Build the list of supports for the railing path."""
     supports: list[RailingSupport] = []
     # simplified_coords is a list of points that form non-collinear edges
-    simplified_coords: list[np.ndarray] = [coords[0]]
+    simplified_coords: list[VectorArray] = [coords[0]]
     prev_dir = np_normalized(coords[1] - coords[0])
 
     # iterating over each edge of the railing path
@@ -299,32 +300,32 @@ def _collect_supports(coords: np.ndarray, manual_supports: bool, dims: _RailingD
 # orientation flip and final ``np.vstack`` live in the dispatcher so the
 # builders stay focused on the geometric shape of their cap.
 _CapBuilder = Callable[
-    [np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, "_RailingDims"],
-    tuple[list[np.ndarray], list[np.ndarray]],
+    [MatrixArray, VectorArray, VectorArray, VectorArray, VectorArray, "_RailingDims"],
+    tuple[list[VectorArray], list[VectorArray]],
 ]
 
 
 def _cap_180(
-    railing_coords_for_cap: np.ndarray,
-    start_point: np.ndarray,
-    cap_dir: np.ndarray,
-    ortho_dir: np.ndarray,
-    local_z_down: np.ndarray,
+    railing_coords_for_cap: MatrixArray,
+    start_point: VectorArray,
+    cap_dir: VectorArray,
+    ortho_dir: VectorArray,
+    local_z_down: VectorArray,
     dims: "_RailingDims",
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[list[VectorArray], list[VectorArray]]:
     arc_point = start_point + cap_dir * dims.terminal_radius + dims.terminal_radius * local_z_down
     cap_coords = [arc_point, start_point + dims.terminal_radius * 2 * local_z_down]
     return cap_coords, [arc_point]
 
 
 def _cap_to_end_post(
-    railing_coords_for_cap: np.ndarray,
-    start_point: np.ndarray,
-    cap_dir: np.ndarray,
-    ortho_dir: np.ndarray,
-    local_z_down: np.ndarray,
+    railing_coords_for_cap: MatrixArray,
+    start_point: VectorArray,
+    cap_dir: VectorArray,
+    ortho_dir: VectorArray,
+    local_z_down: VectorArray,
     dims: "_RailingDims",
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[list[VectorArray], list[VectorArray]]:
     arc_point = start_point + cap_dir * dims.terminal_radius + dims.terminal_radius * local_z_down
     end_point = railing_coords_for_cap[-2].copy()
     end_point[NP_Z] -= dims.terminal_radius * 2
@@ -333,13 +334,13 @@ def _cap_to_end_post(
 
 
 def _cap_to_wall(
-    railing_coords_for_cap: np.ndarray,
-    start_point: np.ndarray,
-    cap_dir: np.ndarray,
-    ortho_dir: np.ndarray,
-    local_z_down: np.ndarray,
+    railing_coords_for_cap: MatrixArray,
+    start_point: VectorArray,
+    cap_dir: VectorArray,
+    ortho_dir: VectorArray,
+    local_z_down: VectorArray,
     dims: "_RailingDims",
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[list[VectorArray], list[VectorArray]]:
     arc_point = (
         start_point
         + cap_dir * dims.clear_width * _ARC_MIDDLE_POINT_COS
@@ -350,13 +351,13 @@ def _cap_to_wall(
 
 
 def _cap_to_floor(
-    railing_coords_for_cap: np.ndarray,
-    start_point: np.ndarray,
-    cap_dir: np.ndarray,
-    ortho_dir: np.ndarray,
-    local_z_down: np.ndarray,
+    railing_coords_for_cap: MatrixArray,
+    start_point: VectorArray,
+    cap_dir: VectorArray,
+    ortho_dir: VectorArray,
+    local_z_down: VectorArray,
     dims: "_RailingDims",
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[list[VectorArray], list[VectorArray]]:
     arc_point = (
         start_point
         + cap_dir * dims.terminal_radius * _ARC_MIDDLE_POINT_COS
@@ -372,13 +373,13 @@ def _cap_to_floor(
 
 
 def _cap_to_end_post_and_floor(
-    railing_coords_for_cap: np.ndarray,
-    start_point: np.ndarray,
-    cap_dir: np.ndarray,
-    ortho_dir: np.ndarray,
-    local_z_down: np.ndarray,
+    railing_coords_for_cap: MatrixArray,
+    start_point: VectorArray,
+    cap_dir: VectorArray,
+    ortho_dir: VectorArray,
+    local_z_down: VectorArray,
     dims: "_RailingDims",
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[list[VectorArray], list[VectorArray]]:
     first_arc_end = start_point + cap_dir * dims.terminal_radius + dims.terminal_radius * local_z_down
     first_arc_coords = _get_fillet_points(
         start_point, start_point + cap_dir * dims.terminal_radius, first_arc_end, dims.terminal_radius
@@ -406,11 +407,11 @@ _CAP_BUILDERS: dict[TERMINAL_TYPE, _CapBuilder] = {
 
 
 def _add_cap(
-    railing_coords: np.ndarray,
-    arc_points_list: list[np.ndarray],
+    railing_coords: MatrixArray,
+    arc_points_list: list[VectorArray],
     start: bool,
     dims: _RailingDims,
-) -> tuple[np.ndarray, list[np.ndarray]]:
+) -> tuple[MatrixArray, list[VectorArray]]:
     """Add a handrail terminal cap at one end of the railing.
 
     Returns the inputs unchanged when ``dims.cap_type == "NONE"``.
@@ -421,7 +422,7 @@ def _add_cap(
     railing_coords_for_cap = railing_coords[::-1] if start else railing_coords
     arc_points_list = arc_points_list[::-1] if start else arc_points_list
 
-    start_point: np.ndarray = railing_coords_for_cap[-1]
+    start_point: VectorArray = railing_coords_for_cap[-1]
     cap_dir = np_normalized(railing_coords_for_cap[-1] - railing_coords_for_cap[-2])
     ortho_dir = np_normalized(np_to_3d(cap_dir[NP_YX] * (1, -1)))
     local_z_down = np.cross(cap_dir, ortho_dir)
@@ -440,7 +441,7 @@ def _add_cap(
     return railing_coords, arc_points_list
 
 
-def _get_arc_indices(points: np.ndarray, arc_pts: list[np.ndarray]) -> list[int]:
+def _get_arc_indices(points: MatrixArray, arc_pts: list[VectorArray]) -> list[int]:
     points_ = points.copy()
     arc_indices = []
     i_base = 0
@@ -513,7 +514,7 @@ def compute_wall_mounted_handrail_geometry(
     railing_radius = railing_diameter / 2
     # for calculations purposes we use height without railing radius
     height_below_handrail = height - railing_radius
-    railing_coords: np.ndarray = np.subtract(railing_path, _Z_DOWN * railing_radius)
+    railing_coords: MatrixArray = np.subtract(railing_path, _Z_DOWN * railing_radius)
 
     dims = _RailingDims(
         railing_radius=railing_radius,

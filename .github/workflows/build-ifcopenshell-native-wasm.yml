@@ -98,6 +98,7 @@ jobs:
           npm run stage
           cd ../ifcopenshell-js
           npm ci
+          uv run --no-project --python 3.13 --no-binary-package mypy --with-requirements ../../transpiler/requirements.txt --with ifcopenshell==0.9.0.post1 python ../../transpiler/generate.py
           npm run build
           npm test -- tests/io.test.ts tests/core.test.ts tests/bundle.test.ts
 

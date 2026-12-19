@@ -1312,6 +1312,101 @@ inline double taxonomy_function_item_end(const ifcopenshell::geom::taxonomy::ite
     return fn->end();
 }
 
+// The 4x4 matrix of a matrix4 item, row by row, as the Python wrapper gives its components. map_shape
+// gives such an item for a placement. No parentheses here: the spec scanner reads this file as text.
+inline std::vector<double> taxonomy_matrix4_components(const ifcopenshell::geom::taxonomy::item::ptr& item_cpp) {
+    auto matrix = ifcopenshell::geom::taxonomy::dcast<ifcopenshell::geom::taxonomy::matrix4>(item_cpp);
+    if (!matrix) {
+        throw std::runtime_error("Input is not a taxonomy matrix4");
+    }
+    const auto& components = matrix->ccomponents();
+    std::vector<double> rows;
+    rows.reserve(16);
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            rows.push_back(components(row, column));
+        }
+    }
+    return rows;
+}
+
+// The curves that the Python wrapper samples with to_polygon and evaluate: a loop, a trimmed curve or edge,
+// and a curve such as a circle or an ellipse. A point is x, y and z in a row. The casts test the class of the
+// item, as isinstance does: dcast would upgrade an edge or a curve to a loop.
+inline std::vector<double> taxonomy_curve_to_polygon(
+    ifcopenshell::geom::settings* settings_cpp,
+    const ifcopenshell::geom::taxonomy::item::ptr& item_cpp
+) {
+    namespace taxonomy = ifcopenshell::geom::taxonomy;
+    std::vector<taxonomy::point3> points;
+    if (auto loop = std::dynamic_pointer_cast<taxonomy::loop>(item_cpp)) {
+        points = loop->to_polygon(*settings_cpp);
+    } else if (auto trimmed = std::dynamic_pointer_cast<taxonomy::trimmed_curve>(item_cpp)) {
+        points = trimmed->to_polygon(*settings_cpp);
+    } else if (auto curve = std::dynamic_pointer_cast<taxonomy::curve>(item_cpp)) {
+        points = curve->to_polygon(*settings_cpp);
+    } else {
+        throw std::runtime_error("Input is not a taxonomy loop, trimmed curve or curve");
+    }
+    std::vector<double> coordinates;
+    coordinates.reserve(points.size() * 3);
+    for (const auto& point : points) {
+        const auto& components = point.ccomponents();
+        coordinates.insert(coordinates.end(), {components(0), components(1), components(2)});
+    }
+    return coordinates;
+}
+
+inline std::vector<double> taxonomy_curve_evaluate(
+    const ifcopenshell::geom::taxonomy::item::ptr& item_cpp,
+    int derivative,
+    double u
+) {
+    namespace taxonomy = ifcopenshell::geom::taxonomy;
+    Eigen::Vector3d value;
+    if (auto loop = std::dynamic_pointer_cast<taxonomy::loop>(item_cpp)) {
+        value = loop->evaluate(derivative, u);
+    } else if (auto trimmed = std::dynamic_pointer_cast<taxonomy::trimmed_curve>(item_cpp)) {
+        value = trimmed->evaluate(derivative, u);
+    } else if (auto curve = std::dynamic_pointer_cast<taxonomy::curve>(item_cpp)) {
+        value = curve->evaluate(derivative, u);
+    } else {
+        throw std::runtime_error("Input is not a taxonomy loop, trimmed curve or curve");
+    }
+    return {value(0), value(1), value(2)};
+}
+
+// The edges of a loop, one by one as the children of other taxonomy handles, and whether it is closed.
+inline int taxonomy_loop_edge_count(const ifcopenshell::geom::taxonomy::item::ptr& item_cpp) {
+    auto loop = std::dynamic_pointer_cast<ifcopenshell::geom::taxonomy::loop>(item_cpp);
+    if (!loop) {
+        throw std::runtime_error("Input is not a taxonomy loop");
+    }
+    return static_cast<int>(loop->children.size());
+}
+
+inline ifcopenshell::geom::taxonomy::item::ptr taxonomy_loop_edge(
+    const ifcopenshell::geom::taxonomy::item::ptr& item_cpp,
+    int index
+) {
+    auto loop = std::dynamic_pointer_cast<ifcopenshell::geom::taxonomy::loop>(item_cpp);
+    if (!loop) {
+        throw std::runtime_error("Input is not a taxonomy loop");
+    }
+    if (index < 0 || index >= static_cast<int>(loop->children.size())) {
+        throw std::out_of_range("Loop edge index out of range");
+    }
+    return loop->children[index];
+}
+
+inline bool taxonomy_loop_closed(const ifcopenshell::geom::taxonomy::item::ptr& item_cpp) {
+    auto loop = std::dynamic_pointer_cast<ifcopenshell::geom::taxonomy::loop>(item_cpp);
+    if (!loop) {
+        throw std::runtime_error("Input is not a taxonomy loop");
+    }
+    return loop->closed.value_or(false);
+}
+
 inline std::vector<express::base> select_element(
     ifcopenshell::geom::tree* self,
     express::base* instance,

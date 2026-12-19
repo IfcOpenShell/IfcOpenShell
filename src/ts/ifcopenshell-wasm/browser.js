@@ -1,6 +1,6 @@
 
 import {
-  createIfcOpenshellModule,
+  createIfcOpenShellModule,
   initModule,
   manifest,
   pluginBaseUrl,
@@ -29,7 +29,7 @@ export async function resolveWasmAssets() {
     wasmUrl,
     pluginBaseUrl,
     manifest,
-    createIfcOpenshellModule,
+    createIfcOpenShellModule,
   };
 }
 

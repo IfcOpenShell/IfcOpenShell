@@ -1,8 +1,9 @@
 // This file was generated with the assistance of an AI coding tool.
 
-import { IfcOpenshellInstance } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellInstance } from '@ifcopenshell/wasm/api';
 import type { AttributeValueType as NativeAttributeValueType } from '@ifcopenshell/wasm/api';
 import { IfcOpenShellError } from './init.js';
+import { File } from './file.js';
 
 /** Values decoded by the native WASM attribute typemap. */
 export type AttributeValueType = NativeAttributeValueType<EntityInstance>;
@@ -31,7 +32,7 @@ export interface GetInfoOptions<T = EntityInstanceInfo> {
  * Unknown attributes throw instead of reading `undefined` or adding a property.
  * `get` and `set` remain for index access and computed names.
  */
-export class EntityInstance extends IfcOpenshellInstance {
+export class EntityInstance extends IfcOpenShellInstance {
   /** Schema attribute or inverse, such as `Name` or `Decomposes`. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [ifcAttribute: Capitalize<string>]: any;
@@ -40,7 +41,7 @@ export class EntityInstance extends IfcOpenshellInstance {
   declare wrappedValue: any;
 
   constructor(
-    handle: IfcOpenshellInstance,
+    handle: IfcOpenShellInstance,
   ) {
     super(handle);
   }
@@ -65,8 +66,28 @@ export class EntityInstance extends IfcOpenshellInstance {
     return this.getArgument(nameOrIndex) as AttributeValueType;
   }
 
+  /**
+   * `g(value)` where `f(value)` holds, applied to each item of nested lists, as
+   * entity_instance.walk in Python.
+   */
+  static walk(f: (value: unknown) => boolean, g: (value: unknown) => unknown, value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(item => EntityInstance.walk(f, g, item));
+    return f(value) ? g(value) : value;
+  }
+
   attributes(): string[] {
     return this.getAttributeNames();
+  }
+
+  /** The attribute values in order, as iterating an entity_instance in Python. */
+  *[Symbol.iterator](): IterableIterator<AttributeValueType> {
+    const count = this.getAttributeNames().length;
+    for (let i = 0; i < count; i++) yield this.getArgument(i) as AttributeValueType;
+  }
+
+  /** The open File that contains this entity, or null. */
+  override file(): File | null {
+    return File.byPointer(this.filePointer());
   }
 
   entries(): [string, AttributeValueType][] {
@@ -150,27 +171,81 @@ export class EntityInstance extends IfcOpenshellInstance {
     }
     this.setArgument(typeof nameOrIndex === 'number' ? nameOrIndex : this.getArgumentIndex(nameOrIndex), value);
   }
+
+  /**
+   * Write an attribute by index. Typed values such as IfcLabel('x') created in another file are
+   * recreated in this one, since they have no identity; Python accepts them the same way.
+   */
+  override setArgument(index: number, value: AttributeValueType): void {
+    const owned = this.ownValue(value);
+    // The edit is recorded in the transaction of the file, if any.
+    this.file()?.transaction?.storeEdit(this, index, owned);
+    super.setArgument(index, owned as never);
+  }
+
+  private ownValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(item => this.ownValue(item));
+    if (value instanceof EntityInstance && value.id() === 0 && value.filePointer() !== this.filePointer()) {
+      const file = this.file();
+      if (file) return file.create(value.isA(), [this.ownValue(value.wrappedValue) as AttributeValueType]);
+    }
+    return value;
+  }
 }
 
 /**
  * Rejects names that neither EntityInstance nor the native class defines. Writes are rejected
  * like Python's AttributeError; reads are rejected only for capitalized names, because promises,
  * test matchers and serializers probe lowercase names such as `then` or `toJSON`.
- * `getPrototypeOf` exposes the native prototype so `instanceof IfcOpenshellInstance` still holds.
+ * `getPrototypeOf` exposes the native prototype so `instanceof IfcOpenShellInstance` still holds.
  */
-Object.setPrototypeOf(EntityInstance.prototype, new Proxy(IfcOpenshellInstance.prototype, {
+Object.setPrototypeOf(EntityInstance.prototype, new Proxy(IfcOpenShellInstance.prototype, {
   getPrototypeOf(target) {
     return target;
   },
   get(target, key, receiver) {
+    // entity[0] reads the first attribute, as Python entity indexing.
+    if (typeof key === 'string' && /^\d+$/.test(key)) return (receiver as EntityInstance).getArgument(Number(key));
+    if (key === 'Dim' && !(key in target)) {
+      // Derived attribute of geometric items, which Python computes from the schema's EXPRESS rules.
+      const dim = dimensionCount(receiver as EntityInstance);
+      if (dim !== null) return dim;
+    }
     if (typeof key === 'string' && /^[A-Z]/.test(key) && !(key in target)) throw noAttribute(receiver, key);
     return Reflect.get(target, key, receiver);
   },
   set(target, key, value, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) {
+      (receiver as EntityInstance).set(Number(key), value);
+      return true;
+    }
     if (typeof key === 'string' && !(key in target)) throw noAttribute(receiver, key);
     return Reflect.set(target, key, value, receiver);
   },
 }));
+
+/** The derived `Dim` (IfcDimensionCount) of a geometric representation item, or null where it has none. */
+function dimensionCount(entity: EntityInstance): number | null {
+  const e = entity as unknown as Record<string, unknown>;
+  const first = (values: unknown) => (values ? Array.from(values as Iterable<unknown>)[0] : undefined);
+  const of = (item: unknown): number | null => (item ? dimensionCount(item as EntityInstance) : null);
+  const is = (name: string) => entity.isA(name);
+  if (is('IfcCartesianPoint')) return Array.from(e.Coordinates as Iterable<unknown>).length;
+  if (is('IfcDirection')) return Array.from(e.DirectionRatios as Iterable<unknown>).length;
+  if (is('IfcCartesianPointList2D') || is('IfcAxis2Placement2D') || is('IfcCartesianTransformationOperator2D') || is('IfcOffsetCurve2D')) return 2;
+  if (is('IfcCartesianPointList3D') || is('IfcAxis2Placement3D') || is('IfcAxis1Placement') || is('IfcCartesianTransformationOperator3D') || is('IfcOffsetCurve3D') || is('IfcSurface') || is('IfcSolidModel')) return 3;
+  if (is('IfcPlacement')) return of(e.Location);
+  if (is('IfcVector')) return of(e.Orientation);
+  if (is('IfcPolyline')) return of(first(e.Points));
+  if (is('IfcIndexedPolyCurve')) return of(e.Points);
+  if (is('IfcLine')) return of(e.Pnt);
+  if (is('IfcConic')) return of(e.Position);
+  if (is('IfcTrimmedCurve') || is('IfcOffsetCurve') || is('IfcPointOnCurve')) return of(e.BasisCurve);
+  if (is('IfcCompositeCurve')) return of(first(e.Segments));
+  if (is('IfcCompositeCurveSegment')) return of(e.ParentCurve);
+  if (is('IfcBSplineCurve')) return of(first(e.ControlPointsList));
+  return null;
+}
 
 function noAttribute(entity: EntityInstance, name: string): IfcOpenShellError {
   return new IfcOpenShellError(`entity instance of type '${entity.className(true)}' has no attribute '${name}'`);
@@ -181,9 +256,17 @@ const instanceClasses = new Map<string, typeof EntityInstance>();
 
 /**
  * @internal Wrap a native instance, installing `entity.AttributeName` accessors for its class.
- * Registered as the WASM instance factory.
+ * Registered as the WASM instance factory. An entity of an open File has one wrapper, so that ===,
+ * Set and Map compare entities by identity(), as Python's == does.
  */
-export function adoptInstance(handle: IfcOpenshellInstance): EntityInstance {
+export function adoptInstance(handle: IfcOpenShellInstance): EntityInstance {
+  const file = File.byPointer(handle.filePointer());
+  const identity = handle.identity();
+  const known = file?.entityByIdentity(identity);
+  if (known) {
+    handle.destroy();
+    return known;
+  }
   const key = handle.className(true);
   let InstanceClass = instanceClasses.get(key);
   if (!InstanceClass) {
@@ -194,17 +277,28 @@ export function adoptInstance(handle: IfcOpenshellInstance): EntityInstance {
     defineAttributeAccessors(InstanceClass.prototype, handle);
     instanceClasses.set(key, InstanceClass);
   }
-  return new InstanceClass(handle);
+  const entity = new InstanceClass(handle);
+  file?.rememberEntity(identity, entity);
+  return entity;
 }
 
+/** The attributes that IfcGeometricRepresentationSubContext derives from its ParentContext. */
+const SUBCONTEXT_DERIVED = new Set(['WorldCoordinateSystem', 'CoordinateSpaceDimension', 'TrueNorth', 'Precision']);
+
 /** Non-enumerable, so listing an entity does not read every attribute. */
-function defineAttributeAccessors(prototype: EntityInstance, handle: IfcOpenshellInstance): void {
+function defineAttributeAccessors(prototype: EntityInstance, handle: IfcOpenShellInstance): void {
+  const subcontext = handle.isA('IfcGeometricRepresentationSubContext');
   for (const name of handle.getAttributeNames()) {
     if (name in prototype) continue;
     const index = handle.getArgumentIndex(name);
+    // A subcontext derives these attributes from its parent context, as Python's EXPRESS rules compute them.
+    const fromParent = subcontext && SUBCONTEXT_DERIVED.has(name);
     Object.defineProperty(prototype, name, {
       get(this: EntityInstance) {
-        return this.getArgument(index);
+        const value = this.getArgument(index);
+        if (value !== null || !fromParent) return value;
+        const parent = (this as unknown as { ParentContext?: Record<string, AttributeValueType> | null }).ParentContext;
+        return parent ? parent[name] ?? null : null;
       },
       set(this: EntityInstance, value: AttributeValueType) {
         this.setArgument(index, value);

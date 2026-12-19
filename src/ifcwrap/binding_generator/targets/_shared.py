@@ -28,7 +28,7 @@ def _snake_name(c_type: str) -> str:
 
 
 def _type_name(c_type: str) -> str:
-    return "IfcOpenshell" + "".join(part.capitalize() for part in _snake_name(c_type).split("_") if part)
+    return "IfcOpenShell" + "".join(part.capitalize() for part in _snake_name(c_type).split("_") if part)
 
 
 def _method_name(c_name: str, c_prefix: str) -> str:

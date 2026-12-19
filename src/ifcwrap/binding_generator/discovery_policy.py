@@ -1408,7 +1408,7 @@ def _discover_method_calls(
                     discovery_environment,
                     translation_unit,
                     handle.cpp_type,
-                    include_inherited=False,
+                    include_inherited=True,  # Inherited methods a spec lists for a subclass.
                     selected_names=method_names,
                 )
                 class_cache[method_cache_key] = cached_methods
