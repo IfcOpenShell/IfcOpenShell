@@ -1139,6 +1139,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 camera_props.fill_mode = str(pset["FillMode"])
             if "CutMode" in pset:
                 camera_props.cut_mode = str(pset["CutMode"])
+            if "GenerateMaterialLayers" in pset:
+                camera_props.generate_material_layers = bool(pset["GenerateMaterialLayers"])
             if camera.type == "PERSP":
                 shifts = cls.get_perspective_camera_shifts(drawing)
                 camera.shift_x = shifts["shift_x"]
