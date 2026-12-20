@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Union
 
 import ifcopenshell
+import ifcopenshell.util.element
 
 
 class Patcher:
@@ -98,8 +99,7 @@ class Patcher:
         os.unlink(temp_file.name)
 
     def is_in_storey(self, element: ifcopenshell.entity_instance, storey: ifcopenshell.entity_instance) -> bool:
-        return (
-            (contained_in_structure := element.ContainedInStructure)
-            and (relating_structure := contained_in_structure[0].RelatingStructure).is_a("IfcBuildingStorey")
-            and relating_structure.GlobalId == storey.GlobalId
-        )
+        # Parts of an aggregate and openings are not contained in the storey themselves,
+        # but follow the element they are a part of or void.
+        container = ifcopenshell.util.element.get_container(element, ifc_class="IfcBuildingStorey")
+        return container is not None and container.GlobalId == storey.GlobalId
