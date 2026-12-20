@@ -1394,6 +1394,42 @@ class TestProperty:
         prop.NominalValue = ifc.create_entity("IfcMassMeasure", 6.0)
         run("MASSUNIT uses Kg instead of g", facet=facet, inst=element, expected=False)
 
+        # IFC4X3 gives IfcDerivedUnit a Name, so derived units reach the unit conversion
+        ifc = ifcopenshell.file(schema="IFC4X3")
+        ifc.createIfcProject()
+        hour = ifcopenshell.api.unit.add_conversion_based_unit(ifc, name="hour")
+        kilometre = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT", prefix="KILO")
+        speed_unit = ifcopenshell.api.unit.add_derived_unit(
+            ifc, unit_type="LINEARVELOCITYUNIT", userdefinedtype=None, attributes={kilometre: 1, hour: -1}
+        )
+        speed_unit.Name = "km/h"
+        ifcopenshell.api.unit.assign_unit(ifc, units=[speed_unit])
+        element = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcWall")
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=element, name="Foo_Bar")
+        prop = ifc.create_entity(
+            "IfcPropertySingleValue", Name="Foo", NominalValue=ifc.create_entity("IfcLinearVelocityMeasure", 80.0)
+        )
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Foo": prop})
+        restriction = Restriction(options={"maxInclusive": 25.0}, base="double")
+        facet = Property(propertySet="Foo_Bar", baseName="Foo", value=restriction, dataType="IfcLinearVelocityMeasure")
+        run("Derived units are converted to standard units 1/2", facet=facet, inst=element, expected=True)
+        prop.NominalValue = ifc.create_entity("IfcLinearVelocityMeasure", 100.0)
+        run("Derived units are converted to standard units 2/2", facet=facet, inst=element, expected=False)
+
+        kilogram = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="MASSUNIT", prefix="KILO")
+        cubic_metre = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="VOLUMEUNIT")
+        density_unit = ifcopenshell.api.unit.add_derived_unit(
+            ifc, unit_type="MASSDENSITYUNIT", userdefinedtype=None, attributes={kilogram: 1, cubic_metre: -1}
+        )
+        density_unit.Name = "kg/m3"
+        ifcopenshell.api.unit.assign_unit(ifc, units=[density_unit])
+        prop.NominalValue = ifc.create_entity("IfcMassDensityMeasure", 1000.0)
+        restriction = Restriction(options={"maxInclusive": 1500.0}, base="double")
+        facet = Property(propertySet="Foo_Bar", baseName="Foo", value=restriction, dataType="IfcMassDensityMeasure")
+        run("Derived units use kg instead of g 1/2", facet=facet, inst=element, expected=True)
+        prop.NominalValue = ifc.create_entity("IfcMassDensityMeasure", 2000.0)
+        run("Derived units use kg instead of g 2/2", facet=facet, inst=element, expected=False)
+
     def setup_ifc(self):
         ifc = ifcopenshell.file()
         ifc.createIfcProject()
