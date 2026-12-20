@@ -284,6 +284,30 @@ class TestGetMarkerInstances:
         assert svg_style.get_marker_instances([(1, 1), (1, 1)], marker, marker, marker) == []
 
 
+class TestDashes:
+    def test_parse_dasharray(self):
+        assert svg_style.parse_dasharray("3, 2") == (3.0, 2.0)
+        assert svg_style.parse_dasharray("12.5 3,3 3") == (12.5, 3.0, 3.0, 3.0)
+        assert svg_style.parse_dasharray("1, 2, 3") == (1.0, 2.0, 3.0, 1.0, 2.0, 3.0)
+
+    @pytest.mark.parametrize("value", [None, "none", "0, 0", "3, -2", "3, x"])
+    def test_solid_dasharray(self, value):
+        assert svg_style.parse_dasharray(value) is None
+
+    def test_dashes_on_a_line(self):
+        dashes = svg_style.get_dashes([(0, 0), (12, 0)], (3, 2))
+        assert dashes == [(0, 0), (3, 0), (5, 0), (8, 0), (10, 0), (12, 0)]
+
+    def test_pattern_runs_on_across_vertices(self):
+        dashes = svg_style.get_dashes([(0, 0), (4, 0), (4, 10)], (3, 2), unit=2)
+        assert dashes == [(0, 0), (4, 0), (4, 0), (4, 2), (4, 6), (4, 10)]
+
+    def test_default_dashed_linework(self):
+        style = svg_style.load_drawing_style([str(ASSETS / "default.css")], str(ASSETS / "markers.svg"))
+        classes = ["GlobalId-x", "IfcAnnotation", "PredefinedType-LINEWORK", "dashed"]
+        assert svg_style.parse_dasharray(style.compute("line", classes).get("stroke-dasharray")) == (3.0, 2.0)
+
+
 class TestDrawingStyle:
     def test_default_dimension_style(self):
         style = svg_style.load_drawing_style([str(ASSETS / "default.css")], str(ASSETS / "markers.svg"))

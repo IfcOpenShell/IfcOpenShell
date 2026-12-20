@@ -38,7 +38,15 @@ Point = tuple[float, float]
 Vertex = tuple[float, float, float]
 Colour = tuple[float, float, float, float]
 
-INHERITED_PROPERTIES = ("stroke-width", "font-size", "font-family", "fill", "stroke", "stroke-opacity")
+INHERITED_PROPERTIES = (
+    "stroke-width",
+    "font-size",
+    "font-family",
+    "fill",
+    "stroke",
+    "stroke-opacity",
+    "stroke-dasharray",
+)
 PRESENTATION_ATTRIBUTES = ("stroke-width", "fill", "stroke")
 CIRCLE_SEGMENTS = 24
 # The viewport has no paper, so fills that only mask it are not drawn.
@@ -183,6 +191,22 @@ def parse_length(value: Optional[str]) -> Optional[float]:
         return float(value)
     except ValueError:
         return None
+
+
+def parse_dasharray(value: Optional[str]) -> Optional[tuple[float, ...]]:
+    """Dash and gap lengths of a ``stroke-dasharray``, or None for a solid stroke (also if invalid)."""
+    if value is None or value.strip().lower() == "none":
+        return None
+    lengths = []
+    for item in re.split(r"[\s,]+", value.strip()):
+        length = parse_length(item)
+        if length is None or length < 0:
+            return None
+        lengths.append(length)
+    if not sum(lengths):
+        return None
+    # An odd count is repeated to make it even, as in SVG.
+    return tuple(lengths * 2 if len(lengths) % 2 else lengths)
 
 
 @functools.cache
@@ -439,6 +463,32 @@ def get_marker_instances(
     if end and (direction := _direction(points[-2], points[-1])):
         instances.append(MarkerInstance(end, points[-1], direction, "end"))
     return instances
+
+
+def get_dashes(points: list[Point], dasharray: tuple[float, ...], unit: float = 1.0) -> list[Point]:
+    """Start and end point pairs of the dashes along an open polyline, as SVG strokes it with ``dasharray``.
+
+    The pattern starts at the first point and runs on across vertices. ``unit`` is target units per dash unit.
+    """
+    lengths = [length * unit for length in dasharray]
+    dashes = []
+    i, remaining = 0, lengths[0]
+    for p0, p1 in zip(points, points[1:]):
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        segment_length = math.hypot(dx, dy)
+        t = 0.0
+        while t < segment_length:
+            step = min(remaining, segment_length - t)
+            if i % 2 == 0 and step > 0:
+                t0, t1 = t / segment_length, (t + step) / segment_length
+                dashes.append((p0[0] + dx * t0, p0[1] + dy * t0))
+                dashes.append((p0[0] + dx * t1, p0[1] + dy * t1))
+            t += step
+            remaining -= step
+            if remaining <= 0:
+                i = (i + 1) % len(lengths)
+                remaining = lengths[i]
+    return dashes
 
 
 class PlacedMarker(NamedTuple):

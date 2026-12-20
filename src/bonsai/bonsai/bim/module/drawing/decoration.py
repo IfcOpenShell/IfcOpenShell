@@ -47,6 +47,8 @@ from bonsai.bim.module.drawing.helper import format_distance
 from bonsai.bim.module.drawing.shaders import add_offsets, add_verts_sequence
 
 UNSPECIAL_ELEMENT_COLOR = (0.2, 0.2, 0.2, 1)  # GREY
+# Below this many screen pixels per dash pattern, dashed strokes are drawn solid.
+MIN_DASH_PERIOD_PX = 4.0
 
 
 class profile_consequential:
@@ -370,6 +372,10 @@ class BaseDecorator:
         stroke_width = 1.0 if stroke_width is None else stroke_width
         markers = [style.get_marker(element_style.get(f"marker-{p}")) for p in ("start", "mid", "end")]
         has_markers = any(markers)
+        dasharray = svg_style.parse_dasharray(element_style.get("stroke-dasharray"))
+        if dasharray and sum(dasharray) * px_per_mm < MIN_DASH_PERIOD_PX:
+            # Dashes too small to see on screen would only cost time.
+            dasharray = None
 
         # LINES vertex pairs per pixel width, so each width is a single batch.
         batches: dict[float, list[svg_style.Vertex]] = {}
@@ -378,7 +384,10 @@ class BaseDecorator:
         marker_units = {"strokeWidth": px_per_mm * stroke_width, "userSpaceOnUse": px_per_mm}
         for polyline in polylines:
             points = [(v.x, v.y) for v in polyline]
-            line_verts.extend((x, y, 0.0) for p0, p1 in zip(points, points[1:]) for x, y in (p0, p1))
+            if dasharray:
+                line_verts.extend((x, y, 0.0) for x, y in svg_style.get_dashes(points, dasharray, px_per_mm))
+            else:
+                line_verts.extend((x, y, 0.0) for p0, p1 in zip(points, points[1:]) for x, y in (p0, p1))
             if not has_markers:
                 continue
             for instance in svg_style.get_marker_instances(points, *markers):
@@ -395,8 +404,11 @@ class BaseDecorator:
         for width, verts in batches.items():
             self.draw_lines(context, None, verts, None, colour, line_width=max(width, 1.0))
 
-    def draw_styled_edges(self, context: bpy.types.Context, obj: bpy.types.Object, alpha: float = 1.0) -> bool:
-        """Draw mesh edges like SvgWriter's ``<line>`` per edge; False if there is no style to draw with."""
+    def draw_styled_edges(self, context: bpy.types.Context, obj: bpy.types.Object, solid_alpha: float = 1.0) -> bool:
+        """Draw mesh edges like SvgWriter's ``<line>`` per edge; False if there is no style to draw with.
+
+        ``solid_alpha`` scales the opacity of edges that the stylesheet does not dash.
+        """
         style = DecoratorData.get_drawing_style()
         classes = DecoratorData.data.get("annotation_classes", {}).get(obj.name)
         if not (style and classes):
@@ -404,9 +416,10 @@ class BaseDecorator:
         verts, idxs = self.get_mesh_geom(obj)
         winspace_verts = worldspace_to_winspace(verts, context)
         element_style = style.compute("line", classes)
-        if any(element_style.get(f"marker-{p}") for p in ("start", "mid", "end")):
+        dashed = svg_style.parse_dasharray(element_style.get("stroke-dasharray")) is not None
+        if dashed or any(element_style.get(f"marker-{p}") for p in ("start", "mid", "end")):
             segments = [[winspace_verts[i0], winspace_verts[i1]] for i0, i1 in idxs]
-            self.draw_styled_polylines(context, style, "line", classes, segments, alpha)
+            self.draw_styled_polylines(context, style, "line", classes, segments, 1.0 if dashed else solid_alpha)
             return True
         # Without markers, draw the indexed mesh edges directly: much faster than rebuilding the vertex pairs.
         colour = style.get_stroke_colour("line", classes, tool.Blender.get_addon_preferences().decorations_colour)
@@ -414,7 +427,7 @@ class BaseDecorator:
             stroke_width = svg_style.parse_length(element_style.get("stroke-width"))
             px_per_mm = self.get_viewport_drawing_scale(context) * 4
             line_width = max((1.0 if stroke_width is None else stroke_width) * px_per_mm, 1.0)
-            self.draw_lines(context, obj, winspace_verts, idxs, (*colour[:3], colour[3] * alpha), line_width)
+            self.draw_lines(context, obj, winspace_verts, idxs, (*colour[:3], colour[3] * solid_alpha), line_width)
         return True
 
     def get_styled_font(self, style: svg_style.DrawingStyle, classes: list[str], px_per_mm: float) -> dict[str, Any]:
@@ -1243,8 +1256,8 @@ class HiddenDecorator(BaseDecorator):
     objecttype = "HIDDEN_LINE"
 
     def decorate(self, context, obj):
-        # Half alpha hints at dashes, which are not drawn yet.
-        if self.draw_styled_edges(context, obj, alpha=0.5):
+        # Half alpha hints at hidden lines that the stylesheet does not dash.
+        if self.draw_styled_edges(context, obj, solid_alpha=0.5):
             return
         if obj.data.is_editmode:
             verts, idxs = self.get_editmesh_geom(obj)
