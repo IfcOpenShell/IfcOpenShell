@@ -166,6 +166,10 @@ private:
 
     instance_streamer(Reader* stream, ifcopenshell::file* owner_file = nullptr, ifcopenshell::logger& logger = ifcopenshell::logger::root());
 
+    // Reads a part of the DATA section, from the cursor of stream on, of a
+    // file whose header another streamer read: no header, the schema given.
+    instance_streamer(Reader* stream, const ifcopenshell::schema_definition* schema, ifcopenshell::file* owner_file, ifcopenshell::logger& logger);
+
     void bypass_types(const std::set<std::string>& type_names);
     void resolve_references_in_place(bool value) {
         storage_.resolve_references_in_place = value;
