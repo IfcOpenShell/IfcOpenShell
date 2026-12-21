@@ -1003,3 +1003,80 @@ TEST_CASE("IfcGeom vertex rebase keeps vertices, offset and placement in file un
     REQUIRE(translation_of(rebased).isApprox(Eigen::Vector3d(1000.0, 2000.0, 0.0) + original_centre, 1e-9));
     REQUIRE(world_first_vertex(rebased).isApprox(world_first_vertex(original), 1e-9));
 }
+
+TEST_CASE("IfcGridPlacement is the intersection of its axes in the coordinate system of the grid", "[ifcgeom][placement]") {
+    hierarchy_helper<IfcSchema> file;
+    file.addProject(); // in millimeters
+    const auto axis = [&](const std::string& tag, std::vector<std::pair<double, double>> points, bool same_sense = true) {
+        auto result = file.create<IfcSchema::IfcGridAxis>();
+        result.setAxisTag(tag);
+        std::vector<IfcSchema::IfcCartesianPoint> vertices;
+        for (const auto& point : points) {
+            vertices.push_back(file.addDoublet<IfcSchema::IfcCartesianPoint>(point.first, point.second));
+        }
+        auto polyline = file.create<IfcSchema::IfcPolyline>();
+        polyline.setPoints(vertices);
+        result.setAxisCurve(polyline);
+        result.setSameSense(same_sense);
+        return result;
+    };
+    // U axes along y, V axes along x; the grid is turned a quarter and moved.
+    const auto u = axis("A", {{1000., 0.}, {1000., 9000.}}), u_far = axis("B", {{5000., 0.}, {5000., 9000.}});
+    const auto v = axis("1", {{0., 2000.}, {9000., 2000.}}), v_reversed = axis("2", {{0., 6000.}, {9000., 6000.}}, false);
+    auto arc = file.create<IfcSchema::IfcGridAxis>();
+    auto circle = file.create<IfcSchema::IfcCircle>();
+    circle.setPosition(file.addPlacement2d());
+    circle.setRadius(5000.);
+    arc.setAxisTag(std::string("R"));
+    arc.setAxisCurve(circle);
+    arc.setSameSense(true);
+    const auto ray = axis("3", {{-1000., -1000.}, {-8000., -8000.}});
+
+    auto grid = file.create<IfcSchema::IfcGrid>();
+    grid.setGlobalId(ifcopenshell::global_id());
+    grid.setObjectPlacement(file.addLocalPlacement({}, 100., 200., 300., 0., 0., 1., 0., 1., 0.));
+    grid.setUAxes(std::vector<IfcSchema::IfcGridAxis>{u, u_far, ray});
+    grid.setVAxes(std::vector<IfcSchema::IfcGridAxis>{v, v_reversed, arc});
+
+    ifcopenshell::geom::settings settings;
+    ifcopenshell::logger log;
+    ifcopenshell::geom::converter converter(
+        ifcopenshell::geom::kernels::construct(&file, "opencascade", settings, log), &file, settings, log);
+    const auto intersection = [&](const IfcSchema::IfcGridAxis& a, const IfcSchema::IfcGridAxis& b, std::vector<double> offsets) {
+        auto result = file.create<IfcSchema::IfcVirtualGridIntersection>();
+        result.setIntersectingAxes(std::vector<IfcSchema::IfcGridAxis>{a, b});
+        result.setOffsetDistances(offsets);
+        return result;
+    };
+    // The origin and x axis it gives, in meters, in the world.
+    const auto check = [&](const IfcSchema::IfcVirtualGridIntersection& at, const Eigen::Vector3d& in_grid, const Eigen::Vector3d& x_in_grid,
+                           const IfcSchema::IfcVirtualGridIntersection& towards = {}) {
+        auto placement = file.create<IfcSchema::IfcGridPlacement>();
+        placement.setPlacementLocation(at);
+        if (towards) {
+            placement.setPlacementRefDirection(towards);
+        }
+        const auto item = ifcopenshell::geom::taxonomy::dcast<ifcopenshell::geom::taxonomy::matrix4>(converter.mapping()->map(placement));
+        REQUIRE(item);
+        const Eigen::Matrix4d m = item->ccomponents();
+        const auto turned = [](const Eigen::Vector3d& p) { return Eigen::Vector3d(-p.y(), p.x(), p.z()); };
+        const Eigen::Vector3d expected = turned(in_grid) + Eigen::Vector3d(0.1, 0.2, 0.3);
+        CHECK((m.col(3).head<3>() - expected).norm() < 1.e-9);
+        CHECK((m.col(0).head<3>() - turned(x_in_grid)).norm() < 1.e-9);
+    };
+    check(intersection(u, v, {0., 0.}), {1., 2., 0.}, {0., 1., 0.});
+    check(intersection(v, u, {0., 0.}), {1., 2., 0.}, {1., 0., 0.});
+    // Offsets are to the left of an axis, which SameSense turns around; the third is a height.
+    check(intersection(u, v, {250., 500., 750.}), {0.75, 2.5, 0.75}, {0., 1., 0.});
+    check(intersection(u, v_reversed, {0., 500.}), {1., 5.5, 0.}, {0., 1., 0.});
+    // The x axis can point at another intersection.
+    check(intersection(u, v, {0., 0.}), {1., 2., 0.}, {1., 0., 0.}, intersection(u_far, v, {0., 0.}));
+    // On an arc: the intersection where the ray is drawn, and the tangent there.
+    const double c = std::sqrt(0.5);
+    check(intersection(arc, ray, {0., 0.}), {-5. * c, -5. * c, 0.}, {c, -c, 0.});
+    check(intersection(arc, ray, {1000., 0.}), {-4. * c, -4. * c, 0.}, {c, -c, 0.});
+
+    auto parallel = file.create<IfcSchema::IfcGridPlacement>();
+    parallel.setPlacementLocation(intersection(u, u_far, {0., 0.}));
+    CHECK_FALSE(converter.mapping()->map(parallel));
+}
