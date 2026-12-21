@@ -810,13 +810,20 @@ class TestConnectionEccentricities(NewIfc):
 
         info = ShaderInfo()
         info.shader.new = lambda pattern: None
-        info.get_connection_eccentricities()
-        assert len(info.info) == 1
-        assert ["color", (0.1, 0.85, 0.85, 1.0)] in info.info[0]["uniforms"]
-        assert info.info[0]["object"] == mobj.name
-        start, end = info.info[0]["segment"]
-        assert tuple(round(float(v), 4) for v in start) == (0.0, 0.0, 3.0)
-        assert tuple(round(float(v), 4) for v in end) == (0.0, 0.0, 3.6)
+        arms = info.get_connection_eccentricities()
+        assert len(arms) == 1
+        assert arms[0]["object"] == mobj.name
+        assert tuple(round(float(v), 4) for v in arms[0]["start"]) == (0.0, 0.0, 3.0)
+        assert tuple(round(float(v), 4) for v in arms[0]["end"]) == (0.0, 0.0, 3.6)
+
+        from bonsai.bim.module.structural.decorator import EccentricityDecorator, sync_eccentricity_decorator
+
+        assert not tool.Structural.get_structural_props().show_loads
+        sync_eccentricity_decorator()
+        assert EccentricityDecorator.is_installed
+        assert len(EccentricityDecorator.arms) == 1
+        assert EccentricityDecorator.line_width >= 4.0
+        EccentricityDecorator.uninstall()
 
     def test_operator_sets_and_clears_eccentricity_from_geometry(self):
         ifc = tool.Ifc.get()
@@ -906,11 +913,60 @@ class TestConnectionEccentricities(NewIfc):
 
         info = ShaderInfo()
         info.shader.new = lambda pattern: None
-        info.get_connection_eccentricities()
-        assert len(info.info) == 1
-        start, end = info.info[0]["segment"]
-        assert tuple(round(float(v), 4) for v in start) == (0.0, 4.0, 0.0)
-        assert tuple(round(float(v), 4) for v in end) == (0.0, 4.5, 0.0)
+        arms = info.get_connection_eccentricities()
+        assert len(arms) == 1
+        assert tuple(round(float(v), 4) for v in arms[0]["start"]) == (0.0, 4.0, 0.0)
+        assert tuple(round(float(v), 4) for v in arms[0]["end"]) == (0.0, 4.5, 0.0)
+
+    def test_editing_curve_member_edge_updates_eccentricity(self):
+        ifc = tool.Ifc.get()
+        context = ifcopenshell.api.context.add_context(ifc, context_type="Model")
+        ref = ifcopenshell.api.context.add_context(
+            ifc, context_type="Model", context_identifier="Reference", target_view="GRAPH_VIEW", parent=context
+        )
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(ref, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.25, 0.0, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(ref, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        mesh = bpy.data.meshes.new("Beam")
+        mesh.from_pydata([(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)], [(0, 1)], [])
+        tool.Geometry.link(m_rep, mesh)
+        mobj = bpy.data.objects.new("Beam", mesh)
+        cobj = bpy.data.objects.new("Joint", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        bpy.context.view_layer.update()
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+        assert rel.ConnectionConstraint.PointOnRelatingElement.VertexGeometry.Coordinates == (4.0, 0.0, 0.0)
+        assert round(rel.ConnectionConstraint.EccentricityInX, 4) == -0.25
+
+        # Move the beam's far end back to 3.5 m and save the edited representation
+        mobj.data.vertices[1].co = (3.5, 0.0, 0.0)
+        bpy.ops.bim.update_representation(obj=mobj.name)
+
+        updated = ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(updated) == 1
+        c = updated[0].ConnectionConstraint
+        assert tuple(round(float(v), 4) for v in c.PointOnRelatingElement.VertexGeometry.Coordinates) == (
+            3.5,
+            0.0,
+            0.0,
+        )
+        assert round(c.EccentricityInX, 4) == -0.75
 
 
 class TestLineLoadLabels(NewIfc):

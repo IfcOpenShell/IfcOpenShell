@@ -44,11 +44,12 @@ def refresh():
     # Keep the loads shown in the viewport in step with every change, undo included. The UI data is also refreshed
     # when only the active object changes, which leaves the loads as they were: rebuilding them all then made each
     # click take seconds on a model with many loads.
-    from bonsai.bim.module.structural.decorator import LoadsDecorator
+    from bonsai.bim.module.structural.decorator import LoadsDecorator, sync_eccentricity_decorator
 
     if LoadsDecorator.is_installed and LoadsDecorator.is_ifc_changed():
         LoadsDecorator.update()
         tool.Blender.update_all_viewports()
+    sync_eccentricity_decorator()
 
 
 def get_load_combinations() -> list[ifcopenshell.entity_instance]:

@@ -35,16 +35,86 @@ from bonsai.bim.module.structural.load_decoration_data import ScreenGrid, Shader
 
 
 def update_loads_after_moves(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph) -> None:
-    """Redraw the shown loads when a structural item moves, so that they follow it"""
+    """Redraw the shown loads and eccentricity arms when a structural item moves, so that they follow it"""
     if not tool.Ifc.get():
         return
     for update in depsgraph.updates:
         if update.is_updated_transform and isinstance(update.id, bpy.types.Object):
             element = tool.Ifc.get_entity(update.id.original)
             if element and element.is_a("IfcStructuralItem"):
-                LoadsDecorator.update()
+                if LoadsDecorator.is_installed:
+                    LoadsDecorator.update()
+                if EccentricityDecorator.is_installed:
+                    EccentricityDecorator.update()
                 tool.Blender.update_all_viewports()
                 return
+
+
+def sync_eccentricity_decorator() -> None:
+    """Install, update, or uninstall the eccentricity arm overlay based on the loaded IFC file"""
+    ifc_file = tool.Ifc.get()
+    has_ecc = bool(ifc_file and ifc_file.by_type("IfcRelConnectsWithEccentricity"))
+    if has_ecc:
+        if not EccentricityDecorator.is_installed:
+            EccentricityDecorator.install(bpy.context)
+        else:
+            EccentricityDecorator.update()
+    elif EccentricityDecorator.is_installed:
+        EccentricityDecorator.uninstall()
+    tool.Blender.update_all_viewports()
+
+
+class EccentricityDecorator(tool.Blender.ViewportDecorator):
+    """Viewport decorator drawing rigid offset arms for IfcRelConnectsWithEccentricity independently of Show Loads"""
+
+    draw_methods = (("draw", "POST_VIEW"),)
+    arms: list[dict] = []
+    line_width = 4.0
+    color = (0.1, 0.85, 0.85, 1.0)
+
+    @classmethod
+    def install(cls, context: bpy.types.Context) -> None:
+        if cls.is_installed:
+            cls.uninstall()
+        handler = cls()
+        cls.handlers.append(SpaceView3D.draw_handler_add(handler.draw, (context,), "WINDOW", "POST_VIEW"))
+        cls.update()
+        cls.is_installed = True
+        if update_loads_after_moves not in bpy.app.handlers.depsgraph_update_post:
+            bpy.app.handlers.depsgraph_update_post.append(update_loads_after_moves)
+
+    @classmethod
+    def uninstall(cls) -> None:
+        if not LoadsDecorator.is_installed and update_loads_after_moves in bpy.app.handlers.depsgraph_update_post:
+            bpy.app.handlers.depsgraph_update_post.remove(update_loads_after_moves)
+        super().uninstall()
+        cls.arms = []
+
+    @classmethod
+    def update(cls) -> None:
+        info = ShaderInfo.__new__(ShaderInfo)
+        cls.arms = info.get_connection_eccentricities()
+
+    def draw(self, context: bpy.types.Context) -> None:
+        coords: list[tuple[float, float, float]] = []
+        for arm in self.arms:
+            if not LoadsDecorator.is_visible(arm):
+                continue
+            coords.append(tuple(float(v) for v in arm["start"]))
+            coords.append(tuple(float(v) for v in arm["end"]))
+        if not coords:
+            return
+        shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+        shader.bind()
+        region = context.region
+        shader.uniform_float("viewportSize", (region.width, region.height))
+        shader.uniform_float("lineWidth", self.line_width)
+        shader.uniform_float("color", self.color)
+        gpu.state.blend_set("ALPHA")
+        gpu.state.depth_test_set("NONE")
+        batch_for_shader(shader, "LINES", {"pos": coords}).draw(shader)
+        gpu.state.depth_test_set("LESS_EQUAL")
+        gpu.state.blend_set("NONE")
 
 
 def show_loads(shown: bool) -> None:
@@ -112,7 +182,10 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
 
     @classmethod
     def uninstall(cls) -> None:
-        if update_loads_after_moves in bpy.app.handlers.depsgraph_update_post:
+        if (
+            not EccentricityDecorator.is_installed
+            and update_loads_after_moves in bpy.app.handlers.depsgraph_update_post
+        ):
             bpy.app.handlers.depsgraph_update_post.remove(update_loads_after_moves)
         super().uninstall()
         cls.pickables = []

@@ -203,7 +203,6 @@ class ShaderInfo:
         self.get_point_loads()
         self.get_planar_loads()
         self.get_temperature_loads()
-        self.get_connection_eccentricities()
         self.tag_new_entries(None)
         if len(self.info) or len(self.text_info):
             self.is_empty = False
@@ -1152,13 +1151,13 @@ class ShaderInfo:
             outline.append((start + x_axis * x, direction * func))
         return outline
 
-    def get_connection_eccentricities(self) -> None:
-        """Draw rigid offset arms for IfcRelConnectsWithEccentricity point connections from their two points."""
+    def get_connection_eccentricities(self) -> list[dict]:
+        """Return rigid offset arm endpoints for IfcRelConnectsWithEccentricity point connections."""
         ifc_file = tool.Ifc.get()
         if not ifc_file:
-            return
+            return []
         unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "LENGTHUNIT")
-        ecc_color = (0.1, 0.85, 0.85, 1.0)
+        arms: list[dict] = []
 
         def _point_coords(pt) -> np.ndarray | None:
             if not pt:
@@ -1219,9 +1218,8 @@ class ShaderInfo:
             arm_len = float(np.linalg.norm(arm_end - arm_start))
             if arm_len <= 1e-9:
                 continue
-            self.tag_new_entries(member_obj)
-            self.add_dashed_line(arm_start, arm_end, size=max(arm_len * 2.0, 1.0), color=ecc_color, dashed=False)
-        self.tag_new_entries(None)
+            arms.append({"start": arm_start, "end": arm_end, "object": member_obj.name})
+        return arms
 
     def get_temperature_loads(self) -> None:
         props = tool.Structural.get_structural_props()

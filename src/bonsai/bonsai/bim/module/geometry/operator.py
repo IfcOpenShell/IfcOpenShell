@@ -562,6 +562,18 @@ class UpdateRepresentation(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             self.update_obj_mesh_representation(context, obj)
             tool.Ifc.finish_edit(obj)
+            product = tool.Ifc.get_entity(obj)
+            if product and product.is_a("IfcStructuralCurveMember"):
+                import ifcopenshell.api.structural
+
+                for rel in list(getattr(product, "ConnectedBy", None) or ()):
+                    if rel.is_a("IfcRelConnectsWithEccentricity"):
+                        try:
+                            ifcopenshell.api.structural.edit_structural_connection_eccentricity(self.file, relation=rel)
+                        except ValueError:
+                            ifcopenshell.api.structural.edit_structural_connection_eccentricity(
+                                self.file, relation=rel, remove=True
+                            )
         tool.Geometry.reload_representation(objs)
         return {"FINISHED"}
 
