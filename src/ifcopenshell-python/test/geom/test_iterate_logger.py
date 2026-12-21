@@ -9,7 +9,7 @@ import ifcopenshell.geom
 
 @pytest.mark.parametrize("num_threads", [1, 4])
 def test_iterate_logs_to_the_given_logger(num_threads):
-    # The proxy's grid placement is not supported, so its conversion logs
+    # The proxy's grid placement is on two parallel axes, so its conversion logs
     # GEO062. iterate() must report it to the logger it was given.
     model = ifcopenshell.file.from_string(
         """ISO-10303-21;
@@ -32,9 +32,10 @@ DATA;
 #12=IFCEXTRUDEDAREASOLID(#10,#2,#11,1.);
 #20=IFCCARTESIANPOINT((0.,0.));
 #21=IFCCARTESIANPOINT((10.,0.));
-#22=IFCCARTESIANPOINT((0.,10.));
+#22=IFCCARTESIANPOINT((0.,5.));
+#19=IFCCARTESIANPOINT((10.,5.));
 #23=IFCPOLYLINE((#20,#21));
-#24=IFCPOLYLINE((#20,#22));
+#24=IFCPOLYLINE((#22,#19));
 #25=IFCGRIDAXIS('A',#23,.T.);
 #26=IFCGRIDAXIS('1',#24,.T.);
 #27=IFCGRID('0aTvXnbbzCWw8lcMd1dR4o',$,'G',$,$,#9,$,(#25),(#26),$,.RECTANGULAR.);

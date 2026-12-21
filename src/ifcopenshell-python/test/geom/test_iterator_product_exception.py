@@ -11,8 +11,8 @@ import ifcopenshell.geom
 @pytest.mark.parametrize("no_parallel_mapping", [False, True])
 def test_iterator_continues_after_product_exception_10386(num_threads, no_parallel_mapping):
     # https://github.com/IfcOpenShell/IfcOpenShell/issues/10386
-    # Each proxy has its own representation. B_grid's unsupported placement raises
-    # during conversion; the iterator must still return the later products C and D.
+    # Each proxy has its own representation. B_grid's placement, on two parallel
+    # axes, cannot be converted; the iterator must still return the later products C and D.
     model = ifcopenshell.file.from_string(
         """ISO-10303-21;
 HEADER;
@@ -34,9 +34,10 @@ DATA;
 #12=IFCEXTRUDEDAREASOLID(#10,#2,#11,1.);
 #20=IFCCARTESIANPOINT((0.,0.));
 #21=IFCCARTESIANPOINT((10.,0.));
-#22=IFCCARTESIANPOINT((0.,10.));
+#22=IFCCARTESIANPOINT((0.,5.));
+#19=IFCCARTESIANPOINT((10.,5.));
 #23=IFCPOLYLINE((#20,#21));
-#24=IFCPOLYLINE((#20,#22));
+#24=IFCPOLYLINE((#22,#19));
 #25=IFCGRIDAXIS('A',#23,.T.);
 #26=IFCGRIDAXIS('1',#24,.T.);
 #27=IFCGRID('0aTvXnbbzCWw8lcMd1dR4o',$,'G',$,$,#9,$,(#25),(#26),$,.RECTANGULAR.);
