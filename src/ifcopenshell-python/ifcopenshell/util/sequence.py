@@ -20,7 +20,7 @@ import datetime
 from collections.abc import Generator
 from functools import cache
 from math import floor
-from typing import Literal, Optional, Union
+from typing import Literal, Optional, Union, assert_never
 
 import ifcopenshell.util.date
 import ifcopenshell.util.element
@@ -267,6 +267,10 @@ def is_work_time_applicable_to_day(work_time: ifcopenshell.entity_instance, day)
                 and floor(day.day / 7) + 1 == recurrence.Position
             )
         return False  # TODO
+    elif recurrence_type in ("BY_DAY_COUNT", "BY_WEEKDAY_COUNT"):
+        return False  # TODO
+    else:
+        assert_never(recurrence_type)
 
 
 def get_task_work_schedule(task: ifcopenshell.entity_instance) -> Union[ifcopenshell.entity_instance, None]:

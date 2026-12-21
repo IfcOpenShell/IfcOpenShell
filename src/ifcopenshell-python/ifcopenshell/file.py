@@ -588,6 +588,8 @@ class file_mixin:
         is not as accurate as for `create_entity` due to a dynamic nature
         of those methods.
 
+        An explicit ``id`` keyword is supported only for in-memory storage.
+
         :param type: Case insensitive name of the IFC class
         :param args: The positional arguments of the IFC class
         :param kwargs: The keyword arguments of the IFC class
@@ -738,6 +740,33 @@ class file_mixin:
             return self._by_type(type)
         return self._by_type_excl_subtypes(type)
 
+    def hash(
+        self,
+        algo: Literal["id_sensitive", "id_agnostic"] = "id_sensitive",
+        hash_algo: Literal["xxhash_h3_64", "xxhash_h3_128"] = "xxhash_h3_128",
+        include_header: bool = False,
+    ) -> str:
+        """Return a native hexadecimal model fingerprint.
+
+        ``id_sensitive`` includes STEP IDs and is most efficient. ``id_agnostic``
+        works from trees of IfcRoot instances. Both are sensitive to aggregate
+        order. Set ``include_header=True`` to include all file header attributes,
+        including the filename and timestamp. Headers are excluded by default.
+        """
+        modes = {
+            "id_sensitive": ifcopenshell_wrapper.hash_mode_id_sensitive,
+            "id_agnostic": ifcopenshell_wrapper.hash_mode_id_agnostic,
+        }
+        algorithms = {
+            "xxhash_h3_64": ifcopenshell_wrapper.hash_algorithm_xxhash_h3_64,
+            "xxhash_h3_128": ifcopenshell_wrapper.hash_algorithm_xxhash_h3_128,
+        }
+        if algo not in modes:
+            raise ValueError(f"Unknown model hash mode: {algo}")
+        if hash_algo not in algorithms:
+            raise ValueError(f"Unknown model hash algorithm: {hash_algo}")
+        return self._hash(modes[algo], algorithms[hash_algo], include_header)
+
     def traverse(
         self, inst: ifcopenshell.entity_instance, max_levels: Optional[int] = None, breadth_first: bool = False
     ) -> tuple[ifcopenshell.entity_instance, ...]:
@@ -847,13 +876,15 @@ class file_mixin:
         batch mode a referencing entity that is itself marked is left alone,
         so removing a face set and its thousands of faces does not rewrite the
         face set's list once per face.
+
+        For RocksDB storage, this method is a no-op and removal is immediate.
         """
         if self.transaction:
             self.transaction.batch()
         self._batch()
 
     def unbatch(self) -> None:
-        """Exit batch mode, deleting everything marked since ``batch()``."""
+        """Exit batch mode, deleting marked entities. This is a no-op for RocksDB storage."""
         if self.transaction:
             self.transaction.unbatch()
         self._unbatch()

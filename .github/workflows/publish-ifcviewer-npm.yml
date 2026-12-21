@@ -1,0 +1,140 @@
+# This file was generated with the assistance of an AI coding tool.
+
+name: Publish IfcViewer npm
+
+# Builds src/ifcviewer-web and publishes it as the @ifcopenshell/ifcviewer npm
+# package: the wasm, its Emscripten glue and ifcviewer.js, side by side in dist/.
+#
+# The build job packs the tarball with read-only permissions. The publish job
+# only uploads that tarball, so the job that can get the npm token runs no
+# build. The build does not use nix/build-all.py: the web viewer links
+# IfcViewerCore only, so it needs emsdk and the header-only Eigen. Both use the
+# versions that the native WASM build pins.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, for example 0.9.1. Defaults to the VERSION file.'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Build the package and run npm publish --dry-run, without uploading'
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: publish-ifcviewer-npm
+  cancel-in-progress: false
+
+env:
+  PACKAGE_DIR: src/ifcviewer-web/npm
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Read pinned versions
+        id: pins
+        run: |
+          emsdk="$(jq -r .emsdk.version nix/sources.lock.json)"
+          eigen="$(sed -n 's/^EIGEN_VERSION = "\(.*\)"$/\1/p' nix/build-all.py)"
+          if [ -z "$emsdk" ] || [ "$emsdk" = "null" ] || [ -z "$eigen" ]; then
+            echo "::error::emsdk or Eigen version not found in nix/"
+            exit 1
+          fi
+          echo "emsdk=$emsdk" >> "$GITHUB_OUTPUT"
+          echo "eigen=$eigen" >> "$GITHUB_OUTPUT"
+
+      - name: Install emsdk
+        env:
+          EMSDK_VERSION: ${{ steps.pins.outputs.emsdk }}
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Install Eigen
+        working-directory: ${{ runner.temp }}
+        env:
+          EIGEN_VERSION: ${{ steps.pins.outputs.eigen }}
+        run: |
+          curl -fsSL -o eigen.tar.gz "https://gitlab.com/libeigen/eigen/-/archive/${EIGEN_VERSION}/eigen-${EIGEN_VERSION}.tar.gz"
+          tar -xzf eigen.tar.gz
+          cmake -S "eigen-${EIGEN_VERSION}" -B eigen-build -G Ninja \
+            -DCMAKE_INSTALL_PREFIX="${RUNNER_TEMP}/eigen-install" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build eigen-build --target install
+
+      - name: Build IfcViewer Web
+        run: |
+          source "${RUNNER_TEMP}/emsdk/emsdk_env.sh"
+          emcmake cmake -S src/ifcviewer-web -B build-web -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEigen3_DIR="${RUNNER_TEMP}/eigen-install/share/eigen3/cmake"
+          cmake --build build-web
+          ls -lh build-web/IfcViewerWeb.js build-web/IfcViewerWeb.wasm
+
+      - name: Set the version
+        working-directory: ${{ env.PACKAGE_DIR }}
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: npm version "${RELEASE_VERSION:-$(cat "$GITHUB_WORKSPACE/VERSION")}" --no-git-tag-version --allow-same-version
+
+      - name: Pack
+        working-directory: ${{ env.PACKAGE_DIR }}
+        # prepack stages dist/ from build-web.
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+
+      - name: Dry run
+        if: inputs.dry_run
+        run: npm publish --dry-run --access public "$RUNNER_TEMP"/package/*.tgz
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ifcviewer-npm
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.repository == 'IfcOpenShell/IfcOpenShell' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      # Required for npm trusted publishing and provenance attestations.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ifcviewer-npm
+          path: ${{ runner.temp }}/package
+
+      - name: Publish
+        run: npm publish --provenance --access public "$RUNNER_TEMP"/package/*.tgz

@@ -27,6 +27,7 @@ import ifcopenshell.util.geolocation
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
 import numpy as np
+import numpy.typing as npt
 
 import bonsai.bim.helper
 import bonsai.core.tool
@@ -319,17 +320,7 @@ class Georeference(bonsai.core.tool.Georeference):
         matrix = ifcopenshell.util.geolocation.auto_global2local(
             tool.Ifc.get(), matrix, is_specified_in_map_units=is_specified_in_map_units
         )
-        props = cls.get_georeference_props()
-        if props.has_blender_offset:
-            matrix = ifcopenshell.util.geolocation.global2local(
-                matrix,
-                float(props.blender_offset_x),
-                float(props.blender_offset_y),
-                float(props.blender_offset_z),
-                float(props.blender_x_axis_abscissa),
-                float(props.blender_x_axis_ordinate),
-            )
-        return matrix
+        return cls.apply_blender_offset(matrix, unit_scale=1.0)
 
     @classmethod
     def import_plot(cls, filepath: str) -> None:
@@ -417,3 +408,27 @@ class Georeference(bonsai.core.tool.Georeference):
     @classmethod
     def has_blender_offset(cls) -> bool:
         return tool.Georeference.get_georeference_props().has_blender_offset
+
+    @classmethod
+    def apply_blender_offset(
+        cls, matrix: npt.NDArray[np.float64], *, unit_scale: float | None = None
+    ) -> npt.NDArray[np.float64]:
+        """Convert a matrix from IFC local coordinates to Blender coordinates.
+
+        :param matrix: 4x4 matrix.
+        :param unit_scale: Project unit scale, if the matrix is in meters (calculated if not provided).
+            Use 1.0 if the matrix is in project units.
+        """
+        props = cls.get_georeference_props()
+        if not props.has_blender_offset:
+            return matrix
+        if unit_scale is None:
+            unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        return ifcopenshell.util.geolocation.global2local(
+            matrix,
+            float(props.blender_offset_x) * unit_scale,
+            float(props.blender_offset_y) * unit_scale,
+            float(props.blender_offset_z) * unit_scale,
+            float(props.blender_x_axis_abscissa),
+            float(props.blender_x_axis_ordinate),
+        )

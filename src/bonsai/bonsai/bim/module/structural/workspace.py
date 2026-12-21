@@ -25,6 +25,7 @@ from bpy.types import WorkSpaceTool
 
 import bonsai.tool as tool
 from bonsai.bim.module.structural.data import StructuralAnalysisModelsData
+from bonsai.bim.module.structural.operator import ApplyStructuralLoad
 
 
 class StructuralTool(WorkSpaceTool):
@@ -99,7 +100,8 @@ class StructuralToolUI:
                     row, "Unassign", "A_P", "Unassign the selected structural items from the current model"
                 )
 
-        add_layout_hotkey(row, "Apply Load", "S_L", "Apply a force to the selected structural items")
+        if ApplyStructuralLoad.get_targets(context)[0]:
+            add_layout_hotkey(row, "Apply Load", "S_L", "Apply a force to the selected structural items")
 
         active = tool.Ifc.get_entity(context.active_object)
         if active and active.is_a() in ("IfcStructuralCurveMember", "IfcStructuralCurveConnection"):
@@ -167,6 +169,10 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
         bpy.ops.bim.connect_structural_items()
 
     def hotkey_S_L(self):
+        # Called from here, the operator's own error for such a selection would be raised as a RuntimeError.
+        if not ApplyStructuralLoad.get_targets(bpy.context)[0]:
+            self.report({"INFO"}, "Select point connections, curve members or surface members, all of one kind.")
+            return
         bpy.ops.bim.apply_structural_load("INVOKE_DEFAULT")
 
     def hotkey_A_E(self):

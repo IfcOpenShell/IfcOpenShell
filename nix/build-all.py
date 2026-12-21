@@ -1737,11 +1737,12 @@ if "zstd" in targets:
         build_tool_args=[
             # `ZSTD_BUILD_STATIC` and `ZSTD_BUILD_SHARED` are used to decide
             # whether to built static variant or shared.
-            # `BUILD_SHARED_LIBS` is only used whether `libzstd` exported cmakje target
+            # `BUILD_SHARED_LIBS` is only used whether `libzstd` exported cmake target
             # will be linking against `libzstd_shared` or `libzstd_static`.
             f"-DZSTD_BUILD_STATIC=ON",
             f"-DZSTD_BUILD_SHARED=OFF",
             f"-DCMAKE_INSTALL_LIBDIR=lib",
+            f"-DZSTD_BUILD_PROGRAMS=OFF",
             *MAC_CROSS_COMPILE_INTEL_ARGS,
         ],
         cmake_dir="build/cmake/",
@@ -1765,7 +1766,7 @@ if "rocksdb" in targets:
             f"-DWITH_CORE_TOOLS=OFF",
             f"-DWITH_TRACE_TOOLS=OFF",
             # rocksdb always builds its static lib regardless of this option,
-            # its just add additional shared build.
+            # it just adds an additional shared build.
             # `BUILD_SHARED_LIBS` is ignored.
             f"-DROCKSDB_BUILD_SHARED=Off",
             f"-DCMAKE_POSITION_INDEPENDENT_CODE=On",

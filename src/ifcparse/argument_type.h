@@ -25,38 +25,39 @@
 
 namespace ifcopenshell {
 
+// Values are persisted as RocksDB type tags ('A' + value). Keep explicit values
+// for compatibility; 10 and 16 are reserved for removed untyped-empty aggregates.
+// Storage variant indices are compact and must not be used as persisted tags.
 enum argument_type {
-    Argument_NULL,
-    Argument_DERIVED,
-    Argument_INT,
-    Argument_BOOL,
-    Argument_LOGICAL,
-    Argument_DOUBLE,
-    Argument_STRING,
-    Argument_BINARY,
-    Argument_ENUMERATION,
-    Argument_ENTITY_INSTANCE,
+    Argument_NULL = 0,
+    Argument_DERIVED = 1,
+    Argument_INT = 2,
+    Argument_BOOL = 3,
+    Argument_LOGICAL = 4,
+    Argument_DOUBLE = 5,
+    Argument_STRING = 6,
+    Argument_BINARY = 7,
+    Argument_ENUMERATION = 8,
+    Argument_ENTITY_INSTANCE = 9,
 
-    Argument_EMPTY_AGGREGATE,
-    Argument_AGGREGATE_OF_INT,
-    Argument_AGGREGATE_OF_DOUBLE,
-    Argument_AGGREGATE_OF_STRING,
-    Argument_AGGREGATE_OF_BINARY,
-    Argument_AGGREGATE_OF_ENTITY_INSTANCE,
+    Argument_AGGREGATE_OF_INT = 11,
+    Argument_AGGREGATE_OF_DOUBLE = 12,
+    Argument_AGGREGATE_OF_STRING = 13,
+    Argument_AGGREGATE_OF_BINARY = 14,
+    Argument_AGGREGATE_OF_ENTITY_INSTANCE = 15,
 
-    Argument_AGGREGATE_OF_EMPTY_AGGREGATE,
-    Argument_AGGREGATE_OF_AGGREGATE_OF_INT,
-    Argument_AGGREGATE_OF_AGGREGATE_OF_DOUBLE,
-    Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE,
+    Argument_AGGREGATE_OF_AGGREGATE_OF_INT = 17,
+    Argument_AGGREGATE_OF_AGGREGATE_OF_DOUBLE = 18,
+    Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE = 19,
 
     // Parse-time only: a reference (#name), or an aggregate holding
     // references, not resolved to instances yet. Never visible once a file
     // is loaded.
-    Argument_UNRESOLVED_REFERENCE,
-    Argument_UNRESOLVED_REFERENCE_AGGREGATE,
-    Argument_UNRESOLVED_REFERENCE_AGGREGATE_OF_AGGREGATE,
+    Argument_UNRESOLVED_REFERENCE = 20,
+    Argument_UNRESOLVED_REFERENCE_AGGREGATE = 21,
+    Argument_UNRESOLVED_REFERENCE_AGGREGATE_OF_AGGREGATE = 22,
 
-    Argument_UNKNOWN
+    Argument_UNKNOWN = 23
 };
 
 IFC_PARSE_API argument_type from_parameter_type(const ifcopenshell::parameter_type* parameter_type);

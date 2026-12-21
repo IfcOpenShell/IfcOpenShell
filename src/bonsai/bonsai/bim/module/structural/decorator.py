@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
+import weakref
 from collections.abc import Iterable
 from typing import Union
 
@@ -91,6 +92,7 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
     pickables = []
     hovered: Union[dict, None] = None
     is_picking = False  # Whether bim.pick_structural_loads is running.
+    ifc_state: tuple = ()  # The IFC the drawing data was made from, see get_ifc_state.
 
     @classmethod
     def install(cls, context: bpy.types.Context) -> None:
@@ -115,6 +117,7 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
         super().uninstall()
         cls.pickables = []
         cls.hovered = None
+        cls.ifc_state = ()
         cls.redraw_properties()
 
     @classmethod
@@ -125,9 +128,27 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
                 if area.type == "PROPERTIES":
                     area.tag_redraw()
 
+    @staticmethod
+    def get_ifc_state() -> tuple:
+        """The file and its last transaction, which every IFC operator, undo and redo moves on
+
+        The file is held by a weak reference: another file loaded where a freed one was has the same id(), and its
+        last transaction is empty again, but a reference to a freed file equals no other.
+        """
+        from bonsai.bim.ifc import IfcStore
+
+        ifc_file = tool.Ifc.get()
+        return (weakref.ref(ifc_file) if ifc_file is not None else None, IfcStore.last_transaction)
+
+    @classmethod
+    def is_ifc_changed(cls) -> bool:
+        """Whether the IFC may have changed since the drawing data was made"""
+        return cls.ifc_state != cls.get_ifc_state()
+
     @classmethod
     def update(cls) -> None:
         cls.decoration_data.update()
+        cls.ifc_state = cls.get_ifc_state()
         cls.text_info = cls.decoration_data.text_info
         cls.shader_info = cls.decoration_data.info
         cls.pickables = cls.decoration_data.pickables
@@ -143,22 +164,36 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
 
     @classmethod
     def pick(cls, region: bpy.types.Region, rv3d: bpy.types.RegionView3D, x: float, y: float) -> Union[dict, None]:
-        """Get the pickable arrow nearest the region coordinates x and y, if one is within a few pixels"""
+        """Get the pickable load nearest the region coordinates x and y, if one is within a few pixels"""
         mouse = Vector((x, y))
+
+        def get_distance(segments: Iterable, anywhere: bool = True) -> float:
+            nearest = float("inf")
+            for start, end in segments:
+                tail = location_3d_to_region_2d(region, rv3d, Vector(start))
+                tip = location_3d_to_region_2d(region, rv3d, Vector(end))
+                if tail is None or tip is None or not (tip - tail).length:
+                    continue
+                along = max(0.0, min(1.0, (mouse - tail).dot(tip - tail) / (tip - tail).length_squared))
+                if along * (tip - tail).length < 15 and not anywhere:
+                    continue  # Leave the tail, where the loaded point is, free for selecting it.
+                nearest = min(nearest, (tail + (tip - tail) * along - mouse).length)
+            return nearest
+
         best, best_distance = None, 10.0
         for pickable in cls.pickables:
             if not cls.is_visible(cls.shader_info[pickable["info"]]):
                 continue
-            tail = location_3d_to_region_2d(region, rv3d, Vector(pickable["tail"]))
-            tip = location_3d_to_region_2d(region, rv3d, Vector(pickable["tip"]))
-            if tail is None or tip is None or not (tip - tail).length:
+            # An arrow is one segment; a drawing of several lines, as a line or area load's outline, is picked along
+            # any of them.
+            segments = pickable.get("segments") or [(pickable["tail"], pickable["tip"])]
+            distance = get_distance(segments, pickable.get("anywhere", False))
+            if distance >= best_distance:
                 continue
-            along = max(0.0, min(1.0, (mouse - tail).dot(tip - tail) / (tip - tail).length_squared))
-            if along * (tip - tail).length < 15:
-                continue  # Leave the tail, where the loaded point is, free for selecting it.
-            distance = (tail + (tip - tail) * along - mouse).length
-            if distance < best_distance:
-                best, best_distance = pickable, distance
+            # A load drawn on or near its item's edges, as a small one is, leaves clicks there to the item.
+            if (edges := pickable.get("edges")) and get_distance(edges) <= distance:
+                continue
+            best, best_distance = pickable, distance
         return best
 
     def __call__(self) -> None:
@@ -186,7 +221,10 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
         """draw the 3D representation of loads"""
         if not self.decoration_data.is_empty:
             hovered = self.hovered["info"] if self.hovered else -1
-            for i, info in enumerate(self.shader_info):
+            # Dashed lines first, as axes and construction are, so that arrows and solid lines cover them.
+            order = sorted(range(len(self.shader_info)), key=lambda i: not self.shader_info[i].get("dashed"))
+            for i in order:
+                info = self.shader_info[i]
                 if not self.is_visible(info):
                     continue
                 shader = info["shader"]
@@ -204,9 +242,9 @@ class LoadsDecorator(tool.Blender.ViewportDecorator):
                         rgb = [min(c, 1.0) for c in value[:3]]
                         # Highlight by contrast: light arrows, such as white resultants, darken; others brighten.
                         if 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 0.85:
-                            value = tuple(c * 0.5 for c in rgb) + (2,)
+                            value = tuple(c * 0.5 for c in rgb) + (1.0,)
                         else:
-                            value = tuple(c + (1 - c) * 0.6 for c in rgb) + (2,)
+                            value = tuple(c + (1 - c) * 0.6 for c in rgb) + (1.0,)
                     shader.uniform_float(key, value)
 
                 batch.draw(shader)

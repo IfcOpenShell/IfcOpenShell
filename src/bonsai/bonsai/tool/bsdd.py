@@ -126,7 +126,7 @@ class Bsdd(bonsai.core.tool.Bsdd):
         return cls.get_bsdd_props().active_uri
 
     @classmethod
-    def get_dictionary(cls, uri: str) -> bsdd.DictionaryContractV1:
+    def get_dictionary(cls, uri: str) -> bsdd.DictionaryContractV1 | None:
         prefs = tool.Blender.get_addon_preferences()
         response = cls.client.get_dictionary(
             dictionary_uri=uri, include_test_dictionaries=prefs.bsdd_load_test_dictionaries

@@ -2,10 +2,10 @@ set(document_serializer_plugin_runtime_dir "$<TARGET_FILE_DIR:IfcGeom>")
 set(geometry_serializer_plugin_runtime_dir "$<TARGET_FILE_DIR:IfcGeom>")
 ifcopenshell_wasm_plugin_dependency(plugin_when_not_wasm)
 
-file(GLOB SERIALIZERS_H_FILES *.h)
+file(GLOB SERIALIZERS_H_FILES CONFIGURE_DEPENDS *.h)
 # ifcview_serializer.h includes src/ifcviewer headers, which are not installed.
 list(REMOVE_ITEM SERIALIZERS_H_FILES ${CMAKE_CURRENT_SOURCE_DIR}/ifcview_serializer.h)
-file(GLOB SERIALIZERS_S_H_FILES schema_dependent/*.h)
+file(GLOB SERIALIZERS_S_H_FILES CONFIGURE_DEPENDS schema_dependent/*.h)
 
 function(add_document_serializer_plugin target output_name)
     cmake_parse_arguments(PLUGIN "" "" "SOURCES;LIBRARIES;DEFINITIONS" ${ARGN})
@@ -88,7 +88,7 @@ function(add_geometry_serializer_plugin target output_name)
 endfunction()
 
 if(WITH_ROCKSDB)
-    add_document_serializer_plugin(document_serializer_rdb "document.rdb" SOURCES document_rdb_plugin.cpp rocks_db_serializer.cpp LIBRARIES ${IFCOPENSHELL_ROCKSDB_TARGET})
+    add_document_serializer_plugin(document_serializer_rdb "document.rdb" SOURCES document_rdb_plugin.cpp rocks_db_serializer.cpp LIBRARIES ${IFCOPENSHELL_ROCKSDB_TARGETS})
     # Still not fully a plugin and ifcwrap depends on it directly.
     install(TARGETS document_serializer_rdb EXPORT ${IFCOPENSHELL_EXPORT_TARGETS})
 endif()
@@ -150,7 +150,7 @@ endif()
 # zstd-compressed). The plugin compiles the ifcviewer .ifcview sources directly
 # (no Qt, no wgpu) so it writes exactly the layout the viewer/loader expect.
 if(WITH_ZSTD AND NOT WASM_BUILD)
-    find_package(zstd ${ZSTD_MIN_VERSION} CONFIG REQUIRED)
+    find_package(IFCOPENSHELL_ZSTD REQUIRED)
     # The imported Eigen target is directory-scoped (created by ifcgeom), so
     # this directory needs its own lookup before it can link against it.
     find_package(Eigen3 ${EIGEN_MIN_VERSION} REQUIRED)
@@ -166,7 +166,7 @@ if(WITH_ZSTD AND NOT WASM_BUILD)
             ${ifcviewer_src_dir}/IfcViewLayout.cpp
             ${ifcviewer_src_dir}/ChunkPlanner.cpp
             ${ifcviewer_src_dir}/LodBuilder.cpp
-        LIBRARIES Eigen3::Eigen zstd::libzstd_static
+        LIBRARIES Eigen3::Eigen IFCOPENSHELL_ZSTD
     )
     target_include_directories(geometry_serializer_ifcview PRIVATE ${ifcviewer_src_dir})
     if(WITH_MESH_OPTIMIZER)

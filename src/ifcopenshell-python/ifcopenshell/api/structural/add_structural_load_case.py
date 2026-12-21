@@ -24,18 +24,20 @@ def add_structural_load_case(
 ) -> ifcopenshell.entity_instance:
     """Adds a new load case, which is a collection of related load groups
 
+    IFC2X3 has no IfcStructuralLoadCase: there a load case is an
+    IfcStructuralLoadGroup typed LOAD_CASE.
+
     :param name: The name of the load case
     :param action_type: Choose from EXTRAORDINARY_A, PERMANENT_G,
         or VARIABLE_Q, taken from the Eurocode standard.
     :param action_source: The source of the load case, such as DEAD_LOAD_G,
         LIVE_LOAD_Q, TRANSPORT, ICE, etc. For the full list consult
         IfcActionSourceTypeEnum in the IFC documentation.
-    :return: The new IfcStructuralLoadCase
+    :return: The new IfcStructuralLoadCase, or IfcStructuralLoadGroup in IFC2X3
     """
 
-    load_case = ifcopenshell.api.root.create_entity(
-        file, ifc_class="IfcStructuralLoadCase", predefined_type="LOAD_CASE", name=name
-    )
+    ifc_class = "IfcStructuralLoadGroup" if file.schema == "IFC2X3" else "IfcStructuralLoadCase"
+    load_case = ifcopenshell.api.root.create_entity(file, ifc_class=ifc_class, predefined_type="LOAD_CASE", name=name)
     load_case.ActionType = action_type
     load_case.ActionSource = action_source
     return load_case

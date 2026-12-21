@@ -1,5 +1,6 @@
 // This file was generated with the assistance of an AI coding tool.
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
@@ -12,8 +13,10 @@
 #include <ifcparse/exception.h>
 #include <ifcparse/file.h>
 #include <ifcparse/global_id.h>
+#include <ifcparse/instance_data.h>
 #include <ifcparse/parse.h>
 #include <map>
+#include <memory>
 #include <set>
 #include <plugin/plugin.h>
 #include <random>
@@ -24,6 +27,83 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+TEST_CASE("Packed attribute storage keeps alive metadata for empty and full-sized arrays", "[ifcparse][attribute][liveness]") {
+    using storage_type = ifcopenshell::in_memory_attribute_storage;
+    static_assert(sizeof(storage_type) == sizeof(void*));
+    for (size_t size : {0, 1, 6, 7, 8, 15, 127, 128, 255}) {
+        storage_type storage(size);
+        REQUIRE(storage.size() == size);
+        CHECK(storage.alive());
+        storage.set_alive(false);
+        CHECK_FALSE(storage.alive());
+        CHECK(storage.size() == size);
+        if (size) {
+            storage.set(size - 1, 3.5);
+            CHECK(storage.get<double>(size - 1) == 3.5);
+            CHECK(reinterpret_cast<uintptr_t>(&storage.get<double>(size - 1)) % alignof(double) == 0);
+            storage.set(0, std::string(80, 'x'));
+            CHECK_FALSE(storage.alive()); // Attribute assignment does not revive storage.
+        }
+        storage_type moved(std::move(storage));
+        CHECK_FALSE(storage.alive());
+        CHECK(storage.size() == 0);
+        CHECK_FALSE(moved.alive());
+        CHECK(moved.size() == size);
+        storage_type assigned(0);
+        assigned = std::move(moved);
+        CHECK_FALSE(assigned.alive());
+        CHECK(assigned.size() == size);
+        assigned.set_alive(true);
+        CHECK(assigned.alive());
+        if (size) {
+            CHECK(std::as_const(assigned).get<std::string>(0) == std::string(80, 'x'));
+        }
+    }
+    std::weak_ptr<int> weak;
+    {
+        variant_array<int, std::shared_ptr<int>> storage(1);
+        auto value = std::make_shared<int>(42);
+        weak = value;
+        storage.set(0, std::move(value));
+        storage.set_alive(false);
+        CHECK_FALSE(weak.expired());
+    }
+    CHECK(weak.expired()); // Dead storage must still destroy its nontrivial payload.
+}
+
+TEST_CASE("Attribute visitors borrow const in-memory values", "[ifcparse][attribute][visitor]") {
+    ifcopenshell::in_memory_attribute_storage storage(1);
+    auto verify = [&](auto value) {
+        using T = std::decay_t<decltype(value)>;
+        storage.set(0, std::move(value));
+        const auto& stored = std::as_const(storage).get<T>(0);
+        bool called = false;
+        auto result = ifcopenshell::attribute_value(&storage, 0).apply_visitor([&](auto&& actual) -> int {
+            if constexpr (std::is_same_v<std::decay_t<decltype(actual)>, T>) {
+                CHECK(std::is_const_v<std::remove_reference_t<decltype(actual)>>);
+                CHECK(std::addressof(actual) == std::addressof(stored));
+                if constexpr (std::is_same_v<T, std::vector<std::vector<double>>>) {
+                    CHECK(actual[0].data() == stored[0].data());
+                    CHECK(actual[1].data() == stored[1].data());
+                }
+                called = true;
+            } else {
+                FAIL("Unexpected attribute value type");
+            }
+            return 17;
+        });
+        CHECK(called);
+        CHECK(result == 17);
+    };
+    verify(int64_t{42});
+    verify(std::string(256, 'x'));
+    verify(std::vector<double>{1., 2., 3.});
+    verify(std::vector<std::vector<double>>{{1., 2., 3.}, {4., 5., 6.}});
+    verify(std::vector<std::string>{"a", "b"});
+    verify(boost::dynamic_bitset<>(std::string("001101")));
+    verify(ifcopenshell::blank{});
+}
 
 TEST_CASE("SPF strings can be encoded and decoded", "[ifcparse]") {
     const std::string decoded = "Caf\xC3\xA9" "'s \\";
@@ -994,3 +1074,930 @@ TEST_CASE("GlobalIds generated on several threads at once are unique", "[ifcpars
     }
     CHECK(unique.size() == threads * each);
 }
+
+TEST_CASE("Native transactions coalesce edits and use symmetric replay", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    auto point = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+    point.set_attribute_value(0, std::vector<double>{1., 2., 3.});
+    CHECK_FALSE(file.transaction_log_enabled());
+    CHECK_FALSE(file.undo());
+    file.begin_transaction();
+    CHECK(file.transaction_log_enabled());
+    CHECK_THROWS(file.begin_transaction());
+    for (int i = 0; i < 100; ++i) {
+        point.set_attribute_value(0, std::vector<double>{double(i), 4., 5.});
+    }
+    CHECK(file.transaction_operation_count() == 1);
+    file.commit_transaction();
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(file.undo());
+        CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{1., 2., 3.});
+        REQUIRE(file.redo());
+        CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{99., 4., 5.});
+    }
+    file.begin_transaction();
+    point.unset_attribute_value(0);
+    point.set_attribute_value(0, std::vector<double>{99., 4., 5.});
+    file.commit_transaction();
+    CHECK(file.transaction_operation_count() == 1); // Commit does not compact edits.
+    REQUIRE(file.undo());                           // The recorded no-op consumes its own history slot.
+    CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{99., 4., 5.});
+    REQUIRE(file.undo());
+    CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{1., 2., 3.});
+    file.begin_transaction();
+    point.set_attribute_value(0, std::vector<double>{7.});
+    file.rollback_transaction();
+    CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{1., 2., 3.});
+    CHECK(file.redo()); // Discard preserves the redo branch.
+    point.set_attribute_value(0, std::vector<double>{8.});
+    CHECK_FALSE(file.undo()); // An unlogged edit invalidates history.
+    file.enable_transaction_log(false);
+    CHECK_FALSE(file.transaction_log_enabled());
+    file.begin_transaction();
+    CHECK(file.transaction_log_enabled());
+    point.set_attribute_value(0, std::vector<double>{9.});
+    file.rollback_transaction();
+    CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{8.});
+    CHECK_FALSE(file.undo());
+}
+
+TEST_CASE("Transaction ID reservations allow repeated replay of one instance across layers", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    const auto* point_type = file.schema()->declaration_by_name("IfcCartesianPoint");
+    auto line = file.create(file.schema()->declaration_by_name("IfcPolyline"));
+    line.set_attribute_value(0, std::vector<express::base>{});
+    std::vector<std::string> hashes{file.hash()};
+    constexpr uint32_t id = 42;
+
+    file.begin_transaction();
+    auto point = file.create(point_type, id);
+    const auto identity = point.identity();
+    point.set_attribute_value(0, std::vector<double>{1., 2.});
+    line.set_attribute_value(0, std::vector<express::base>{point});
+    file.commit_transaction();
+    hashes.push_back(file.hash());
+
+    file.begin_transaction();
+    point.set_attribute_value(0, std::vector<double>{3., 4.});
+    file.commit_transaction();
+    hashes.push_back(file.hash());
+
+    file.begin_transaction();
+    file.remove_entity(point);
+    file.commit_transaction();
+    hashes.push_back(file.hash());
+
+    const auto check_present = [&](size_t state, const std::vector<double>& coordinates) {
+        CHECK(file.hash() == hashes[state]);
+        auto restored = file.instance_by_id(id);
+        CHECK(restored == point);
+        CHECK(restored.id() == id);
+        CHECK(restored.identity() == identity);
+        CHECK((std::vector<double>)restored.get_attribute_value(0) == coordinates);
+        CHECK((std::vector<express::base>)line.get_attribute_value(0) == std::vector<express::base>{point});
+        CHECK(file.get_total_inverses(id) == 1);
+    };
+    const auto check_absent = [&](size_t state) {
+        CHECK(file.hash() == hashes[state]);
+        CHECK_THROWS(file.instance_by_id(id));
+        CHECK(((std::vector<express::base>)line.get_attribute_value(0)).empty());
+        // Both undo-owned and redo-owned objects reserve their IDs against
+        // different creations; replay must still restore the original handle.
+        CHECK_THROWS_WITH(file.create(point_type, id), "Instance ID is reserved by the transaction log");
+    };
+
+    for (int repeat = 0; repeat < 5; ++repeat) {
+        check_absent(3);
+        REQUIRE(file.undo()); // Undo deletion: restore the original instance.
+        check_present(2, {3., 4.});
+        REQUIRE(file.undo()); // Undo its modification.
+        check_present(1, {1., 2.});
+        REQUIRE(file.undo()); // Undo its creation: ownership moves to redo.
+        check_absent(0);
+        CHECK_FALSE(file.undo());
+        REQUIRE(file.redo()); // Redo creation under the same reserved ID.
+        check_present(1, {1., 2.});
+        REQUIRE(file.redo());
+        check_present(2, {3., 4.});
+        REQUIRE(file.redo());
+        check_absent(3);
+        CHECK_FALSE(file.redo());
+    }
+}
+
+#ifdef IFOPSH_SAFE_INSTANCE
+TEST_CASE("Removing an instance without history expires weak handles", "[ifcparse][liveness]") {
+    for (const auto* name : {"IfcCartesianPoint", "IfcRepresentationItem"}) {
+        for (bool batched : {false, true}) {
+            ifcopenshell::file file;
+            auto instance = file.create(file.schema()->declaration_by_name(name));
+            const auto weak = instance.data_weak();
+            const auto id = instance.id();
+            if (batched) {
+                file.batch();
+            }
+            file.remove_entity(instance);
+            if (batched) {
+                file.unbatch();
+            }
+            CHECK(weak.expired());
+            CHECK_FALSE(instance);
+            CHECK_THROWS_WITH(instance.id(), "Trying to access deleted instance reference");
+            std::ostringstream stream;
+            CHECK_THROWS_WITH(instance.to_string(stream), "Trying to access deleted instance reference");
+            CHECK_THROWS(file.instance_by_id(id));
+        }
+    }
+}
+#endif
+
+TEST_CASE("Retained in-memory instances reject external access while detached", "[ifcparse][transaction][liveness]") {
+    static_assert(sizeof(express::base) == sizeof(ifcopenshell::pointer_type));
+    static_assert(sizeof(ifcopenshell::attribute_value) == 4 * sizeof(void*));
+    ifcopenshell::file file;
+    auto line = file.create(file.schema()->declaration_by_name("IfcPolyline"));
+    line.set_attribute_value(0, std::vector<express::base>{});
+
+    file.begin_transaction();
+    auto point = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+    point.set_attribute_value(0, std::vector<double>{1., 2., 3.});
+    line.set_attribute_value(0, std::vector<express::base>{point});
+    file.commit_transaction();
+    const auto id = point.id();
+    const auto identity = point.identity();
+    const auto hash = std::hash<express::base>{}(point);
+    auto attribute = point.get_attribute_value(0);
+
+    const auto check_detached = [&] {
+        CHECK(point); // Ownership and membership are independent.
+        CHECK(point.id() == id);
+        CHECK(point.identity() == identity);
+        CHECK(std::hash<express::base>{}(point) == hash);
+        CHECK_THROWS(file.instance_by_id(id));
+        CHECK_THROWS(point.get_attribute_value(0));
+        CHECK_THROWS(attribute.type());
+        CHECK_THROWS(attribute.isNull());
+        CHECK_THROWS(attribute.size());
+        CHECK_THROWS((std::vector<double>)attribute);
+        CHECK_THROWS(attribute.apply_visitor([](const auto&) { return 0; }));
+        std::ostringstream text;
+        CHECK_THROWS(point.to_string(text));
+        CHECK_THROWS(point.set_attribute_value(0, std::vector<double>{4., 5., 6.}));
+        CHECK_THROWS(point.unset_attribute_value(0));
+        CHECK_THROWS(line.set_attribute_value(0, std::vector<express::base>{point}));
+        CHECK(((std::vector<express::base>)line.get_attribute_value(0)).empty());
+    };
+    const auto check_attached = [&] {
+        CHECK(file.instance_by_id(id) == point);
+        CHECK((std::vector<double>)attribute == std::vector<double>{1., 2., 3.});
+        CHECK((std::vector<express::base>)line.get_attribute_value(0) == std::vector<express::base>{point});
+        CHECK(file.get_total_inverses(id) == 1);
+    };
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        REQUIRE(file.undo());
+        check_detached();
+        REQUIRE(file.redo()); // Failed accesses must not invalidate redo.
+        check_attached();
+    }
+
+    file.begin_transaction();
+    point.set_attribute_value(0, std::vector<double>{7., 8., 9.});
+    file.remove_entity(point);
+    file.commit_transaction();
+    check_detached();
+    REQUIRE(file.undo()); // Replay must still access the detached edited payload.
+    check_attached();
+    REQUIRE(file.redo());
+    check_detached();
+    REQUIRE(file.undo());
+    check_attached();
+
+    file.begin_transaction();
+    file.remove_entity(point);
+    check_detached();
+    file.rollback_transaction();
+    check_attached();
+
+    file.begin_transaction();
+    file.batch();
+    file.remove_entity(point);
+    check_attached(); // A queued deletion is still alive until unbatch().
+    file.unbatch();
+    check_detached();
+    file.rollback_transaction();
+    check_attached();
+
+    file.begin_transaction();
+    auto context = file.create(file.schema()->declaration_by_name("IfcGeometricRepresentationSubContext"));
+    const auto& derived = context.declaration().as_entity()->derived();
+    for (size_t i = 0; i < derived.size(); ++i) {
+        if (derived[i]) {
+            CHECK(context.get_attribute_value(i).type() == ifcopenshell::Argument_DERIVED);
+        }
+    }
+    file.rollback_transaction();
+    check_attached();
+}
+
+TEST_CASE("Zero-attribute entities retain alive state across transaction boundaries", "[ifcparse][transaction][liveness]") {
+    ifcopenshell::file file;
+    auto declaration = file.schema()->declaration_by_name("IfcRepresentationItem");
+    REQUIRE(declaration->as_entity()->attribute_count() == 0);
+    file.begin_transaction();
+    auto item = file.create(declaration);
+    file.commit_transaction();
+    const auto id = item.id();
+    std::ostringstream original;
+    item.to_string(original);
+    auto attribute = item.get_attribute_value(0);
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        REQUIRE(file.undo());
+        std::ostringstream deleted;
+        CHECK_THROWS_WITH(item.to_string(deleted), "Trying to access deleted instance reference");
+        CHECK_THROWS_WITH(attribute.type(), "Trying to access deleted instance reference");
+        REQUIRE(file.redo());
+        CHECK(file.instance_by_id(id) == item);
+        std::ostringstream restored;
+        item.to_string(restored);
+        CHECK(restored.str() == original.str());
+        CHECK_THROWS_AS(attribute.type(), std::out_of_range);
+    }
+    file.begin_transaction();
+    file.remove_entity(item);
+    file.commit_transaction();
+    std::ostringstream deleted;
+    CHECK_THROWS(item.to_string(deleted));
+    REQUIRE(file.undo());
+    file.begin_transaction();
+    file.remove_entity(item);
+    CHECK_THROWS(item.to_string(deleted));
+    file.rollback_transaction();
+    std::ostringstream restored;
+    item.to_string(restored);
+    CHECK(restored.str() == original.str());
+}
+
+TEST_CASE("Lazy instances materialize alive metadata before retained deletion", "[ifcparse][transaction][liveness]") {
+    ifcopenshell::file file(ifcopenshell::uninitialized_tag{});
+    file.lazy_loading(true);
+    REQUIRE(file.initialize(std::string(IFCOPENSHELL_TEST_FIXTURES) + "/ColumnPSetsOfSets.ifc"));
+    REQUIRE(file.lazy_loading());
+    auto points = file.instances_by_type("IfcCartesianPoint");
+    REQUIRE_FALSE(points.empty());
+    auto point = points.front();
+    const auto id = point.id();
+    auto& storage = std::get<ifcopenshell::impl::in_memory_file_storage>(file.storage_);
+    auto data = storage.byid_.at(id);
+    CHECK_FALSE(data->storage_.has_value());
+    file.begin_transaction();
+    file.remove_entity(point);
+    file.commit_transaction();
+    REQUIRE(data->storage_.has_value());
+    CHECK_FALSE(data->storage_->alive());
+    CHECK_THROWS(point.get_attribute_value(0));
+    REQUIRE(file.undo());
+    CHECK(data->storage_->alive());
+    CHECK(file.instance_by_id(id) == point);
+    CHECK_FALSE(((std::vector<double>)point.get_attribute_value(0)).empty());
+    REQUIRE(file.redo());
+    CHECK_FALSE(data->storage_->alive());
+    CHECK_THROWS(point.get_attribute_value(0));
+}
+
+TEST_CASE("Native transactions restore batched deletion and reference multiplicity", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    auto a = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+    auto b = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+    auto line = file.create(file.schema()->declaration_by_name("IfcPolyline"));
+    line.set_attribute_value(0, std::vector<express::base>{a, b, a});
+    auto a_id = a.id();
+    auto b_id = b.id();
+    file.enable_transaction_log();
+    file.begin_transaction();
+    file.batch();
+    file.remove_entity(a);
+    file.remove_entity(b);
+    file.remove_entity(a); // Duplicate deletion requests are harmless.
+    CHECK_THROWS(file.commit_transaction());
+    file.unbatch();
+    file.commit_transaction();
+    CHECK(file.transaction_operation_count() == 3); // Two lifetimes, one aggregate.
+    CHECK_THROWS(file.instance_by_id(a_id));
+    CHECK_THROWS(file.create(file.schema()->declaration_by_name("IfcCartesianPoint"), a_id));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(file.undo());
+        CHECK(file.instance_by_id(a_id) == a);
+        CHECK(file.instance_by_id(b_id) == b);
+        CHECK((std::vector<express::base>)line.get_attribute_value(0) == std::vector<express::base>{a, b, a});
+        CHECK(file.get_total_inverses(a_id) == 1);
+        CHECK(file.instances_by_reference(a_id).size() == 2);
+        CHECK(file.get_total_inverses(b_id) == 1);
+        REQUIRE(file.redo());
+        CHECK(((std::vector<express::base>)line.get_attribute_value(0)).empty());
+    }
+}
+
+TEST_CASE("Native transactions retain created cycles and cancel transient entities", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    file.enable_transaction_log();
+    file.begin_transaction();
+    auto a = file.create(file.schema()->declaration_by_name("IfcLocalPlacement"));
+    auto b = file.create(file.schema()->declaration_by_name("IfcLocalPlacement"));
+    a.set_attribute_value(0, b);
+    b.set_attribute_value(0, a);
+    auto a_id = a.id();
+    file.commit_transaction();
+    CHECK(file.transaction_operation_count() == 2);
+    REQUIRE(file.undo());
+    CHECK_THROWS(file.instance_by_id(a_id));
+    REQUIRE(file.redo());
+    CHECK((express::base)a.get_attribute_value(0) == b);
+    CHECK((express::base)b.get_attribute_value(0) == a);
+    CHECK(file.get_total_inverses(a.id()) == 1);
+    file.begin_transaction();
+    auto temporary = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+    const auto temporary_id = temporary.id();
+    file.remove_entity(temporary);
+    file.commit_transaction();
+    CHECK(file.transaction_operation_count() == 2); // Creation/deletion coalesce during deletion.
+    REQUIRE(file.undo());
+    CHECK_THROWS(file.instance_by_id(temporary_id));
+    REQUIRE(file.redo());
+    CHECK_THROWS(file.instance_by_id(temporary_id));
+    file.begin_transaction();
+    a.unset_attribute_value(0);
+    CHECK(file.get_total_inverses(b.id()) == 0);
+    file.rollback_transaction();
+    CHECK((express::base)a.get_attribute_value(0) == b);
+    CHECK(file.get_total_inverses(b.id()) == 1);
+}
+
+TEST_CASE("Native transactions restore edited deleted objects and inline values", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    auto property = file.create(file.schema()->declaration_by_name("IfcPropertySingleValue"));
+    auto label = file.create(file.schema()->declaration_by_name("IfcLabel"));
+    label.set_attribute_value(0, std::string("before"));
+    property.set_attribute_value(0, std::string("name"));
+    property.set_attribute_value(2, label);
+    file.enable_transaction_log();
+    file.begin_transaction();
+    label.set_attribute_value(0, std::string("after"));
+    property.set_attribute_value(0, std::string("edited"));
+    file.remove_entity(property);
+    file.commit_transaction();
+    REQUIRE(file.undo());
+    CHECK((std::string)label.get_attribute_value(0) == "before");
+    CHECK((std::string)property.get_attribute_value(0) == "name");
+    REQUIRE(file.redo());
+    CHECK((std::string)label.get_attribute_value(0) == "after");
+    REQUIRE(file.undo());
+    CHECK((express::base)property.get_attribute_value(2) == label);
+}
+
+TEST_CASE("Native transactions retain self references and cancel transient deletions", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    auto placement = file.create(file.schema()->declaration_by_name("IfcLocalPlacement"));
+    placement.set_attribute_value(0, placement);
+    file.enable_transaction_log();
+    file.begin_transaction();
+    file.remove_entity(placement);
+    file.commit_transaction();
+    REQUIRE(file.undo());
+    CHECK((express::base)placement.get_attribute_value(0) == placement);
+    CHECK(file.get_total_inverses(placement.id()) == 1);
+    REQUIRE(file.redo());
+    REQUIRE(file.undo());
+    file.begin_transaction();
+    auto temporary = file.create(file.schema()->declaration_by_name("IfcLocalPlacement"));
+    temporary.set_attribute_value(0, temporary);
+    file.remove_entity(temporary);
+    CHECK_NOTHROW(file.rollback_transaction());
+    CHECK((express::base)placement.get_attribute_value(0) == placement);
+}
+
+TEST_CASE("Native transaction histories reproduce model hashes across mixed changes", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    auto line = file.create(file.schema()->declaration_by_name("IfcPolyline"));
+    line.set_attribute_value(0, std::vector<express::base>{});
+    file.enable_transaction_log();
+    std::vector<std::string> hashes{file.hash()};
+    std::vector<express::base> points;
+    for (int step = 0; step < 20; ++step) {
+        file.begin_transaction();
+        auto point = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+        point.set_attribute_value(0, std::vector<double>{double(step), 0., 0.});
+        points.push_back(point);
+        line.set_attribute_value(0, points);
+        if (step > 3) {
+            if (step % 2 == 0) {
+                file.batch();
+            }
+            file.remove_entity(points.front());
+            points.erase(points.begin());
+            file.unbatch();
+        }
+        file.commit_transaction();
+        hashes.push_back(file.hash());
+    }
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        for (size_t step = hashes.size() - 1; step > 0; --step) {
+            REQUIRE(file.undo());
+            CHECK(file.hash() == hashes[step - 1]);
+        }
+        CHECK_FALSE(file.undo());
+        for (size_t step = 1; step < hashes.size(); ++step) {
+            REQUIRE(file.redo());
+            CHECK(file.hash() == hashes[step]);
+        }
+        CHECK_FALSE(file.redo());
+    }
+}
+
+TEST_CASE("Native transactions maintain GUID and type indexes", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    auto wall = file.create(file.schema()->declaration_by_name("IfcWall"));
+    wall.set_attribute_value(0, std::string("0000000000000000000000"));
+    file.enable_transaction_log();
+    file.begin_transaction();
+    wall.set_attribute_value(0, std::string("1111111111111111111111"));
+    file.remove_entity(wall);
+    file.commit_transaction();
+    CHECK(file.instances_by_type("IfcWall").empty());
+    REQUIRE(file.undo());
+    CHECK(file.instance_by_guid("0000000000000000000000") == wall);
+    CHECK_THROWS(file.instance_by_guid("1111111111111111111111"));
+    CHECK(file.instances_by_type("IfcWall").size() == 1);
+    REQUIRE(file.redo());
+    CHECK_THROWS(file.instance_by_guid("0000000000000000000000"));
+    CHECK_THROWS(file.instance_by_guid("1111111111111111111111"));
+    CHECK(file.instances_by_type("IfcWall").empty());
+    REQUIRE(file.undo());
+    file.begin_transaction();
+    wall.set_attribute_value(0, std::string("2222222222222222222222"));
+    file.commit_transaction();
+    CHECK_FALSE(file.redo());
+    CHECK(file.instance_by_guid("2222222222222222222222") == wall);
+}
+
+TEST_CASE("Transaction records release ownership when their branch is discarded", "[ifcparse][transaction]") {
+    ifcopenshell::file file;
+    file.enable_transaction_log();
+    const auto* declaration = file.schema()->declaration_by_name("IfcCartesianPoint");
+    file.begin_transaction();
+    auto abandoned = file.create(declaration);
+    const auto abandoned_id = abandoned.id();
+#ifdef IFOPSH_SAFE_INSTANCE
+    auto weak = abandoned.data_weak();
+#endif
+    file.commit_transaction();
+    REQUIRE(file.undo());
+    CHECK_THROWS(file.create(declaration, abandoned_id));
+#ifdef IFOPSH_SAFE_INSTANCE
+    CHECK_FALSE(weak.expired());
+#endif
+    file.begin_transaction();
+    file.create(declaration);
+    file.commit_transaction(); // Discards the branch that owns the absent entity.
+#ifdef IFOPSH_SAFE_INSTANCE
+    CHECK(weak.expired());
+#endif
+    CHECK_NOTHROW(file.create(declaration, abandoned_id));
+
+    file.begin_transaction();
+    auto temporary = file.create(declaration);
+    const auto temporary_id = temporary.id();
+#ifdef IFOPSH_SAFE_INSTANCE
+    weak = temporary.data_weak();
+#endif
+    file.remove_entity(temporary);
+    file.commit_transaction(); // Deletion already cancelled the creation record.
+#ifdef IFOPSH_SAFE_INSTANCE
+    CHECK(weak.expired());
+#endif
+    CHECK_NOTHROW(file.create(declaration, temporary_id));
+
+    file.begin_transaction();
+    auto deleted = file.create(declaration);
+    file.commit_transaction();
+    const auto deleted_id = deleted.id();
+    file.begin_transaction();
+    file.remove_entity(deleted);
+    file.commit_transaction();
+    REQUIRE(file.undo()); // Ownership transfers back to the file.
+    CHECK(file.instance_by_id(deleted_id) == deleted);
+    file.enable_transaction_log(false); // Dropping history cannot delete live instances.
+    CHECK(file.instance_by_id(deleted_id) == deleted);
+}
+
+#ifdef IFOPSH_WITH_ROCKSDB
+namespace {
+struct transaction_test_database {
+    std::filesystem::path path = std::filesystem::temp_directory_path() /
+                                 ("ifcopenshell-transaction-" + std::to_string(std::random_device{}()));
+    ~transaction_test_database() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+} // namespace
+
+TEST_CASE("RocksDB native transactions commit and rollback pending writes", "[ifcparse][transaction][rocksdb]") {
+    transaction_test_database directory;
+    uint32_t point_id;
+    {
+        ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"), ifcopenshell::FT_ROCKSDB, directory.path.string());
+        auto declaration = file.schema()->declaration_by_name("IfcCartesianPoint");
+        auto point = file.create(declaration);
+        point_id = point.id();
+        point.set_attribute_value(0, std::vector<double>{1., 2.});
+        CHECK_THROWS(file.undo());
+        CHECK_THROWS(file.redo());
+        CHECK_THROWS(file.transaction_operation_count());
+        CHECK_THROWS(file.enable_transaction_log());
+        CHECK_THROWS(file.enable_transaction_log(false));
+        auto& storage = std::get<ifcopenshell::impl::rocks_db_file_storage>(file.storage_);
+        const auto key = rocksdb_key::attribute(true, point_id, 0);
+        std::string original, pending, committed;
+        REQUIRE(storage.get(key, &original).ok());
+        file.begin_transaction();
+        CHECK_THROWS(file.begin_transaction());
+        point.set_attribute_value(0, std::vector<double>{3., 4.});
+        CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{3., 4.});
+        REQUIRE(storage.get(key, &pending).ok());
+        REQUIRE(storage.db->GetRootDB()->Get(rocksdb::ReadOptions{}, key, &committed).ok());
+        CHECK(pending != original);
+        CHECK(committed == original); // Pending writes never reached the base DB.
+        auto temporary = file.create(declaration);
+        const auto temporary_id = temporary.id();
+        CHECK(file.instances_by_type("IfcCartesianPoint").size() == 2);
+        file.rollback_transaction();
+        CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{1., 2.});
+        CHECK_THROWS(file.instance_by_id(temporary_id));
+        CHECK(file.instance_by_id(point_id) == point);
+        file.begin_transaction();
+        point.set_attribute_value(0, std::vector<double>{5., 6.});
+        file.commit_transaction();
+        CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{5., 6.});
+        CHECK_THROWS(file.undo());
+        CHECK_THROWS(file.redo());
+    }
+    {
+        ifcopenshell::file reopened(directory.path.string(), ifcopenshell::FT_ROCKSDB);
+        REQUIRE(reopened.good());
+        CHECK((std::vector<double>)reopened.instance_by_id(point_id).get_attribute_value(0) == std::vector<double>{5., 6.});
+        reopened.begin_transaction();
+        reopened.instance_by_id(point_id).set_attribute_value(0, std::vector<double>{7.});
+        // Destruction must cancel the active native transaction.
+    }
+    {
+        ifcopenshell::file readonly(directory.path.string(), ifcopenshell::FT_ROCKSDB, true);
+        REQUIRE(readonly.good());
+        CHECK((std::vector<double>)readonly.instance_by_id(point_id).get_attribute_value(0) == std::vector<double>{5., 6.});
+        CHECK_THROWS(readonly.begin_transaction());
+        CHECK_THROWS(readonly.undo());
+    }
+}
+
+TEST_CASE("RocksDB rollback restores immediate deletions, indexes and handle identities", "[ifcparse][transaction][rocksdb]") {
+    transaction_test_database directory;
+    ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"), ifcopenshell::FT_ROCKSDB, directory.path.string());
+    auto point_type = file.schema()->declaration_by_name("IfcCartesianPoint");
+    auto a = file.create(point_type);
+    auto b = file.create(point_type);
+    auto line = file.create(file.schema()->declaration_by_name("IfcPolyline"));
+    line.set_attribute_value(0, std::vector<express::base>{a, b, a});
+    auto wall = file.create(file.schema()->declaration_by_name("IfcWall"));
+    wall.set_attribute_value(0, std::string("0000000000000000000000"));
+    CHECK(file.instance_by_guid("0000000000000000000000") == wall);
+    auto a_id = a.id();
+    auto wall_id = wall.id();
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        file.begin_transaction();
+        wall.set_attribute_value(0, std::string("1111111111111111111111"));
+        auto created = file.create(point_type);
+        const auto created_id = created.id();
+        auto label = file.create(file.schema()->declaration_by_name("IfcLabel"));
+        label.set_attribute_value(0, std::string("temporary"));
+        file.batch();
+        file.remove_entity(a);
+        file.remove_entity(b);
+        file.remove_entity(wall);
+        file.remove_entity(created);
+        CHECK_THROWS(file.instance_by_id(a_id)); // batch() did not defer deletion.
+        file.unbatch();
+        CHECK_THROWS(file.instance_by_id(a_id));
+        CHECK_THROWS(file.instance_by_guid("1111111111111111111111"));
+        CHECK_THROWS(file.create(point_type, a_id));
+        CHECK(((std::vector<express::base>)line.get_attribute_value(0)).empty());
+        CHECK(file.instances_by_type("IfcCartesianPoint").empty());
+        file.rollback_transaction();
+        CHECK(file.instance_by_id(a_id) == a);
+        CHECK(file.instance_by_id(wall_id) == wall);
+        CHECK_THROWS(file.instance_by_id(created_id));
+        CHECK((std::vector<express::base>)line.get_attribute_value(0) == std::vector<express::base>{a, b, a});
+        CHECK(file.instances_by_reference(a_id).size() == 2);
+        CHECK(file.instance_by_guid("0000000000000000000000") == wall);
+        CHECK_THROWS(file.instance_by_guid("1111111111111111111111"));
+        CHECK(file.instances_by_type("IfcCartesianPoint").size() == 2);
+    }
+    file.begin_transaction();
+    file.remove_entity(a);
+    file.commit_transaction();
+    CHECK_THROWS(file.instance_by_id(a_id));
+    CHECK((std::vector<express::base>)line.get_attribute_value(0) == std::vector<express::base>{b});
+    // Existing deletion behaviour must also work outside a transaction.
+    file.remove_entity(b);
+    CHECK(((std::vector<express::base>)line.get_attribute_value(0)).empty());
+}
+
+TEST_CASE("RocksDB cached handles follow database existence without transaction bookkeeping", "[ifcparse][transaction][rocksdb]") {
+    static_assert(sizeof(express::base) == sizeof(ifcopenshell::pointer_type));
+    transaction_test_database directory;
+    ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"), ifcopenshell::FT_ROCKSDB, directory.path.string());
+    const auto* point_type = file.schema()->declaration_by_name("IfcCartesianPoint");
+    auto point = file.create(point_type);
+    point.set_attribute_value(0, std::vector<double>{1., 2.});
+    const auto id = point.id();
+    CHECK_THROWS(file.create(point_type, id + 1000));
+    CHECK(file.get_max_id() == id); // Reject explicit IDs before changing counters.
+    const auto identity = point.identity();
+    const auto hash = std::hash<express::base>{}(point);
+    auto attribute = point.get_attribute_value(0);
+    auto line = file.create(file.schema()->declaration_by_name("IfcPolyline"));
+    line.set_attribute_value(0, std::vector<express::base>{point});
+
+    file.begin_transaction();
+    file.remove_entity(point);
+    CHECK(point); // Ownership and database existence are independent.
+    CHECK(point.id() == id);
+    CHECK(point.identity() == identity);
+    CHECK(std::hash<express::base>{}(point) == hash);
+    CHECK_THROWS(attribute.type());
+    CHECK_THROWS((std::vector<double>)attribute);
+    CHECK_THROWS(point.set_attribute_value(0, std::vector<double>{3.}));
+    CHECK_THROWS(point.unset_attribute_value(0));
+    CHECK_THROWS(line.set_attribute_value(0, std::vector<express::base>{point}));
+    CHECK(((std::vector<express::base>)line.get_attribute_value(0)).empty());
+    file.rollback_transaction();
+    CHECK(file.instance_by_id(id) == point);
+    CHECK((std::vector<double>)attribute == std::vector<double>{1., 2.});
+    CHECK((std::vector<express::base>)line.get_attribute_value(0) == std::vector<express::base>{point});
+
+    file.begin_transaction();
+    auto created = file.create(point_type);
+    auto created_id = created.id();
+    auto empty_attribute = created.get_attribute_value(0);
+    auto label = file.create(file.schema()->declaration_by_name("IfcLabel"));
+    label.set_attribute_value(0, std::string("temporary"));
+    auto label_attribute = label.get_attribute_value(0);
+    file.rollback_transaction();
+    CHECK(created);
+    CHECK(label);
+    CHECK_THROWS(empty_attribute.isNull());
+    CHECK_THROWS(label_attribute.type());
+    CHECK_THROWS((std::string)label_attribute);
+    CHECK_THROWS(label.set_attribute_value(0, std::string("resurrected")));
+    CHECK_THROWS(file.create(point_type, created_id));
+    file.recalculate_id_counter();
+    CHECK(file.create(point_type).id() > created_id);
+
+    file.begin_transaction();
+    file.remove_entity(point);
+    file.commit_transaction();
+    CHECK_THROWS(attribute.type());
+    CHECK_THROWS(point.set_attribute_value(0, std::vector<double>{4.}));
+    CHECK_THROWS(file.create(point_type, id));
+    auto another = file.create(point_type);
+    another.set_attribute_value(0, std::vector<double>{5.});
+    auto another_attribute = another.get_attribute_value(0);
+    file.remove_entity(another); // Same lifetime policy outside a transaction.
+    CHECK_THROWS(another_attribute.type());
+    CHECK_THROWS(another.set_attribute_value(0, std::vector<double>{6.}));
+
+    // batch() is a no-op; immediate deletion cleans references in the cycle.
+    auto placement_type = file.schema()->declaration_by_name("IfcLocalPlacement");
+    auto x = file.create(placement_type);
+    auto y = file.create(placement_type);
+    x.set_attribute_value(0, y);
+    y.set_attribute_value(0, x);
+    file.begin_transaction();
+    file.batch();
+    file.remove_entity(x);
+    CHECK_THROWS(file.instance_by_id(x.id()));
+    CHECK(y.get_attribute_value(0).isNull());
+    file.remove_entity(y);
+    REQUIRE_NOTHROW(file.unbatch());
+    CHECK_THROWS(x.get_attribute_value(0).type());
+    file.rollback_transaction();
+    CHECK((express::base)x.get_attribute_value(0) == y);
+    CHECK((express::base)y.get_attribute_value(0) == x);
+
+    CHECK_NOTHROW(file.reset_identity_cache());
+    file.batch();
+    CHECK_NOTHROW(file.begin_transaction());
+    CHECK_NOTHROW(file.reset_identity_cache());
+    auto rolled_back = file.create(point_type);
+    const auto rolled_back_id = rolled_back.id();
+    CHECK_NOTHROW(file.rollback_transaction()); // No unbatch() is needed.
+    CHECK_THROWS(file.instance_by_id(rolled_back_id));
+    CHECK_NOTHROW(file.unbatch());
+    file.batch();
+    CHECK_NOTHROW(file.begin_transaction());
+    auto committed_id = file.create(point_type).id();
+    CHECK_NOTHROW(file.commit_transaction());
+    CHECK_NOTHROW(file.instance_by_id(committed_id));
+    CHECK_NOTHROW(file.unbatch());
+}
+
+TEST_CASE("RocksDB derived attributes initialize on creation and load without writes", "[ifcparse][rocksdb][attribute]") {
+    transaction_test_database directory;
+    uint32_t id;
+    {
+        ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"), ifcopenshell::FT_ROCKSDB, directory.path.string());
+        auto context = file.create(file.schema()->declaration_by_name("IfcGeometricRepresentationSubContext"));
+        id = context.id();
+        const auto& derived = context.declaration().as_entity()->derived();
+        REQUIRE(std::count(derived.begin(), derived.end(), true) > 0);
+        for (size_t i = 0; i < derived.size(); ++i) {
+            if (derived[i]) {
+                CHECK(context.get_attribute_value(i).type() == ifcopenshell::Argument_DERIVED);
+            }
+        }
+    }
+    {
+        ifcopenshell::file readonly(directory.path.string(), ifcopenshell::FT_ROCKSDB, true);
+        auto context = readonly.instance_by_id(id);
+        const auto& derived = context.declaration().as_entity()->derived();
+        for (size_t i = 0; i < derived.size(); ++i) {
+            if (derived[i]) {
+                CHECK(context.get_attribute_value(i).type() == ifcopenshell::Argument_DERIVED);
+            }
+        }
+    }
+}
+
+TEST_CASE("RocksDB inline creation preserves persisted values with overlapping process identities", "[ifcparse][rocksdb][transaction]") {
+    transaction_test_database directory;
+    ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"), ifcopenshell::FT_ROCKSDB, directory.path.string());
+    auto label_type = file.schema()->declaration_by_name("IfcLabel");
+    auto anchor = file.create(label_type);
+    const auto occupied = anchor.identity() + 1;
+    auto& storage = std::get<ifcopenshell::impl::rocks_db_file_storage>(file.storage_);
+    size_t declaration_index = label_type->index_in_schema();
+    std::string record(sizeof(size_t), '\0');
+    std::memcpy(record.data(), &declaration_index, sizeof(size_t));
+    storage.put(rocksdb_key::type_record(false, occupied), record);
+    std::string value;
+    ::impl::serialize(value, std::string("persisted"));
+    storage.put(rocksdb_key::attribute(false, occupied, 0), value);
+
+    file.begin_transaction();
+    auto created = file.create(label_type);
+    CHECK(created.identity() != occupied);
+    created.set_attribute_value(0, std::string("new"));
+    auto existing = storage.assert_existance(occupied, ifcopenshell::impl::rocks_db_file_storage::typedecl_ref);
+    CHECK((std::string)existing.get_attribute_value(0) == "persisted");
+    file.rollback_transaction();
+    CHECK((std::string)existing.get_attribute_value(0) == "persisted");
+    CHECK_THROWS(created.get_attribute_value(0).type());
+}
+
+#endif
+
+TEST_CASE("Attribute tags stay compatible after removing untyped empty alternatives", "[ifcparse][attribute][rocksdb-tags]") {
+    using namespace ifcopenshell;
+    in_memory_attribute_storage storage(1);
+    auto verify = [&](const auto& value, argument_type expected, char persisted) {
+        using T = std::decay_t<decltype(value)>;
+        storage.set(0, value);
+        CHECK(attribute_value(&storage, 0).type() == expected);
+        CHECK(type_encoder::encode_type<T>() == persisted);
+    };
+    verify(blank{}, Argument_NULL, 'A');
+    verify(derived{}, Argument_DERIVED, 'B');
+    verify(int64_t{42}, Argument_INT, 'C');
+    verify(true, Argument_BOOL, 'D');
+    verify(boost::logic::tribool(boost::logic::indeterminate), Argument_LOGICAL, 'E');
+    verify(1., Argument_DOUBLE, 'F');
+    verify(std::string{}, Argument_STRING, 'G');
+    verify(boost::dynamic_bitset<>{}, Argument_BINARY, 'H');
+    verify(enumeration_reference{}, Argument_ENUMERATION, 'I');
+    verify(express::base{}, Argument_ENTITY_INSTANCE, 'J');
+    verify(std::vector<int64_t>{}, Argument_AGGREGATE_OF_INT, 'L');
+    verify(std::vector<double>{}, Argument_AGGREGATE_OF_DOUBLE, 'M');
+    verify(std::vector<std::string>{}, Argument_AGGREGATE_OF_STRING, 'N');
+    verify(std::vector<boost::dynamic_bitset<>>{}, Argument_AGGREGATE_OF_BINARY, 'O');
+    verify(std::vector<express::base>{}, Argument_AGGREGATE_OF_ENTITY_INSTANCE, 'P');
+    verify(std::vector<std::vector<int64_t>>{}, Argument_AGGREGATE_OF_AGGREGATE_OF_INT, 'R');
+    verify(std::vector<std::vector<double>>{}, Argument_AGGREGATE_OF_AGGREGATE_OF_DOUBLE, 'S');
+    verify(std::vector<std::vector<express::base>>{}, Argument_AGGREGATE_OF_AGGREGATE_OF_ENTITY_INSTANCE, 'T');
+    verify(instance_reference{}, Argument_UNRESOLVED_REFERENCE, 'U');
+    verify(std::vector<reference_or_simple_type>{}, Argument_UNRESOLVED_REFERENCE_AGGREGATE, 'V');
+    verify(std::vector<std::vector<reference_or_simple_type>>{}, Argument_UNRESOLVED_REFERENCE_AGGREGATE_OF_AGGREGATE, 'W');
+    CHECK(std::string(argument_type_to_string(Argument_UNKNOWN)) == "UNKNOWN");
+    CHECK(std::string(argument_type_to_string(Argument_UNRESOLVED_REFERENCE)) == "UNRESOLVED REFERENCE");
+}
+
+TEST_CASE("Parsed empty aggregates are typed vectors and replay without markers", "[ifcparse][attribute][transaction]") {
+    std::string contents =
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION((),'2;1');"
+        "FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"
+        "#1=IFCCARTESIANPOINT(());#2=IFCPOLYLINE(());"
+        "#3=IFCCARTESIANPOINTLIST3D((),$);"
+        "#4=IFCCARTESIANPOINTLIST3D(((),()),$);"
+        "ENDSEC;END-ISO-10303-21;";
+    ifcopenshell::file file(contents.data(), (int)contents.size());
+    REQUIRE(file.good());
+    auto point = file.instance_by_id(1);
+    CHECK(point.get_attribute_value(0).type() == ifcopenshell::Argument_AGGREGATE_OF_DOUBLE);
+    CHECK_FALSE(point.get_attribute_value(0).isNull());
+    CHECK(((std::vector<double>)point.get_attribute_value(0)).empty());
+    CHECK(file.instance_by_id(2).get_attribute_value(0).type() == ifcopenshell::Argument_AGGREGATE_OF_ENTITY_INSTANCE);
+    CHECK(((std::vector<express::base>)file.instance_by_id(2).get_attribute_value(0)).empty());
+    CHECK(file.instance_by_id(3).get_attribute_value(0).type() == ifcopenshell::Argument_AGGREGATE_OF_AGGREGATE_OF_DOUBLE);
+    CHECK(((std::vector<std::vector<double>>)file.instance_by_id(3).get_attribute_value(0)).empty());
+    const std::vector<std::vector<double>> rows = file.instance_by_id(4).get_attribute_value(0);
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].empty());
+    CHECK(rows[1].empty());
+    CHECK(file.header().file_description().get_attribute_value(0).type() == ifcopenshell::Argument_AGGREGATE_OF_STRING);
+    file.begin_transaction();
+    point.set_attribute_value(0, std::vector<double>{1., 2.});
+    file.commit_transaction();
+    REQUIRE(file.undo());
+    CHECK(point.get_attribute_value(0).type() == ifcopenshell::Argument_AGGREGATE_OF_DOUBLE);
+    CHECK(((std::vector<double>)point.get_attribute_value(0)).empty());
+    REQUIRE(file.redo());
+    CHECK((std::vector<double>)point.get_attribute_value(0) == std::vector<double>{1., 2.});
+}
+
+#ifdef IFOPSH_WITH_ROCKSDB
+TEST_CASE("RocksDB reads existing aggregate byte tags without variant ordinal assumptions", "[ifcparse][rocksdb][attribute]") {
+    transaction_test_database directory;
+    ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"), ifcopenshell::FT_ROCKSDB, directory.path.string());
+    auto point = file.create(file.schema()->declaration_by_name("IfcCartesianPoint"));
+    auto& storage = std::get<ifcopenshell::impl::rocks_db_file_storage>(file.storage_);
+    // Literal historical byte tag, deliberately independent of the current encoder.
+    std::vector<double> coordinates{12., 24., 36.};
+    std::string bytes(1, 'M');
+    bytes.append(reinterpret_cast<const char*>(coordinates.data()), coordinates.size() * sizeof(double));
+    auto key = rocksdb_key::attribute(true, point.id(), 0);
+    REQUIRE(storage.db->Put(rocksdb::WriteOptions{}, key, bytes).ok());
+    CHECK(point.get_attribute_value(0).type() == ifcopenshell::Argument_AGGREGATE_OF_DOUBLE);
+    CHECK((std::vector<double>)point.get_attribute_value(0) == coordinates);
+    CHECK(point.get_attribute_value(0).size() == 3);
+    point.set_attribute_value(0, std::vector<double>{});
+    REQUIRE(storage.db->Get(rocksdb::ReadOptions{}, key, &bytes).ok());
+    CHECK(bytes == "M");
+    CHECK_FALSE(point.get_attribute_value(0).isNull());
+    CHECK(point.get_attribute_value(0).size() == 0);
+}
+#endif
+
+#ifdef IFOPSH_WITH_ROCKSDB
+TEST_CASE("RocksDB storage helpers expose pending native merges and range deletion", "[ifcparse][transaction][rocksdb]") {
+    transaction_test_database directory;
+    ifcopenshell::file file(ifcopenshell::schema_by_name("IFC4"), ifcopenshell::FT_ROCKSDB, directory.path.string());
+    auto& storage = std::get<ifcopenshell::impl::rocks_db_file_storage>(file.storage_);
+    storage.put("test|merge", "before");
+    storage.put("test|range|old", "original");
+    storage.put("test|survivor", "keep");
+    file.begin_transaction();
+    REQUIRE(storage.transaction);
+    storage.merge("test|merge", "+one");
+    storage.merge("test|merge", "+two");
+    std::string value;
+    REQUIRE(storage.get("test|merge", &value).ok());
+    CHECK(value == "before+one+two");
+    {
+        std::unique_ptr<rocksdb::Iterator> it(storage.new_iterator());
+        it->Seek("test|merge");
+        REQUIRE(it->Valid());
+        CHECK(it->value().ToString() == value);
+        REQUIRE(it->status().ok());
+    }
+    storage.put("test|range|new", "pending");
+    storage.erase_range("test|range|", "test|range}");
+    CHECK(storage.get("test|range|old", &value).IsNotFound());
+    CHECK(storage.get("test|range|new", &value).IsNotFound());
+    REQUIRE(storage.db->Get(rocksdb::ReadOptions{}, "test|range|old", &value).ok());
+    CHECK(value == "original");
+    file.rollback_transaction();
+    CHECK_FALSE(storage.transaction);
+    REQUIRE(storage.get("test|merge", &value).ok());
+    CHECK(value == "before");
+    REQUIRE(storage.get("test|range|old", &value).ok());
+    CHECK(value == "original");
+    CHECK(storage.get("test|range|new", &value).IsNotFound());
+    file.begin_transaction();
+    storage.merge("test|merge", "+committed");
+    storage.erase_range("test|range|", "test|range}");
+    file.commit_transaction();
+    CHECK_FALSE(storage.transaction);
+    REQUIRE(storage.get("test|merge", &value).ok());
+    CHECK(value == "before+committed");
+    CHECK(storage.get("test|range|old", &value).IsNotFound());
+    REQUIRE(storage.get("test|survivor", &value).ok());
+    CHECK(value == "keep");
+}
+#endif

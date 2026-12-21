@@ -74,6 +74,26 @@ map. Deploy the WASM assets and plugin files as well as the JavaScript modules.
 Keep their relative layout when using the packaged asset resolver. Serve
 ``.wasm`` files with the ``application/wasm`` MIME type.
 
+When a bundler builds your application, it copies every WASM file that the
+imported modules refer to. The ``ifcopenshell`` entry refers to all packaged
+plugins. To ship only the plugins that your application loads, use
+``ifcopenshell/core`` and import each plugin entry:
+
+.. code-block:: javascript
+
+   import { init } from 'ifcopenshell/core';
+   import * as core from '@ifcopenshell/wasm/core';
+   import ifc4 from '@ifcopenshell/wasm/plugins/schema/ifc4';
+
+   const runtime = await init({
+     wasmAssets: { ...core, manifest: { schema: { ifc4 } } },
+   });
+   await runtime.loadPlugin('schema', 'ifc4');
+
+The checkout includes this page for Vite and webpack in
+``src/ts/ifcopenshell-js/examples/vite`` and
+``src/ts/ifcopenshell-js/examples/webpack``.
+
 The checkout includes an import-map example at
 ``src/ts/ifcopenshell-js/examples/threejs.html``. It reads an uploaded IFC file,
 loads its schema and mapping, and displays triangulated geometry in Three.js.

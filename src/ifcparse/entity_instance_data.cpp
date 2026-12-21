@@ -18,8 +18,6 @@ public:
     int operator()(const double& /*i*/) const { return -1; }
     int operator()(const std::string& /*i*/) const { return -1; }
     int operator()(const boost::dynamic_bitset<>& /*i*/) const { return -1; }
-    int operator()(const empty_aggregate& /*unused*/) const { return 0; }
-    int operator()(const empty_aggregate_of_aggregate& /*unused*/) const { return 0; }
     int operator()(const std::vector<int64_t>& i) const { return (int)i.size(); }
     int operator()(const instance_reference& /*i*/) const { return -1; }
     int operator()(const std::vector<reference_or_simple_type>& i) const { return (int)i.size(); }
@@ -35,13 +33,24 @@ public:
     int operator()(const std::vector<std::vector<express::base>>& i) const { return (int)i.size(); }
 };
 
+const in_memory_attribute_storage* attribute_value::pointer_type::memory_storage(uint8_t model) const {
+    if (model == 0) {
+        return storage_ptr;
+    }
+    if (model == 2) {
+        instance_ptr->require_existence();
+        return &*instance_ptr->storage_;
+    }
+    return nullptr;
+}
+
 namespace {
     template<typename T>
     inline T dispatch_get_(attribute_value::pointer_type array_, uint8_t storage_model_, size_t instance_name_, const ifcopenshell::declaration* entity_or_type, uint8_t index_)
     {
-        if (storage_model_ == 0) {
+        if (const auto* storage = array_.memory_storage(storage_model_)) {
             try {
-                return array_.storage_ptr->get<T>(index_);
+                return storage->get<T>(index_);
             } catch (const ::impl::storage_type_mismatch& e) {
                 throw ifcopenshell::exception(
                     // entity_or_type not passed, but in v0.9 this is beginning to make sense
@@ -60,15 +69,13 @@ namespace {
 #ifdef IFOPSH_WITH_ROCKSDB
         else {
             T val = T{};
-            const bool is_header = entity_or_type->schema() == &Header_section_schema::get_schema();
             if constexpr (
                 // the following types cannot be directly deserialized from rocksdb, but need to be constructed
                 !std::is_same_v<T, enumeration_reference> &&
                 !std::is_same_v<std::remove_cv_t<T>, express::base>)
             {
                 std::string str;
-                array_.db_ptr->db->Get(rocksdb::ReadOptions{},
-                    (is_header ? rocksdb_key::header_attribute(entity_or_type->name(), index_) : rocksdb_key::attribute(entity_or_type->as_entity() != nullptr, instance_name_, index_)), &str);
+                array_.db_ptr->get_attribute(entity_or_type, instance_name_, index_, &str);
                 ::impl::deserialize(array_.db_ptr, str, val);
             } else {
                 static_assert(
@@ -90,21 +97,19 @@ namespace {
         (void)instance_name_;
         (void)entity_or_type;
 #endif
-        if (storage_model_ == 0) {
-            return array_.storage_ptr->has<T>(index_);
+        if (const auto* storage = array_.memory_storage(storage_model_)) {
+            return storage->has<T>(index_);
         }
 #ifdef IFOPSH_WITH_ROCKSDB
         else {
             std::string str;
-            const bool is_header = entity_or_type->schema() == &Header_section_schema::get_schema();
-            array_.db_ptr->db->Get(rocksdb::ReadOptions{},
-                (is_header ? rocksdb_key::header_attribute(entity_or_type->name(), index_) : rocksdb_key::attribute(entity_or_type->as_entity() != nullptr, instance_name_, index_)), &str);
+            array_.db_ptr->get_attribute(entity_or_type, instance_name_, index_, &str);
             if constexpr (std::is_same_v<T, blank>) {
                 if (str.size() == 0) {
                     return true;
                 }
             }
-            return str[0] == type_encoder::encode_type<T>();
+            return !str.empty() && str[0] == type_encoder::encode_type<T>();
         }
 #endif
         throw std::logic_error("RocksDB storage is unavailable");
@@ -116,15 +121,13 @@ namespace {
         (void)instance_name_;
         (void)entity_or_type;
 #endif
-        if (storage_model_ == 0) {
-            return array_.storage_ptr->index(index_);
+        if (const auto* storage = array_.memory_storage(storage_model_)) {
+            return storage_argument_types[storage->index(index_)];
         }
 #ifdef IFOPSH_WITH_ROCKSDB
         else {
             std::string str;
-            const bool is_header = entity_or_type->schema() == &Header_section_schema::get_schema();
-            if (!array_.db_ptr->db->Get(rocksdb::ReadOptions{},
-                (is_header ? rocksdb_key::header_attribute(entity_or_type->name(), index_) : rocksdb_key::attribute(entity_or_type->as_entity() != nullptr, instance_name_, index_)), &str).ok()) {
+            if (!array_.db_ptr->get_attribute(entity_or_type, instance_name_, index_, &str).ok()) {
                 return type_encoder::encode_type<blank>() - 'A';
             }
             return (size_t) str[0] - 'A';
@@ -168,15 +171,13 @@ attribute_value::operator std::string() const
     if (dispatch_has_<enumeration_reference>(array_, storage_model_, instance_name_, entity_or_type_, index_)) {
         // @todo this is silly, but the way things currently work,
         // @todo also we don't really need to store a reference to the enumeration type, when this same type is already stored on the definition of the entity and no other value can be provided.
-        if (storage_model_ == 0) {
+        if (storage_model_ != 1) {
             return dispatch_get_<enumeration_reference>(array_, storage_model_, instance_name_, entity_or_type_, index_).value();
         }
 #ifdef IFOPSH_WITH_ROCKSDB
         else {
             std::string str;
-            const bool is_header = entity_or_type_->schema() == &Header_section_schema::get_schema();
-            array_.db_ptr->db->Get(rocksdb::ReadOptions{},
-                (is_header ? rocksdb_key::header_attribute(entity_or_type_->name(), index_) : rocksdb_key::attribute(entity_or_type_->as_entity() != nullptr, instance_name_, index_)), &str);
+            array_.db_ptr->get_attribute(entity_or_type_, instance_name_, index_, &str);
             size_t v;
             memcpy(&v, str.data() + 1, sizeof(size_t));
             auto decl = array_.db_ptr->file->schema()->declarations()[v]->as_enumeration_type();
@@ -190,15 +191,13 @@ attribute_value::operator std::string() const
 
 attribute_value::operator enumeration_reference() const
 {
-    if (storage_model_ == 0) {
+    if (storage_model_ != 1) {
         return dispatch_get_<enumeration_reference>(array_, storage_model_, instance_name_, entity_or_type_, index_);
     }
 #ifdef IFOPSH_WITH_ROCKSDB
     else {
         std::string str;
-        const bool is_header = entity_or_type_->schema() == &Header_section_schema::get_schema();
-        array_.db_ptr->db->Get(rocksdb::ReadOptions{},
-            (is_header ? rocksdb_key::header_attribute(entity_or_type_->name(), index_) : rocksdb_key::attribute(entity_or_type_->as_entity() != nullptr, instance_name_, index_)), &str);
+        array_.db_ptr->get_attribute(entity_or_type_, instance_name_, index_, &str);
         size_t v;
         memcpy(&v, str.data() + 1, sizeof(size_t));
         auto decl = array_.db_ptr->file->schema()->declarations()[v]->as_enumeration_type();
@@ -216,15 +215,13 @@ attribute_value::operator boost::dynamic_bitset<>() const
 
 attribute_value::operator express::base () const
 {
-    if (storage_model_ == 0) {
+    if (storage_model_ != 1) {
         return dispatch_get_<express::base>(array_, storage_model_, instance_name_, entity_or_type_, index_);
     }
 #ifdef IFOPSH_WITH_ROCKSDB
     else {
         std::string str;
-        const bool is_header = entity_or_type_->schema() == &Header_section_schema::get_schema();
-        array_.db_ptr->db->Get(rocksdb::ReadOptions{},
-            (is_header ? rocksdb_key::header_attribute(entity_or_type_->name(), index_) : rocksdb_key::attribute(entity_or_type_->as_entity() != nullptr, instance_name_, index_)), &str);
+        array_.db_ptr->get_attribute(entity_or_type_, instance_name_, index_, &str);
         size_t v;
         memcpy(&v, str.data() + 2, sizeof(size_t));
         if (str.size() > 1 && str[1] == 'i') {
@@ -288,16 +285,13 @@ bool attribute_value::isNull() const
 
 size_t attribute_value::size() const
 {
-    if (storage_model_ == 0) {
-        return (size_t)array_.storage_ptr->apply_visitor(size_visitor{}, index_);
+    if (const auto* storage = array_.memory_storage(storage_model_)) {
+        return (size_t)storage->apply_visitor(size_visitor{}, index_);
     }
 #ifdef IFOPSH_WITH_ROCKSDB
     else {
         // Same answers as size_visitor: element count for aggregates, -1 otherwise.
         switch (type()) {
-        case Argument_EMPTY_AGGREGATE:
-        case Argument_AGGREGATE_OF_EMPTY_AGGREGATE:
-            return 0;
         case Argument_AGGREGATE_OF_INT:
             return aggregate_size_<Argument_AGGREGATE_OF_INT>(array_, storage_model_, instance_name_, entity_or_type_, index_);
         case Argument_AGGREGATE_OF_DOUBLE:
@@ -419,22 +413,7 @@ bool ::impl::serialize(std::string& val, const derived&)
     return true;
 }
 
-bool ::impl::serialize(std::string& val, const empty_aggregate&)
-{
-    val.resize(1);
-    val[0] = type_encoder::encode_type<empty_aggregate>();
-    return true;
-}
-
-bool ::impl::serialize(std::string& val, const empty_aggregate_of_aggregate&)
-{
-    val.resize(1);
-    val[0] = type_encoder::encode_type<empty_aggregate_of_aggregate>();
-    return true;
-}
-
-bool ::impl::serialize(std::string& val, const boost::logic::tribool& t)
-{
+bool ::impl::serialize(std::string& val, const boost::logic::tribool& t) {
     char tt = boost::logic::indeterminate(t) ? 2 : t ? 1 : 0;
     val.resize(sizeof(char) + 1);
     val[0] = type_encoder::encode_type<boost::logic::tribool>();
@@ -446,7 +425,7 @@ bool ::impl::serialize(std::string& val, const boost::dynamic_bitset<>& t)
 {
     std::string tmp;
     boost::to_string(t, tmp);
-	val = std::string(type_encoder::encode_type<boost::dynamic_bitset<>>(), 1) + tmp;
+    val = std::string(1, type_encoder::encode_type<boost::dynamic_bitset<>>()) + tmp;
     return true;
 }
 
@@ -534,12 +513,9 @@ template<typename T>
 bool rocks_db_attribute_storage::has(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, std::size_t index) const
 {
     // @todo unify with other implementation functions
-    const bool is_header = decl->schema() == &Header_section_schema::get_schema();
     ifcopenshell::impl::rocks_db_file_storage* rdb_storage = (ifcopenshell::impl::rocks_db_file_storage*)storage;
     std::string v;
-    auto success = rdb_storage->db->Get(
-        rocksdb::ReadOptions{},
-        (is_header ? rocksdb_key::header_attribute(decl->name(), index) : rocksdb_key::attribute(decl->as_entity() != nullptr, identity, index)), &v);
+    auto success = rdb_storage->get_attribute(decl, identity, index, &v);
     if constexpr (std::is_same_v<std::decay_t<T>, blank>) {
         if (!success.ok()) {
             return true;
@@ -553,11 +529,10 @@ void rocks_db_attribute_storage::set(void* storage, const ifcopenshell::declarat
 {
     const bool is_header = decl->schema() == &Header_section_schema::get_schema();
     ifcopenshell::impl::rocks_db_file_storage* rdb_storage = (ifcopenshell::impl::rocks_db_file_storage*)storage;
+    rdb_storage->require_existence(decl, identity);
     std::string v;
     ::impl::serialize(v, value);
-    rdb_storage->db->Put(
-        rdb_storage->wopts,
-        (is_header ? rocksdb_key::header_attribute(decl->name(), index) : rocksdb_key::attribute(decl->as_entity() != nullptr, identity, index)), v);
+    rdb_storage->put((is_header ? rocksdb_key::header_attribute(decl->name(), index) : rocksdb_key::attribute(decl->as_entity() != nullptr, identity, index)), v);
 }
 
 template IFC_PARSE_API void rocks_db_attribute_storage::set<blank>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index, const blank& value);
@@ -580,8 +555,6 @@ template IFC_PARSE_API void rocks_db_attribute_storage::set<std::vector<std::vec
 
 // @todo why do these need to be included, but are not in BaseEntity::set()?
 template IFC_PARSE_API void rocks_db_attribute_storage::set<derived>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index, const derived& value);
-template IFC_PARSE_API void rocks_db_attribute_storage::set<empty_aggregate>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index, const empty_aggregate& value);
-template IFC_PARSE_API void rocks_db_attribute_storage::set<empty_aggregate_of_aggregate>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index, const empty_aggregate_of_aggregate& value);
 
 template IFC_PARSE_API bool rocks_db_attribute_storage::has<blank>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index) const;
 template IFC_PARSE_API bool rocks_db_attribute_storage::has<int64_t>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index) const;
@@ -603,8 +576,6 @@ template IFC_PARSE_API bool rocks_db_attribute_storage::has<std::vector<std::vec
 
 // @todo why do these need to be included, but are not in BaseEntity::set()?
 template IFC_PARSE_API bool rocks_db_attribute_storage::has<derived>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index) const;
-template IFC_PARSE_API bool rocks_db_attribute_storage::has<empty_aggregate>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index) const;
-template IFC_PARSE_API bool rocks_db_attribute_storage::has<empty_aggregate_of_aggregate>(void* storage, const ifcopenshell::declaration* decl, std::size_t identity, size_t index) const;
 
 template <typename T>
 T* instance_data::get_storage_of_type() const {

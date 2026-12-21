@@ -272,8 +272,6 @@
 	using ifcopenshell::attribute_value;
 	using ifcopenshell::blank;
 	using ifcopenshell::derived;
-	using ifcopenshell::empty_aggregate;
-	using ifcopenshell::empty_aggregate_of_aggregate;
 	using ifcopenshell::enumeration_reference;
 %}
 

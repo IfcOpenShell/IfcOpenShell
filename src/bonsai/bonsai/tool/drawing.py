@@ -751,7 +751,7 @@ class Drawing(bonsai.core.tool.Drawing):
             return tool.Blender.get_object_bim_props(obj).collection
 
     @classmethod
-    def get_drawing_group(cls, drawing: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
+    def get_drawing_group(cls, drawing: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
         for rel in drawing.HasAssignments or []:
             if rel.is_a("IfcRelAssignsToGroup") and rel.RelatingGroup.ObjectType == "DRAWING":
                 return rel.RelatingGroup
@@ -768,7 +768,7 @@ class Drawing(bonsai.core.tool.Drawing):
         return None
 
     @classmethod
-    def get_drawing_document(cls, drawing: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
+    def get_drawing_document(cls, drawing: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
         for rel in drawing.HasAssociations:
             if rel.is_a("IfcRelAssociatesDocument"):
                 return rel.RelatingDocument
@@ -813,8 +813,9 @@ class Drawing(bonsai.core.tool.Drawing):
 
     @classmethod
     def get_group_elements(cls, group: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
-        for rel in group.IsGroupedBy or []:
+        for rel in group.IsGroupedBy:
             return rel.RelatedObjects
+        return []
 
     @classmethod
     def get_ifc_representation_class(cls, object_type: str) -> str:
@@ -1698,7 +1699,7 @@ class Drawing(bonsai.core.tool.Drawing):
         drawing: ifcopenshell.entity_instance,
         reference_element: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
-    ) -> ifcopenshell.entity_instance:
+    ) -> ifcopenshell.entity_instance | None:
         if reference_element.is_a("IfcGridAxis"):
             return cls.generate_grid_axis_reference_annotation(drawing, reference_element, context)
         elif reference_element.is_a("IfcAnnotation") and reference_element.ObjectType == "DRAWING":
@@ -1948,7 +1949,7 @@ class Drawing(bonsai.core.tool.Drawing):
         drawing: ifcopenshell.entity_instance,
         elevation: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
-    ) -> ifcopenshell.entity_instance:
+    ) -> ifcopenshell.entity_instance | None:
         camera = tool.Ifc.get_object(drawing)
         if camera.data.type != "ORTHO":
             return
@@ -1972,7 +1973,7 @@ class Drawing(bonsai.core.tool.Drawing):
         annotation: ifcopenshell.entity_instance,
         elevation: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
-    ) -> ifcopenshell.entity_instance:
+    ) -> ifcopenshell.entity_instance | None:
         camera = tool.Ifc.get_object(drawing)
         if camera.data.type != "ORTHO":
             return
