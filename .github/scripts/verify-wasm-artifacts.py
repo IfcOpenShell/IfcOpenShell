@@ -14,7 +14,7 @@ DEFAULT_WASM_DIR = "ifcopenshell_build/Linux/wasm/build/ifcopenshell/build/ifcwr
 
 EXPECTED_PLUGINS = {
     "schema": ["ifc2x3", "ifc4", "ifc4x3_add2"],
-    "kernel": ["passthrough", "opencascade", "cgal", "cgalsimple", "manifold"],
+    "kernel": ["passthrough", "opencascade", "cgal", "cgal-simple", "manifold"],
     "tree": ["opencascade.brep", "opencascade.trianglebvh"],
     "mapping": ["ifc2x3", "ifc4", "ifc4x3_add2"],
     "document": [

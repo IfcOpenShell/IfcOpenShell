@@ -270,7 +270,7 @@ def get_helmert_transformation_parameters(ifc_file: ifcopenshell.file) -> Option
     return HelmertTransformation(e, n, h, xaa, xao, scale, factor_x, factor_y, factor_z)
 
 
-def get_crs(ifc_file: ifcopenshell.file) -> dict[str, Any]:
+def get_crs(ifc_file: ifcopenshell.file) -> dict[str, Any] | None:
     """Get CRS information from an IFC file."""
     if ifc_file.schema == "IFC2X3":
         return ifcopenshell.util.element.get_pset(ifc_file.by_type("IfcProject")[0], "ePSet_ProjectedCRS")

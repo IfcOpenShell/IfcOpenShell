@@ -1190,6 +1190,7 @@ def install_zstd(
         f"-DCMAKE_INSTALL_PREFIX={dependency_install_dir}",
         "-DZSTD_BUILD_STATIC=ON",
         "-DZSTD_BUILD_SHARED=OFF",
+        "-DZSTD_BUILD_PROGRAMS=OFF",
         generator_cfg=generator_cfg,
     )
 

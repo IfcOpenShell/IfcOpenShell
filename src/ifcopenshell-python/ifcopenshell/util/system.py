@@ -115,14 +115,16 @@ def get_connected_port(port: ifcopenshell.entity_instance) -> Union[ifcopenshell
         return rel.RelatingPort
 
 
-def get_port_element(port: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
-    if hasattr(port, "Nests"):
-        for rel in port.Nests:
+def get_port_element(port: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
+    if (nests := getattr(port, "Nests", ...)) is not ...:
+        for rel in nests:
             return rel.RelatingObject
     # IFC2X3 only, deprecated in IFC4
-    elif hasattr(port, "ContainedIn"):
-        for rel in port.ContainedIn:
+    elif (contained_in := getattr(port, "ContainedIn", ...)) is not ...:
+        for rel in contained_in:
             return rel.RelatedElement
+    else:
+        assert False, f"Not a port: {port}"
 
 
 def get_connected_to(

@@ -999,15 +999,15 @@ void ifcopenshell::impl::rocks_db_file_storage::register_inverse(unsigned id_fro
 
     auto key = rocksdb_key::inverse(inst_id, from_entity->index_in_schema(), attribute_index);
 
-    db->Merge(wopts, key, s);
+    merge(key, s);
     /*
     // Python client does not support merges
     // @todo turn this into a setting
     {
         std::string current;
-        db->Get(rocksdb::ReadOptions{}, key, &current);
+        get(key, &current);
         auto new_val = current + s;
-        db->Put(wopts, key, new_val);
+        put(key, new_val);
     }*/
 #endif
 }
@@ -1023,7 +1023,7 @@ void ifcopenshell::impl::rocks_db_file_storage::unregister_inverse(unsigned id_f
     static std::string s;
     auto inst_id = inst.id();
     auto key = rocksdb_key::inverse(inst_id, from_entity->index_in_schema(), attribute_index);
-    if (db->Get(rocksdb::ReadOptions{}, key, &s).ok()) {
+    if (get(key, &s).ok()) {
         std::vector<uint32_t> vals(s.size() / sizeof(uint32_t));
         memcpy(vals.data(), s.data(), s.size());
         auto it = std::find(vals.begin(), vals.end(), (uint32_t)id_from);
@@ -1034,7 +1034,7 @@ void ifcopenshell::impl::rocks_db_file_storage::unregister_inverse(unsigned id_f
         }
         s.resize(vals.size() * sizeof(uint32_t));
         memcpy(s.data(), vals.data(), s.size());
-        db->Put(wopts, key, s);
+        put(key, s);
     }
 #endif
 }
@@ -1053,22 +1053,22 @@ void ifcopenshell::impl::rocks_db_file_storage::add_type_ref(const express::base
         memcpy(s.data(), &v, sizeof(size_t));
 
         // no merges yet, because the python client doesn't support them
-        db->Merge(wopts, rocksdb_key::type_list(new_entity.declaration().index_in_schema()), s);
+        merge(rocksdb_key::type_list(new_entity.declaration().index_in_schema()), s);
 
         /*{
             std::string current;
             // @todo this uses the same key-namespace as typedecl instances, not a direct conflict, but also not very clear
             auto key = rocksdb_key::type_list(new_entity.declaration().index_in_schema());
-            db->Get(rocksdb::ReadOptions{}, key, &current);
+            get(key, &current);
             auto new_val = current + s;
-            db->Put(wopts, key, new_val);
+            put(key, new_val);
         }*/
     }
 
     // not only mapping also register type
     v = new_entity.declaration().index_in_schema();
     memcpy(s.data(), &v, sizeof(size_t));
-    db->Put(wopts, rocksdb_key::type_record(new_entity.declaration().as_entity() != nullptr, new_entity.id() ? new_entity.id() : new_entity.identity()), s);
+    put(rocksdb_key::type_record(new_entity.declaration().as_entity() != nullptr, new_entity.id() ? new_entity.id() : new_entity.identity()), s);
 #endif
 }
 
@@ -1081,17 +1081,17 @@ void ifcopenshell::impl::rocks_db_file_storage::remove_type_ref(const express::b
     if (new_entity.declaration().as_entity()) {
         std::string s;
         auto key = rocksdb_key::type_list(new_entity.declaration().index_in_schema());
-        if (db->Get(rocksdb::ReadOptions{}, key, &s).ok()) {
+        if (get(key, &s).ok()) {
             std::vector<size_t> vals(s.size() / sizeof(size_t));
             memcpy(vals.data(), s.data(), s.size());
             vals.erase(std::find(vals.begin(), vals.end(), (size_t)new_entity.id()));
             s.resize(vals.size() * sizeof(size_t));
             memcpy(s.data(), vals.data(), s.size());
-            db->Put(wopts, key, s);
+            put(key, s);
         }
     }
 
-    db->Delete(wopts, rocksdb_key::type_record(new_entity.declaration().as_entity() != nullptr, new_entity.id() ? new_entity.id() : new_entity.identity()));
+    erase(rocksdb_key::type_record(new_entity.declaration().as_entity() != nullptr, new_entity.id() ? new_entity.id() : new_entity.identity()));
 #endif
 }
 
@@ -1220,11 +1220,13 @@ namespace {
         }
 
         bool upper_;
+        const parameter_type* attribute_type_;
 
-    public:
-        string_builder_visitor(std::ostream& stream, bool upper = false)
+      public:
+        string_builder_visitor(std::ostream& stream, bool upper = false, const parameter_type* attribute_type = nullptr)
             : data_(stream),
-            upper_(upper) {}
+              upper_(upper),
+              attribute_type_(attribute_type) {}
         void operator()(const blank& /*i*/) { data_ << "$"; }
         void operator()(const derived& /*i*/) { data_ << "*"; }
         void operator()(const int64_t& i) { data_ << i; }
@@ -1255,9 +1257,28 @@ namespace {
             }
         }
         void operator()(const std::vector<express::base>& i) {
+            auto pt = attribute_type_;
+            while (pt && pt->as_named_type() && pt->as_named_type()->declared_type()->as_type_declaration()) {
+                pt = pt->as_named_type()->declared_type()->as_type_declaration()->declared_type();
+            }
+            const auto* aggregate = pt ? pt->as_aggregation_type() : nullptr;
+            std::vector<express::base> sorted;
+            const auto* values = &i;
+            if (aggregate && aggregate->type_of_aggregation() == aggregation_type::set_type) {
+                // Current IFC schemas have no nested SETs; nested instance aggregates are LIST OF LIST.
+                // SET members are entity references, except for SELECTs such as
+                // IfcTrimmingSelect (at most one parameter value and one point).
+                // Numeric ids suffice there; identity breaks ties for inline values
+                // in creation/parse order without depending on memory addresses.
+                sorted = i;
+                std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+                    return std::make_pair(a.id(), a.identity()) < std::make_pair(b.id(), b.identity());
+                });
+                values = &sorted;
+            }
             data_ << "(";
-            for (auto it = i.begin(); it != i.end(); ++it) {
-                if (it != i.begin()) {
+            for (auto it = values->begin(); it != values->end(); ++it) {
+                if (it != values->begin()) {
                     data_ << ",";
                 }
                 (*this)(*it);
@@ -1283,8 +1304,6 @@ namespace {
             }
             data_ << ")";
         }
-        void operator()(const empty_aggregate& /*unused*/) const { data_ << "()"; }
-        void operator()(const empty_aggregate_of_aggregate& /*unused*/) const { data_ << "()"; }
     };
 
     template <>
@@ -1355,11 +1374,10 @@ namespace {
 // Note that this initializes the entity if it is not initialized
 //
 void instance_data::to_string(std::ostream& ss, bool upper) const {
+    require_existence();
     ss.imbue(std::locale::classic());
 
     ss << "(";
-
-    string_builder_visitor vis(ss, upper);
 
     // In almost all cases, storage is initialized with the size of the schema declaration,
     // apparently except in case of header entities and invalid in-line type declarations.
@@ -1379,6 +1397,13 @@ void instance_data::to_string(std::ostream& ss, bool upper) const {
                ss << "$";
 	        }
         } else {
+            const parameter_type* pt = nullptr;
+            if (declaration_ && declaration_->as_entity()) {
+                pt = declaration_->as_entity()->attribute_by_index(i)->type_of_attribute();
+            } else if (declaration_ && declaration_->as_type_declaration()) {
+                pt = declaration_->as_type_declaration()->declared_type();
+            }
+            string_builder_visitor vis(ss, upper, pt);
             get_attribute_value(i).apply_visitor(vis);
         }
     }
@@ -1586,6 +1611,33 @@ typename std::enable_if<
     (!std::is_base_of_v<express::base, T> || std::is_same_v<express::base, T>),
     void>::type
 express::base::set_attribute_value(size_t i, const T& t) {
+    data()->require_existence();
+    // Validate references before invalidating history or changing inverse indexes.
+    const auto check_reference = [this](const express::base& value) {
+        if (value) {
+            value.data()->require_existence();
+#ifdef IFOPSH_WITH_ROCKSDB
+            if (value.file() != file()) {
+                if (auto* storage = std::get_if<ifcopenshell::impl::rocks_db_file_storage>(&file()->storage_)) {
+                    storage->require_existence(&value.declaration(), value.id() ? value.id() : value.identity());
+                }
+            }
+#endif
+        }
+    };
+    if constexpr (std::is_same_v<T, express::base>) {
+        check_reference(t);
+    } else if constexpr (std::is_same_v<T, std::vector<express::base>>) {
+        for (const auto& value : t) {
+            check_reference(value);
+        }
+    } else if constexpr (std::is_same_v<T, std::vector<std::vector<express::base>>>) {
+        for (const auto& row : t) {
+            for (const auto& value : row) {
+                check_reference(value);
+            }
+        }
+    }
     if constexpr (std::is_same_v<std::decay_t<T>, double>) {
         if (!std::isfinite(t)) {
             throw ifcopenshell::exception("Only finite values are allowed");
@@ -1604,6 +1656,9 @@ express::base::set_attribute_value(size_t i, const T& t) {
         }
     }
     auto current_attribute = get_attribute_value(i);
+    if (file()->transaction_log_enabled()) {
+        file()->record_attribute_edit(*this, i);
+    }
 
     inverse_attribute_difference inverse_difference;
     bool update_inverses_incrementally = false;
@@ -2782,6 +2837,7 @@ void instance_data::ensure_loaded() const {
     }
     if (auto* storage = std::get_if<ifcopenshell::impl::in_memory_file_storage>(&file_->storage_)) {
         if (storage->lazy_) {
+            require_existence();
             storage->materialize(const_cast<instance_data*>(this));
         }
     }
@@ -3183,7 +3239,7 @@ template void ifcopenshell::impl::in_memory_file_storage::read_from_stream(file_
 
 void file::recalculate_id_counter() {
     unsigned int k = 0;
-    std::visit([&k](auto& x) {
+    std::visit([&](auto& x) {
         if constexpr (std::is_same_v<std::decay_t<decltype(x)>, impl::in_memory_file_storage>) {
             for (const auto& p : x.byid_) {
                 k = std::max(k, (unsigned int)p.first);
@@ -3191,20 +3247,23 @@ void file::recalculate_id_counter() {
         }
 #ifdef IFOPSH_WITH_ROCKSDB
         else if constexpr (std::is_same_v<std::decay_t<decltype(x)>, impl::rocks_db_file_storage>) {
+            // Preserve IDs assigned to deleted or rolled-back handles.
+            k = max_id_;
             // Ids are fixed-width hex in the keys, so the largest id owns the
             // last key under the entity prefix.
             const std::string prefix = "i|";
-            auto it = std::unique_ptr<rocksdb::Iterator>(x.db->NewIterator(rocksdb::ReadOptions()));
+            auto it = std::unique_ptr<rocksdb::Iterator>(x.new_iterator());
             it->SeekForPrev(rocksdb_key::upper_bound(prefix));
             if (it->Valid() && it->key().starts_with(prefix)) {
-                k = (unsigned int)parse_hex_key(it->key().ToString().substr(prefix.size(), 16));
+                k = std::max(k, (unsigned int)parse_hex_key(it->key().ToString().substr(prefix.size(), 16)));
             }
         }
 #endif
         else {
             throw std::runtime_error("Storage not initialized");
         }
-    }, storage_);
+    },
+               storage_);
     max_id_ = k;
 }
 
@@ -3347,8 +3406,6 @@ express::base file::add_entity(const express::base& entity, int id) {
             if constexpr (std::is_same_v<u, express::base>) {
             } else if constexpr (std::is_same_v<u, std::vector<express::base>>) {
             } else if constexpr (std::is_same_v<u, std::vector<std::vector<express::base>>>) {
-            } else if constexpr (std::is_same_v<u, empty_aggregate>) {
-            } else if constexpr (std::is_same_v<u, empty_aggregate_of_aggregate>) {
             } else {
                 new_entity.set_attribute_value(i, v);
             }
@@ -3496,6 +3553,10 @@ void file::remove_entity(const express::base& entity) {
         throw ifcopenshell::exception("Instance not part of this file");
     }
 
+    if (!batch_mode_ && transactions_) {
+        record_deletion_(entity);
+    }
+
     if (batch_mode_) {
         batch_deletion_ids_.push_back(id);
     } else {
@@ -3508,12 +3569,22 @@ void file::erase_instances_(const std::vector<uint32_t>& ids) {
     std::visit([this, &ids](auto& x) {
         if constexpr (std::is_same_v<std::decay_t<decltype(x)>, impl::in_memory_file_storage>) {
             for (auto id : ids) {
-#ifndef IFOPSH_SAFE_INSTANCE
                 auto it = x.byid_.find(id);
                 if (it != x.byid_.end()) {
-                    delete it->second;
-                }
+                    // Lazy instances need storage to carry the alive flag.
+                    it->second->ensure_loaded();
+                    if (it->second->storage_) {
+                        it->second->storage_->set_alive(false);
+                    }
+                    bool retained = transactions_ && retain_deleted_instance_(id);
+#ifndef IFOPSH_SAFE_INSTANCE
+                    if (!retained) {
+                        delete it->second;
+                    }
+#else
+                    (void)retained;
 #endif
+                }
                 byid_.erase(id);
             }
         } else if constexpr (std::is_same_v<std::decay_t<decltype(x)>, impl::rocks_db_file_storage>) {
@@ -3535,7 +3606,7 @@ void file::process_deletion_(const express::base& entity) {
     // entity being deleted are not deleted themselves.
     if (!references.empty()) {
         for (auto& related_instance : references) {
-            if (batch_deletion_ids_.get<1>().count((int)related_instance.id()) != 0) {
+            if ((transactions_ && related_instance == entity) || batch_deletion_ids_.get<1>().count((int)related_instance.id()) != 0) {
                 continue;
             }
 
@@ -3708,7 +3779,7 @@ std::vector<express::base> file::instances_by_reference(int t) {
         else if constexpr (std::is_same_v<std::decay_t<decltype(x)>, impl::rocks_db_file_storage>) {
             // @todo no lower/upper_bounds() implemented yet
             auto prefix = rocksdb_key::inverse_prefix(t);
-            auto it = std::unique_ptr<rocksdb::Iterator>(x.db->NewIterator(rocksdb::ReadOptions()));
+            auto it = std::unique_ptr<rocksdb::Iterator>(x.new_iterator());
             it->Seek(prefix);
             while (it->Valid() && it->key().starts_with(prefix)) {
                 std::vector<uint32_t> vals(it->value().size() / sizeof(uint32_t));
@@ -3736,7 +3807,7 @@ bool file::all_referencing_instances(int instance_id, const std::function<bool(u
         else if constexpr (std::is_same_v<std::decay_t<decltype(x)>, impl::rocks_db_file_storage>) {
             // @todo no lower/upper_bounds() implemented yet
             auto prefix = rocksdb_key::inverse_prefix(instance_id);
-            auto it = std::unique_ptr<rocksdb::Iterator>(x.db->NewIterator(rocksdb::ReadOptions()));
+            auto it = std::unique_ptr<rocksdb::Iterator>(x.new_iterator());
             it->Seek(prefix);
             while (it->Valid() && it->key().starts_with(prefix)) {
                 std::vector<uint32_t> vals(it->value().size() / sizeof(uint32_t));
@@ -3896,7 +3967,7 @@ std::vector<int> file::get_inverse_indices_by_id(int instance_id) {
 #ifdef IFOPSH_WITH_ROCKSDB
             // @todo no lower/upper_bounds() implemented yet
             auto prefix = rocksdb_key::inverse_prefix(instance_id);
-            auto it = std::unique_ptr<rocksdb::Iterator>(x.db->NewIterator(rocksdb::ReadOptions()));
+            auto it = std::unique_ptr<rocksdb::Iterator>(x.new_iterator());
             it->Seek(prefix);
             while (it->Valid() && it->key().starts_with(prefix)) {
                 std::vector<uint32_t> vals(it->value().size() / sizeof(uint32_t));
@@ -3969,7 +4040,7 @@ std::vector<express::entity> file::get_inverse(int instance_id, const ifcopenshe
                 if (attribute_index == -1) {
                     // @todo no lower/upper_bounds() implemented yet
                     auto prefix = rocksdb_key::inverse_prefix(instance_id) + key_to_string(ent->index_in_schema()) + "|";
-                    auto it = std::unique_ptr<rocksdb::Iterator>(x.db->NewIterator(rocksdb::ReadOptions()));
+                    auto it = std::unique_ptr<rocksdb::Iterator>(x.new_iterator());
                     it->Seek(prefix);
                     while (it->Valid() && it->key().starts_with(prefix)) {
                         std::vector<uint32_t> vals(it->value().size() / sizeof(uint32_t));
@@ -4112,7 +4183,21 @@ void ifcopenshell::file::build_inverses_(const express::base& inst) {
     apply_individual_instance_visitor(inst).apply(fn);
 }
 
+void ifcopenshell::file::batch() {
+    if (std::holds_alternative<impl::in_memory_file_storage>(storage_)) {
+        batch_mode_ = true;
+    }
+}
+
 void ifcopenshell::file::unbatch() {
+    if (!batch_mode_) {
+        return;
+    }
+    if (transactions_) {
+        for (auto id : batch_deletion_ids_) {
+            record_deletion_(instance_by_id(id));
+        }
+    }
     for (auto& id : batch_deletion_ids_) {
         process_deletion_(instance_by_id(id));
     }
@@ -4174,7 +4259,7 @@ std::atomic_uint32_t instance_data::counter_(0);
 // bool ifcopenshell::file::guid_map_ = true;
 
 void express::base::unset_attribute_value(size_t index) {
-    data()->set_attribute_value(index, blank{});
+    set_attribute_value(index, blank{});
 }
 
 attribute_value express::base::get_attribute_value(size_t index) const {
@@ -4211,7 +4296,8 @@ attribute_value instance_data::get_attribute_value(size_t index) const
 {
     ensure_loaded();
     if (storage_) {
-        return attribute_value(&*storage_, (uint8_t)index);
+        require_existence();
+        return attribute_value(this, (uint8_t)index);
     } else {
         auto* const storage = std::visit([](auto& m) -> ifcopenshell::impl::rocks_db_file_storage* {
             using U = std::decay_t<decltype(m)>;
@@ -4232,7 +4318,7 @@ bool ifcopenshell::impl::rocks_db_file_storage::read_schema(const ifcopenshell::
 #ifdef IFOPSH_WITH_ROCKSDB
     std::string value;
     const auto key = rocksdb_key::header_attribute("file_schema", 0);
-    db->Get(rocksdb::ReadOptions{}, key, &value);
+    get(key, &value);
     std::vector<std::string> strings;
     if (::impl::deserialize(this, value, strings) && strings.size() == 1) {
         try {

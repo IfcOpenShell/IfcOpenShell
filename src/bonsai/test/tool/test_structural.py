@@ -20,6 +20,7 @@
 
 from types import SimpleNamespace
 
+import bpy
 import ifcopenshell
 import ifcopenshell.api.group
 import ifcopenshell.api.root
@@ -160,6 +161,33 @@ class TestIsInStructuralAnalysisModel(NewFile):
             ifc, products=[member], structural_analysis_model=model
         )
         assert subject.is_in_structural_analysis_model(member, model)
+
+
+class TestGetItemsInNoModel(NewFile):
+    def test_run(self):
+        ifc = ifcopenshell.file()
+        tool.Ifc.set(ifc)
+        model = ifc.createIfcStructuralAnalysisModel(ifcopenshell.guid.new())
+        in_model = ifc.createIfcStructuralCurveMember(ifcopenshell.guid.new())
+        in_none = ifc.createIfcStructuralPointConnection(ifcopenshell.guid.new())
+        in_group = ifc.createIfcStructuralSurfaceMember(ifcopenshell.guid.new())
+        ifcopenshell.api.structural.assign_structural_analysis_model(
+            ifc, products=[in_model], structural_analysis_model=model
+        )
+        group = ifcopenshell.api.group.add_group(ifc)
+        ifcopenshell.api.group.assign_group(ifc, products=[in_group], group=group)
+        assert set(subject.get_items_in_no_model()) == {in_none, in_group}
+
+
+class TestStructuralAnalysisModelAttributes(NewFile):
+    def test_an_ifc2x3_model_which_has_no_shared_placement(self):
+        tool.Project.get_project_props().export_schema = "IFC2X3"
+        bpy.ops.bim.create_project()
+        model = ifcopenshell.api.structural.add_structural_analysis_model(tool.Ifc.get())
+        data = subject.get_ifc_structural_analysis_model_attributes(model.id())
+        subject.load_structural_analysis_model_attributes(data)
+        names = {a.name for a in subject.get_structural_props().structural_analysis_model_attributes}
+        assert "PredefinedType" in names
 
 
 class TestLoadCases(NewFile):

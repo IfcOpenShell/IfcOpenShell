@@ -299,7 +299,7 @@ def get_global_axes(activity: ifcopenshell.entity_instance) -> np.ndarray:
     model's SharedPlacement, which need not be the project's. This is the
     SharedPlacement of the analysis model of the activity's item, or of
     its load cases, else the activity's own ObjectPlacement, else the
-    project's axes.
+    project's axes. IFC2X3 has no SharedPlacement.
 
     :param activity: An IfcStructuralActivity
     :return: A 3x3 rotation matrix whose columns are the X, Y and Z axes,
@@ -308,7 +308,7 @@ def get_global_axes(activity: ifcopenshell.entity_instance) -> np.ndarray:
     item = get_activity_item(activity)
     models = get_analysis_models(item) if item else []
     models += [m for case in get_activity_load_cases(activity) for m in get_analysis_models(case)]
-    placements = [m.SharedPlacement for m in models if m.SharedPlacement]
+    placements = [p for m in models if (p := getattr(m, "SharedPlacement", None))]
     placements.append(activity.ObjectPlacement)
     for placement in placements:
         if placement:

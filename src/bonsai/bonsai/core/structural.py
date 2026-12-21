@@ -56,6 +56,28 @@ def assign_to_building(
     ifc.run("structural.assign_to_building", structural_analysis_model=structural_analysis_model, building=building)
 
 
+def assign_building_elements(
+    ifc: type[tool.Ifc],
+    structural: type[tool.Structural],
+    member: ifcopenshell.entity_instance,
+    elements: list[ifcopenshell.entity_instance],
+) -> None:
+    linked = structural.get_building_elements(member)
+    for element in elements:
+        if element not in linked:
+            ifc.run("structural.assign_product", relating_product=member, related_object=element)
+
+
+def unassign_building_element(
+    ifc: type[tool.Ifc],
+    member: ifcopenshell.entity_instance,
+    element: ifcopenshell.entity_instance,
+) -> None:
+    # IFC gives the link no direction, and files link them either way round: undo both.
+    ifc.run("structural.unassign_product", relating_product=member, related_object=element)
+    ifc.run("structural.unassign_product", relating_product=element, related_object=member)
+
+
 def unassign_from_building(
     ifc: type[tool.Ifc],
     structural_analysis_model: ifcopenshell.entity_instance,

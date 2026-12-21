@@ -1,0 +1,557 @@
+# Ifc2CA - IFC Code_Aster utility
+# Copyright (C) 2020, 2021, 2023, 2024 Ioannis P. Christovasilis <ipc@aethereng.com>
+#
+# This file is part of Ifc2CA.
+#
+# Ifc2CA is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Ifc2CA is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
+
+import json
+import time
+
+import numpy as np
+import salome
+import salome_version
+
+mesh_size = {{ mesh_size }}
+med_path = r"{{ med_path }}"
+json_path = r"{{ json_path }}"
+
+with open(json_path, "r") as f:
+    data = json.load(f)
+
+# The points inside each curve connection where it and the members' edges along it are split (connectivity.py).
+split_points = json.loads(r"""{{ split_points }}""")
+# The stretches where curve connections overlap, whose inside nodes are grouped (connectivity.line_stretches).
+stretches = json.loads(r"""{{ stretches }}""")
+# The members that may meet only part of a curve connection's line (connectivity.partial_line_relations).
+partial_lines = json.loads(r"""{{ partial_lines }}""")
+# The model's tolerance (connectivity.model_tolerance): points and shapes closer than it are the same, as the
+# connection check takes them. Each partition merges them; its own tolerance, 1e-7, would cut a member a hair
+# past its connection into an element as short as the overrun, and leave a connection a hair beside a member
+# unjoined to it.
+tolerance = {{ tolerance }}
+
+
+class MODEL:
+    def __init__(self):
+        self.medFilename = med_path
+        self.mesh_size = mesh_size
+        # An edge takes its length over mesh_size, less this, rounded up, in segments (LocalLength): an edge a hair
+        # longer than a whole number of segments takes no extra one.
+        self.tolLoc = 2e-8
+        self.mesh = None
+        self.meshNodes = None
+        self.create()
+
+    def getGroupName(self, name):
+        if "|" in name:
+            info = name.split("|")
+            sortName = "".join(c for c in info[0] if c.isupper())
+            return f"{sortName[2:]}_{info[1]}"
+        else:
+            return name
+
+    def relation_name(self, el, rel, tag=None):
+        """The group name of a member's relation to a connection: the member's name, the tag and the connection's
+        name. Where no tag is given, it is the connection's kind: _0DC_ for a point, _1DC_ for a curve and _2DC_ for
+        a surface."""
+        ref = rel["related_connection"]
+        tag = tag or {"Vertex": "_0DC_", "Edge": "_1DC_", "Face": "_2DC_"}[self.by_ref[ref]["geometry_type"]]
+        return self.getGroupName(el["ref_id"]) + tag + self.getGroupName(ref)
+
+    def link_end_names(self, el, rel):
+        """The group names of the two ends of an eccentric relation's rigid link: the end on the member, and the end
+        on the point connection, numbered among the connection's relations."""
+        conn = self.getGroupName(rel["related_connection"])
+        return conn + "_0DC_" + self.getGroupName(el["ref_id"]), conn + "_0DC_%g" % rel["index"]
+
+    def makePoint(self, pl):
+        """The vertex at a point (x, y, z)."""
+
+        (x, y, z) = pl
+        return self.geompy.MakeVertex(x, y, z)
+
+    def makeLine(self, pl):
+        """The line between the two points of a polyline."""
+
+        (x, y, z) = pl[0]
+        P1 = self.geompy.MakeVertex(x, y, z)
+        (x, y, z) = pl[1]
+        P2 = self.geompy.MakeVertex(x, y, z)
+
+        return self.geompy.MakeLineTwoPnt(P1, P2)
+
+    def makeFace(self, pl):
+        """The face bounded by a closed polyline, given by its points."""
+
+        pointList = [None for _ in range(len(pl))]
+        for ip, (x, y, z) in enumerate(pl):
+            pointList[ip] = self.geompy.MakeVertex(x, y, z)
+
+        LineList = [None for _ in range(len(pl))]
+        for ip, P2 in enumerate(pointList):
+            P1 = pointList[ip - 1]
+            LineList[ip] = self.geompy.MakeLineTwoPnt(P1, P2)
+
+        return self.geompy.MakeFaceWires(LineList, 1)
+
+    def makeObject(self, geometry, geometry_type):
+        if geometry_type == "Vertex":
+            return self.makePoint(geometry)
+        if geometry_type == "Edge":
+            return self.makeLine(geometry)
+        if geometry_type == "Face":
+            return self.makeFace(geometry)
+
+    def makePartition(self, objects, geometry_type):
+        if geometry_type == "Vertex":
+            shapeType = "VERTEX"
+        if geometry_type == "Edge":
+            shapeType = "EDGE"
+        if geometry_type == "Face":
+            shapeType = "FACE"
+        return self.geompy.MakePartition(
+            objects, [], [], [], self.geompy.ShapeType[shapeType], 0, [], 1, theFuzzyParam=tolerance
+        )
+
+    def create(self):
+        """Builds the model's shapes, meshes them, makes the groups the command file names and writes the mesh to
+        the MED file."""
+        self.read_data()
+        self.start_salome()
+        self.start_geometry()
+        self.start_time = self.step_time = time.time()
+        print("Defining Object Geometry")
+        for el in self.members:
+            self.make_member_shapes(el)
+        self.make_connection_shapes()
+        self.make_compound()
+        self.publish_member_parts()
+        self.report_time("Building Geometry Defined")
+        self.add_kind_shapes()
+        self.publish_in_compound()
+        self.report_time("Building Geometry Groups Defined")
+        self.compute_mesh()
+        self.report_time("Meshing Operations Completed")
+        self.add_kind_groups()
+        for el in self.members:
+            self.add_member_groups(el)
+        self.add_connection_groups()
+        self.add_connection_0d_elements()
+        relations = self.relations_by_connection()
+        self.add_stretch_groups(relations)
+        self.add_partial_line_groups(relations)
+        self.add_springs()
+        self.meshNodes = self.mesh.GetNodesId()
+        self.report_time("Mesh Groups Defined")
+        self.export_med()
+        print("ALL Operations Completed in %g sec" % (self.step_time - self.start_time))
+
+    def report_time(self, step):
+        """Prints the time the step took, from the end of the step before."""
+        now = time.time()
+        print("%s in %g sec" % (step, now - self.step_time))
+        self.step_time = now
+
+    def read_data(self):
+        """Reads the members and the connections, and indexes the connections by their ref_id."""
+        self.members = data["members"]
+        self.connections = data["connections"]
+        # Filled again with the members' relations as their shapes are made, which numbers the eccentric ones.
+        for conn in self.connections:
+            conn["related_members"] = []
+        self.by_ref = {}
+        for conn in self.connections:
+            self.by_ref.setdefault(conn["ref_id"], conn)
+
+    def start_salome(self):
+        """Starts Salome in this process, with its study."""
+        self.NEW_SALOME = int(salome_version.getVersion()[0]) >= 9
+        salome.standalone()
+        salome.salome_init()
+
+    def start_geometry(self):
+        """Starts the geometry builder, and publishes the origin and the global axes in the study."""
+        # Salome's modules are imported once it has started, as its own scripts do.
+        from salome.geom import geomBuilder
+
+        # Loads the geometry module in Salome's window, where the script runs in one.
+        salome.ImportComponentGUI("GEOM")
+        self.geompy = geomBuilder.New() if self.NEW_SALOME else geomBuilder.New(salome.myStudy)
+        axes = {
+            "O": self.geompy.MakeVertex(0, 0, 0),
+            "OX": self.geompy.MakeVectorDXDYDZ(1, 0, 0),
+            "OY": self.geompy.MakeVectorDXDYDZ(0, 1, 0),
+            "OZ": self.geompy.MakeVectorDXDYDZ(0, 0, 1),
+        }
+        for name, shape in axes.items():
+            self.geompy.addToStudy(shape, name)
+
+    def make_member_shapes(self, el):
+        """Makes the member's shape and its parts on its connections, partitioned together so that they share their
+        nodes, and the rigid links of its eccentric relations."""
+        el["elemObj"] = self.makeObject(el["geometry"], el["geometry_type"])
+        el["connObjs"] = [None for _ in el["connections"]]
+        el["linkObjs"] = [None for _ in el["connections"]]
+        el["linkPointObjs"] = [[None, None] for _ in el["connections"]]
+        for j, rel in enumerate(el["connections"]):
+            self.make_relation_shapes(el, j, rel)
+        splits = [
+            self.makePoint(point)
+            for rel in el["connections"]
+            if not rel["eccentricity"]
+            for point in split_points.get(rel["related_connection"], [])
+        ]
+        el["partObj"] = self.makePartition([el["elemObj"]] + el["connObjs"] + splits, el["geometry_type"])
+        el["elemObj"] = self.geompy.GetInPlace(el["partObj"], el["elemObj"], True)
+        el["connObjs"] = [self.geompy.GetInPlace(el["partObj"], shape, True) for shape in el["connObjs"]]
+
+    def make_relation_shapes(self, el, j, rel):
+        """Makes the shapes of the member's j-th relation: its part on the connection, or for an eccentric relation
+        to a point connection, the point on the member and the rigid link to the connection."""
+        conn = self.by_ref[rel["related_connection"]]
+        if rel["eccentricity"]:
+            rel["index"] = len(conn["related_members"]) + 1
+        conn["related_members"].append(rel)
+        if not rel["eccentricity"]:
+            el["connObjs"][j] = self.part_on_connection(el, conn)
+        elif conn["geometry_type"] == "Vertex":
+            self.make_rigid_link(el, j, rel, conn)
+        else:
+            print("Eccentricity defined for a %s geometry_type" % conn["geometry_type"])
+
+    def part_on_connection(self, el, conn):
+        """The shape of the member's part on a connection it is related to without eccentricity."""
+        shape = self.makeObject(conn["geometry"], conn["geometry_type"])
+        if el["geometry_type"] == "Edge" and conn["geometry_type"] == "Face":
+            # A curve member's part on a surface connection is the stretch of its line on the surface.
+            return self.geompy.MakeCommon(el["elemObj"], shape, theFuzzyParam=tolerance)
+        if conn["geometry_type"] == "Edge":
+            # A member's part on a curve connection is where the member meets its line: the stretch of the line on
+            # the member, or the point where they cross.
+            return self.geompy.MakeSection(el["elemObj"], shape, theFuzzyParam=tolerance)
+        return shape
+
+    def make_rigid_link(self, el, j, rel, conn):
+        """Makes the point on the member of its j-th relation, eccentric to a point connection, and the rigid link
+        from that point to the connection's, with its two ends."""
+        point, end = rel["eccentricity"]["point_on_member"], conn["geometry"]
+        el["connObjs"][j] = self.makePoint(point)
+        el["linkPointObjs"][j][0] = self.makePoint(point)
+        el["linkPointObjs"][j][1] = self.makePoint(end)
+        el["linkObjs"][j] = self.geompy.MakeLineTwoPnt(el["linkPointObjs"][j][0], el["linkPointObjs"][j][1])
+
+    def make_connection_shapes(self):
+        """Makes each connection's shape, a curve connection's split at the points inside it."""
+        for conn in self.connections:
+            conn["connObj"] = self.makeObject(conn["geometry"], conn["geometry_type"])
+            if conn["ref_id"] in split_points:
+                points = [self.makePoint(point) for point in split_points[conn["ref_id"]]]
+                conn["connObj"] = self.makePartition([conn["connObj"]] + points, "Edge")
+
+    def rigid_links(self):
+        """The rigid links of the members' eccentric relations."""
+        return [link for el in self.members for link in el["linkObjs"] if link]
+
+    def make_compound(self):
+        """Makes the compound that is meshed: the members' partitions, the rigid links, and the point and curve
+        connections."""
+        shapes = [el["partObj"] for el in self.members] + self.rigid_links()
+        # A surface connection holds the nodes of its members inside it (scriptCodeAster), and has no mesh of its own.
+        shapes += [conn["connObj"] for conn in self.connections if conn["geometry_type"] != "Face"]
+        self.compound = self.geompy.MakeCompound(shapes)
+        self.geompy.addToStudy(self.compound, "bldComp")
+
+    def publish_member_parts(self):
+        """Publishes in the study each member, and its parts on its connections, under its partition, and each
+        connection under its own shape."""
+        for el in self.members:
+            self.geompy.addToStudyInFather(el["partObj"], el["elemObj"], self.getGroupName(el["ref_id"]))
+            for j, rel in enumerate(el["connections"]):
+                self.geompy.addToStudyInFather(el["partObj"], el["connObjs"][j], self.relation_name(el, rel))
+        for conn in self.connections:
+            self.geompy.addToStudyInFather(conn["connObj"], conn["connObj"], self.getGroupName(conn["ref_id"]))
+
+    def add_kind_shapes(self):
+        """Publishes under the compound the shapes of all curve members, all rigid links and all surface members,
+        those the model has, and keeps them by name for their mesh groups."""
+        kinds = {
+            "CurveMembers": [el["elemObj"] for el in self.members if el["geometry_type"] == "Edge"],
+            "RigidLinks": self.rigid_links(),
+            "SurfaceMembers": [el["elemObj"] for el in self.members if el["geometry_type"] == "Face"],
+        }
+        self.kind_shapes = {}
+        for name, shapes in kinds.items():
+            if shapes:
+                shape = self.geompy.GetInPlace(self.compound, self.geompy.MakeCompound(shapes), True)
+                self.geompy.addToStudyInFather(self.compound, shape, name)
+                self.kind_shapes[name] = shape
+
+    def publish_in_compound(self):
+        """Publishes under the compound the shapes the mesh groups are made on: each member, its parts on its
+        connections, its rigid links and their ends, and each point and curve connection."""
+        for el in self.members:
+            self.geompy.addToStudyInFather(self.compound, el["elemObj"], self.getGroupName(el["ref_id"]))
+            for j, rel in enumerate(el["connections"]):
+                self.geompy.addToStudyInFather(self.compound, el["connObjs"][j], self.relation_name(el, rel))
+                if rel["eccentricity"]:
+                    link = self.relation_name(el, rel, "_1DR_")
+                    member_end, connection_end = self.link_end_names(el, rel)
+                    self.geompy.addToStudyInFather(self.compound, el["linkObjs"][j], link)
+                    self.geompy.addToStudyInFather(self.compound, el["linkPointObjs"][j][0], member_end)
+                    self.geompy.addToStudyInFather(self.compound, el["linkPointObjs"][j][1], connection_end)
+        for conn in self.connections:
+            if conn["geometry_type"] != "Face":
+                self.geompy.addToStudyInFather(self.compound, conn["connObj"], self.getGroupName(conn["ref_id"]))
+
+    def compute_mesh(self):
+        """Meshes the compound: segments of mesh_size along the edges and, where there are surface members,
+        triangles and quadrangles of mesh_size down to a fifth of it on the faces."""
+        from salome.smesh import smeshBuilder
+
+        print("Defining Mesh Components")
+        self.smesh = smeshBuilder.New() if self.NEW_SALOME else smeshBuilder.New(salome.myStudy)
+        self.mesh = self.smesh.Mesh(self.compound)
+        segments = self.mesh.Segment()
+        local_length = segments.LocalLength(self.mesh_size, None, self.tolLoc)
+        surfaces = any(el["geometry_type"] == "Face" for el in self.members)
+        if surfaces:
+            faces = self.mesh.Triangle(algo=smeshBuilder.NETGEN_2D)
+            parameters = faces.Parameters()
+            parameters.SetMaxSize(self.mesh_size)
+            parameters.SetOptimize(1)
+            parameters.SetFineness(2)
+            parameters.SetMinSize(self.mesh_size / 5.0)
+            parameters.SetUseSurfaceCurvature(1)
+            parameters.SetQuadAllowed(1)
+            parameters.SetSecondOrder(0)
+            parameters.SetFuseEdges(254)
+        self.mesh.Compute()
+        self.smesh.SetName(segments.GetAlgorithm(), "Regular_1D")
+        self.smesh.SetName(local_length, "Local_Length_1")
+        if surfaces:
+            self.smesh.SetName(faces.GetAlgorithm(), "NETGEN2D_ONLY")
+            self.smesh.SetName(parameters, "NETGEN2D_Pars")
+        self.smesh.SetName(self.mesh.GetMesh(), "{{ mesh_name }}")
+
+    def group_on_shape(self, shape, name, kind):
+        """The new mesh group, under the name, of the elements or the nodes of the kind on the shape."""
+        group = self.mesh.GroupOnGeom(shape, name, kind)
+        self.smesh.SetName(group, name)
+        return group
+
+    def new_group(self, kind, name):
+        """A new empty mesh group, under the name, of elements or nodes of the kind."""
+        group = self.mesh.CreateEmptyGroup(kind, name)
+        self.smesh.SetName(group, name)
+        return group
+
+    def add_kind_groups(self):
+        """Adds the mesh groups of all curve members, all rigid links and all surface members."""
+        import SMESH
+
+        kinds = {"CurveMembers": SMESH.EDGE, "RigidLinks": SMESH.EDGE, "SurfaceMembers": SMESH.FACE}
+        for name, shape in self.kind_shapes.items():
+            self.group_on_shape(shape, name, kinds[name])
+
+    def add_member_groups(self, el):
+        """Adds the mesh group of the member's elements and the groups of each of its relations."""
+        import SMESH
+
+        kind = {"Edge": SMESH.EDGE, "Face": SMESH.FACE}[el["geometry_type"]]
+        self.group_on_shape(el["elemObj"], self.getGroupName(el["ref_id"]), kind)
+        for j, rel in enumerate(el["connections"]):
+            self.add_relation_groups(el, j, rel)
+
+    def add_relation_groups(self, el, j, rel):
+        """Adds the mesh group of the member's nodes on the connection of its j-th relation and, for an eccentric
+        relation, the groups of the rigid link's elements and of its two ends; keeps their node numbers for the
+        springs."""
+        import SMESH
+
+        group = self.group_on_shape(el["connObjs"][j], self.relation_name(el, rel), SMESH.NODE)
+        rel["node"] = (self.mesh.GetIDSource(group.GetNodeIDs(), SMESH.NODE)).GetIDs()[0]
+        rel["nodes"] = list(group.GetNodeIDs())
+        if not rel["eccentricity"]:
+            return
+        member_end, connection_end = self.link_end_names(el, rel)
+        self.group_on_shape(el["linkObjs"][j], self.relation_name(el, rel, "_1DR_"), SMESH.EDGE)
+        group = self.group_on_shape(el["linkPointObjs"][j][0], member_end, SMESH.NODE)
+        rel["eccNode"] = (self.mesh.GetIDSource(group.GetNodeIDs(), SMESH.NODE)).GetIDs()[0]
+        self.group_on_shape(el["linkPointObjs"][j][1], connection_end, SMESH.NODE)
+
+    def add_connection_groups(self):
+        """Adds the node group of each point and curve connection, and the element group of each curve connection;
+        keeps their node numbers. A surface connection has no nodes of its own."""
+        import SMESH
+
+        for conn in self.connections:
+            if conn["geometry_type"] == "Face":
+                conn["nodes"] = []
+                continue
+            name = self.getGroupName(conn["ref_id"])
+            group = self.group_on_shape(conn["connObj"], name, SMESH.NODE)
+            nodes = self.mesh.GetIDSource(group.GetNodeIDs(), SMESH.NODE)
+            conn["nodes"] = list(nodes.GetIDs())
+            if conn["geometry_type"] == "Vertex":
+                conn["node"] = nodes.GetIDs()[0]
+            if conn["geometry_type"] == "Edge":
+                self.group_on_shape(conn["connObj"], name, SMESH.EDGE)
+
+    def add_connection_0d_elements(self):
+        """Adds a 0D element on every connection node, and each point and curve connection's group of the 0D
+        elements on its nodes."""
+        import SMESH
+
+        # In one operation, as the editor's cost per call grows with the mesh.
+        all_nodes = sorted({node for conn in self.connections for node in conn["nodes"]})
+        if all_nodes:
+            self.mesh.Add0DElementsToAllNodes(self.mesh.GetIDSource(all_nodes, SMESH.NODE))
+        for conn in self.connections:
+            if conn["geometry_type"] == "Face":
+                continue
+            elements = [e for node in conn["nodes"] for e in self.mesh.GetNodeInverseElements(node, SMESH.ELEM0D)]
+            name = self.getGroupName(conn["ref_id"] + "_0D")
+            self.smesh.SetName(self.mesh.MakeGroupByIds(name, SMESH.ELEM0D, elements), name)
+
+    def relations_by_connection(self):
+        """The members' relations without eccentricity, by the ref_id of their connection."""
+        relations = {}
+        for el in self.members:
+            for rel in el["connections"]:
+                if not rel["eccentricity"]:
+                    relations.setdefault(rel["related_connection"], []).append(rel)
+        return relations
+
+    def add_stretch_groups(self, relations):
+        """Adds, under each stretch's name, the group of the nodes strictly inside the stretch where curve
+        connections overlap, of their lines and of their members' edges: a relation repeated along the stretch is
+        left out on them."""
+        import SMESH
+
+        for stretch in stretches:
+            candidates = set()
+            for ref in stretch["connections"]:
+                candidates.update(self.by_ref[ref]["nodes"])
+                for rel in relations.get(ref, []):
+                    candidates.update(rel["nodes"])
+            inside = self.nodes_inside(stretch, candidates)
+            if inside:
+                self.new_group(SMESH.NODE, stretch["name"]).Add(inside)
+
+    def nodes_inside(self, stretch, nodes):
+        """The nodes, in order, within the stretch's tolerance of its line and farther than it from both its ends."""
+        a, b = np.array(stretch["a"]), np.array(stretch["b"])
+        ab = b - a
+        length = float(np.linalg.norm(ab))
+        tol = stretch["tolerance"]
+        inside = []
+        for node in sorted(nodes):
+            p = np.array(self.mesh.GetNodeXYZ(node))
+            t = float(np.dot(p - a, ab) / np.dot(ab, ab))
+            if t * length > tol and (1 - t) * length > tol and np.linalg.norm(a + t * ab - p) <= tol:
+                inside.append(node)
+        return inside
+
+    def coordinates(self, nodes):
+        """The coordinates of the nodes, a row each."""
+        return np.array([self.mesh.GetNodeXYZ(int(node)) for node in nodes], dtype=float).reshape(-1, 3)
+
+    def add_partial_line_groups(self, relations):
+        """Adds, for each member that may meet only part of a curve connection's line, the group of the line's nodes
+        where the member has nodes of its own, to pair with them."""
+        import SMESH
+
+        for ref, partial in partial_lines.items():
+            nodes = np.array(self.by_ref[ref]["nodes"], dtype=int)
+            xyz = self.coordinates(nodes)
+            for rel in relations.get(ref, []):
+                if rel["relating_member"] not in partial:
+                    continue
+                own = self.coordinates(rel["nodes"])
+                near = np.array(
+                    [len(own) > 0 and np.linalg.norm(own - p, axis=1).min() <= tolerance for p in xyz], dtype=bool
+                )
+                name = self.getGroupName(ref) + "_1DC_" + self.getGroupName(rel["relating_member"])
+                self.new_group(SMESH.NODE, name).Add([int(node) for node in nodes[near]])
+
+    def add_springs(self):
+        """Adds the 1D SEG2 spring elements of the members' relations to point connections, and to curve connections
+        with springs."""
+        for el in self.members:
+            for rel in el["connections"]:
+                conn = self.by_ref[rel["related_connection"]]
+                if conn["geometry_type"] == "Vertex":
+                    self.add_point_spring(el, rel, conn)
+                condition = rel["appliedCondition"] or {}
+                if conn["geometry_type"] == "Edge" and any(isinstance(v, float) and v > 0 for v in condition.values()):
+                    self.add_line_springs(el, rel, conn)
+
+    def add_point_spring(self, el, rel, conn):
+        """Adds the spring segment of a member's relation to a point connection: from the connection's node, or for
+        an eccentric relation from the rigid link's end on the member, to the member's node."""
+        import SMESH
+
+        group = self.new_group(SMESH.EDGE, self.relation_name(el, rel, "_1DS_"))
+        start = rel["eccNode"] if rel["eccentricity"] else conn["node"]
+        group.Add([self.mesh.AddEdge([start, rel["node"]])])
+
+    def add_line_springs(self, el, rel, conn):
+        """Adds the springs of a curve connection to a member: a zero-length segment from each connection node to the
+        member node at the same place. The line and the member are meshed apart, so a node of each inside a stretch
+        can lie a rounding error apart, as at 0.43 m along a beam meshed in segments of 0.43 m; such a member node is
+        moved onto the connection node, as Code_Aster refuses the spring's orientation on a segment of any length
+        (MODELISA_90)."""
+        import SMESH
+
+        name = self.relation_name(el, rel, "_1DS_")
+        group = self.new_group(SMESH.EDGE, name)
+        places = {n: self.mesh.GetNodeXYZ(n) for n in conn["nodes"]}
+        segments = []
+        for node in rel["nodes"]:
+            xyz = self.mesh.GetNodeXYZ(node)
+            distance, nearest = min((sum((a - b) ** 2 for a, b in zip(places[n], xyz)) ** 0.5, n) for n in places)
+            if distance > tolerance:
+                print(f"NOTE: node {node} of {name} is {distance} from the nearest connection node")
+            elif distance > 0.0:
+                self.mesh.MoveNode(node, *places[nearest])
+            segments.append(self.mesh.AddEdge([nearest, node]))
+        group.Add(segments)
+
+    def export_med(self):
+        """Writes the mesh to the MED file. A failed export raises with its cause, and the run reports the missing
+        mesh."""
+        # MED 4.0 (minor=40), as Code_Aster 17.4 reads up to MED 4.2 and Salome 9.16 writes MED 6.0 by default.
+        if self.NEW_SALOME:
+            self.mesh.ExportMED(
+                self.medFilename,
+                auto_groups=0,
+                minor=40,
+                overwrite=1,
+                meshPart=None,
+                autoDimension=0,
+            )
+        else:
+            import SMESH
+
+            self.mesh.ExportMED(self.medFilename, 0, SMESH.MED_V2_2, 1, None, 0)
+
+
+model = MODEL()
+
+if salome.sg.hasDesktop():
+    if model.NEW_SALOME:
+        salome.sg.updateObjBrowser()
+    else:
+        salome.sg.updateObjBrowser(1)

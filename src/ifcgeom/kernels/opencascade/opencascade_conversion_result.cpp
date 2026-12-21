@@ -164,7 +164,7 @@ void ifcopenshell::geom::open_cascade_shape::triangulate(ifcopenshell::geom::set
 						if (rotation_matrix) {
 							normal = gp_Dir(normal_direction.XYZ() * *rotation_matrix);
 						} else {
-							normal = normal_direction;
+							normal = gp_Dir(normal_direction);
 						}
 					} else {
 						opencascade::handle<Geom_Surface> surf = BRep_Tool::Surface(face);

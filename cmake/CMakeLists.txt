@@ -103,6 +103,7 @@ option(NO_WARN "Disable all warnings" OFF)
 option(CREATE_BUNDLE "Copy .so files and don't create RPATHS or SOVERSION symlinks" OFF)
 
 option(BUILD_IFCGEOM "Build IfcGeom." ON)
+option(USE_MAPPING_PCH "Use precompiled headers for schema geometry mapping targets." ON)
 option(BUILD_IFCAPI "Build the generated low-level C API." OFF)
 option(IFCAPI_REGENERATE_BINDINGS "Regenerate the C API during the build." OFF)
 if(IFCAPI_REGENERATE_BINDINGS AND NOT BUILD_IFCAPI)
@@ -120,7 +121,8 @@ option(BUILD_BONSAIVIEWER "Build Bonsai Viewer" OFF) # Requires Qt6 + OpenGL 4.5
 option(BUILD_IFCOPENSHELL_PARSE_TESTS "Build C++ unit tests for IfcParse (fetches Catch2 v3)" OFF)
 option(BUILD_IFCOPENSHELL_GEOMETRY_TESTS "Build C++ unit tests for IfcGeom (fetches Catch2 v3)" OFF)
 option(BUILD_BONSAIVIEWER_TESTS "Build unit tests for Bonsai Viewer core (fetches Catch2 v3)" OFF)
-option(BUILD_BONSAIVIEWER_WGPU "Build the experimental wgpu backend (fetches wgpu-native binary release)" OFF)
+option(BUILD_BONSAIVIEWER_WGPU "Build the experimental wgpu backend" OFF)
+option(USE_SYSTEM_WGPU_NATIVE "Use system wgpu-native (found with pkg-config) instead of fetching a prebuilt release." OFF)
 # IfcViewer (the GL static lib) now links against IfcViewerWgpu because
 # SceneLoader drives the wgpu viewport. Auto-enable the wgpu subproject
 # whenever BUILD_BONSAIVIEWER is on so the link target exists.
@@ -379,10 +381,6 @@ if(USD_SUPPORT)
     find_package(USD REQUIRED)
 endif(USD_SUPPORT)
 
-# 1.5.5 is the version shipped with Ubuntu 24.04.
-# Not referencing the zstd/RocksDB versions from 22.04 as they lack CMake configs.
-set(ZSTD_MIN_VERSION 1.5.5)
-
 if(BUILD_BONSAIVIEWER AND NOT WITH_ZSTD)
     message(STATUS "BUILD_BONSAIVIEWER requires zstd, enabling WITH_ZSTD.")
     set(WITH_ZSTD ON)
@@ -408,29 +406,32 @@ if (WITH_ROCKSDB)
     # RocksDBConfigVersion.cmake only accepts a compatible version within the same major version.
     check_min_version(RocksDB "${RocksDB_VERSION}" "${ROCKSDB_MIN_VERSION}")
     add_library(IFCOPENSHELL_RocksDB INTERFACE)
-    set(IFCOPENSHELL_ROCKSDB_TARGET IFCOPENSHELL_RocksDB)
+    set(IFCOPENSHELL_ROCKSDB_TARGETS IFCOPENSHELL_RocksDB)
     set(ROCKSDB_LIBRARIES "IFCOPENSHELL_RocksDB")
     target_compile_definitions(IFCOPENSHELL_RocksDB INTERFACE IFOPSH_WITH_ROCKSDB)
     set(SWIG_DEFINES ${SWIG_DEFINES} -DIFOPSH_WITH_ROCKSDB)
     # See https://github.com/facebook/rocksdb/issues/981.
+    set(ROCKSDB_LIBRARY_TYPE "")
     if(TARGET RocksDB::rocksdb)
         set(IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET RocksDB::rocksdb)
+        set(ROCKSDB_LIBRARY_TYPE "STATIC")
+    # rocksdb provides no way to disable static build, unless patching the source cmake files
+    # So in practice shared rocksdb is only reachable on systems that did the patching,
+    # e.g. rocksdb package on Fedora.
     elseif(TARGET RocksDB::rocksdb-shared)
         set(IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET RocksDB::rocksdb-shared)
+        set(ROCKSDB_LIBRARY_TYPE "SHARED")
     else()
         message(FATAL_ERROR "RocksDB found but neither RocksDB::rocksdb nor RocksDB::rocksdb-shared target exists")
     endif()
     avoid_debug_imported_config_fallback(${IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET})
     target_link_libraries(IFCOPENSHELL_RocksDB INTERFACE ${IFCOPENSHELL_ROCKSDB_IMPORTED_TARGET})
 
-    if (WITH_ZSTD)
-        # @todo do we actually need the zstd include dir or rather just pass
-        # the libzstd.a along with the rocksdb library when needed and feature
-        # detect based on rocksdb API?
-        # Same exact-major-version caveat as RocksDB above.
-        find_package(zstd CONFIG REQUIRED)
-        message(STATUS "zstd: found at '${zstd_DIR}'.")
-        check_min_version(zstd "${zstd_VERSION}" "${ZSTD_MIN_VERSION}")
+    # In ifcparse we just check zstd support on rocksdb and don't use zstd itself directly.
+    # So zstd is only needed when rocksdb is static, otherwise it's already compiled into rocksdb.
+    if (WITH_ZSTD AND ROCKSDB_LIBRARY_TYPE STREQUAL "STATIC")
+        find_package(IFCOPENSHELL_ZSTD REQUIRED)
+        list(APPEND IFCOPENSHELL_ROCKSDB_TARGETS IFCOPENSHELL_ZSTD)
     endif()
 
     install(TARGETS IFCOPENSHELL_RocksDB EXPORT ${IFCOPENSHELL_EXPORT_TARGETS})
@@ -792,18 +793,28 @@ if(BUILD_IFCPYTHON OR BUILD_IFCAPI)
     add_subdirectory(../src/ifcwrap ifcwrap)
 endif()
 
+# WebAssembly can only round to nearest, so fesetround has no effect. CGAL then
+# widens each interval with nextafter. The wasm CGAL kernels:
+if(WASM_BUILD AND WITH_CGAL)
+    foreach(cgal_target geometry_kernel_cgal geometry_kernel_cgal_simple)
+        if(TARGET ${cgal_target})
+            target_compile_definitions(${cgal_target} PRIVATE CGAL_ALWAYS_ROUND_TO_NEAREST)
+        endif()
+    endforeach()
+endif()
+
 if(BUILD_IFCGEOM)
     # install(FILES ${IFCGEOM_H_FILES}
     #     DESTINATION ${INCLUDEDIR}/ifcgeom
     # )
 
-    file(GLOB SERIALIZATION_H_FILES ../src/ifcgeom/serialization/*.h)
+    file(GLOB SERIALIZATION_H_FILES CONFIGURE_DEPENDS ../src/ifcgeom/serialization/*.h)
     install(FILES ${SERIALIZATION_H_FILES}
         DESTINATION ${INCLUDEDIR}/ifcgeom/serialization
     )
 
     foreach(kernel ${GEOMETRY_KERNELS})
-        file(GLOB IFCGEOM_H_FILES ../src/ifcgeom/kernels/${kernel}/*.h)
+        file(GLOB IFCGEOM_H_FILES CONFIGURE_DEPENDS ../src/ifcgeom/kernels/${kernel}/*.h)
          install(FILES ${IFCGEOM_H_FILES}
             DESTINATION ${INCLUDEDIR}/ifcgeom/kernels/${kernel}
         )

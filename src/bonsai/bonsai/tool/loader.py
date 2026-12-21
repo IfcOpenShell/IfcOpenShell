@@ -1043,14 +1043,7 @@ class Loader(bonsai.core.tool.Loader):
         if props.has_blender_offset:
             if oprops.blender_offset_type == "NONE":
                 oprops.blender_offset_type = "OBJECT_PLACEMENT"
-            matrix = ifcopenshell.util.geolocation.global2local(
-                matrix,
-                float(props.blender_offset_x) * cls.unit_scale,
-                float(props.blender_offset_y) * cls.unit_scale,
-                float(props.blender_offset_z) * cls.unit_scale,
-                float(props.blender_x_axis_abscissa),
-                float(props.blender_x_axis_ordinate),
-            )
+            matrix = tool.Georeference.apply_blender_offset(matrix, unit_scale=cls.unit_scale)
         return Matrix(matrix.tolist())
 
     @classmethod

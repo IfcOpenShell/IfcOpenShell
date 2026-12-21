@@ -46,7 +46,7 @@ jobs:
           persist-credentials: true
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install Dependencies
         run: |
@@ -80,7 +80,7 @@ jobs:
           uv run ../nix/cache_dependencies.py unpack
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@v1.2.24
+        uses: hendrikmuhs/ccache-action@v1.2.28
         with:
           key: mac-${{ matrix.arch }}
           # If we drop cross-compilation:
@@ -148,7 +148,7 @@ jobs:
           uv run test/package/run_against_package.py ${{ matrix.test_args }} "$HOME/output"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6.3.0
+        uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           aws-access-key-id: ${{ secrets.AWS_UPLOAD_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_UPLOAD_SECRET_ACCESS_KEY }}

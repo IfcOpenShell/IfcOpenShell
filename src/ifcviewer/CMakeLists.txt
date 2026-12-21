@@ -32,13 +32,21 @@ endif()
 # everywhere a 4x4 transform shows up. Header-only, works under Emscripten.
 find_package(Eigen3 ${EIGEN_MIN_VERSION} REQUIRED)
 
-# wgpu-native — fetched as a pre-built binary release from upstream.
+# wgpu-native — fetched as a pre-built binary release from upstream, or
+# found with pkg-config if USE_SYSTEM_WGPU_NATIVE is enabled.
 # Under Emscripten this whole block is skipped; the web build links
 # against Dawn's webgpu.h via the emdawnwebgpu port instead. The
 # `wgpu_native` link target is created as an INTERFACE in that branch
 # (see the end of this block) so consumers' target_link_libraries lines
 # work uniformly.
-if(NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN AND USE_SYSTEM_WGPU_NATIVE)
+    if(WIN32)
+        message(FATAL_ERROR "USE_SYSTEM_WGPU_NATIVE is not supported on Windows.")
+    endif()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WGPU_NATIVE REQUIRED IMPORTED_TARGET GLOBAL wgpu-native)
+    add_library(wgpu_native ALIAS PkgConfig::WGPU_NATIVE)
+elseif(NOT EMSCRIPTEN)
 # Pin the version with WGPU_NATIVE_VERSION; bump to pull a newer release.
 set(WGPU_NATIVE_VERSION "v29.0.0.0" CACHE STRING "wgpu-native release tag")
 
@@ -250,8 +258,8 @@ if(EMSCRIPTEN)
     target_sources(IfcViewerCore PRIVATE ${ZSTD_DEC_SRC})
     target_include_directories(IfcViewerCore PRIVATE ${ZSTD_DEC_DIR})
 else()
-    find_package(zstd ${ZSTD_MIN_VERSION} CONFIG REQUIRED)
-    target_link_libraries(IfcViewerCore PUBLIC zstd::libzstd_static)
+    find_package(IFCOPENSHELL_ZSTD REQUIRED)
+    target_link_libraries(IfcViewerCore PUBLIC IFCOPENSHELL_ZSTD)
 endif()
 install(TARGETS IfcViewerCore EXPORT ${IFCOPENSHELL_EXPORT_TARGETS})
 
@@ -259,8 +267,8 @@ install(TARGETS IfcViewerCore EXPORT ${IFCOPENSHELL_EXPORT_TARGETS})
 # directory NOT already pulled into IfcViewerCore above. Desktop-only;
 # Emscripten builds consume IfcViewerCore directly via src/ifcviewer-web.
 if(NOT EMSCRIPTEN)
-file(GLOB _ifcviewer_all_cpp ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
-file(GLOB _ifcviewer_all_h   ${CMAKE_CURRENT_SOURCE_DIR}/*.h)
+file(GLOB _ifcviewer_all_cpp CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+file(GLOB _ifcviewer_all_h CONFIGURE_DEPENDS   ${CMAKE_CURRENT_SOURCE_DIR}/*.h)
 set(IFCVIEWER_FILES ${_ifcviewer_all_cpp} ${_ifcviewer_all_h})
 list(REMOVE_ITEM IFCVIEWER_FILES ${IFCVIEWER_CORE_SOURCES} ${IFCVIEWER_CORE_HEADERS})
 
@@ -342,7 +350,9 @@ install(FILES ${IFCVIEWER_H_FILES}
 # INSTALL_RPATH is set to @executable_path/../Frameworks — together
 # they resolve at launch without depending on macdeployqt to follow
 # non-Qt @rpath references.
-if(WIN32)
+if(USE_SYSTEM_WGPU_NATIVE)
+    # Nothing to install, system wgpu-native is installed by its own package.
+elseif(WIN32)
     install(FILES "${wgpu_native_SOURCE_DIR}/lib/${_wgpu_runtime}" DESTINATION bin)
 elseif(APPLE AND BUILD_BONSAIVIEWER)
     install(FILES "${wgpu_native_SOURCE_DIR}/lib/${_wgpu_lib}"

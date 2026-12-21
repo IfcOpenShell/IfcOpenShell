@@ -1,5 +1,5 @@
-file(GLOB PLUGIN_H_FILES *.h)
-file(GLOB PLUGIN_CPP_FILES *.cpp)
+file(GLOB PLUGIN_H_FILES CONFIGURE_DEPENDS *.h)
+file(GLOB PLUGIN_CPP_FILES CONFIGURE_DEPENDS *.cpp)
 
 add_library(plugin ${PLUGIN_CPP_FILES} ${PLUGIN_H_FILES})
 set_target_properties(plugin PROPERTIES

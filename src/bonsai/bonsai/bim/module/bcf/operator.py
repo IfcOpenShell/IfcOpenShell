@@ -35,8 +35,6 @@ import bcf.v3.topic
 import bcf.v3.visinfo
 import bpy
 import ifcopenshell
-import ifcopenshell.util.geolocation
-import ifcopenshell.util.unit
 import numpy as np
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Matrix, Vector
@@ -1321,17 +1319,7 @@ class ActivateBcfViewpoint(bpy.types.Operator):
                 [0, 0, 0, 1],
             )
         )
-        props = tool.Georeference.get_georeference_props()
-        if props.has_blender_offset:
-            unit_scale = ifcopenshell.util.unit.calculate_unit_scale(self.file)
-            matrix = ifcopenshell.util.geolocation.global2local(
-                matrix,
-                float(props.blender_offset_x) * unit_scale,
-                float(props.blender_offset_y) * unit_scale,
-                float(props.blender_offset_z) * unit_scale,
-                float(props.blender_x_axis_abscissa),
-                float(props.blender_x_axis_ordinate),
-            )
+        matrix = tool.Georeference.apply_blender_offset(matrix)
         obj.matrix_world = Matrix(matrix.tolist())
 
     def set_viewpoint_components(

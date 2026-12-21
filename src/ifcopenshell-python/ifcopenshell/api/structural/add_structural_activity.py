@@ -54,7 +54,9 @@ def add_structural_activity(
         direction (PROJECTED_LENGTH), as snow on a rafter or a pitched roof
         is given per horizontal length or plan area, or per true length or
         area (TRUE_LENGTH). IFC allows PROJECTED_LENGTH only in global
-        coordinates. None leaves it unset, which is read as TRUE_LENGTH.
+        coordinates. None leaves it unset, which is read as TRUE_LENGTH;
+        in IFC2X3, where a linear or planar action must have one, None gives
+        TRUE_LENGTH.
     :param applied_load: The IfcStructuralLoad that is applied in this
         activity.
     :param structural_member: The IfcStructuralMember that the load is
@@ -62,9 +64,13 @@ def add_structural_activity(
     :return: The newly created entity based on the ifc_class
     """
 
-    if projected_or_true is not None:
-        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(file.schema_identifier)
-        attributes = [a.name() for a in schema.declaration_by_name(ifc_class).all_attributes()]
+    schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(file.schema_identifier)
+    attributes = {a.name(): a for a in schema.declaration_by_name(ifc_class).all_attributes()}
+    if projected_or_true is None:
+        # IFC2X3 requires it on a linear or planar action: per true length or area, as unset is read in IFC4.
+        if "ProjectedOrTrue" in attributes and not attributes["ProjectedOrTrue"].optional():
+            projected_or_true = "TRUE_LENGTH"
+    else:
         if "ProjectedOrTrue" not in attributes:
             raise ValueError(f"{ifc_class} has no ProjectedOrTrue: only loads on curves and surfaces have")
         if projected_or_true == "PROJECTED_LENGTH" and global_or_local == "LOCAL_COORDS":

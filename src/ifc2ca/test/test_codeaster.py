@@ -1,0 +1,737 @@
+# Ifc2CA - IFC Code_Aster utility
+# Copyright (C) 2026 Ioannis P. Christovasilis <ipc@aethereng.com>
+#
+# This file is part of Ifc2CA.
+#
+# Ifc2CA is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Ifc2CA is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
+
+# This file was generated with the assistance of an AI coding tool.
+
+"""Models meshed with Salome and analysed with Code_Aster through ifc2ca, against reference values.
+
+These tests need Salome and a container image with Code_Aster, and are skipped without them:
+    IFC2CA_SALOME        the Salome launcher, for example C:/SALOME-9.13.0/salome, or
+    IFC2CA_SALOME_IMAGE  a container image with Salome, for example docker.io/simvia/salome:9.16.0
+    IFC2CA_IMAGE         a container image with Code_Aster, for example docker.io/simvia/code_aster:17.4.22
+    IFC2CA_LAUNCHER      the launcher in the image, run_aster (the default) or as_run
+Select them with -m codeaster, or leave them out with -m "not codeaster". Each takes from a few seconds to a
+minute.
+
+Each analysis checks that Code_Aster runs and that the reactions balance the applied loads: the reactions are
+read with Ifc2CA.read_results, support point by support point, and summed. The references are named with each test. The box's values were measured with
+Salome 9.13.0 and Code_Aster 17.3.2 on the same meshes; Code_Aster 17.4.22 gives them to within 1e-8. Another
+Salome may mesh differently and move them.
+"""
+
+import json
+import math
+import os
+from pathlib import Path
+
+import meshlane
+import numpy as np
+import pytest
+
+from ifc2ca import Ifc2CA, ca2ifc, results
+from ifc2ca.scriptCodeAster import CommandFileConstructor
+from ifc2ca.units import column_unit
+
+# A dependency of ifc2ca, taken this way as the repository's type check runs without it.
+h5py = pytest.importorskip("h5py")
+
+SALOME = os.environ.get("IFC2CA_SALOME")
+SALOME_IMAGE = os.environ.get("IFC2CA_SALOME_IMAGE")
+IMAGE = os.environ.get("IFC2CA_IMAGE")
+LAUNCHER = os.environ.get("IFC2CA_LAUNCHER", "run_aster")
+
+pytestmark = [
+    pytest.mark.codeaster,
+    pytest.mark.skipif(
+        not ((SALOME or SALOME_IMAGE) and IMAGE),
+        reason="needs Salome (IFC2CA_SALOME or IFC2CA_SALOME_IMAGE) and Code_Aster (IFC2CA_IMAGE)",
+    ),
+]
+
+
+class Analysis:
+    def __init__(self, data, rmed_path, rows):
+        self.data = data
+        result = meshlane.read(rmed_path, "med")
+        self.points = result.points
+        self.point_sets = result.point_sets
+        keys = ca2ifc.field_labels(result, "MODEL_DISP", len(data["load_cases"]))
+        self.displacements = [np.asarray(result.point_data[k]) for k in keys]
+        self.rows = rows
+        sums = results.totals(rows)
+        self.reactions = [sums[case["Name"]] for case in data["load_cases"]]
+
+    def largest(self, case, component):
+        """The displacement component of largest magnitude over all nodes, with its sign."""
+        values = self.displacements[case][:, component]
+        return float(values[np.argmax(np.abs(values))])
+
+    def nodes(self, group):
+        return np.asarray(self.point_sets[group])
+
+    def group(self, member, connection):
+        """The node group of a member along a connection, by their names."""
+        names = {item["Name"]: item["ref_id"] for item in self.data["members"] + self.data["connections"]}
+        constructor = CommandFileConstructor({})
+        return constructor.getGroupName(names[member]) + "_1DC_" + constructor.getGroupName(names[connection])
+
+
+def _project(ifc_file, folder, name):
+    """An Ifc2CA project of the file, written to the folder, set to mesh with the Salome these tests are given."""
+    path = folder / f"{name}.ifc"
+    ifc_file.write(str(path))
+    project = Ifc2CA(path)
+    if SALOME_IMAGE:
+        project.set_salome_image(SALOME_IMAGE)
+    else:
+        project.set_salome_path(SALOME)
+    return project
+
+
+def _analysis(project, model, mesh_size):
+    """Mesh the model at the size, run Code_Aster on the mesh and read the results."""
+    mesh = project.create_mesh(model, {"mesh_size": mesh_size})
+    assert Path(mesh["med_path"]).exists(), "Salome wrote no mesh"
+    paths = project.run_code_aster(mesh, "LoadCase", with_docker=True, docker_image=IMAGE, launcher=LAUNCHER)
+    data = json.loads((project.folder_path / f"Model_{model.id()}.json").read_text())
+    rows = project.read_results(
+        mesh, "LoadCase", ["Reactions", "Displacements", "SolutionEquilibrium", "LoadConversion"]
+    )
+    analysis = Analysis(data, project.folder_path / f"{mesh['name']}_LC.rmed", rows)
+    analysis.project, analysis.mesh, analysis.comm = project, mesh, Path(paths["comm_path"])
+    assert len(analysis.reactions) == len(data["load_cases"])
+    return analysis
+
+
+@pytest.fixture
+def analyse(tmp_path):
+    def run(ifc_file, name, mesh_size):
+        project = _project(ifc_file, tmp_path, name)
+        return _analysis(project, project.get_models()[0], mesh_size)
+
+    return run
+
+
+def assert_balanced(analysis, applied):
+    """The reactions are opposite to the applied loads, case by case, to a millionth of the load. The run's two
+    checks agree: the IFC's own load totals are the applied loads and Code_Aster received them (load conversion),
+    and its residual is within a millionth (solution equilibrium)."""
+    equilibrium = [row for row in analysis.rows if row["result"] == "SolutionEquilibrium"]
+    conversion = [row for row in analysis.rows if row["result"] == "LoadConversion"]
+    assert len(equilibrium) == len(conversion) == len(applied)
+    for reaction, load, row, converted in zip(analysis.reactions, applied, equilibrium, conversion):
+        load = np.array(load, dtype=float)
+        assert reaction == pytest.approx(-load, abs=1e-6 * np.linalg.norm(load))
+        assert [row[f"applied_{k}"] for k in ("FX", "FY", "FZ")] == pytest.approx(load, abs=1e-6 * np.linalg.norm(load))
+        assert row["relative_force"] < 1e-6 and row["relative_moment"] < 1e-6
+        assert [converted[f"ifc_{k}"] for k in ("FX", "FY", "FZ")] == pytest.approx(
+            load, abs=1e-9 * np.linalg.norm(load)
+        )
+        assert converted["relative_force"] < 1e-6 and converted["relative_moment"] < 1e-6
+
+
+# Regression snapshots of the box at a 0.5 m mesh (Salome 9.13.0, Code_Aster 17.3.2): the largest roof deflection
+# under LC1 (DZ) and the largest south wall deflection under LC2 (DY), in m. A change in them is a change in the
+# model ifc2ca writes or in the mesh. They are not verification:
+#   pp, ff, fp: first computed from the command file of the previous ifc2ca, which did not run, edited by hand to
+#       leave out one tie of each loop and to hold the joints' free rotations; this ifc2ca gives the same values
+#       for the box with one panel rigid to each joint, which leaves no rotation free.
+#   ps, fs: the same, with the support stiffness by length times each node's tributary length set by hand, by the
+#       same rule the code implements (0.5 m inside, 0.25 m at the ends). They show that ifc2ca writes the model
+#       intended, not that the rule is right. The tributary lengths are verified by closed forms below, in the
+#       wall settling on its base springs (q H / KZ) and the joint of the stacked walls opening (q h / k).
+BOX_REFERENCES = {
+    "pp": (-0.0009573973428183471, 8.131554070941617e-05),
+    "ff": (-0.0004886886853031803, 3.1548069043128e-05),
+    "fp": (-0.0005040702259335639, 5.8450648222922914e-05),
+    "ps": (-0.0009701575599178603, 4.524464502543928e-05),
+    "fs": (-0.0005025521808568235, 3.650158910305072e-05),
+}
+#
+# The roof centre deflection under LC1 from another method, an isogeometric Kirchhoff-Love shell analysis made
+# outside this repository, which it cannot reproduce: one patch per panel, converged from degree 10 to 14, panels
+# joined by merging their edge control points (pinned) or with a slope tie across the crease (fixed); the base held
+# in x, y and z, or clamped through the first interior row of control points. The 0.5 m mesh sits within 1.1 % of
+# it; the tolerance allows for the mesh, and the comparison is a sanity check of the model, not a verification.
+ISOGEOMETRIC = {"pp": -0.0009615, "fp": -0.0004993, "ff": -0.0004838}
+
+
+def _box_loads(shells):
+    return [
+        (0.0, 0.0, -shells.ROOF_PRESSURE * shells.BOX_X * shells.BOX_Y),
+        (0.0, shells.WALL_PRESSURE * shells.BOX_X * shells.BOX_H, 0.0),
+    ]
+
+
+@pytest.mark.parametrize("variant", ["pp", "ff", "fp", "ps", "fs", "js", "jr"])
+def test_the_box_runs_balances_and_deflects_as_measured(shells, analyse, variant):
+    analysis = analyse(shells.box(*shells.BOX_VARIANTS[variant]), f"box_{variant}", 0.5)
+    assert_balanced(analysis, _box_loads(shells))
+    roof, wall = analysis.largest(0, 2), analysis.largest(1, 1)
+    if variant in BOX_REFERENCES:
+        assert (roof, wall) == pytest.approx(BOX_REFERENCES[variant], rel=1e-6)
+    if variant in ISOGEOMETRIC:
+        assert roof == pytest.approx(ISOGEOMETRIC[variant], rel=0.015)
+    # jr and js are bracketed only. The scale of the springs between members, rotational and translational, is
+    # checked against closed forms by the two panels on a rotational spring and the stacked walls below.
+    if variant == "jr":
+        # Rotational springs on the joints: between fixed and pinned joints, on the same pinned supports.
+        assert BOX_REFERENCES["fp"][0] > roof > BOX_REFERENCES["pp"][0]
+    if variant == "js":
+        # Springs on every degree of freedom of the joints and the supports: softer than fixed throughout.
+        assert roof < BOX_REFERENCES["ff"][0]
+
+
+@pytest.mark.parametrize("variant", ["pp", "ff"])
+def test_the_box_meshed_coarser_than_its_joints_runs_and_balances(shells, analyse, variant):
+    """At a mesh size longer than every edge, each joint is one segment between two corners where joints meet,
+    and the ties written at the corners hold all its nodes: its own ties are left out, where Code_Aster would
+    refuse a tie of no node."""
+    analysis = analyse(shells.box(*shells.BOX_VARIANTS[variant]), f"box_coarse_{variant}", 7.0)
+    assert_balanced(analysis, _box_loads(shells))
+
+
+@pytest.mark.parametrize(
+    "joint, support, limit",
+    [
+        ("rotspring:1e14", "pinned", "fp"),
+        ("rotspring:1e-3", "pinned", "pp"),
+        ("spring:1e14:1e14", "spring:1e14:1e14", "ff"),
+        ("pinned", "spring:1e14:0", "pp"),  # sprung in translation only: pinned
+    ],
+)
+def test_box_springs_reach_their_limits(shells, analyse, joint, support, limit):
+    """Very stiff springs act as ties and very soft ones as releases: the reference is the tied or released box."""
+    analysis = analyse(shells.box(joint, support), "box_limit", 0.5)
+    assert_balanced(analysis, _box_loads(shells))
+    assert (analysis.largest(0, 2), analysis.largest(1, 1)) == pytest.approx(BOX_REFERENCES[limit], rel=1e-3)
+
+
+def _navier_centre(a, q, d, terms=199):
+    """Deflection at the centre of a simply supported square plate under uniform pressure (Navier's series)."""
+    total = 0.0
+    for m in range(1, terms + 1, 2):
+        for n in range(1, terms + 1, 2):
+            total += math.sin(m * math.pi / 2) * math.sin(n * math.pi / 2) / (m * n * (m**2 + n**2) ** 2)
+    return 16 * q * a**4 / (math.pi**6 * d) * total
+
+
+@pytest.mark.parametrize("level", [0.0, 3.0])
+def test_a_simply_supported_plate_deflects_as_navier(shells, analyse, level):
+    """At z = 0 and at z = 3, Code_Aster takes the mesh as plane: the points where supports meet are written in
+    the plane."""
+    analysis = analyse(shells.plate(level=level), "plate", 0.25)
+    # Four curve supports sharing their corners: each corner is written once.
+    analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Reactions"])
+    assert_reactions_written(analysis, "IfcStructuralCurveReaction")
+    a, q, t = shells.PLATE_A, shells.PLATE_PRESSURE, shells.PLATE_T
+    assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+    material = shells.CONCRETE
+    d = material["E"] * t**3 / (12 * (1 - material["nu"] ** 2))
+    # The largest deflection is the centre's; the mesh need not have a node exactly there.
+    assert analysis.largest(0, 2) == pytest.approx(-_navier_centre(a, q, d), rel=0.01)
+
+
+@pytest.mark.parametrize("rotational_stiffness", [None, 1.0e7])
+def test_two_panels_at_a_right_angle_deflect_as_beams(shells, analyse, rotational_stiffness):
+    """The slab is a cantilever from the wall's top, which turns under the slab's moment, and its joint may turn
+    on a rotational spring: tip deflection = q L^4 / 8D + (M H / D + M / k) L + q L H / (E t), per unit width,
+    with D = E t^3 / 12 (no Poisson's ratio) and M = q L^2 / 2."""
+    condition = "fixed" if rotational_stiffness is None else f"rotspring:{rotational_stiffness}"
+    analysis = analyse(shells.l_panels(condition), "l_panels", 0.25)
+    q, s, h, w, t, e = shells.L_PRESSURE, shells.L_SPAN, shells.L_HEIGHT, shells.L_WIDTH, shells.L_T, shells.STRIP["E"]
+    assert_balanced(analysis, [(0.0, 0.0, -q * s * w)])
+    d = e * t**3 / 12
+    moment = q * s**2 / 2
+    expected = q * s**4 / (8 * d) + moment * h / d * s + q * s * h / (e * t)
+    if rotational_stiffness:
+        expected += moment / rotational_stiffness * s
+    tip = np.isclose(analysis.points[:, 1], s) & np.isclose(analysis.points[:, 2], h)
+    assert tip.sum() > 2
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
+
+
+def test_a_point_on_one_side_of_a_joint_splits_both_sides_alike(shells, analyse):
+    """A point connection on the wall's top edge, inside the joint's line, splits the wall's edge there. The
+    joint's line and the slab's edge are split at it too, so the three are meshed with the same nodes and tied
+    pairwise; the point carries nothing, so the slab deflects as without it."""
+    analysis = analyse(shells.l_panels(mark=True), "l_panels_mark", 0.25)
+    q, s, h, w, t, e = shells.L_PRESSURE, shells.L_SPAN, shells.L_HEIGHT, shells.L_WIDTH, shells.L_T, shells.STRIP["E"]
+    joint = analysis.nodes(CommandFileConstructor({}).getGroupName(_ref(analysis, "Joint")))
+    wall, slab = (analysis.nodes(analysis.group(member, "Joint")) for member in ("Wall", "Slab"))
+    assert len(joint) == len(wall) == len(slab)
+    mark = np.isclose(analysis.points[joint, 0], w / 3)
+    assert mark.sum() == 1, "the joint has a node at the point"
+    assert_balanced(analysis, [(0.0, 0.0, -q * s * w)])
+    d = e * t**3 / 12
+    moment = q * s**2 / 2
+    expected = q * s**4 / (8 * d) + moment * h / d * s + q * s * h / (e * t)
+    tip = np.isclose(analysis.points[:, 1], s) & np.isclose(analysis.points[:, 2], h)
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
+
+
+def test_walls_meeting_in_a_t_are_tied_once_where_lines_end_inside_others(shells, analyse):
+    """The cross wall's joints end inside the main wall's top joint and base: those lines have a node at each
+    such end, the ties there are written once, so Code_Aster finds no redundant one, and the slab's load comes
+    down through both walls."""
+    analysis = analyse(shells.t_walls(), "t_walls", 0.25)
+    q, s, w = shells.L_PRESSURE, shells.L_SPAN, shells.L_WIDTH
+    for name in ("Joint", "Base"):
+        line = analysis.nodes(CommandFileConstructor({}).getGroupName(_ref(analysis, name)))
+        meets = np.isclose(analysis.points[line, 0], shells.T_CROSS_X)
+        assert meets.sum() == 1, f"{name} has a node where the cross wall meets it"
+    assert_balanced(analysis, [(0.0, 0.0, -q * s * 2 * w)])
+
+
+def test_a_loop_of_ties_along_a_line_is_tied_once_and_solves_as_without_it(shells, analyse):
+    """Over the first half of the joint line the walls' tie repeats the slab's two: the repeated rows are left out
+    on the nodes inside that stretch, Code_Aster finds no redundant one, and the model deflects as the one whose
+    walls' tie covers the second half only."""
+    looped = analyse(shells.walls_loop(), "walls_loop", 0.25)
+    plain = analyse(shells.walls_loop(looped=False), "walls_plain", 0.25)
+    q, s, w = shells.L_PRESSURE, shells.L_SPAN, shells.L_WIDTH
+    # The reactions balance the load; the moment residual, 2.4e-6 of the load in both (the unloaded upper wall
+    # stands free on the joint), is the same in both to a millionth.
+    rows = []
+    for analysis in (looped, plain):
+        assert analysis.reactions[0] == pytest.approx((0.0, 0.0, q * s * w), abs=1e-6 * q * s * w)
+        (row,) = [row for row in analysis.rows if row["result"] == "SolutionEquilibrium"]
+        assert row["relative_force"] < 1e-6
+        rows.append(row)
+    assert rows[0]["relative_moment"] == pytest.approx(rows[1]["relative_moment"], rel=1e-6)
+    tips = []
+    for a in (looped, plain):
+        tip = np.nonzero(np.isclose(a.points[:, 1], s) & np.isclose(a.points[:, 2], shells.L_HEIGHT))[0]
+        tips.append(a.displacements[0][tip[np.argsort(a.points[tip, 0])], 2])
+    assert len(tips[0]) > 2
+    assert tips[0] == pytest.approx(tips[1], rel=1e-6)
+    assert looped.largest(0, 2) == pytest.approx(plain.largest(0, 2), rel=1e-6)
+
+
+def test_two_panels_at_a_right_angle_under_their_own_weight(shells, analyse):
+    """The load case states the self-weight, SelfWeightCoefficients (0, 0, -1): each panel carries rho g t per area
+    downwards. The slab is a cantilever under q = rho g t, and the wall also shortens under its own weight by
+    rho g h^2 / (2 E) at its top; the reactions carry the two panels' weight."""
+    analysis = analyse(shells.l_panels(self_weight=True), "l_panels_weight", 0.25)
+    s, h, w, t = shells.L_SPAN, shells.L_HEIGHT, shells.L_WIDTH, shells.L_T
+    e, rho, g = shells.STRIP["E"], shells.STRIP["rho"], 9.81
+    q = rho * g * t
+    assert_balanced(analysis, [(0.0, 0.0, -q * (s + h) * w)])
+    d = e * t**3 / 12
+    moment = q * s**2 / 2
+    expected = q * s**4 / (8 * d) + moment * h / d * s + q * s * h / (e * t) + rho * g * h**2 / (2 * e)
+    tip = np.isclose(analysis.points[:, 1], s) & np.isclose(analysis.points[:, 2], h)
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
+
+
+def _ref(analysis, name):
+    return next(item["ref_id"] for item in analysis.data["connections"] if item["Name"] == name)
+
+
+def test_a_wall_settles_on_its_base_springs_by_their_length(shells, analyse):
+    """The base springs carry the wall's load q L H at KZ by length: the base settles q H / KZ, and the wall
+    shortens by q H^2 / (2 E t) above it."""
+    analysis = analyse(shells.wall_on_springs(), "wall", 0.5)
+    q, h, t, e = shells.WALL_LOAD, shells.WALL_H, shells.WALL_T, shells.CONCRETE["E"]
+    assert_balanced(analysis, [(0.0, 0.0, -q * shells.WALL_L * h)])
+    base = analysis.nodes(analysis.group("Wall", "Base"))
+    settlement = q * h / shells.WALL_KZ
+    assert analysis.displacements[0][base, 2] == pytest.approx(-settlement, rel=1e-3)
+    top = np.isclose(analysis.points[:, 2], h)
+    assert analysis.displacements[0][top, 2] == pytest.approx(-settlement - q * h**2 / (2 * e * t), rel=1e-3)
+
+
+def test_a_spring_between_two_walls_acts_along_the_relationship_axes(shells, analyse):
+    """The upper wall hangs on its joint spring, along its own vertical y axis: the joint opens by q h / k."""
+    analysis = analyse(shells.stacked_walls(), "stacked", 0.5)
+    q, h, l = shells.STACK_LOAD, shells.STACK_H, shells.STACK_L
+    assert_balanced(analysis, [(0.0, 0.0, -q * l * h)])
+    # The nodes of each wall along the joint, in order along it, so that the two walls pair node by node.
+    upper, lower = (
+        analysis.displacements[0][sorted(nodes, key=lambda n: analysis.points[n][0])]
+        for nodes in (analysis.nodes(analysis.group(name, "Joint")) for name in ("Upper", "Lower"))
+    )
+    # Node by node, so that the end nodes, which stand for half a segment, are checked as well.
+    assert upper[:, 2] - lower[:, 2] == pytest.approx(-q * h / shells.JOINT_K, rel=1e-3)
+    assert upper[:, :2] == pytest.approx(lower[:, :2], abs=1e-9)
+
+
+def test_salome_writes_the_mesh_in_med_4_0(shells, tmp_path):
+    """Salome 9.16 writes MED 6.0 unless asked for an older version, and Code_Aster 17.4 reads up to MED 4.2: the
+    script asks for 4.0 (ExportMED minor=40)."""
+    project = _project(shells.frame(), tmp_path, "frame")
+    mesh = project.create_mesh(project.get_models()[0], {"mesh_size": 0.5})
+    with h5py.File(mesh["med_path"], "r") as med:
+        info = med["INFOS_GENERALES"].attrs
+        assert (int(info["MAJ"]), int(info["MIN"])) == (4, 0)
+
+
+def test_a_frame_with_one_load_case_runs_and_writes_its_results(shells, analyse):
+    """The tip of a beam on a column, both clamped together: P L^3 / 3EI + P L^2 H / EI + P H / EA."""
+    analysis = analyse(shells.frame(), "frame", 0.5)
+    p, l, h, side, e = (
+        shells.FRAME_LOAD,
+        shells.FRAME_SPAN,
+        shells.FRAME_HEIGHT,
+        shells.FRAME_SIDE,
+        shells.CONCRETE["E"],
+    )
+    assert_balanced(analysis, [(0.0, 0.0, -p)])
+    i, area = side**4 / 12, side**2
+    expected = p * l**3 / (3 * e * i) + p * l**2 * h / (e * i) + p * h / (e * area)
+    tip = np.argmin(np.linalg.norm(analysis.points - (l, 0.0, h), axis=1))
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=1e-6)
+    rows = analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Displacements", "Reactions"])
+    assert rows
+    assert_reactions_written(analysis, "IfcStructuralPointReaction")
+
+
+def test_a_beam_drawn_a_hair_past_its_knee_is_tied_there(shells, analyse):
+    """The beam starts 2 micrometres behind the knee, within the model's tolerance, which the connection check
+    takes for the same point: the mesh merges the two, and the frame carries its load as the one drawn exactly,
+    to the micrometre the beam's end moves (a millionth of its span)."""
+    analysis = analyse(shells.frame(overrun=2.0e-6), "frame_overrun", 0.5)
+    p, l, h, side, e = (
+        shells.FRAME_LOAD,
+        shells.FRAME_SPAN,
+        shells.FRAME_HEIGHT,
+        shells.FRAME_SIDE,
+        shells.CONCRETE["E"],
+    )
+    assert_balanced(analysis, [(0.0, 0.0, -p)])
+    i, area = side**4 / 12, side**2
+    expected = p * l**3 / (3 * e * i) + p * l**2 * h / (e * i) + p * h / (e * area)
+    tip = np.argmin(np.linalg.norm(analysis.points - (l, 0.0, h), axis=1))
+    assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=1e-5)
+
+
+def test_a_support_drawn_a_hair_beside_a_beam_carries_its_share(shells, analyse):
+    """The middle support of a beam over two spans is drawn 2 micrometres beside it, within the model's
+    tolerance: the beam is split there and tied to it, and the supports carry 5/16, 11/8 and 5/16 of a span's
+    load, as over supports drawn exactly."""
+    analysis = analyse(shells.two_spans(beside=2.0e-6), "two_spans_beside", 0.5)
+    p = shells.SPANS_LOAD
+    assert_balanced(analysis, [(0.0, 0.0, -2 * p)])
+    reactions = {row["item"]: row["FZ"] for row in analysis.rows if row["result"] == "Reactions"}
+    assert reactions == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 8, "C": 5 * p / 16}, rel=1e-6)
+
+
+def _reactions_fz(analysis):
+    """The vertical reaction of each support, summed over its nodes."""
+    reactions = {}
+    for row in analysis.rows:
+        if row["result"] == "Reactions":
+            reactions[row["item"]] = reactions.get(row["item"], 0.0) + row["FZ"]
+    return reactions
+
+
+@pytest.mark.parametrize("above", [0.0, 2.0e-6])
+def test_a_line_support_across_a_beam_holds_it_where_they_cross(shells, analyse, above):
+    """The middle support of a beam over two spans is a line support across the beam, drawn through it or 2
+    micrometres above it, that a second beam lies along: the beam is tied to the line where they cross, and the
+    supports carry 5/16, 11/8 and 5/16 of a span's load."""
+    model = shells.two_spans(beside=above, crossing=True, sleeper=True)
+    analysis = analyse(model, f"two_spans_crossing_{above:g}", 0.5)
+    p = shells.SPANS_LOAD
+    assert_balanced(analysis, [(0.0, 0.0, -2 * p)])
+    assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 8, "C": 5 * p / 16}, rel=1e-6)
+
+
+@pytest.mark.parametrize("length", [2.0, 2.15])
+def test_beams_along_parts_of_a_sprung_line_settle_evenly(shells, analyse, length):
+    """Each beam's spring stands for the length of the line it lies on, not the half segment past its end: under
+    a uniform load the two beams settle alike, their joined ends as their far ends, by about the load over the
+    stiffness (the springs act at the nodes, so the settlement varies along a beam by a fraction of a percent).
+    The reactions, and the equilibrium check made with them, are not checked: they do not cover a support joined
+    to its members by springs (results.py). Beams of 2.15 m are meshed into segments of 0.43 m, whose nodes on a
+    beam and on the line may differ by rounding: Code_Aster refused the spring between two such nodes as a segment
+    of non-zero length (MODELISA_90)."""
+    analysis = analyse(shells.sprung_beams(length), f"sprung_beams_{length:g}", 0.5)
+    q, k = shells.SPRUNG_LOAD, shells.SPRUNG_K
+    settled = {}
+    for name in ("Left", "Right"):
+        nodes = analysis.nodes(analysis.group(name, "Line"))
+        settled[name] = analysis.displacements[0][nodes, 2][np.argsort(np.asarray(analysis.points)[nodes, 0])]
+    left, right = settled["Left"], settled["Right"]
+    assert right == pytest.approx(left, rel=1e-6)
+    assert left[-1] == pytest.approx(left[0], rel=1e-6)
+    assert np.mean(left) == pytest.approx(-q / k, rel=1e-2)
+
+
+def test_a_beam_along_part_of_a_line_support_is_held_where_it_lies(shells, analyse):
+    """A beam's end lies along part of a fixed line support, and a second beam along the rest: the line clamps
+    the first beam where the line starts, and the supports carry 5/16 and 11/16 of the load."""
+    analysis = analyse(shells.propped_beam(), "propped_beam", 0.5)
+    p = shells.PROPPED_LOAD
+    assert_balanced(analysis, [(0.0, 0.0, -p)])
+    assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 16}, rel=1e-6)
+
+
+def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, analyse):
+    """A pinned post 2 micrometres under the plate's centre and an edge support 2 micrometres outside its edge,
+    within the model's tolerance, hold the plate as the same supports drawn exactly: the same reactions and the
+    same deflection, to the change in the mesh the 2 micrometres make."""
+    drawn = analyse(shells.plate(post=2.0e-6, edge_offset=2.0e-6), "plate_off", 0.25)
+    exact = analyse(shells.plate(post=0.0), "plate_exact", 0.25)
+    a, q = shells.PLATE_A, shells.PLATE_PRESSURE
+    for analysis in (drawn, exact):
+        assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+    reactions = [
+        {row["item"]: row["FZ"] for row in analysis.rows if row["result"] == "Reactions"} for analysis in (drawn, exact)
+    ]
+    assert reactions[0]["Post"] > 0.1 * q * a * a
+    assert reactions[0] == pytest.approx(reactions[1], rel=1e-6, abs=1e-6 * q * a * a)
+    assert drawn.largest(0, 2) == pytest.approx(exact.largest(0, 2), rel=1e-6)
+
+
+@pytest.mark.parametrize("mesh", [0.25, 0.6])
+def test_two_line_supports_crossing_under_a_plate_hold_it_as_four_meeting_at_the_crossing(shells, analyse, mesh):
+    """Two line supports cross under a plate, each drawn as one line: they hold it as the same supports drawn as
+    four lines meeting at the crossing, with the same reactions and deflection. With 0.6, a line drawn through
+    has a node at the crossing only where it is split there."""
+    through = analyse(shells.plate(cross="through"), f"plate_cross_{mesh:g}", mesh)
+    halves = analyse(shells.plate(cross="halves"), f"plate_halves_{mesh:g}", mesh)
+    a, q = shells.PLATE_A, shells.PLATE_PRESSURE
+    totals = []
+    for analysis in (through, halves):
+        assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+        reactions = _reactions_fz(analysis)
+        cross = sum(fz for item, fz in reactions.items() if item.startswith("Cross"))
+        totals.append({"Cross": cross, **{k: v for k, v in reactions.items() if not k.startswith("Cross")}})
+    assert totals[0]["Cross"] > 0.1 * q * a * a
+    assert totals[0] == pytest.approx(totals[1], rel=1e-6, abs=1e-6 * q * a * a)
+    assert through.largest(0, 2) == pytest.approx(halves.largest(0, 2), rel=1e-6)
+
+
+def _euler_beam_deflections(xs, held, ei, load):
+    """The deflections of an Euler beam over the nodes at xs, the nodes where held is True kept from deflecting
+    and free to turn, under a load at its last node: Euler beam elements give them exactly at the nodes."""
+    n = len(xs)
+    stiffness = np.zeros((2 * n, 2 * n))
+    for i in range(n - 1):
+        h = xs[i + 1] - xs[i]
+        element = np.array(
+            [
+                [12, 6 * h, -12, 6 * h],
+                [6 * h, 4 * h * h, -6 * h, 2 * h * h],
+                [-12, -6 * h, 12, -6 * h],
+                [6 * h, 2 * h * h, -6 * h, 4 * h * h],
+            ]
+        )
+        stiffness[2 * i : 2 * i + 4, 2 * i : 2 * i + 4] += ei / h**3 * element
+    force = np.zeros(2 * n)
+    force[2 * (n - 1)] = load
+    free = [d for d in range(2 * n) if d % 2 or not held[d // 2]]
+    solution = np.zeros(2 * n)
+    solution[free] = np.linalg.solve(stiffness[np.ix_(free, free)], force[free])
+    return solution[0::2]
+
+
+def test_a_beam_rooted_on_a_surface_support_deflects_as_on_a_support_at_each_node_under_it(shells, analyse):
+    """The surface support holds the beam's nodes under it from moving, and leaves them free to turn: the beam
+    deflects as an Euler beam with a support at each of those nodes, to a millionth."""
+    analysis = analyse(shells.rooted_beam(), "rooted_beam", 0.25)
+    p, c, side, e = shells.ROOTED_LOAD, shells.ROOTED_C, shells.FRAME_SIDE, shells.CONCRETE["E"]
+    assert_balanced(analysis, [(0.0, 0.0, -p)])
+    # One node at each place along the beam: the connections' nodes there are tied to the beam's.
+    xs, nodes = np.unique(np.round(analysis.points[:, 0], 9), return_index=True)
+    assert len(xs) > 8 and np.sum(xs <= c + 1e-9) >= 3
+    expected = _euler_beam_deflections(xs, xs <= c + 1e-9, e * side**4 / 12, -p)
+    assert analysis.displacements[0][nodes, 2] == pytest.approx(expected, rel=1e-6, abs=1e-9 * abs(expected[-1]))
+    analysis.project.write_results_to_ifc(analysis.mesh, "LoadCase", ["Reactions"])
+    (reaction,) = analysis.project.file.by_type("IfcStructuralSurfaceReaction")
+    assert len(reaction.AppliedLoad.Values) == np.sum(xs <= c + 1e-9)
+
+
+def test_supports_on_nodes_a_surface_support_holds_change_nothing(shells, analyse):
+    """A slab cantilevers from two surface supports side by side, which share the nodes of their common edge. A
+    curve support along its edge, one across the border of the two and a post under it hold nodes that the
+    surface supports hold too: each node's rows are written once, and the slab deflects as without them, on the
+    same mesh. A column tied to the slab inside the second support, pinned at its foot, takes its share in both."""
+    held = analyse(shells.grounded_slab(held=True), "grounded_held", 0.25)
+    plain = analyse(shells.grounded_slab(held=False), "grounded_plain", 0.25)
+    x, y, q = shells.GROUND_X, shells.GROUND_Y, shells.GROUND_PRESSURE
+    for analysis in (held, plain):
+        assert_balanced(analysis, [(0.0, 0.0, -q * x * y)])
+    assert len(held.points) == len(plain.points)
+    assert held.displacements[0][:, :3] == pytest.approx(
+        plain.displacements[0][:, :3], abs=1e-9 * abs(plain.largest(0, 2))
+    )
+    assert plain.largest(0, 2) < 0.0
+    plain.project.write_results_to_ifc(plain.mesh, "LoadCase", ["Reactions"])
+    assert_reactions_written(plain, "IfcStructuralSurfaceReaction", "IfcStructuralPointReaction")
+
+
+def assert_reactions_written(analysis, *entities):
+    """The reactions in the IFC file, of the entities given, are those of read_results, one value per support
+    point, none twice, written to nine significant digits."""
+    ifc_file = analysis.project.file
+    written = [reaction for entity in entities for reaction in ifc_file.by_type(entity)]
+    assert all(ifc_file.by_type(entity) for entity in entities)
+    values = []
+    for reaction in written:
+        load = reaction.AppliedLoad
+        values += list(load.Values) if load.is_a("IfcStructuralLoadConfiguration") else [load]
+    rows = [row for row in analysis.rows if row["result"] == "Reactions"]
+    assert len(values) == len(rows)
+    total = np.sum([[v.ForceX, v.ForceY, v.ForceZ] for v in values], axis=0)
+    expected = np.sum([[row["FX"], row["FY"], row["FZ"]] for row in rows], axis=0)
+    scale = np.sum(np.abs([[row["FX"], row["FY"], row["FZ"]] for row in rows]))
+    assert total == pytest.approx(expected, rel=0, abs=1e-9 * scale)
+
+
+def test_a_frame_hinged_at_its_knee_runs_and_shares_the_load(shells, analyse):
+    """The column is rigid to the knee and the beam pinned to it. A horizontal load P at the knee is shared by the
+    column bending and the beam in tension: P / (3 E I / H^3 + E A / L). Two load cases, P and 2P."""
+    analysis = analyse(shells.hinged_frame(cases=("LC1", "LC2")), "hinged", 0.5)
+    p, l, h, side, e = (
+        shells.HINGE_LOAD,
+        shells.HINGE_SPAN,
+        shells.HINGE_HEIGHT,
+        shells.HINGE_SIDE,
+        shells.CONCRETE["E"],
+    )
+    assert_balanced(analysis, [(p, 0.0, 0.0), (2 * p, 0.0, 0.0)])
+    i, area = side**4 / 12, side**2
+    # Read through Ifc2CA.read_results: the knee moves about 0.011 mm, which a rounding to 0.1 mm would lose.
+    for case, load in zip(("LC1", "LC2"), (p, 2 * p)):
+        (knee,) = [
+            row
+            for row in analysis.rows
+            if row["result"] == "Displacements" and row["case"] == case and row["item"] == "Column"
+            if math.dist((row["x"], row["y"], row["z"]), (0.0, 0.0, h)) < 1e-9
+        ]
+        expected = load / (3 * e * i / h**3 + e * area / l)
+        assert expected < 1e-4
+        assert knee["DX"] == pytest.approx(expected, rel=1e-6)
+
+
+def test_a_frame_pinned_at_its_knee_by_both_members_runs_as_with_the_column_rigid(shells, analyse, caplog):
+    """Both members release the knee's rotations, which nothing then reaches: ifc2ca restrains them, with a warning,
+    and the frame carries the load as the one above, P / (3 E I / H^3 + E A / L)."""
+    analysis = analyse(shells.hinged_frame(column="pinned"), "pinned", 0.5)
+    p, l, h, side, e = (
+        shells.HINGE_LOAD,
+        shells.HINGE_SPAN,
+        shells.HINGE_HEIGHT,
+        shells.HINGE_SIDE,
+        shells.CONCRETE["E"],
+    )
+    assert "'Knee': rotations about x, y, z" in caplog.text
+    assert_balanced(analysis, [(p, 0.0, 0.0)])
+    i, area = side**4 / 12, side**2
+    (knee,) = [
+        row
+        for row in analysis.rows
+        if row["result"] == "Displacements" and row["item"] == "Column"
+        if math.dist((row["x"], row["y"], row["z"]), (0.0, 0.0, h)) < 1e-9
+    ]
+    assert knee["DX"] == pytest.approx(p / (3 * e * i / h**3 + e * area / l), rel=1e-6)
+
+
+def test_inclined_cantilevers_carry_a_load_by_projected_length_on_their_horizontal_length(shells, analyse):
+    """A vertical load W per horizontal length on a member of length L rising at an angle a: W L cos(a), at 30, 45
+    and 60 degrees."""
+    analysis = analyse(shells.inclined_cantilevers(), "inclined", 0.5)
+    w, length = shells.INCLINE_LOAD, shells.INCLINE_LENGTH
+    total = sum(-w * length * math.cos(math.radians(angle)) for angle in shells.INCLINE_ANGLES)
+    assert_balanced(analysis, [(0.0, 0.0, total)])
+
+
+def test_a_tilted_panel_carries_a_pressure_by_projected_area_on_its_plan_area(shells, analyse):
+    """A vertical pressure q per plan area on a panel of area A rising at an angle a: q A cos(a)."""
+    analysis = analyse(shells.tilted_panel(), "tilted", 0.5)
+    area = shells.TILT_WIDTH * shells.TILT_DEPTH
+    assert_balanced(analysis, [(0.0, 0.0, -shells.TILT_PRESSURE * area * math.cos(math.radians(shells.TILT_ANGLE)))])
+
+
+def test_a_box_with_a_rigid_panel_at_sprung_joints_on_sprung_supports_balances(shells, analyse):
+    """One panel rigid to each joint, the other on the joint's springs, the base on springs: the reactions, read
+    support point by support point, balance the loads, through the springs to the ground."""
+    joint, support = shells.BOX_VARIANTS["js"]
+    analysis = analyse(shells.box(joint, support, first="none"), "box_js_rigid", 0.5)
+    assert_balanced(analysis, _box_loads(shells))
+
+
+@pytest.mark.parametrize(
+    "name, mesh_size",
+    [("wall_on_springs", 0.5), ("eccentric_hinged_frame", 0.5), ("l_panels_weight", 0.25), ("sprung_box", 0.5)],
+)
+def test_a_model_restated_in_mm_and_kn_gives_the_same_results(shells, analyse, name, mesh_size):
+    """The model restated in mm, kN and the units made of them (shells.restated), meshed at the same size given in
+    mm, gives the same mesh and displacements, which Code_Aster computes in SI, and the same results read back,
+    in the file's units: line springs, point springs and joint springs, an eccentricity, a hinge, self-weight, and
+    point, line and planar loads."""
+    joint, support = shells.BOX_VARIANTS["js"]
+    original = {
+        "wall_on_springs": shells.wall_on_springs,
+        "eccentric_hinged_frame": lambda: shells.hinged_frame(beam_offset=0.3),
+        "l_panels_weight": lambda: shells.l_panels(self_weight=True),
+        "sprung_box": lambda: shells.box(joint, support, first="none"),
+    }[name]()
+    si = analyse(original, name, mesh_size)
+    mm = analyse(shells.restated(original), name + "_mm", mesh_size * 1000)
+    assert mm.points == pytest.approx(si.points, abs=1e-12)
+    for a, b in zip(mm.displacements, si.displacements):
+        assert a == pytest.approx(b, rel=1e-6, abs=1e-6 * np.abs(b).max())
+    assert len(mm.rows) == len(si.rows)
+    units = mm.project.units
+    columns = {column for row in si.rows for column, value in row.items() if isinstance(value, float)}
+    size = {column: max(abs(row.get(column) or 0.0) for row in si.rows) for column in columns}
+    for row_mm, row_si in zip(mm.rows, si.rows):
+        assert {k: v for k, v in row_mm.items() if not isinstance(v, float)} == {
+            k: v for k, v in row_si.items() if not isinstance(v, float)
+        }
+        for column in columns & set(row_si):
+            scale = units.scale(kind) if (kind := column_unit(column)) else 1.0
+            assert row_mm[column] * scale == pytest.approx(row_si[column], abs=1e-6 * size[column] + 1e-12), column
+
+
+@pytest.mark.parametrize("name", ["wall", "box", "plate"])
+def test_one_command_file_runs_on_every_mesh_of_its_model(shells, tmp_path, name):
+    """The model's command file, written once, runs on two meshes of it in one folder, each with its results: the
+    springs along a line take the length of each mesh's nodes, the ties of a box's joints meshed as one segment
+    between corners are left out, and a plate's points are given in its plane."""
+    ifc_file, sizes = {
+        "wall": (shells.wall_on_springs(), (0.5, 0.4)),
+        "box": (shells.box(*shells.BOX_VARIANTS["ff"]), (0.5, 7.0)),
+        "plate": (shells.plate(cross="through"), (0.25, 0.6)),
+    }[name]
+    project = _project(ifc_file, tmp_path, name)
+    model = project.get_models()[0]
+    first = _analysis(project, model, sizes[0])
+    text = first.comm.read_text()
+    second = _analysis(project, model, sizes[1])
+    assert second.mesh["name"] != first.mesh["name"]
+    assert second.comm == first.comm and second.comm.read_text() == text
+    if name == "wall":
+        q, h = shells.WALL_LOAD, shells.WALL_H
+        for analysis in (first, second):
+            assert_balanced(analysis, [(0.0, 0.0, -q * shells.WALL_L * h)])
+            base = analysis.nodes(analysis.group("Wall", "Base"))
+            assert analysis.displacements[0][base, 2] == pytest.approx(-q * h / shells.WALL_KZ, rel=1e-3)
+    if name == "box":
+        for analysis in (first, second):
+            assert_balanced(analysis, _box_loads(shells))
+        assert (first.largest(0, 2), first.largest(1, 1)) == pytest.approx(BOX_REFERENCES["ff"], rel=1e-6)
+    if name == "plate":
+        a, q = shells.PLATE_A, shells.PLATE_PRESSURE
+        for analysis in (first, second):
+            assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+            cross = sum(fz for item, fz in _reactions_fz(analysis).items() if item.startswith("Cross"))
+            assert cross > 0.1 * q * a * a

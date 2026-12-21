@@ -330,8 +330,7 @@ class iterator(ifcopenshell_wrapper.iterator):
         self.use_python_opencascade = getattr(settings, "use_python_opencascade", False)
         logger = ifcopenshell.logger_or_root(logger)
         if isinstance(file_or_filename, file):
-            self.file = file
-            file_or_filename = file_or_filename
+            self.file = file_or_filename
         else:
             file_or_filename = self.file = open(file_or_filename, logger=logger)
 
@@ -395,9 +394,6 @@ class iterator(ifcopenshell_wrapper.iterator):
                 yield self.get()
                 if not self.next():
                     break
-
-    def get_task_products(self):
-        return entity_instance.wrap_value(ifcopenshell_wrapper.iterator.get_task_products(self), self.file)
 
 
 ClashType = Literal["protrusion", "pierce", "collision", "clearance"]
@@ -703,7 +699,7 @@ def iterate(
     logger=None,
 ) -> Generator[IteratorOutput | tuple[int, IteratorOutput]]:
     """Get a geometry iterator for the provided file."""
-    it = iterator(settings, file_or_filename, num_threads, include, exclude, geometry_library)
+    it = iterator(settings, file_or_filename, num_threads, include, exclude, geometry_library, logger)
     yield from consume_iterator(it, with_progress=with_progress)
 
 

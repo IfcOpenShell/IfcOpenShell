@@ -40,7 +40,7 @@ dependencies = [
     # Required by drawing module
     "lxml>=6.1.3",
     # Required by drawing module for markdown hyperlinks in annotations
-    "markdown-it-py>=4.2.0",
+    "markdown-it-py>=4.3.0",
     "mdurl>=0.1.2",
     # Required by qto and drawing module
     "shapely>=2.2.0",
@@ -57,7 +57,7 @@ dependencies = [
     # Provides networkx graph analysis for project dependency calculations
     "networkx>=3.6",
     # Required by IFCDiff
-    "deepdiff>=9.0.0",
+    "deepdiff>=9.2.1",
     # Required by IFCCSV and ifcopenshell.util.selector
     "lark>=1.3.1",
     # Required by IFC4D
@@ -67,7 +67,7 @@ dependencies = [
     "python-socketio[asyncio-client]>=5.18.1",
     "aiohttp>=3.14.5",
     # Required to access platform specific paths
-    "platformdirs>=4.14.5",
+    "platformdirs>=4.14.8",
     # Required by light module
     "pytz>=2026.6",
     "tzfpy>=2.1.2",

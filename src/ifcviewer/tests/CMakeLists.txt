@@ -48,16 +48,9 @@ endif()
 
 # The .ifcview writer and reader are tested against each other: the writer's
 # tests read back through the production reader, the reader's tests lay down
-# fixtures with the writer. Both link zstd (the imported config target where
-# it exists, since it carries include dirs on Windows/pixi builds; else the
-# distro library) and InstanceCompose for the transforms the reader derives
-# from the instance records.
-find_package(zstd QUIET)
-if(TARGET zstd::libzstd_static)
-    set(ZSTD_LIBRARY zstd::libzstd_static)
-else()
-    find_library(ZSTD_LIBRARY NAMES zstd libzstd)
-endif()
+# fixtures with the writer. Both link zstd and InstanceCompose for the
+# transforms the reader derives from the instance records.
+find_package(IFCOPENSHELL_ZSTD REQUIRED)
 set(IFCVIEW_TEST_SOURCES
     ${IFCVIEWER_SRC}/IfcViewReader.cpp
     ${IFCVIEWER_SRC}/IfcViewWriter.cpp
@@ -65,11 +58,11 @@ set(IFCVIEW_TEST_SOURCES
 )
 add_ifcviewer_unit_test(test_ifcview_writer
     SOURCES ${IFCVIEW_TEST_SOURCES}
-    LIBS ${ZSTD_LIBRARY} Eigen3::Eigen
+    LIBS IFCOPENSHELL_ZSTD Eigen3::Eigen
 )
 add_ifcviewer_unit_test(test_ifcview_reader
     SOURCES ${IFCVIEW_TEST_SOURCES}
-    LIBS ${ZSTD_LIBRARY} Eigen3::Eigen
+    LIBS IFCOPENSHELL_ZSTD Eigen3::Eigen
 )
 
 add_ifcviewer_unit_test(test_instanced_geometry)
@@ -103,7 +96,7 @@ add_ifcviewer_unit_test(test_ifcview_assembler
         ${IFCVIEWER_SRC}/IfcViewLayout.cpp
         ${IFCVIEWER_SRC}/ChunkPlanner.cpp
         ${IFCVIEWER_SRC}/LodBuilder.cpp
-    LIBS ${ZSTD_LIBRARY} Eigen3::Eigen
+    LIBS IFCOPENSHELL_ZSTD Eigen3::Eigen
 )
 if(WITH_MESH_OPTIMIZER)
     target_compile_definitions(test_ifcview_assembler PRIVATE -DWITH_MESH_OPTIMIZER)

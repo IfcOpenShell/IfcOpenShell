@@ -701,7 +701,10 @@ ifcopenshell::geom::taxonomy::direction3::ptr ifcopenshell::geom::iterator::remo
 
 	using namespace ifcopenshell::geom::taxonomy;
 
-	if (!settings_.get<ifcopenshell::geom::settings::MaxOffset>().has()) {
+	const bool has_max_offset = settings_.get<ifcopenshell::geom::settings::MaxOffset>().has();
+	const bool has_apply_offset = settings_.get<ifcopenshell::geom::settings::ApplyOffset>().has();
+
+	if (!has_max_offset && !has_apply_offset) {
 		return nullptr;
 	}
 
@@ -756,7 +759,7 @@ ifcopenshell::geom::taxonomy::direction3::ptr ifcopenshell::geom::iterator::remo
 
 	Eigen::Vector3d vec;
 
-	if (settings_.get<ifcopenshell::geom::settings::ApplyOffset>().has()) {
+	if (has_apply_offset) {
 		auto vs = settings_.get<ifcopenshell::geom::settings::ApplyOffset>().get();
 		if (vs.size() != 3) {
 			throw std::runtime_error("ApplyOffset setting must be a vector of size 3");
@@ -845,14 +848,21 @@ ifcopenshell::geom::taxonomy::direction3::ptr ifcopenshell::geom::iterator::remo
 	};
 
 	size_t num_offset_applied = 0;
+	std::set<const matrix4*> offset_placements;
 	for (auto& task : tasks_) {
 		bool all_applied = true;
 		for (auto& p : task.products) {
+			// Use `set` as placements may be shared, offset them once.
+			if (offset_placements.count(p.second.get())) {
+				continue;
+			}
 			auto bb = p.second->components().block<3, 1>(0, 3);
-			double translation_amnt = bb.norm();
-			if (translation_amnt > settings_.get<ifcopenshell::geom::settings::MaxOffset>().get()) {
+			// Without MaxOffset there is no threshold, so we apply provided offset to all products,
+			// they keep their relative positions.
+			if (!has_max_offset || bb.norm() > settings_.get<ifcopenshell::geom::settings::MaxOffset>().get()) {
 				// block has an underlying mutable ref to the matrix
 				bb += vec;
+				offset_placements.insert(p.second.get());
 			} else {
 				all_applied = false;
 			}
