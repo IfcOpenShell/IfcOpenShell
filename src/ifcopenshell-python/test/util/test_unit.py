@@ -393,6 +393,128 @@ class TestGetUnitScale(test.bootstrap.IFC4):
         assert subject.get_unit_scale(density) == subject.get_derived_unit_scale(density)
 
 
+class TestGetSiUnitScale(test.bootstrap.IFC4):
+    def test_mass_is_in_kilograms(self):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        kilogram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="KILO")
+        gram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT")
+        tonne = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="MEGA")
+        pound = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="pound")
+        assert subject.get_si_unit_scale(kilogram) == pytest.approx(1.0)
+        assert subject.get_si_unit_scale(gram) == pytest.approx(0.001)
+        assert subject.get_si_unit_scale(tonne) == pytest.approx(1000.0)
+        assert subject.get_si_unit_scale(pound) == pytest.approx(0.454)
+
+    def test_derived_units_with_mass_are_in_kilograms(self):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        kilogram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="KILO")
+        tonne = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="MEGA")
+        volume = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="VOLUMEUNIT")
+        density = ifcopenshell.api.unit.add_derived_unit(self.file, "MASSDENSITYUNIT", None, {kilogram: 1, volume: -1})
+        heavy = ifcopenshell.api.unit.add_derived_unit(self.file, "MASSDENSITYUNIT", None, {tonne: 1, volume: -1})
+        assert subject.get_si_unit_scale(density) == pytest.approx(1.0)
+        assert subject.get_si_unit_scale(heavy) == pytest.approx(1000.0)
+
+    def test_other_units_scale_as_get_unit_scale(self):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        millimetre = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT", prefix="MILLI")
+        foot = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="foot")
+        kilonewton = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="FORCEUNIT", prefix="KILO")
+        area = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="AREAUNIT", prefix="MILLI")
+        planar = ifcopenshell.api.unit.add_derived_unit(self.file, "PLANARFORCEUNIT", None, {kilonewton: 1, area: -1})
+        for unit in (millimetre, foot, kilonewton, area, planar):
+            assert subject.get_si_unit_scale(unit) == pytest.approx(subject.get_unit_scale(unit))
+        assert subject.get_si_unit_scale(planar) == pytest.approx(1e9)
+
+    def test_conversion_based_unit_of_a_derived_unit(self):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        kilonewton = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="FORCEUNIT", prefix="KILO")
+        metre = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT")
+        kn_per_m = ifcopenshell.api.unit.add_derived_unit(
+            self.file, "LINEARFORCEUNIT", None, {kilonewton: 1, metre: -1}
+        )
+        factor = self.file.createIfcMeasureWithUnit(self.file.createIfcReal(14.593903), kn_per_m)
+        dimensions = self.file.createIfcDimensionalExponents(0, 1, -2, 0, 0, 0, 0)
+        kip_per_foot = self.file.createIfcConversionBasedUnit(dimensions, "USERDEFINED", "kip/ft", factor)
+        assert subject.get_si_unit_scale(kip_per_foot) == pytest.approx(14593.903)
+
+
+class TestGetProjectSiScale(test.bootstrap.IFC4):
+    def assign(self, *units):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        ifcopenshell.api.unit.assign_unit(self.file, units=list(units))
+
+    def millimetres_and_kilonewtons(self):
+        millimetre = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT", prefix="MILLI")
+        kilonewton = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="FORCEUNIT", prefix="KILO")
+        return millimetre, kilonewton
+
+    def test_the_unit_the_project_assigns(self):
+        tonne = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="MEGA")
+        self.assign(*self.millimetres_and_kilonewtons(), tonne)
+        assert subject.get_project_si_scale(self.file, "LENGTHUNIT") == pytest.approx(0.001)
+        assert subject.get_project_si_scale(self.file, "FORCEUNIT") == pytest.approx(1000.0)
+        assert subject.get_project_si_scale(self.file, "MASSUNIT") == pytest.approx(1000.0)
+
+    def test_an_unassigned_kind_is_made_of_the_assigned_units(self):
+        self.assign(*self.millimetres_and_kilonewtons())
+        assert subject.get_project_si_scale(self.file, "AREAUNIT") == pytest.approx(1e-6)
+        assert subject.get_project_si_scale(self.file, "LINEARFORCEUNIT") == pytest.approx(1e6)
+        assert subject.get_project_si_scale(self.file, "PLANARFORCEUNIT") == pytest.approx(1e9)
+        assert subject.get_project_si_scale(self.file, "TORQUEUNIT") == pytest.approx(1.0)
+        assert subject.get_project_si_scale(self.file, "LINEARMOMENTUNIT") == pytest.approx(1000.0)
+        assert subject.get_project_si_scale(self.file, "MODULUSOFSUBGRADEREACTIONUNIT") == pytest.approx(1e12)
+
+    def test_a_stiffness_per_radian_is_per_radian_whatever_the_plane_angle_unit(self):
+        degree = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="degree")
+        self.assign(*self.millimetres_and_kilonewtons(), degree)
+        assert subject.get_project_si_scale(self.file, "ROTATIONALSTIFFNESSUNIT") == pytest.approx(1.0)
+
+    def test_an_assigned_derived_unit_comes_before_the_implied_one(self):
+        millimetre, kilonewton = self.millimetres_and_kilonewtons()
+        area = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="AREAUNIT")
+        planar = ifcopenshell.api.unit.add_derived_unit(self.file, "PLANARFORCEUNIT", None, {kilonewton: 1, area: -1})
+        self.assign(millimetre, kilonewton, planar)
+        assert subject.get_project_si_scale(self.file, "PLANARFORCEUNIT") == pytest.approx(1000.0)
+
+    def test_a_unit_of_another_kind_with_the_same_dimensions_is_not_taken(self):
+        newton = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="FORCEUNIT")
+        area = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="AREAUNIT", prefix="MILLI")
+        modulus = ifcopenshell.api.unit.add_derived_unit(
+            self.file, "MODULUSOFELASTICITYUNIT", None, {newton: 1, area: -1}
+        )
+        self.assign(newton, modulus)
+        assert subject.get_project_unit(self.file, "PRESSUREUNIT") == modulus
+        assert subject.get_project_si_scale(self.file, "MODULUSOFELASTICITYUNIT") == pytest.approx(1e6)
+        assert subject.get_project_si_scale(self.file, "PRESSUREUNIT") == pytest.approx(1.0)
+        assert subject.get_project_si_scale(self.file, "SHEARMODULUSUNIT") == pytest.approx(1.0)
+
+    def test_a_kind_with_no_implied_unit_is_in_si(self):
+        tonne = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="MEGA")
+        self.assign(*self.millimetres_and_kilonewtons(), tonne)
+        assert subject.get_project_si_scale(self.file, "MASSDENSITYUNIT") == pytest.approx(1.0)
+        assert subject.get_project_si_scale(self.file, "MOMENTOFINERTIAUNIT") == pytest.approx(1.0)
+        assert subject.get_project_si_scale(self.file, "PRESSUREUNIT") == pytest.approx(1.0)
+
+    def test_moduli_are_in_the_pressure_unit(self):
+        megapascal = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="PRESSUREUNIT", prefix="MEGA")
+        self.assign(*self.millimetres_and_kilonewtons(), megapascal)
+        assert subject.get_project_si_scale(self.file, "MODULUSOFELASTICITYUNIT") == pytest.approx(1e6)
+        assert subject.get_project_si_scale(self.file, "SHEARMODULUSUNIT") == pytest.approx(1e6)
+
+    def test_thermal_expansion_is_per_the_temperature_unit(self):
+        kelvin = self.file.createIfcSIUnit(UnitType="THERMODYNAMICTEMPERATUREUNIT", Name="KELVIN")
+        factor = self.file.createIfcMeasureWithUnit(self.file.createIfcReal(5 / 9), kelvin)
+        dimensions = self.file.createIfcDimensionalExponents(0, 0, 0, 0, 1, 0, 0)
+        rankine = self.file.createIfcConversionBasedUnit(dimensions, "THERMODYNAMICTEMPERATUREUNIT", "rankine", factor)
+        self.assign(rankine)
+        assert subject.get_project_si_scale(self.file, "THERMALEXPANSIONCOEFFICIENTUNIT") == pytest.approx(1.8)
+
+    def test_a_file_with_no_project_is_in_si(self):
+        assert subject.get_project_si_scale(self.file, "LENGTHUNIT") == 1.0
+        assert subject.get_project_si_scale(self.file, "PLANARFORCEUNIT") == 1.0
+
+
 class TestGetUnitSymbol(test.bootstrap.IFC4):
     def test_derived_unit_composes_a_symbol(self):
         ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from fractions import Fraction
-from math import pi
+from math import pi, prod
 from typing import TYPE_CHECKING, Literal, Optional, TypeAlias, Union
 
 import ifcopenshell
@@ -932,6 +932,90 @@ def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUN
             continue
         unit_scale *= get_unit_scale(unit)
     return unit_scale
+
+
+# The unit of a kind of value to which a project assigns no unit, made of the units it assigns to other kinds, each to
+# a power. IFC does not say what such a value is in: this is how ifc_structural_mechanics and ifc2ca read it, so that
+# a project in millimetres and newtons with no PLANARFORCEUNIT has area loads in N/mm2. A kind not listed here, such
+# as MASSDENSITYUNIT, MOMENTOFINERTIAUNIT or PRESSUREUNIT, is in SI. "rad" stands for the radian itself, not the
+# project's PLANEANGLEUNIT.
+implied_derived_units: dict[str, tuple[tuple[str, int], ...]] = {
+    "AREAUNIT": (("LENGTHUNIT", 2),),
+    "VOLUMEUNIT": (("LENGTHUNIT", 3),),
+    "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
+    "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
+    "MODULUSOFELASTICITYUNIT": (("PRESSUREUNIT", 1),),
+    "SHEARMODULUSUNIT": (("PRESSUREUNIT", 1),),
+    "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
+    "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("rad", -1)),
+    "MODULUSOFLINEARSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1), ("rad", -1)),
+    "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
+    "THERMALEXPANSIONCOEFFICIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", -1),),
+}
+
+
+def get_si_unit_scale(unit: ifcopenshell.entity_instance) -> float:
+    """Get the factor that takes a value in `unit` to the SI system: metre, kilogram, second, newton, pascal and the
+    units made of them.
+
+    This differs from :func:`get_unit_scale` only in mass, where :func:`get_unit_scale` scales to grams: a kilogram
+    is 1 here and 1000 there, and a density in kg/m3 is 1 here. Use it where values go on to a calculation in SI,
+    such as a structural analysis.
+
+    :param unit: An IfcSIUnit, IfcConversionBasedUnit or IfcDerivedUnit.
+    :returns: The scale factor.
+    """
+    if unit.is_a("IfcDerivedUnit"):
+        return prod(get_si_unit_scale(element.Unit) ** element.Exponent for element in unit.Elements)
+    scale = 1.0
+    while unit.is_a("IfcConversionBasedUnit"):
+        conversion_factor = unit.ConversionFactor
+        scale *= conversion_factor.ValueComponent.wrappedValue
+        unit = conversion_factor.UnitComponent
+        if unit.is_a("IfcDerivedUnit"):
+            return scale * get_si_unit_scale(unit)
+    if unit.is_a("IfcSIUnit"):
+        scale *= get_named_unit_scale(unit)
+        if unit.Name == "GRAM":
+            scale *= 0.001
+    return scale
+
+
+def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
+    """Get the factor that takes a value of a kind of quantity, in the project's unit for it, to the SI system (see
+    :func:`get_si_unit_scale`).
+
+    The unit is the one the project assigns to `unit_type` by its UnitType; else, for a kind listed in
+    :data:`implied_derived_units`, the unit made of the project's units of other kinds; else the SI unit. A file
+    with no IfcProject is in SI. Unlike :func:`get_project_unit`, a unit assigned to another kind of the same
+    dimensions is not taken: a project that assigns a MODULUSOFELASTICITYUNIT and no PRESSUREUNIT has pressures in
+    pascals, however its moduli are given.
+
+    Example:
+
+    .. code:: python
+
+        # A project in millimetres and kilonewtons that assigns no PLANARFORCEUNIT
+        get_project_si_scale(ifc_file, "PLANARFORCEUNIT")  # 1e9: 1 kN/mm2 is 1e9 N/m2
+
+    :param ifc_file: The IFC file.
+    :param unit_type: An IfcUnitEnum or IfcDerivedUnitEnum value, such as "LENGTHUNIT" or "PLANARFORCEUNIT".
+    :returns: The scale factor.
+    """
+    projects = ifc_file.by_type("IfcProject")
+    assignment = projects[0].UnitsInContext if projects else None
+    for unit in (assignment.Units or ()) if assignment else ():
+        if getattr(unit, "UnitType", None) == unit_type:
+            return get_si_unit_scale(unit)
+    return prod(
+        get_project_si_scale(ifc_file, kind) ** power
+        for kind, power in implied_derived_units.get(unit_type, ())
+        if kind != "rad"
+    )
 
 
 def format_length(
