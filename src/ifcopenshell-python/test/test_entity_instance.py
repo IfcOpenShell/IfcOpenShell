@@ -68,6 +68,13 @@ class TestGetInfo2(test.bootstrap.IFC4):
         }
 
 
+def test_set_serialization_order():
+    f = ifcopenshell.file()
+    a, b = [f.createIfcCartesianPoint((0.0, 0.0)) for _ in range(2)]
+    assert f.createIfcGeometricSet([a, b]).to_string() == "#3=IFCGEOMETRICSET((#1,#2))"
+    assert f.createIfcGeometricSet([b, a]).to_string() == "#4=IFCGEOMETRICSET((#1,#2))"
+
+
 def test_equality():
     f = ifcopenshell.file()
     g = ifcopenshell.file()

@@ -2,8 +2,8 @@ add_subdirectory(mapping)
 set(mapping_libraries ${mapping_libraries} PARENT_SCOPE)
 
 # IfcGeom (schema agnostic)
-file(GLOB SCHEMA_AGNOSTIC_H_FILES *.h)
-file(GLOB SCHEMA_AGNOSTIC_CPP_FILES *.cpp)
+file(GLOB SCHEMA_AGNOSTIC_H_FILES CONFIGURE_DEPENDS *.h)
+file(GLOB SCHEMA_AGNOSTIC_CPP_FILES CONFIGURE_DEPENDS *.cpp)
 set(SERIALIZER_RUNTIME_CPP_FILES
     ../serializers/document_serializer_plugin.cpp
     ../serializers/geometry_serializer_plugin.cpp

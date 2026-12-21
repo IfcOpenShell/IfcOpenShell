@@ -18,7 +18,6 @@
  ********************************************************************************/
 
 #include "mapping.h"
-#define _USE_MATH_DEFINES
 #define mapping POSTFIX_SCHEMA(mapping)
 
 using namespace ifcopenshell::geom;

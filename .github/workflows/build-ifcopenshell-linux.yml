@@ -41,7 +41,7 @@ jobs:
 
     steps:
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install Python
         # Installs latest Python version so it's preferred by uv over Rocky's system Python.
@@ -103,7 +103,7 @@ jobs:
           uv run ../nix/cache_dependencies.py unpack
 
       - name: ccache
-        uses: hendrikmuhs/ccache-action@v1.2.24
+        uses: hendrikmuhs/ccache-action@v1.2.28
         with:
           key: ubuntu-22.04-${{ runner.arch }}-${{ matrix.ccache_key_suffix }}
           # Distro ccache is < 4.10 on Rocky 9, too old for the job summary, install from GitHub releases.
@@ -163,7 +163,7 @@ jobs:
           uv run test/package/run_against_package.py "$HOME/output"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6.3.0
+        uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           aws-access-key-id: ${{ secrets.AWS_UPLOAD_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_UPLOAD_SECRET_ACCESS_KEY }}

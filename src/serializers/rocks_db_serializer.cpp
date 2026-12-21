@@ -141,9 +141,17 @@ void RocksDbSerializer::write_streaming_() {
 				}
 			}
 
-			std::vector<express::base> simple_type_instances;
+            // Register existence before writing attributes through checked storage.
+            if (!is_header) {
+                size_t index = decl->index_in_schema();
+                std::string record(sizeof(size_t), '\0');
+                memcpy(record.data(), &index, sizeof(size_t));
+                storage.put(rocksdb_key::type_record(decl->as_entity() != nullptr, name), record);
+            }
 
-			data->ensure_loaded();
+            std::vector<express::base> simple_type_instances;
+
+            data->ensure_loaded();
 			for (size_t i = 0; i < data->storage_->size(); i++) {
 				auto val = data->get_attribute_value(i);
 				val.apply_visitor([&](const auto& t) {
@@ -166,15 +174,14 @@ void RocksDbSerializer::write_streaming_() {
 
 				auto key = (is_header ? rocksdb_key::header_attribute(decl->name(), index) : rocksdb_key::attribute(decl->as_entity() != nullptr, p.first.name_, index));
 
-				if (storage.db->Get(storage.ropts, key, &tmp) == rocksdb::Status::OK() && tmp.size() == (sizeof(size_t) + 2) && tmp[0] == ifcopenshell::type_encoder::encode_type<express::base>() && tmp[1] == 't')
-				{
-					size_t iden;
+                if (storage.get(key, &tmp) == rocksdb::Status::OK() && tmp.size() == (sizeof(size_t) + 2) && tmp[0] == ifcopenshell::type_encoder::encode_type<express::base>() && tmp[1] == 't') {
+                    size_t iden;
 					memcpy(&iden, tmp.data() + 2, sizeof(size_t));
 					key = rocksdb_key::attribute(false, iden, 0);
 					type_identities_wrote_as_refs.insert(iden);
-				}
+                }
 
-				std::visit([&](const auto& v) {
+                std::visit([&](const auto& v) {
 					serialize(tmp, v);
 
 					using T = std::decay_t<decltype(v)>;
@@ -201,20 +208,17 @@ void RocksDbSerializer::write_streaming_() {
 					}
 				}, p.second);
 
-				storage.db->Put(
-					storage.wopts,
-					key, tmp);
+                storage.put(key, tmp);
 
-				auto write_inverse = [&](const ifcopenshell::reference_or_simple_type& v) {
+                auto write_inverse = [&](const ifcopenshell::reference_or_simple_type& v) {
 					if (auto* ref = std::get_if<ifcopenshell::instance_reference>(&v)) {
 						auto key = rocksdb_key::inverse(*ref, decl->index_in_schema(), index);
 						static std::string s;
 						uint32_t vv = name;
 						s.resize(sizeof(uint32_t));
 						memcpy(s.data(), &vv, sizeof(uint32_t));
-						storage.db->Merge(
-							storage.wopts, key, s);
-					}
+                        storage.merge(key, s);
+                    }
 				};
 
 				std::visit([&](auto const& val) {
@@ -237,11 +241,9 @@ void RocksDbSerializer::write_streaming_() {
 				size_t v = inst.declaration().index_in_schema();
 				memcpy(s.data(), &v, sizeof(size_t));
 
-				storage.db->Put(
-					storage.wopts,
-					rocksdb_key::type_record(inst.declaration().as_entity() != nullptr, inst.identity()), s);
+                storage.put(rocksdb_key::type_record(inst.declaration().as_entity() != nullptr, inst.identity()), s);
 
-				if (type_identities_wrote_as_refs.find(inst.identity()) != type_identities_wrote_as_refs.end()) {
+                if (type_identities_wrote_as_refs.find(inst.identity()) != type_identities_wrote_as_refs.end()) {
 					// already written as reference, skip
 					// only applies to the value though, the type declaration still needs to be written
 					continue;
@@ -260,21 +262,13 @@ void RocksDbSerializer::write_streaming_() {
 				// delete inst;
 			}
 
-			// Entity type as numeric ref to index_in_schema
 			if (!is_header) {
-				std::string s(sizeof(size_t), ' ');
-				size_t v = decl->index_in_schema();
-				memcpy(s.data(), &v, sizeof(size_t));
-				storage.db->Put(
-					storage.wopts,
-					rocksdb_key::type_record(decl->as_entity() != nullptr, name), s);
-
-				{
+                {
 					size_t v = name;
 					std::string s(sizeof(size_t), ' ');
 					memcpy(s.data(), &v, sizeof(size_t));
-					storage.db->Merge(storage.wopts, rocksdb_key::type_list(decl->index_in_schema()), s);
-				}
+                    storage.merge(rocksdb_key::type_list(decl->index_in_schema()), s);
+                }
 
 				// GlobalId as numeric ref to instance name, so that the guid map in
 				// rocks_db_file_storage can resolve by_guid() lookups.
@@ -289,8 +283,8 @@ void RocksDbSerializer::write_streaming_() {
 						size_t v = name;
 						std::string s(sizeof(size_t), ' ');
 						memcpy(s.data(), &v, sizeof(size_t));
-						storage.db->Put(storage.wopts, "g|" + (std::string)data->get_attribute_value(0), s);
-					} else {
+                        storage.put("g|" + (std::string)data->get_attribute_value(0), s);
+                    } else {
 						ifcopenshell::logger::root().error("Instance #" + std::to_string(name) + " has no GlobalId, omitted from guid index");
 					}
 				}
