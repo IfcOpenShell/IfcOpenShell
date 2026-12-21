@@ -20,6 +20,8 @@ import pytest
 
 import ifcopenshell
 import ifcopenshell.api.project
+import ifcopenshell.api.pset
+import ifcopenshell.guid
 import ifcopenshell.util.schema as subject
 import test.bootstrap
 
@@ -155,6 +157,52 @@ END-ISO-10303-21;
         ifc2x3_file = ifcopenshell.api.project.create_file(version="IFC2X3")
         new_lamp = subject.Migrator(fallback_element_to_proxy=True).migrate(lamp, ifc2x3_file)
         assert new_lamp.is_a("IfcBuildingElementProxy")
+
+    def test_migrate_door_and_window_styles_to_types_ifc4_ifc4x3(self):
+        ifc4_file = ifcopenshell.api.project.create_file()
+        door_style = ifc4_file.create_entity(
+            "IfcDoorStyle",
+            GlobalId=ifcopenshell.guid.new(),
+            Name="Door Style",
+            OperationType="SINGLE_SWING_LEFT",
+            ConstructionType="WOOD",
+            ParameterTakesPrecedence=False,
+            Sizeable=False,
+        )
+        window_style = ifc4_file.create_entity(
+            "IfcWindowStyle",
+            GlobalId=ifcopenshell.guid.new(),
+            Name="Window Style",
+            OperationType="DOUBLE_PANEL_VERTICAL",
+            ConstructionType="WOOD",
+            ParameterTakesPrecedence=False,
+            Sizeable=False,
+        )
+        ifcopenshell.api.pset.add_pset(ifc4_file, product=door_style, name="Pset_DoorCommon")
+        door = ifc4_file.create_entity("IfcDoor", GlobalId=ifcopenshell.guid.new())
+        window = ifc4_file.create_entity("IfcWindow", GlobalId=ifcopenshell.guid.new())
+        for occurrence, style in ((door, door_style), (window, window_style)):
+            ifc4_file.create_entity(
+                "IfcRelDefinesByType", GlobalId=ifcopenshell.guid.new(), RelatedObjects=[occurrence], RelatingType=style
+            )
+        ifc4x3_file = ifcopenshell.api.project.create_file(version="IFC4X3")
+
+        migrator = subject.Migrator()
+        migrator.preprocess(ifc4_file, ifc4x3_file)
+        for element in ifc4_file:
+            migrator.migrate(element, ifc4x3_file)
+
+        door_type = ifc4x3_file.by_type("IfcDoorType")[0]
+        assert door_type.Name == "Door Style"
+        assert door_type.PredefinedType == "DOOR"
+        assert door_type.OperationType == "SINGLE_SWING_LEFT"
+        assert door_type.HasPropertySets[0].Name == "Pset_DoorCommon"
+        assert ifc4x3_file.by_type("IfcDoor")[0].IsTypedBy[0].RelatingType == door_type
+        window_type = ifc4x3_file.by_type("IfcWindowType")[0]
+        assert window_type.Name == "Window Style"
+        assert window_type.PredefinedType == "WINDOW"
+        assert window_type.PartitioningType == "DOUBLE_PANEL_VERTICAL"
+        assert ifc4x3_file.by_type("IfcWindow")[0].IsTypedBy[0].RelatingType == window_type
 
 
 class TestGetFallbackSchema:
