@@ -601,7 +601,7 @@ class TestImportUnits(NewFile):
         subject.import_units()
         props = tool.Unit.get_unit_props()
 
-        assert len(props.units) == 15
+        assert len(props.units) == 11
 
         unit_ids = [u.ifc_definition_id for u in props.units]
         assert tonne_unit.id() in unit_ids

@@ -197,8 +197,8 @@ class TestUndefinedVersusDefaultUnits(NewFile):
 
 
 class TestDuplicateUnitsAreListedOnce(NewFile):
-    """Each conversion-based unit carries its own hidden METRE (its conversion factor's unit),
-    so a foot + inch project used to list "METRE (m)" twice in every length picker."""
+    """Files written before conversion-based units reused their SI unit give each one its own hidden
+    METRE, so a foot + inch project used to list "METRE (m)" twice in every length picker."""
 
     def setup_foot_and_inch_project(self):
         ifc = ifcopenshell.file(schema="IFC4")
@@ -207,6 +207,7 @@ class TestDuplicateUnitsAreListedOnce(NewFile):
         foot = ifcopenshell.api.unit.add_conversion_based_unit(ifc, name="foot")
         ifcopenshell.api.unit.assign_unit(ifc, units=[foot])
         inch = ifcopenshell.api.unit.add_conversion_based_unit(ifc, name="inch")
+        inch.ConversionFactor.UnitComponent = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT")
         return ifc, foot, inch
 
     def test_identical_metres_appear_once(self):
