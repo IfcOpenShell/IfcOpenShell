@@ -393,17 +393,23 @@ class TestGetUnitScale(test.bootstrap.IFC4):
         assert subject.get_unit_scale(density) == subject.get_derived_unit_scale(density)
 
 
-class TestGetSiUnitScale(test.bootstrap.IFC4):
+class TestGetUnitScaleMassUnit(test.bootstrap.IFC4):
+    def test_mass_is_in_grams_by_default(self):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        kilogram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="KILO")
+        assert subject.get_unit_scale(kilogram) == pytest.approx(1000.0)
+        assert subject.get_unit_scale(kilogram, mass_unit="g") == pytest.approx(1000.0)
+
     def test_mass_is_in_kilograms(self):
         ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
         kilogram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="KILO")
         gram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT")
         tonne = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="MEGA")
         pound = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="pound")
-        assert subject.get_si_unit_scale(kilogram) == pytest.approx(1.0)
-        assert subject.get_si_unit_scale(gram) == pytest.approx(0.001)
-        assert subject.get_si_unit_scale(tonne) == pytest.approx(1000.0)
-        assert subject.get_si_unit_scale(pound) == pytest.approx(0.454)
+        assert subject.get_unit_scale(kilogram, mass_unit="kg") == pytest.approx(1.0)
+        assert subject.get_unit_scale(gram, mass_unit="kg") == pytest.approx(0.001)
+        assert subject.get_unit_scale(tonne, mass_unit="kg") == pytest.approx(1000.0)
+        assert subject.get_unit_scale(pound, mass_unit="kg") == pytest.approx(0.454)
 
     def test_derived_units_with_mass_are_in_kilograms(self):
         ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
@@ -412,8 +418,8 @@ class TestGetSiUnitScale(test.bootstrap.IFC4):
         volume = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="VOLUMEUNIT")
         density = ifcopenshell.api.unit.add_derived_unit(self.file, "MASSDENSITYUNIT", None, {kilogram: 1, volume: -1})
         heavy = ifcopenshell.api.unit.add_derived_unit(self.file, "MASSDENSITYUNIT", None, {tonne: 1, volume: -1})
-        assert subject.get_si_unit_scale(density) == pytest.approx(1.0)
-        assert subject.get_si_unit_scale(heavy) == pytest.approx(1000.0)
+        assert subject.get_unit_scale(density, mass_unit="kg") == pytest.approx(1.0)
+        assert subject.get_unit_scale(heavy, mass_unit="kg") == pytest.approx(1000.0)
 
     def test_other_units_scale_as_get_unit_scale(self):
         ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
@@ -423,8 +429,8 @@ class TestGetSiUnitScale(test.bootstrap.IFC4):
         area = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="AREAUNIT", prefix="MILLI")
         planar = ifcopenshell.api.unit.add_derived_unit(self.file, "PLANARFORCEUNIT", None, {kilonewton: 1, area: -1})
         for unit in (millimetre, foot, kilonewton, area, planar):
-            assert subject.get_si_unit_scale(unit) == pytest.approx(subject.get_unit_scale(unit))
-        assert subject.get_si_unit_scale(planar) == pytest.approx(1e9)
+            assert subject.get_unit_scale(unit, mass_unit="kg") == pytest.approx(subject.get_unit_scale(unit))
+        assert subject.get_unit_scale(planar, mass_unit="kg") == pytest.approx(1e9)
 
     def test_conversion_based_unit_of_a_derived_unit(self):
         ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
@@ -436,7 +442,8 @@ class TestGetSiUnitScale(test.bootstrap.IFC4):
         factor = self.file.createIfcMeasureWithUnit(self.file.createIfcReal(14.593903), kn_per_m)
         dimensions = self.file.createIfcDimensionalExponents(0, 1, -2, 0, 0, 0, 0)
         kip_per_foot = self.file.createIfcConversionBasedUnit(dimensions, "USERDEFINED", "kip/ft", factor)
-        assert subject.get_si_unit_scale(kip_per_foot) == pytest.approx(14593.903)
+        assert subject.get_unit_scale(kip_per_foot) == pytest.approx(14593.903)
+        assert subject.get_unit_scale(kip_per_foot, mass_unit="kg") == pytest.approx(14593.903)
 
 
 class TestGetProjectSiScale(test.bootstrap.IFC4):

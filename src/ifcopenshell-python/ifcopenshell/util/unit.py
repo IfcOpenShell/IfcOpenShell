@@ -835,14 +835,16 @@ def convert(value: float, from_prefix: Optional[str], from_unit: str, to_prefix:
     return value
 
 
-def get_named_unit_scale(unit: ifcopenshell.entity_instance) -> float:
+def get_named_unit_scale(unit: ifcopenshell.entity_instance, mass_unit: Literal["g", "kg"] = "g") -> float:
     """Get the scale factor to convert a value in a named unit to SI units.
 
     Supports IfcSIUnit and IfcConversionBasedUnit (including chains of
-    conversion-based units). Does not support IfcDerivedUnit -- see
-    :func:`get_derived_unit_scale` for that.
+    conversion-based units, and one defined in terms of an IfcDerivedUnit).
 
     :param unit: The IfcNamedUnit.
+    :param mass_unit: The unit mass is scaled to: "g", the gram, as the
+        IfcSIUnitName is GRAM, or "kg", the SI base unit, for values that go
+        on to a calculation in SI such as a structural analysis.
     :returns: The scale factor.
     """
     scale = 1.0
@@ -850,6 +852,8 @@ def get_named_unit_scale(unit: ifcopenshell.entity_instance) -> float:
         conversion_factor = unit.ConversionFactor
         scale *= conversion_factor.ValueComponent.wrappedValue
         unit = conversion_factor.UnitComponent
+        if unit.is_a("IfcDerivedUnit"):
+            return scale * get_derived_unit_scale(unit, mass_unit=mass_unit)
     if unit.is_a("IfcSIUnit"):
         prefix_multiplier = get_prefix_multiplier(unit.Prefix)
         # An SI prefix attaches to the base unit symbol, and the prefixed
@@ -869,34 +873,47 @@ def get_named_unit_scale(unit: ifcopenshell.entity_instance) -> float:
         if length_exponent > 0 and not any(other_exponents):
             prefix_multiplier **= length_exponent
         scale *= prefix_multiplier
+        if unit.Name == "GRAM" and mass_unit == "kg":
+            scale *= 0.001
     return scale
 
 
-def get_derived_unit_scale(unit: ifcopenshell.entity_instance) -> float:
+def get_derived_unit_scale(unit: ifcopenshell.entity_instance, mass_unit: Literal["g", "kg"] = "g") -> float:
     """Get the scale factor to convert a value in an IfcDerivedUnit to SI units.
 
     :param unit: The IfcDerivedUnit.
+    :param mass_unit: The unit mass is scaled to, see :func:`get_named_unit_scale`.
     :returns: The scale factor.
     """
     scale = 1.0
     for element in unit.Elements:
-        scale *= get_named_unit_scale(element.Unit) ** element.Exponent
+        scale *= get_named_unit_scale(element.Unit, mass_unit=mass_unit) ** element.Exponent
     return scale
 
 
-def get_unit_scale(unit: ifcopenshell.entity_instance) -> float:
+def get_unit_scale(unit: ifcopenshell.entity_instance, mass_unit: Literal["g", "kg"] = "g") -> float:
     """Get the scale factor to convert a value in `unit` to SI units.
 
     Dispatches to :func:`get_derived_unit_scale` for IfcDerivedUnit, or
     :func:`get_named_unit_scale` otherwise (IfcSIUnit / IfcConversionBasedUnit,
     including chains).
 
+    Example:
+
+    .. code:: python
+
+        get_unit_scale(kilogram)  # 1000.0, in grams
+        get_unit_scale(kilogram, mass_unit="kg")  # 1.0
+        get_unit_scale(kilogram_per_cubic_metre, mass_unit="kg")  # 1.0
+
     :param unit: The unit to get the scale factor for.
+    :param mass_unit: The unit mass is scaled to, "g" or "kg", see
+        :func:`get_named_unit_scale`.
     :returns: The scale factor.
     """
     if unit.is_a("IfcDerivedUnit"):
-        return get_derived_unit_scale(unit)
-    return get_named_unit_scale(unit)
+        return get_derived_unit_scale(unit, mass_unit=mass_unit)
+    return get_named_unit_scale(unit, mass_unit=mass_unit)
 
 
 def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUNIT") -> float:
@@ -958,36 +975,9 @@ implied_derived_units: dict[str, tuple[tuple[str, int], ...]] = {
 }
 
 
-def get_si_unit_scale(unit: ifcopenshell.entity_instance) -> float:
-    """Get the factor that takes a value in `unit` to the SI system: metre, kilogram, second, newton, pascal and the
-    units made of them.
-
-    This differs from :func:`get_unit_scale` only in mass, where :func:`get_unit_scale` scales to grams: a kilogram
-    is 1 here and 1000 there, and a density in kg/m3 is 1 here. Use it where values go on to a calculation in SI,
-    such as a structural analysis.
-
-    :param unit: An IfcSIUnit, IfcConversionBasedUnit or IfcDerivedUnit.
-    :returns: The scale factor.
-    """
-    if unit.is_a("IfcDerivedUnit"):
-        return prod(get_si_unit_scale(element.Unit) ** element.Exponent for element in unit.Elements)
-    scale = 1.0
-    while unit.is_a("IfcConversionBasedUnit"):
-        conversion_factor = unit.ConversionFactor
-        scale *= conversion_factor.ValueComponent.wrappedValue
-        unit = conversion_factor.UnitComponent
-        if unit.is_a("IfcDerivedUnit"):
-            return scale * get_si_unit_scale(unit)
-    if unit.is_a("IfcSIUnit"):
-        scale *= get_named_unit_scale(unit)
-        if unit.Name == "GRAM":
-            scale *= 0.001
-    return scale
-
-
 def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
-    """Get the factor that takes a value of a kind of quantity, in the project's unit for it, to the SI system (see
-    :func:`get_si_unit_scale`).
+    """Get the factor that takes a value of a kind of quantity, in the project's unit for it, to the SI system, with
+    mass in kilograms (``get_unit_scale(unit, mass_unit="kg")``).
 
     The unit is the one the project assigns to `unit_type` by its UnitType; else, for a kind listed in
     :data:`implied_derived_units`, the unit made of the project's units of other kinds; else the SI unit. A file
@@ -1010,7 +1000,7 @@ def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
     assignment = projects[0].UnitsInContext if projects else None
     for unit in (assignment.Units or ()) if assignment else ():
         if getattr(unit, "UnitType", None) == unit_type:
-            return get_si_unit_scale(unit)
+            return get_unit_scale(unit, mass_unit="kg")
     return prod(
         get_project_si_scale(ifc_file, kind) ** power
         for kind, power in implied_derived_units.get(unit_type, ())
