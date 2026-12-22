@@ -472,10 +472,15 @@ class TestGetProjectSiScale(test.bootstrap.IFC4):
         assert subject.get_project_si_scale(self.file, "LINEARMOMENTUNIT") == pytest.approx(1000.0)
         assert subject.get_project_si_scale(self.file, "MODULUSOFSUBGRADEREACTIONUNIT") == pytest.approx(1e12)
 
-    def test_a_stiffness_per_radian_is_per_radian_whatever_the_plane_angle_unit(self):
+    def test_a_rotational_stiffness_is_per_the_plane_angle_unit(self):
         degree = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="degree")
         self.assign(*self.millimetres_and_kilonewtons(), degree)
-        assert subject.get_project_si_scale(self.file, "ROTATIONALSTIFFNESSUNIT") == pytest.approx(1.0)
+        # 1 kN.mm/deg is 1 N.m per 0.01745 rad
+        assert subject.get_project_si_scale(self.file, "ROTATIONALSTIFFNESSUNIT") == pytest.approx(180 / pi)
+        # 1 kN.mm/mm/deg is 1000 N.m/m per 0.01745 rad
+        assert subject.get_project_si_scale(self.file, "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT") == pytest.approx(
+            1000 * 180 / pi
+        )
 
     def test_an_assigned_derived_unit_comes_before_the_implied_one(self):
         millimetre, kilonewton = self.millimetres_and_kilonewtons()
@@ -496,18 +501,25 @@ class TestGetProjectSiScale(test.bootstrap.IFC4):
         assert subject.get_project_si_scale(self.file, "PRESSUREUNIT") == pytest.approx(1.0)
         assert subject.get_project_si_scale(self.file, "SHEARMODULUSUNIT") == pytest.approx(1.0)
 
-    def test_a_kind_with_no_implied_unit_is_in_si(self):
+    def test_derived_kinds_are_composed_as_bonsai_composes_them(self):
         tonne = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="MEGA")
         self.assign(*self.millimetres_and_kilonewtons(), tonne)
-        assert subject.get_project_si_scale(self.file, "MASSDENSITYUNIT") == pytest.approx(1.0)
-        assert subject.get_project_si_scale(self.file, "MOMENTOFINERTIAUNIT") == pytest.approx(1.0)
-        assert subject.get_project_si_scale(self.file, "PRESSUREUNIT") == pytest.approx(1.0)
+        assert subject.get_project_si_scale(self.file, "MASSDENSITYUNIT") == pytest.approx(1e12)
+        assert subject.get_project_si_scale(self.file, "MOMENTOFINERTIAUNIT") == pytest.approx(1e-12)
+        assert subject.get_project_si_scale(self.file, "SECTIONMODULUSUNIT") == pytest.approx(1e-9)
 
-    def test_moduli_are_in_the_pressure_unit(self):
+    def test_an_unassigned_named_kind_other_than_area_and_volume_is_in_si(self):
+        self.assign(*self.millimetres_and_kilonewtons())
+        assert subject.get_project_si_scale(self.file, "PRESSUREUNIT") == pytest.approx(1.0)
+        assert subject.get_project_si_scale(self.file, "MASSUNIT") == pytest.approx(1.0)
+        assert subject.get_project_si_scale(self.file, "VOLUMEUNIT") == pytest.approx(1e-9)
+
+    def test_moduli_are_force_per_length_squared_not_the_pressure_unit(self):
         megapascal = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="PRESSUREUNIT", prefix="MEGA")
         self.assign(*self.millimetres_and_kilonewtons(), megapascal)
-        assert subject.get_project_si_scale(self.file, "MODULUSOFELASTICITYUNIT") == pytest.approx(1e6)
-        assert subject.get_project_si_scale(self.file, "SHEARMODULUSUNIT") == pytest.approx(1e6)
+        assert subject.get_project_si_scale(self.file, "MODULUSOFELASTICITYUNIT") == pytest.approx(1e9)
+        assert subject.get_project_si_scale(self.file, "SHEARMODULUSUNIT") == pytest.approx(1e9)
+        assert subject.get_project_si_scale(self.file, "PRESSUREUNIT") == pytest.approx(1e6)
 
     def test_thermal_expansion_is_per_the_temperature_unit(self):
         kelvin = self.file.createIfcSIUnit(UnitType="THERMODYNAMICTEMPERATUREUNIT", Name="KELVIN")

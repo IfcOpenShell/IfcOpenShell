@@ -951,27 +951,82 @@ def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUN
     return unit_scale
 
 
-# The unit of a kind of value to which a project assigns no unit, made of the units it assigns to other kinds, each to
-# a power. IFC does not say what such a value is in: this is how ifc_structural_mechanics and ifc2ca read it, so that
-# a project in millimetres and newtons with no PLANARFORCEUNIT has area loads in N/mm2. A kind not listed here, such
-# as MASSDENSITYUNIT, MOMENTOFINERTIAUNIT or PRESSUREUNIT, is in SI. "rad" stands for the radian itself, not the
-# project's PLANEANGLEUNIT.
-implied_derived_units: dict[str, tuple[tuple[str, int], ...]] = {
+# How each IfcDerivedUnitEnum type is composed from named unit types. Bonsai builds a derived unit out of the
+# project's own units by it, and get_project_si_scale reads a value of a kind to which a project assigns no unit by
+# it, so a file reads as Bonsai would have declared the unit. IFC itself does not say what such a value is in. Pairs
+# rather than a dict because some repeat a unit type (kN.m/m), mirroring add_structural_units. Section properties are
+# composed from length alone so they follow the project length unit (mm4, not m4); moduli are force per length
+# squared, not the project's PRESSUREUNIT; rotational stiffnesses are per the project's PLANEANGLEUNIT.
+# Dimensionless/logarithmic types (pH, sound levels, compound plane angle) are omitted.
+derived_unit_compositions: dict[str, tuple[tuple[str, int], ...]] = {
+    "ACCELERATIONUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -2)),
+    "ANGULARVELOCITYUNIT": (("PLANEANGLEUNIT", 1), ("TIMEUNIT", -1)),
+    "AREADENSITYUNIT": (("MASSUNIT", 1), ("AREAUNIT", -1)),
+    "CURVATUREUNIT": (("PLANEANGLEUNIT", 1), ("LENGTHUNIT", -1)),
+    "DYNAMICVISCOSITYUNIT": (("PRESSUREUNIT", 1), ("TIMEUNIT", 1)),
+    "HEATFLUXDENSITYUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1)),
+    "HEATINGVALUEUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1)),
+    "INTEGERCOUNTRATEUNIT": (("TIMEUNIT", -1),),
+    "IONCONCENTRATIONUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
+    "ISOTHERMALMOISTURECAPACITYUNIT": (("VOLUMEUNIT", 1), ("MASSUNIT", -1)),
+    "KINEMATICVISCOSITYUNIT": (("AREAUNIT", 1), ("TIMEUNIT", -1)),
+    "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
+    "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "LINEARVELOCITYUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -1)),
+    "LUMINOUSINTENSITYDISTRIBUTIONUNIT": (("LUMINOUSINTENSITYUNIT", 1), ("LUMINOUSFLUXUNIT", -1)),
+    "MASSDENSITYUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
+    "MASSFLOWRATEUNIT": (("MASSUNIT", 1), ("TIMEUNIT", -1)),
+    "MASSPERLENGTHUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", -1)),
+    "MODULUSOFELASTICITYUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "MODULUSOFLINEARSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (
+        ("FORCEUNIT", 1),
+        ("LENGTHUNIT", 1),
+        ("LENGTHUNIT", -1),
+        ("PLANEANGLEUNIT", -1),
+    ),
+    "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
+    "MOISTUREDIFFUSIVITYUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
+    "MOLECULARWEIGHTUNIT": (("MASSUNIT", 1), ("AMOUNTOFSUBSTANCEUNIT", -1)),
+    "MOMENTOFINERTIAUNIT": (("LENGTHUNIT", 4),),
+    "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "ROTATIONALFREQUENCYUNIT": (("TIMEUNIT", -1),),
+    "ROTATIONALMASSUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", 2)),
+    "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("PLANEANGLEUNIT", -1)),
+    "SECTIONAREAINTEGRALUNIT": (("LENGTHUNIT", 5),),
+    "SECTIONMODULUSUNIT": (("LENGTHUNIT", 3),),
+    "SHEARMODULUSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    # IfcDerivedUnit WR1 forbids a lone element with exponent 1, so W and Pa are spelled out.
+    "SOUNDPOWERUNIT": (("ENERGYUNIT", 1), ("TIMEUNIT", -1)),
+    "SOUNDPRESSUREUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "SPECIFICHEATCAPACITYUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "TEMPERATUREGRADIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("LENGTHUNIT", -1)),
+    "TEMPERATURERATEOFCHANGEUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("TIMEUNIT", -1)),
+    "THERMALADMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "THERMALCONDUCTANCEUNIT": (("POWERUNIT", 1), ("LENGTHUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "THERMALEXPANSIONCOEFFICIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", -1),),
+    "THERMALRESISTANCEUNIT": (("AREAUNIT", 1), ("THERMODYNAMICTEMPERATUREUNIT", 1), ("POWERUNIT", -1)),
+    "THERMALTRANSMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
+    "VAPORPERMEABILITYUNIT": (
+        ("MASSUNIT", 1),
+        ("TIMEUNIT", -1),
+        ("LENGTHUNIT", -1),
+        ("PRESSUREUNIT", -1),
+    ),
+    "VOLUMETRICFLOWRATEUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
+    "WARPINGCONSTANTUNIT": (("LENGTHUNIT", 6),),
+    "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
+}
+
+
+# Named unit types a project may leave unassigned that are read as made of its length unit,
+# as a project in millimetres has areas in square millimetres unless it says otherwise. Any
+# other named unit type left unassigned is the SI unit.
+implied_named_units: dict[str, tuple[tuple[str, int], ...]] = {
     "AREAUNIT": (("LENGTHUNIT", 2),),
     "VOLUMEUNIT": (("LENGTHUNIT", 3),),
-    "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
-    "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-    "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
-    "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
-    "MODULUSOFELASTICITYUNIT": (("PRESSUREUNIT", 1),),
-    "SHEARMODULUSUNIT": (("PRESSUREUNIT", 1),),
-    "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
-    "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
-    "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("rad", -1)),
-    "MODULUSOFLINEARSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-    "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1), ("rad", -1)),
-    "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
-    "THERMALEXPANSIONCOEFFICIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", -1),),
 }
 
 
@@ -980,8 +1035,8 @@ def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
     mass in kilograms (``get_unit_scale(unit, mass_unit="kg")``).
 
     The unit is the one the project assigns to `unit_type` by its UnitType; else, for a kind listed in
-    :data:`implied_derived_units`, the unit made of the project's units of other kinds; else the SI unit. A file
-    with no IfcProject is in SI. Unlike :func:`get_project_unit`, a unit assigned to another kind of the same
+    :data:`derived_unit_compositions` or :data:`implied_named_units`, the unit made of the project's units of other
+    kinds, each found the same way; else the SI unit. A file with no IfcProject is in SI. Unlike :func:`get_project_unit`, a unit assigned to another kind of the same
     dimensions is not taken: a project that assigns a MODULUSOFELASTICITYUNIT and no PRESSUREUNIT has pressures in
     pascals, however its moduli are given.
 
@@ -1001,11 +1056,8 @@ def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
     for unit in (assignment.Units or ()) if assignment else ():
         if getattr(unit, "UnitType", None) == unit_type:
             return get_unit_scale(unit, mass_unit="kg")
-    return prod(
-        get_project_si_scale(ifc_file, kind) ** power
-        for kind, power in implied_derived_units.get(unit_type, ())
-        if kind != "rad"
-    )
+    composition = derived_unit_compositions.get(unit_type) or implied_named_units.get(unit_type, ())
+    return prod(get_project_si_scale(ifc_file, kind) ** power for kind, power in composition)
 
 
 def format_length(

@@ -362,71 +362,9 @@ class Unit(bonsai.core.tool.Unit):
             return name
 
     # How each IfcDerivedUnitEnum type is composed from named unit types, for building it out
-    # of the project's own units (see add_derived_unit). Pairs rather than a dict because some
-    # repeat a unit type (kN.m/m), mirroring add_structural_units. Section properties are
-    # composed from length alone so they follow the project length unit (mm4, not m4).
-    # Dimensionless/logarithmic types (pH, sound levels, compound plane angle) are omitted.
-    DERIVED_UNIT_COMPOSITIONS: dict[str, tuple[tuple[str, int], ...]] = {
-        "ACCELERATIONUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -2)),
-        "ANGULARVELOCITYUNIT": (("PLANEANGLEUNIT", 1), ("TIMEUNIT", -1)),
-        "AREADENSITYUNIT": (("MASSUNIT", 1), ("AREAUNIT", -1)),
-        "CURVATUREUNIT": (("PLANEANGLEUNIT", 1), ("LENGTHUNIT", -1)),
-        "DYNAMICVISCOSITYUNIT": (("PRESSUREUNIT", 1), ("TIMEUNIT", 1)),
-        "HEATFLUXDENSITYUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1)),
-        "HEATINGVALUEUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1)),
-        "INTEGERCOUNTRATEUNIT": (("TIMEUNIT", -1),),
-        "IONCONCENTRATIONUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
-        "ISOTHERMALMOISTURECAPACITYUNIT": (("VOLUMEUNIT", 1), ("MASSUNIT", -1)),
-        "KINEMATICVISCOSITYUNIT": (("AREAUNIT", 1), ("TIMEUNIT", -1)),
-        "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
-        "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
-        "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
-        "LINEARVELOCITYUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -1)),
-        "LUMINOUSINTENSITYDISTRIBUTIONUNIT": (("LUMINOUSINTENSITYUNIT", 1), ("LUMINOUSFLUXUNIT", -1)),
-        "MASSDENSITYUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
-        "MASSFLOWRATEUNIT": (("MASSUNIT", 1), ("TIMEUNIT", -1)),
-        "MASSPERLENGTHUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", -1)),
-        "MODULUSOFELASTICITYUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "MODULUSOFLINEARSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (
-            ("FORCEUNIT", 1),
-            ("LENGTHUNIT", 1),
-            ("LENGTHUNIT", -1),
-            ("PLANEANGLEUNIT", -1),
-        ),
-        "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
-        "MOISTUREDIFFUSIVITYUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
-        "MOLECULARWEIGHTUNIT": (("MASSUNIT", 1), ("AMOUNTOFSUBSTANCEUNIT", -1)),
-        "MOMENTOFINERTIAUNIT": (("LENGTHUNIT", 4),),
-        "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "ROTATIONALFREQUENCYUNIT": (("TIMEUNIT", -1),),
-        "ROTATIONALMASSUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", 2)),
-        "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("PLANEANGLEUNIT", -1)),
-        "SECTIONAREAINTEGRALUNIT": (("LENGTHUNIT", 5),),
-        "SECTIONMODULUSUNIT": (("LENGTHUNIT", 3),),
-        "SHEARMODULUSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        # IfcDerivedUnit WR1 forbids a lone element with exponent 1, so W and Pa are spelled out.
-        "SOUNDPOWERUNIT": (("ENERGYUNIT", 1), ("TIMEUNIT", -1)),
-        "SOUNDPRESSUREUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "SPECIFICHEATCAPACITYUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "TEMPERATUREGRADIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("LENGTHUNIT", -1)),
-        "TEMPERATURERATEOFCHANGEUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("TIMEUNIT", -1)),
-        "THERMALADMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "THERMALCONDUCTANCEUNIT": (("POWERUNIT", 1), ("LENGTHUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "THERMALEXPANSIONCOEFFICIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", -1),),
-        "THERMALRESISTANCEUNIT": (("AREAUNIT", 1), ("THERMODYNAMICTEMPERATUREUNIT", 1), ("POWERUNIT", -1)),
-        "THERMALTRANSMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
-        "VAPORPERMEABILITYUNIT": (
-            ("MASSUNIT", 1),
-            ("TIMEUNIT", -1),
-            ("LENGTHUNIT", -1),
-            ("PRESSUREUNIT", -1),
-        ),
-        "VOLUMETRICFLOWRATEUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
-        "WARPINGCONSTANTUNIT": (("LENGTHUNIT", 6),),
-        "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
-    }
+    # of the project's own units (see add_derived_unit). The same table reads a value of a kind
+    # the project assigns no unit (ifcopenshell.util.unit.get_project_si_scale).
+    DERIVED_UNIT_COMPOSITIONS = ifcopenshell.util.unit.derived_unit_compositions
 
     @classmethod
     def get_derived_unit_types(cls) -> list[str]:
