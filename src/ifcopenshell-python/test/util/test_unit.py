@@ -273,6 +273,25 @@ class TestConvert(test.bootstrap.IFC4):
         assert subject.convert(1, None, "CUBIC_METRE", "MILLI", "CUBIC_METRE") == 1000000000
 
 
+class TestConvertUnit(test.bootstrap.IFC4):
+    def test_mass_conversion_based_unit_to_prefixed_si_unit(self):
+        tonne = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="tonne")
+        kilogram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="KILO")
+        assert subject.convert_unit(0.25, tonne, kilogram) == pytest.approx(250)
+        assert subject.convert_unit(250, kilogram, tonne) == pytest.approx(0.25)
+
+    def test_mass_between_prefixed_si_units(self):
+        gram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT")
+        kilogram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="KILO")
+        assert subject.convert_unit(1, gram, kilogram) == pytest.approx(0.001)
+        assert subject.convert_unit(1, kilogram, gram) == pytest.approx(1000)
+
+    def test_length_conversion_based_unit_to_prefixed_si_unit(self):
+        foot = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="foot")
+        millimetre = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT", prefix="MILLI")
+        assert subject.convert_unit(1, foot, millimetre) == pytest.approx(304.8)
+
+
 class TestCalculateUnitScale(test.bootstrap.IFC4):
     def test_prefix_and_conversion_based_units_are_considered(self):
         ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")

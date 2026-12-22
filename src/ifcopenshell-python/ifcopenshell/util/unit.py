@@ -785,14 +785,16 @@ def get_derived_unit_symbol(unit: ifcopenshell.entity_instance) -> str:
 def convert_unit(value: float, from_unit: ifcopenshell.entity_instance, to_unit: ifcopenshell.entity_instance) -> float:
     """Convert from one unit to another unit
 
+    The conversion goes through the scale of both units to SI, so it is not
+    limited to lengths, areas and volumes: any unit supported by
+    :func:`get_unit_scale` works. Both units must have the same dimensions.
+
     :param value: The numeric value you want to convert
     :param from_unit: The IfcNamedUnit to confirm from.
     :param to_unit: The IfcNamedUnit to confirm from.
     :return: The converted value.
     """
-    return convert(
-        value, getattr(from_unit, "Prefix", None), from_unit.Name, getattr(to_unit, "Prefix", None), to_unit.Name
-    )
+    return value * get_unit_scale(from_unit) / get_unit_scale(to_unit)
 
 
 def mm_to_m(value: float) -> float:
@@ -1108,10 +1110,12 @@ def convert_file_length_units(ifc_file: ifcopenshell.file, target_units: str = "
             )
         new_length = ifcopenshell.api.unit.add_conversion_based_unit(file_patched, name=target_units)
 
+    length_scale = get_unit_scale(old_length) / get_unit_scale(new_length)
+
     # support tuple of tuples, as in IfcCartesianPointList3D.CoordList
     def convert_value(value: FloatOrSequenceOfFloats) -> FloatOrSequenceOfFloats:
         if not isinstance(value, tuple):
-            return convert_unit(value, old_length, new_length)
+            return value * length_scale
         return tuple(convert_value(v) for v in value)
 
     # Traverse all elements and their nested attributes in the file and convert them
@@ -1129,7 +1133,7 @@ def convert_file_length_units(ifc_file: ifcopenshell.file, target_units: str = "
     # Subcontexts derive Precision from their parent and cannot be set.
     for context in file_patched.by_type("IfcGeometricRepresentationContext", include_subtypes=False):
         if context.Precision is not None:
-            context.Precision = convert_unit(context.Precision, old_length, new_length)
+            context.Precision *= length_scale
 
     has_map_unit = False
     if (
