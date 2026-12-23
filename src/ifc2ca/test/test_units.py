@@ -37,7 +37,7 @@ import pytest
 from ifc2ca import Ifc2CA, ca2ifc
 from ifc2ca.__main__ import _write_csv, _write_nested
 from ifc2ca.loads import GRAVITY
-from ifc2ca.units import unit_scale, unit_symbol
+from ifc2ca.units import Units, unit_scale, unit_symbol
 
 
 def _parse(ifc_file):
@@ -134,19 +134,18 @@ def _in_millimetres(ifc_file):
 
 
 def test_a_kind_without_a_unit_is_read_in_the_file_s_other_units_with_a_note(shells, caplog):
-    # The file states millimetres and newtons and no unit for its moduli, densities, springs or loads. Loads and
-    # springs are read in units made of millimetres and newtons, moduli in the pressure unit (here none, so
-    # pascals) and densities in kg/m3, and a note names each kind with its unit.
+    # The file states millimetres and newtons, and no unit for its moduli, densities, springs or loads. They are read
+    # in units made of the two, a density in kg/m3, and a note names each kind with its unit.
     original = _parse(shells.every_kind())
     with caplog.at_level(logging.WARNING):
         data = _parse(_in_millimetres(shells.every_kind()))
     (note,) = [r.getMessage() for r in caplog.records if "assigns no unit" in r.getMessage()]
-    for read in ("MODULUSOFELASTICITYUNIT in Pa", "MASSDENSITYUNIT in kg/m3", "LINEARFORCEUNIT in N/mm"):
+    for read in ("MODULUSOFELASTICITYUNIT in N/mm2", "MASSDENSITYUNIT in kg/m3", "LINEARFORCEUNIT in N/mm"):
         assert read in note
     assert "PLANARFORCEUNIT in N/mm2" in note and "TORQUEUNIT in N.mm" in note and "LENGTHUNIT mm" in note
     assert " FORCEUNIT in" not in note  # the file assigns newtons
     (material,) = data["db"]["materials"].values()
-    assert material["properties"]["YoungModulus"] == pytest.approx(shells.CONCRETE["E"])
+    assert material["properties"]["YoungModulus"] == pytest.approx(shells.CONCRETE["E"] * 1e6)
     assert material["properties"]["MassDensity"] == pytest.approx(shells.CONCRETE["rho"])
 
     def point(parsed):
@@ -167,6 +166,83 @@ def test_a_kind_without_a_unit_is_read_in_the_file_s_other_units_with_a_note(she
     )
     edge, edge_before = (_by_name(d["connections"], "Edge")["appliedCondition"] for d in (data, original))
     assert (edge["dx"], edge["drz"]) == pytest.approx((edge_before["dx"] * 1e6, edge_before["drz"]))
+
+
+def _units_of(*names):
+    """The Units of a file that assigns the named units alone."""
+    f = ifcopenshell.file(schema="IFC4")
+
+    def si(kind, name, prefix=None):
+        return f.create_entity("IfcSIUnit", UnitType=kind, Name=name, Prefix=prefix)
+
+    si_units = {
+        "m": ("LENGTHUNIT", "METRE"),
+        "mm": ("LENGTHUNIT", "METRE", "MILLI"),
+        "m3": ("VOLUMEUNIT", "CUBIC_METRE"),
+        "kN": ("FORCEUNIT", "NEWTON", "KILO"),
+        "MPa": ("PRESSUREUNIT", "PASCAL", "MEGA"),
+        "t": ("MASSUNIT", "GRAM", "MEGA"),
+    }
+    units = [
+        si(*si_units[name]) if name in si_units else ifcopenshell.api.unit.add_conversion_based_unit(f, name=name)
+        for name in names
+    ]
+    assignment = f.create_entity("IfcUnitAssignment", Units=units)
+    f.create_entity("IfcProject", GlobalId=ifcopenshell.guid.new(), UnitsInContext=assignment)
+    return Units(f)
+
+
+@pytest.mark.parametrize(
+    "names, kind, scale, symbol",
+    [
+        # A modulus is a force per length squared, not in the file's pressure unit.
+        (("mm", "kN", "MPa"), "MODULUSOFELASTICITYUNIT", 1e9, "kN/mm2"),
+        (("mm", "kN", "MPa"), "SHEARMODULUSUNIT", 1e9, "kN/mm2"),
+        # A pressure is in the file's pressure unit, else in SI, not in a force per length squared.
+        (("mm", "kN", "MPa"), "PRESSUREUNIT", 1e6, "MPa"),
+        (("mm", "kN"), "PRESSUREUNIT", 1.0, "Pa"),
+        # Areas, volumes and section properties are in powers of the length unit.
+        (("mm",), "AREAUNIT", 1e-6, "mm2"),
+        (("mm",), "VOLUMEUNIT", 1e-9, "mm3"),
+        (("mm",), "MOMENTOFINERTIAUNIT", 1e-12, "mm4"),
+        (("mm",), "SECTIONMODULUSUNIT", 1e-9, "mm3"),
+        (("mm",), "WARPINGCONSTANTUNIT", 1e-18, "mm6"),
+        (("mm", "kN"), "WARPINGMOMENTUNIT", 1e-3, "kN.mm2"),
+        # A density is in kg/m3 whatever the file's mass and volume units, or in lb/ft3 where its lengths are imperial.
+        (("mm", "t"), "MASSDENSITYUNIT", 1.0, "kg/m3"),
+        (("mm", "pound", "cubic foot"), "MASSDENSITYUNIT", 1.0, "kg/m3"),
+        (("inch", "t"), "MASSDENSITYUNIT", 0.45359237 / 0.3048**3, "lb/ft3"),
+        ((), "MASSDENSITYUNIT", 1.0, "kg/m3"),
+        # A rotational stiffness is per radian, also in a file in degrees.
+        (("m", "kN", "degree"), "ROTATIONALSTIFFNESSUNIT", 1e3, "kN.m/rad"),
+        (("m", "kN", "degree"), "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT", 1e3, "kN.m/m.rad"),
+    ],
+)
+def test_the_unit_of_a_kind_the_file_assigns_none(names, kind, scale, symbol):
+    units = _units_of(*names)
+    assert (units.scale(kind), units.symbol(kind)) == (pytest.approx(scale, rel=1e-9, abs=0.0), symbol)
+
+
+@pytest.mark.parametrize(
+    "name, density, symbol",
+    [(name, 7849.0, "lb/ft3") for name in ("thou", "inch", "FOOT", "US survey foot", "yard", "mile")]
+    + [("shaku", 490.0, "kg/m3")],
+)
+def test_a_density_of_490_with_no_unit_is_steel_where_the_length_unit_has_an_imperial_name(name, density, symbol):
+    units = _units_of("foot")
+    units.assigned["LENGTHUNIT"].Name = name
+    assert units.read(490.0, "MASSDENSITYUNIT") == pytest.approx(density, abs=0.1)
+    assert f"MASSDENSITYUNIT in {symbol}" in units.unassigned_note()
+
+
+def test_a_density_unit_the_file_assigns_comes_first():
+    units = _units_of("foot", "t", "m3")
+    f = units.file
+    parts = ((units.assigned["MASSUNIT"], 1), (units.assigned["VOLUMEUNIT"], -1))
+    elements = [f.create_entity("IfcDerivedUnitElement", Unit=unit, Exponent=power) for unit, power in parts]
+    (assignment,) = f.by_type("IfcUnitAssignment")
+    assignment.Units = [*assignment.Units, f.create_entity("IfcDerivedUnit", elements, "MASSDENSITYUNIT")]
+    assert Units(f).read(7.85, "MASSDENSITYUNIT") == pytest.approx(7850.0)
 
 
 def test_a_file_in_si_units_has_no_note(shells, caplog):

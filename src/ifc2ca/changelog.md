@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 30/12/26
+
+- A value whose kind the file assigns no unit is read as `ifcopenshell.util.unit.get_project_si_scale` reads it. A modulus of elasticity or shear is now in force per length squared, where it was in the pressure unit: in a file in millimetres and newtons 210000 is steel, and a modulus typed in pascals needs its unit assigned. An inertia, a section modulus and a warping constant are now in powers of the length unit, where they were in SI. A density is now in lb/ft3 in a file whose length unit is imperial, so that steel at 490 is read as 7849 kg/m3, where it was 490 kg/m3; in any other file it is still in kg/m3. A rotational stiffness is still read per radian, and a file that assigns these units is read as before
+
 ## 17/12/26
 
 - A member's node on a curve connection with springs is moved onto the connection's node where the two lie a rounding error apart, as at 0.43 m along a beam meshed in segments of 0.43 m. The line and the member are meshed apart, and Code_Aster refused the spring between two such nodes as a segment of non-zero length (`MODELISA_90`), so two 2.15 m beams on a sprung line did not run at a mesh size of 0.5 m

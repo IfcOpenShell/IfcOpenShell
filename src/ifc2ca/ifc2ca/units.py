@@ -23,8 +23,8 @@ units made of them, such as the pascal), so that the mesh, the command file and 
 the file uses. Results go back in the file's own units: into the IFC file, and into CSV and JSON.
 
 A value is in the unit its property states, if it states one; otherwise in the unit the project assigns to its kind
-of quantity (its measure type, such as IfcForceMeasure for a force) in its IfcUnitAssignment; otherwise in the unit
-MADE_OF builds from the file's units of other kinds, or in SI for a kind it leaves out."""
+of quantity (its measure type, such as IfcForceMeasure for a force) in its IfcUnitAssignment; otherwise in a unit made
+of the file's units of other kinds, or a fixed one (MADE_OF, IMPERIAL_DENSITY), or in SI for a kind they leave out."""
 
 from __future__ import annotations
 
@@ -61,9 +61,13 @@ SI_SYMBOLS = {
     "MODULUSOFSUBGRADEREACTIONUNIT": "N/m3",
 }
 
-# The unit of a value whose kind the file assigns no unit, made of the file's units of other kinds, each to a power;
-# "rad" is the radian itself. IFC does not say what such a value means: this is how ifc_structural_mechanics reads
-# it, so that both read a file alike. A kind left out, such as MASSDENSITYUNIT, MOMENTOFINERTIAUNIT or PRESSUREUNIT,
+# Units that stay the same whatever units the file uses, as factors to SI.
+FIXED_UNITS = {"rad": 1.0, "kg": 1.0, "m3": 1.0, "lb": 0.45359237, "ft3": 0.3048**3}
+
+# The unit of a value whose kind the file assigns no unit, made of the file's units of other kinds and of FIXED_UNITS,
+# each to a power. IFC does not say what such a value means: this is how ifcopenshell.util.unit.get_project_si_scale
+# reads it, and how Bonsai makes a derived unit out of the file's units. A rotational stiffness is per radian whatever
+# the file's angle unit, and a density is in kg/m3, or as in IMPERIAL_DENSITY. A kind left out, such as PRESSUREUNIT,
 # is read in SI.
 MADE_OF = {
     "AREAUNIT": (("LENGTHUNIT", 2),),
@@ -72,8 +76,12 @@ MADE_OF = {
     "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
     "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
     "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
-    "MODULUSOFELASTICITYUNIT": (("PRESSUREUNIT", 1),),
-    "SHEARMODULUSUNIT": (("PRESSUREUNIT", 1),),
+    "MODULUSOFELASTICITYUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "SHEARMODULUSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "MASSDENSITYUNIT": (("kg", 1), ("m3", -1)),
+    "MOMENTOFINERTIAUNIT": (("LENGTHUNIT", 4),),
+    "SECTIONMODULUSUNIT": (("LENGTHUNIT", 3),),
+    "WARPINGCONSTANTUNIT": (("LENGTHUNIT", 6),),
     "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
     "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
     "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("rad", -1)),
@@ -81,6 +89,11 @@ MADE_OF = {
     "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1), ("rad", -1)),
     "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
 }
+
+# The unit of a density with no unit in a file whose length unit is imperial, and the names IfcOpenShell gives those
+# length units, in lower case.
+IMPERIAL_DENSITY = (("lb", 1), ("ft3", -1))
+IMPERIAL_LENGTHS = ("thou", "inch", "foot", "us survey foot", "yard", "mile")
 
 # The kinds of quantity whose unit decides whether a value of a kind the file assigns no unit may have been meant in
 # another unit than it is read in (Units.unassigned_note).
@@ -218,31 +231,40 @@ class Units:
             kind = getattr(unit, "UnitType", None)
             if kind and kind != "USERDEFINED":
                 self.assigned.setdefault(kind, unit)
-        # The kinds of quantity of values read in SI because the file assigns them no unit.
+        # The kinds of quantity of the values read to which the file assigns no unit.
         self.unassigned: set[str] = set()
         # The kinds of quantity of values written in the file's units.
         self.written: set[str] = set()
         self._measures: dict[str, dict[str, str]] = {}
 
+    def _made_of(self, kind: str) -> tuple[tuple[str, int], ...]:
+        """The parts of the unit a value of this kind is read in where the file assigns the kind no unit; none for a
+        kind read in SI."""
+        length = self.assigned.get("LENGTHUNIT")
+        if kind == "MASSDENSITYUNIT" and length is not None and length.is_a("IfcConversionBasedUnit"):
+            if (length.Name or "").lower() in IMPERIAL_LENGTHS:
+                return IMPERIAL_DENSITY
+        return MADE_OF.get(kind, ())
+
     def scale(self, kind: str) -> float:
         """The factor that takes a value of this kind of quantity, such as LENGTHUNIT, in the file's unit to SI: the
-        unit it assigns the kind, else the unit MADE_OF builds from its other units, else SI."""
+        unit it assigns the kind, else the unit made of the kind's parts (_made_of), else SI."""
         unit = self.assigned.get(kind)
         if unit is not None:
             return unit_scale(unit)
-        return math.prod(self.scale(part) ** power for part, power in MADE_OF.get(kind, ()) if part != "rad")
+        return math.prod((FIXED_UNITS.get(part) or self.scale(part)) ** power for part, power in self._made_of(kind))
 
     def symbol(self, kind: str) -> str:
-        """The symbol of the file's unit of this kind of quantity: the unit it assigns the kind, else the unit
-        MADE_OF builds from its other units, else the SI unit."""
+        """The symbol of the file's unit of this kind of quantity: the unit it assigns the kind, else the unit made of
+        the kind's parts (_made_of), else the SI unit."""
         unit = self.assigned.get(kind)
         if unit is not None:
             return unit_symbol(unit)
         if kind not in MADE_OF:
             return SI_SYMBOLS.get(kind, "")
         numerator, denominator = [], []
-        for part, power in MADE_OF[kind]:
-            symbol = (part if part == "rad" else self.symbol(part)) + (str(abs(power)) if abs(power) != 1 else "")
+        for part, power in self._made_of(kind):
+            symbol = (part if part in FIXED_UNITS else self.symbol(part)) + (str(abs(power)) if abs(power) != 1 else "")
             (numerator if power > 0 else denominator).append(symbol)
         return ".".join(numerator) + ("/" + ".".join(denominator) if denominator else "")
 
@@ -385,7 +407,7 @@ class Units:
         stated = ", ".join(f"{kind} {self.symbol(kind)}" for kind in other)
         return (
             "The file assigns no unit to some kinds of value, and IFC does not say what such a value means. ifc2ca "
-            "reads them in units made of the file's length, force and pressure units, and a density, an inertia or "
-            f"a pressure in SI: {read}. The file's units are not all SI ({stated}). Check these values, or assign "
-            "their units in the project's IfcUnitAssignment."
+            "reads them in units made of the file's length and force units, a density in kg/m3 (lb/ft3 where lengths "
+            f"are imperial), and a length, force, mass, angle or pressure in SI: {read}. The file's units are not all "
+            f"SI ({stated}). Check these values, or assign their units in the project's IfcUnitAssignment."
         )
