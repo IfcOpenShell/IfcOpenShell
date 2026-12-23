@@ -26,6 +26,10 @@ import ifcopenshell.util.element
 import ifcopenshell.util.placement
 
 
+class ZeroEccentricityError(ValueError):
+    """Raised when a member end already coincides with its connection vertex (zero eccentricity offset)."""
+
+
 def _coords3(point: ifcopenshell.entity_instance) -> tuple[float, float, float]:
     coords = tuple(float(c) for c in point.Coordinates)
     return (coords + (0.0, 0.0, 0.0))[:3]
@@ -153,7 +157,9 @@ def _compute_geometry_eccentricity(
 
     offset_world = end_world - conn_world
     if float(np.linalg.norm(offset_world)) <= 1e-6:
-        raise ValueError("The member end already coincides with the connection vertex (no eccentricity offset)")
+        raise ZeroEccentricityError(
+            "The member end already coincides with the connection vertex (no eccentricity offset)"
+        )
 
     delta_local = r_world.T @ offset_world
     ecc = tuple(0.0 if abs(float(v)) < 1e-12 else float(v) for v in delta_local)

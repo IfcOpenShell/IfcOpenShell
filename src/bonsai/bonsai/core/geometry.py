@@ -49,6 +49,12 @@ def edit_object_placement(
     geometry.get_blender_offset_type(obj)
     ifc.run("geometry.edit_object_placement", product=element, matrix=surveyor.get_absolute_matrix(obj))
     geometry.record_object_position(obj)
+    if hasattr(element, "is_a") and (
+        element.is_a("IfcStructuralCurveMember") or element.is_a("IfcStructuralPointConnection")
+    ):
+        from bonsai.bim.module.structural.load_decoration_data import sync_element_connection_eccentricities
+
+        sync_element_connection_eccentricities(ifc.get(), element)
 
 
 def add_representation(

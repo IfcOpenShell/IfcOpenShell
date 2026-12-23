@@ -155,6 +155,180 @@ class ScreenGrid:
         )
 
 
+def get_object_rotation(element: ifcopenshell.entity_instance) -> np.ndarray:
+    """The element's rotation in Blender, as a 3x3 matrix, so that loads follow an element whose
+    placement turns: its local axes turn with it."""
+    obj = tool.Ifc.get_object(element)
+    if not isinstance(obj, bpy.types.Object):
+        return np.eye(3)
+    return np.array(obj.matrix_world.to_quaternion().to_matrix())
+
+
+def get_curve_member_rotation(curve_member: ifcopenshell.entity_instance) -> np.ndarray | None:
+    """Return the 3x3 world rotation matrix of a structural curve member's local axes."""
+    edge = None
+    if getattr(curve_member, "Representation", None):
+        for rep in curve_member.Representation.Representations or ():
+            for item in getattr(rep, "Items", None) or ():
+                if (
+                    item.is_a("IfcEdge")
+                    and getattr(item, "EdgeStart", None)
+                    and getattr(item.EdgeStart, "VertexGeometry", None)
+                    and getattr(item, "EdgeEnd", None)
+                    and getattr(item.EdgeEnd, "VertexGeometry", None)
+                ):
+                    edge = item
+                    break
+            if edge:
+                break
+    if edge:
+        origin = edge.EdgeStart.VertexGeometry.Coordinates
+        end = edge.EdgeEnd.VertexGeometry.Coordinates
+        x = [c2 - c1 for c1, c2 in zip(origin, end)]
+        x_norm = float(np.linalg.norm(x))
+        if x_norm > 1e-9:
+            x_unit = np.asarray(x, dtype=float) / x_norm
+            axis_dir = getattr(curve_member, "Axis", None)
+            z = axis_dir.DirectionRatios if axis_dir else None
+            if z is not None:
+                z_norm = float(np.linalg.norm(z))
+                if (
+                    z_norm <= 1e-9
+                    or float(np.linalg.norm(np.cross(np.asarray(z, dtype=float) / z_norm, x_unit))) < 1e-6
+                ):
+                    z = None
+            if z is None:
+                for candidate in ((0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)):
+                    if float(np.linalg.norm(np.cross(candidate, x_unit))) >= 1e-6:
+                        z = candidate
+                        break
+            # Local x runs along the edge and local z lies in the plane of Axis and the edge.
+            # a2p would keep Axis and tilt x instead, off a sloped member.
+            y_unit = np.cross(np.asarray(z, dtype=float), x_unit)
+            y_unit /= np.linalg.norm(y_unit)
+            z_unit = np.cross(x_unit, y_unit)
+            return get_object_rotation(curve_member) @ np.column_stack((x_unit, y_unit, z_unit))
+    member_name = (
+        getattr(curve_member, "Name", None) or getattr(curve_member, "GlobalId", None) or f"#{curve_member.id()}"
+    )
+    print(
+        f"WARNING: Structural curve member '{member_name}' (#{curve_member.id()}) has no valid IfcEdge topology; "
+        "skipping load drawing."
+    )
+    return None
+
+
+def get_connection_eccentricities() -> list[dict]:
+    """Return rigid offset arm endpoints for IfcRelConnectsWithEccentricity point connections."""
+    ifc_file = tool.Ifc.get()
+    if not ifc_file:
+        return []
+    unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "LENGTHUNIT")
+    arms: list[dict] = []
+
+    def _point_coords(pt) -> np.ndarray | None:
+        if not pt:
+            return None
+        if pt.is_a("IfcVertexPoint") and getattr(pt, "VertexGeometry", None):
+            coords = tuple(float(c) for c in pt.VertexGeometry.Coordinates)
+            return np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
+        if pt.is_a("IfcCartesianPoint"):
+            coords = tuple(float(c) for c in pt.Coordinates)
+            return np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
+        return None
+
+    for rel in ifc_file.by_type("IfcRelConnectsWithEccentricity"):
+        constraint = getattr(rel, "ConnectionConstraint", None)
+        if not constraint or not constraint.is_a("IfcConnectionPointEccentricity"):
+            continue
+        member = rel.RelatingStructuralMember
+        connection = rel.RelatedStructuralConnection
+        conn_obj = tool.Ifc.get_object(connection)
+        member_obj = tool.Ifc.get_object(member)
+        if not conn_obj or not member_obj:
+            continue
+
+        p_rel = _point_coords(constraint.PointOnRelatingElement)
+        p_conn = _point_coords(constraint.PointOnRelatedElement)
+        if p_rel is None or p_conn is None:
+            continue
+
+        # PointOnRelatedElement in world coordinates (connection local space)
+        arm_end = np.array(conn_obj.matrix_world @ Vector(tuple(p_conn * unit_scale)), dtype=float)
+
+        # PointOnRelatingElement in world coordinates (member local axes for curve members)
+        arm_start = None
+        if member.is_a("IfcStructuralCurveMember"):
+            edge_start = None
+            if getattr(member, "Representation", None):
+                for rep in member.Representation.Representations or ():
+                    for item in getattr(rep, "Items", None) or ():
+                        if (
+                            item.is_a("IfcEdge")
+                            and getattr(item, "EdgeStart", None)
+                            and getattr(item.EdgeStart, "VertexGeometry", None)
+                        ):
+                            coords = tuple(float(c) for c in item.EdgeStart.VertexGeometry.Coordinates)
+                            edge_start = np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
+                            break
+                    if edge_start is not None:
+                        break
+            rot = get_curve_member_rotation(member)
+            if edge_start is not None and rot is not None:
+                origin_world = np.array(member_obj.matrix_world @ Vector(tuple(edge_start * unit_scale)), dtype=float)
+                arm_start = origin_world + rot @ (p_rel * unit_scale)
+        if arm_start is None:
+            arm_start = np.array(member_obj.matrix_world @ Vector(tuple(p_rel * unit_scale)), dtype=float)
+
+        arm_len = float(np.linalg.norm(arm_end - arm_start))
+        if arm_len <= 1e-9:
+            continue
+        arms.append({"start": arm_start, "end": arm_end, "object": member_obj.name})
+    return arms
+
+
+def sync_element_connection_eccentricities(
+    ifc_file: ifcopenshell.file | None,
+    element: ifcopenshell.entity_instance | None,
+    report: Callable[[set[str], str], None] | None = None,
+) -> None:
+    """Recompute IfcConnectionPointEccentricity on eccentric connections of a moved/edited member or connection.
+
+    Downgrades to IfcRelConnectsStructuralMember only when the member end now coincides with the connection vertex
+    (ZeroEccentricityError); preserves the relationship and reports a warning on any other geometry error.
+    """
+    if not ifc_file or not element:
+        return
+    if element.is_a("IfcStructuralCurveMember"):
+        rels = list(getattr(element, "ConnectedBy", None) or ())
+    elif element.is_a("IfcStructuralPointConnection"):
+        rels = list(getattr(element, "ConnectsStructuralMembers", None) or ())
+    else:
+        return
+
+    ecc_rels = [rel for rel in rels if rel.is_a("IfcRelConnectsWithEccentricity")]
+    if not ecc_rels:
+        return
+
+    import ifcopenshell.api.structural
+    from ifcopenshell.api.structural.edit_structural_connection_eccentricity import ZeroEccentricityError
+
+    for rel in ecc_rels:
+        rel_id = rel.id()
+        try:
+            ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel)
+        except ZeroEccentricityError:
+            ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel, remove=True)
+            if report:
+                report(
+                    {"INFO"},
+                    f"Removed eccentricity on connection #{rel_id}: member end now coincides with connection vertex.",
+                )
+        except ValueError as e:
+            if report:
+                report({"WARNING"}, f"Could not update eccentricity on connection #{rel_id}: {e}")
+
+
 class ShaderInfo:
     # Values of a load being edited, by load id, shown in place of its own until the edit is confirmed or cancelled.
     preview: dict[int, dict[str, Union[float, None]]] = {}
@@ -535,56 +709,7 @@ class ShaderInfo:
 
     def get_curve_member_rotation(self, curve_member: ifcopenshell.entity_instance) -> np.ndarray | None:
         """returns the rotation matrix of a structural curve member"""
-        edge = None
-        if getattr(curve_member, "Representation", None):
-            for rep in curve_member.Representation.Representations or ():
-                for item in getattr(rep, "Items", None) or ():
-                    if (
-                        item.is_a("IfcEdge")
-                        and getattr(item, "EdgeStart", None)
-                        and getattr(item.EdgeStart, "VertexGeometry", None)
-                        and getattr(item, "EdgeEnd", None)
-                        and getattr(item.EdgeEnd, "VertexGeometry", None)
-                    ):
-                        edge = item
-                        break
-                if edge:
-                    break
-        if edge:
-            origin = edge.EdgeStart.VertexGeometry.Coordinates
-            end = edge.EdgeEnd.VertexGeometry.Coordinates
-            x = [c2 - c1 for c1, c2 in zip(origin, end)]
-            x_norm = float(np.linalg.norm(x))
-            if x_norm > 1e-9:
-                x_unit = np.asarray(x, dtype=float) / x_norm
-                axis_dir = getattr(curve_member, "Axis", None)
-                z = axis_dir.DirectionRatios if axis_dir else None
-                if z is not None:
-                    z_norm = float(np.linalg.norm(z))
-                    if (
-                        z_norm <= 1e-9
-                        or float(np.linalg.norm(np.cross(np.asarray(z, dtype=float) / z_norm, x_unit))) < 1e-6
-                    ):
-                        z = None
-                if z is None:
-                    for candidate in ((0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)):
-                        if float(np.linalg.norm(np.cross(candidate, x_unit))) >= 1e-6:
-                            z = candidate
-                            break
-                # Local x runs along the edge and local z lies in the plane of Axis and the edge.
-                # a2p would keep Axis and tilt x instead, off a sloped member.
-                y_unit = np.cross(np.asarray(z, dtype=float), x_unit)
-                y_unit /= np.linalg.norm(y_unit)
-                z_unit = np.cross(x_unit, y_unit)
-                return self.get_object_rotation(curve_member) @ np.column_stack((x_unit, y_unit, z_unit))
-        member_name = (
-            getattr(curve_member, "Name", None) or getattr(curve_member, "GlobalId", None) or f"#{curve_member.id()}"
-        )
-        print(
-            f"WARNING: Structural curve member '{member_name}' (#{curve_member.id()}) has no valid IfcEdge topology; "
-            "skipping load drawing."
-        )
-        return None
+        return get_curve_member_rotation(curve_member)
 
     def get_activity_transform_matrix(
         self, activity: ifcopenshell.entity_instance, element_rotation_matrix: np.ndarray
@@ -1150,76 +1275,6 @@ class ShaderInfo:
             func += load["constant"] + value
             outline.append((start + x_axis * x, direction * func))
         return outline
-
-    def get_connection_eccentricities(self) -> list[dict]:
-        """Return rigid offset arm endpoints for IfcRelConnectsWithEccentricity point connections."""
-        ifc_file = tool.Ifc.get()
-        if not ifc_file:
-            return []
-        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "LENGTHUNIT")
-        arms: list[dict] = []
-
-        def _point_coords(pt) -> np.ndarray | None:
-            if not pt:
-                return None
-            if pt.is_a("IfcVertexPoint") and getattr(pt, "VertexGeometry", None):
-                coords = tuple(float(c) for c in pt.VertexGeometry.Coordinates)
-                return np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
-            if pt.is_a("IfcCartesianPoint"):
-                coords = tuple(float(c) for c in pt.Coordinates)
-                return np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
-            return None
-
-        for rel in ifc_file.by_type("IfcRelConnectsWithEccentricity"):
-            constraint = getattr(rel, "ConnectionConstraint", None)
-            if not constraint or not constraint.is_a("IfcConnectionPointEccentricity"):
-                continue
-            member = rel.RelatingStructuralMember
-            connection = rel.RelatedStructuralConnection
-            conn_obj = tool.Ifc.get_object(connection)
-            member_obj = tool.Ifc.get_object(member)
-            if not conn_obj or not member_obj:
-                continue
-
-            p_rel = _point_coords(constraint.PointOnRelatingElement)
-            p_conn = _point_coords(constraint.PointOnRelatedElement)
-            if p_rel is None or p_conn is None:
-                continue
-
-            # PointOnRelatedElement in world coordinates (connection local space)
-            arm_end = np.array(conn_obj.matrix_world @ Vector(tuple(p_conn * unit_scale)), dtype=float)
-
-            # PointOnRelatingElement in world coordinates (member local axes for curve members)
-            arm_start = None
-            if member.is_a("IfcStructuralCurveMember"):
-                edge_start = None
-                if getattr(member, "Representation", None):
-                    for rep in member.Representation.Representations or ():
-                        for item in getattr(rep, "Items", None) or ():
-                            if (
-                                item.is_a("IfcEdge")
-                                and getattr(item, "EdgeStart", None)
-                                and getattr(item.EdgeStart, "VertexGeometry", None)
-                            ):
-                                coords = tuple(float(c) for c in item.EdgeStart.VertexGeometry.Coordinates)
-                                edge_start = np.array((coords + (0.0, 0.0, 0.0))[:3], dtype=float)
-                                break
-                        if edge_start is not None:
-                            break
-                rot = self.get_curve_member_rotation(member)
-                if edge_start is not None and rot is not None:
-                    origin_world = np.array(
-                        member_obj.matrix_world @ Vector(tuple(edge_start * unit_scale)), dtype=float
-                    )
-                    arm_start = origin_world + rot @ (p_rel * unit_scale)
-            if arm_start is None:
-                arm_start = np.array(member_obj.matrix_world @ Vector(tuple(p_rel * unit_scale)), dtype=float)
-
-            arm_len = float(np.linalg.norm(arm_end - arm_start))
-            if arm_len <= 1e-9:
-                continue
-            arms.append({"start": arm_start, "end": arm_end, "object": member_obj.name})
-        return arms
 
     def get_temperature_loads(self) -> None:
         props = tool.Structural.get_structural_props()

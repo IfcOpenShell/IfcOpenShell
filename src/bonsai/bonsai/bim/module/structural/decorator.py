@@ -31,7 +31,11 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.structural.load_decoration_data import ScreenGrid, ShaderInfo
+from bonsai.bim.module.structural.load_decoration_data import (
+    ScreenGrid,
+    ShaderInfo,
+    get_connection_eccentricities,
+)
 
 
 def update_loads_after_moves(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph) -> None:
@@ -61,6 +65,7 @@ def sync_eccentricity_decorator() -> None:
             EccentricityDecorator.update()
     elif EccentricityDecorator.is_installed:
         EccentricityDecorator.uninstall()
+    EccentricityDecorator.ifc_state = LoadsDecorator.get_ifc_state()
     tool.Blender.update_all_viewports()
 
 
@@ -69,6 +74,7 @@ class EccentricityDecorator(tool.Blender.ViewportDecorator):
 
     draw_methods = (("draw", "POST_VIEW"),)
     arms: list[dict] = []
+    ifc_state: tuple = ()
     line_width = 4.0
     color = (0.1, 0.85, 0.85, 1.0)
 
@@ -89,11 +95,17 @@ class EccentricityDecorator(tool.Blender.ViewportDecorator):
             bpy.app.handlers.depsgraph_update_post.remove(update_loads_after_moves)
         super().uninstall()
         cls.arms = []
+        cls.ifc_state = ()
+
+    @classmethod
+    def is_ifc_changed(cls) -> bool:
+        """Whether the IFC may have changed since the eccentricity arms were last synced"""
+        return cls.ifc_state != LoadsDecorator.get_ifc_state()
 
     @classmethod
     def update(cls) -> None:
-        info = ShaderInfo.__new__(ShaderInfo)
-        cls.arms = info.get_connection_eccentricities()
+        cls.arms = get_connection_eccentricities()
+        cls.ifc_state = LoadsDecorator.get_ifc_state()
 
     def draw(self, context: bpy.types.Context) -> None:
         coords: list[tuple[float, float, float]] = []
