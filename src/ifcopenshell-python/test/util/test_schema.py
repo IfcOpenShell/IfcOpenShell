@@ -20,6 +20,7 @@ import pytest
 
 import ifcopenshell
 import ifcopenshell.api.project
+import ifcopenshell.guid
 import ifcopenshell.util.schema as subject
 import test.bootstrap
 
@@ -121,6 +122,36 @@ END-ISO-10303-21;
         assert qt_float_count_measure_ifc4x3.is_a("IfcQuantityNumber")
         assert isinstance(qt_float_count_measure_ifc4x3[3], float)
         assert qt_float_count_measure_ifc4x3[3] == 723.0
+
+    def test_migrate_elements_that_reference_each_other(self):
+        boundary_a = self.file.create_entity("IfcRelSpaceBoundary2ndLevel", GlobalId=ifcopenshell.guid.new())
+        boundary_b = self.file.create_entity("IfcRelSpaceBoundary2ndLevel", GlobalId=ifcopenshell.guid.new())
+        boundary_a.CorrespondingBoundary = boundary_b
+        boundary_b.CorrespondingBoundary = boundary_a
+
+        new_file = ifcopenshell.file(schema="IFC4X3")
+        migrator = subject.Migrator()
+        for element in self.file:
+            migrator.migrate(element, new_file)
+
+        assert len(new_file.by_type("IfcRelSpaceBoundary2ndLevel")) == 2
+        new_a = new_file.by_guid(boundary_a.GlobalId)
+        new_b = new_file.by_guid(boundary_b.GlobalId)
+        assert new_a.CorrespondingBoundary == new_b
+        assert new_b.CorrespondingBoundary == new_a
+
+    def test_an_element_whose_attributes_fail_to_migrate_is_not_registered(self):
+        # IfcMaterialProfileSet has no IFC2X3 equivalent, so the relationship to it can't be migrated.
+        wall = self.file.create_entity("IfcWall", GlobalId=ifcopenshell.guid.new())
+        rel = self.file.create_entity("IfcRelAssociatesMaterial", GlobalId=ifcopenshell.guid.new())
+        rel.RelatedObjects = [wall]
+        rel.RelatingMaterial = self.file.create_entity("IfcMaterialProfileSet")
+
+        new_file = ifcopenshell.file(schema="IFC2X3")
+        migrator = subject.Migrator()
+        with pytest.raises(NotImplementedError):
+            migrator.migrate(rel, new_file)
+        assert rel.id() not in migrator.migrated_ids
 
     def test_migrate_class_raises_clear_error_for_ifc4_only_non_element_class_to_ifc2x3(self):
         """IFC4-only non-element classes (geometry items, etc.) have no

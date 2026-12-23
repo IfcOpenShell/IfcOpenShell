@@ -440,9 +440,14 @@ class Migrator:
         new_element_schema = schema.declaration_by_name(new_element.is_a())
         if not hasattr(new_element_schema, "all_attributes"):
             return element  # The element has no attributes, so migration is done
-        new_element = self.migrate_attributes(element, new_file, new_element, new_element_schema)
+        # Registered before its attributes, which may lead back to this element
+        # (e.g. two space boundaries that are each other's CorrespondingBoundary).
         self.migrated_ids[element.id()] = new_element.id()
-        return new_element
+        try:
+            return self.migrate_attributes(element, new_file, new_element, new_element_schema)
+        except Exception:
+            del self.migrated_ids[element.id()]
+            raise
 
     @staticmethod
     def _is_subclass_of(ifc_class: str, ancestor: str, source_file: ifcopenshell.file) -> bool:
