@@ -46,6 +46,8 @@ def test_a_single_combination_is_one_instant_with_constant_loads(generator, port
     assert "NOMBRE" not in comm and "DEFI_FONCTION" not in comm
     constants = [float(v) for v in re.findall(r"FX = DEFI_CONSTANTE\(VALE=([-0-9.e+]+)\)", comm)]
     assert generator.ULS_WIND_FACTOR * generator.KNEE_FORCE_X in constants
+    # The internal forces of a combination are read from the forces of its members' elements, as a load case's are.
+    assert "RESULTAT=res_Bld_COMB,\n            GROUP_MA=('CM_59', 'CM_70', 'CM_80'),\n" in comm
 
 
 def test_several_load_cases_are_instants_of_one_function(portal_frame_path, tmp_path):
@@ -55,26 +57,11 @@ def test_several_load_cases_are_instants_of_one_function(portal_frame_path, tmp_
     assert "DEFI_FONCTION(NOM_PARA='INST', ABSCISSE=(1.0, 2.0), ORDONNEE=" in comm
 
 
-def test_a_frame_with_several_load_cases_is_written_as_before(portal_frame_path, tmp_path):
-    # A regression snapshot: fixtures/portal_frame_LC.comm is the command file that ifc2ca wrote for
-    # portal_frame.ifc before single instants, ties written once, held connection nodes and edge springs
-    # (the parent of the change that added the file). None of those concerns this frame, so its file is unchanged
-    # but for the nodal forces and reactions computed and written since, the two lines replaced below.
+def test_a_frame_with_several_load_cases_is_written_as_its_snapshot(portal_frame_path, tmp_path):
+    # A regression snapshot: fixtures/portal_frame_LC.comm is the command file ifc2ca writes for
+    # portal_frame.ifc, but for its ties, which it has in an older form.
     expected = (Path(portal_frame_path).parent / "portal_frame_LC.comm").read_text().replace("\r\n", "\n")
-    for before, after in (
-        (
-            "    CONTRAINTE=('EFGE_NOEU', ),\n",
-            "    CONTRAINTE=('EFGE_NOEU', ),\n    FORCE=('FORC_NODA', 'REAC_NODA'),\n",
-        ),
-        (
-            '        NOM_CHAM=("DEPL", "EFGE_NOEU"),\n        NOM_CHAM_MED=("MODEL_DISP", "ELEMENT_FORCE"),\n',
-            '        NOM_CHAM=("DEPL", "EFGE_NOEU", "REAC_NODA", "FORC_NODA"),\n'
-            '        NOM_CHAM_MED=("MODEL_DISP", "ELEMENT_FORCE", "REACTIONS", "NODAL_FORCES"),\n',
-        ),
-    ):
-        assert expected.count(before) == 1
-        expected = expected.replace(before, after)
-    # The ties are written since in fewer occurrences, without zero terms: the same equations on the same nodes.
+    # ifc2ca writes the ties in fewer occurrences, without zero terms: the same equations on the same nodes.
     written = _comm(portal_frame_path, tmp_path, "LC").replace("\r\n", "\n")
     (expected, expected_ties), (written, written_ties) = _without_ties(expected), _without_ties(written)
     assert written == expected

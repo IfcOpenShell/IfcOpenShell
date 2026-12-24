@@ -399,6 +399,26 @@ class Builder:
             f.create_entity("IfcRelAssignsToGroup", GlobalId=self.guid(), RelatedObjects=related, RelatingGroup=group)
         self.cases.append(case)
 
+    def load_combination(self, name, factors):
+        """A combination of the load cases made so far, each by its factor, in turn."""
+        combination = self.f.create_entity(
+            "IfcStructuralLoadGroup",
+            GlobalId=self.guid(),
+            Name=name,
+            PredefinedType="LOAD_COMBINATION",
+            ActionType="NOTDEFINED",
+            ActionSource="NOTDEFINED",
+        )
+        for case, factor in zip(self.cases, factors, strict=True):
+            self.f.create_entity(
+                "IfcRelAssignsToGroupByFactor",
+                GlobalId=self.guid(),
+                RelatedObjects=[case],
+                RelatingGroup=combination,
+                Factor=factor,
+            )
+        self.cases.append(combination)
+
     def finish(self) -> ifcopenshell.file:
         self.f.create_entity(
             "IfcRelAssignsToGroup", GlobalId=self.guid(), RelatedObjects=self.items, RelatingGroup=self.model
@@ -701,6 +721,27 @@ def propped_beam(rest: bool = True) -> ifcopenshell.file:
     b.curve_connection("B", (l, 0, 0), (l + s + PROPPED_PAST, 0, 0), (0, 0, 1), "fixed", related)
     load = b.point_connection("P", (l / 2, 0, 0), "none", [(beam, "none")])
     b.load_case("LC1", [(load, "point", (0.0, 0.0, -PROPPED_LOAD))])
+    return b.finish()
+
+
+# A beam on two supports with a point connection in its middle, under a point load there in the first load case and
+# under a load by length in the second, and a combination of the two.
+JOINTED_L, JOINTED_LOAD, JOINTED_LINE_LOAD, JOINTED_FACTORS = 4.0, 10.0e3, 5.0e3, (1.35, 1.5)
+
+
+def jointed_beam() -> ifcopenshell.file:
+    b = Builder("Beam with a joint between its ends")
+    l = JOINTED_L
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    beam = b.beam("Beam", (0, 0, 0), (l, 0, 0), (0, 0, 1), profile)
+    b.point_connection("A", (0, 0, 0), "dof:t,t,t,t,f,f", [(beam, "none")])
+    b.point_connection("B", (l, 0, 0), "dof:f,t,t,f,f,f", [(beam, "none")])
+    joint = b.point_connection("Joint", (l / 2, 0, 0), "none", [(beam, "none")])
+    b.load_case("LC1", [(joint, "point", (0.0, 0.0, -JOINTED_LOAD))])
+    b.load_case("LC2", [(beam, "line", (0.0, 0.0, -JOINTED_LINE_LOAD))])
+    b.load_combination("ULS", JOINTED_FACTORS)
     return b.finish()
 
 

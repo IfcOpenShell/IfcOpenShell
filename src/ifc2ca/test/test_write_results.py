@@ -24,8 +24,9 @@ from pathlib import Path
 import meshlane
 import numpy as np
 import pytest
+from fake_mesh import element_forces
 
-from ifc2ca import Ifc2CA, ca2ifc
+from ifc2ca import Ifc2CA, ca2ifc, internal_forces
 
 
 def _named(items, name):
@@ -86,7 +87,12 @@ def written(project, monkeypatch):
     }
     for scope in meshes:
         (project.folder_path / f"{mesh['name']}_{scope}.rmed").touch()
-    monkeypatch.setattr(meshlane, "read", lambda path, *args, **kwargs: meshes[Path(path).stem.rsplit("_", 1)[1]][0])
+
+    def read(path, *args, **kwargs):
+        return meshes[Path(path).stem.rsplit("_", 1)[1]][0]
+
+    monkeypatch.setattr(meshlane, "read", read)
+    monkeypatch.setattr(internal_forces, "read_element_forces", lambda path: element_forces(read(path)))
     rows = project.write_results_to_ifc(mesh, "Any", ["InternalForces", "Displacements"])
     return model, rows, meshes
 
@@ -124,6 +130,7 @@ def test_results_are_written_to_ifc_with_nine_digits_and_read_with_all(project, 
     result.point_data = {key: values / 3.0 for key, values in result.point_data.items()}
     (project.folder_path / f"{mesh['name']}_LC.rmed").touch()
     monkeypatch.setattr(meshlane, "read", lambda path, *args, **kwargs: result)
+    monkeypatch.setattr(internal_forces, "read_element_forces", lambda path: element_forces(result))
     project.write_results_to_ifc(mesh, "LoadCase", ["InternalForces", "Displacements"])
     forces = [v.ForceX for v in project.file.by_type("IfcStructuralLoadSingleForce") if v.ForceX]
     assert 1000.0 / 3 != 333.333333 and 333.333333 in forces

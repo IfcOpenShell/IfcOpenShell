@@ -223,14 +223,20 @@ class Units:
         # The kinds of quantity of values written in the file's units.
         self.written: set[str] = set()
         self._measures: dict[str, dict[str, str]] = {}
+        # The factor of each kind of quantity, found once for all the values of a run (scale).
+        self._scales: dict[str, float] = {}
 
     def scale(self, kind: str) -> float:
         """The factor that takes a value of this kind of quantity, such as LENGTHUNIT, in the file's unit to SI: the
         unit it assigns the kind, else the unit MADE_OF builds from its other units, else SI."""
-        unit = self.assigned.get(kind)
-        if unit is not None:
-            return unit_scale(unit)
-        return math.prod(self.scale(part) ** power for part, power in MADE_OF.get(kind, ()) if part != "rad")
+        if kind not in self._scales:
+            unit = self.assigned.get(kind)
+            if unit is not None:
+                self._scales[kind] = unit_scale(unit)
+            else:
+                parts = (self.scale(part) ** power for part, power in MADE_OF.get(kind, ()) if part != "rad")
+                self._scales[kind] = math.prod(parts)
+        return self._scales[kind]
 
     def symbol(self, kind: str) -> str:
         """The symbol of the file's unit of this kind of quantity: the unit it assigns the kind, else the unit

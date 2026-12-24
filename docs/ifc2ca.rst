@@ -216,7 +216,7 @@ options:
     - ``--mesh NAME``: the mesh the results were computed on. Required.
     - ``--target``: as for ``run``.
     - ``--fields``: any of ``InternalForces`` (the default), ``Displacements``, ``Reactions`` and, for ``csv``
-      and ``json``, ``LoadConversion`` and ``SolutionEquilibrium``.
+      and ``json``, ``LoadConversion``, ``SolutionEquilibrium`` and ``SurfaceElements``.
     - ``--format``: ``csv`` (the default) and ``json`` write the results read from Code_Aster's result file,
       and leave the IFC file as it is. ``csv`` writes a table per field, one file each with its own columns;
       ``json`` writes one document for the run, nested by field, case and item (below). Each file written is
@@ -235,6 +235,20 @@ apply to the structure, the ground restraints and the forces of the springs to t
 supports meet is one row naming both. Values are written to CSV, JSON and IFC with nine significant digits, a
 change of 5e-10 of each value at most, in shorter files; ``Ifc2CA.read_results`` returns them with every
 digit.
+
+The internal forces at a node of a member are the mean over the member's own elements that meet there. Between
+the ends of a curve member they may jump where a point connection joins it, with a support, a load or another
+member, where a curve connection crosses it, and where a curve or surface connection along it begins or ends.
+The node there stands twice: first with the forces before it along the member, then with those after it. Both
+rows have the same ``node`` and ``s``, and every load case has the same rows, whether its forces jump there or
+not. In the IFC file such a node has one value, the mean of the two, as IFC allows one at a place. A result file
+written by an earlier version of Ifc2CA does not hold the forces these are made from: run Code_Aster again to
+get them.
+
+``SurfaceElements`` gives the elements of the surface members, to draw results over them: one row per element,
+with its nodes in order around it under ``nodes``, numbered as ``node`` is. They are the same in every load
+case, so the JSON document holds them by item alone, as
+``data["SurfaceElements"][<GlobalId>]["nodes"]``.
 
 Results are given in the file's units, in CSV, JSON and IFC and by ``read_results``: positions and
 displacements in its length unit, rotations in its angle unit, forces in its force unit and moments in its

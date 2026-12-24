@@ -2,10 +2,30 @@
 IMPR_RESU(
     FORMAT="MED",
     UNITE={{unit_number}},
-    RESU=_F(
-        RESULTAT={{res_Bld}},
-        NOM_CHAM=("DEPL", "EFGE_NOEU", "REAC_NODA", "FORC_NODA"),
-        NOM_CHAM_MED=("MODEL_DISP", "ELEMENT_FORCE", "REACTIONS", "NODAL_FORCES"),
+    RESU=(
+        _F(
+            RESULTAT={{res_Bld}},
+            NOM_CHAM=("DEPL", "REAC_NODA", "FORC_NODA"),
+            NOM_CHAM_MED=("MODEL_DISP", "REACTIONS", "NODAL_FORCES"),
+        ),
+        {%- if edgeGroupNames %}
+        _F(
+            RESULTAT={{res_Bld}},
+            GROUP_MA={{edgeGroupNames}},
+            NOM_CHAM="EFGE_ELNO",
+            NOM_CHAM_MED="CURVE_ELEMENT_FORCE",
+            NOM_CMP=("N", "VY", "VZ", "MT", "MFY", "MFZ"),
+        ),
+        {%- endif %}
+        {%- if faceGroupNames %}
+        _F(
+            RESULTAT={{res_Bld}},
+            GROUP_MA={{faceGroupNames}},
+            NOM_CHAM="EFGE_ELNO",
+            NOM_CHAM_MED="SURFACE_ELEMENT_FORCE",
+            NOM_CMP=("NXX", "NYY", "NXY", "MXX", "MYY", "MXY"),
+        ),
+        {%- endif %}
     ),
 )
 {{"\n"}}
