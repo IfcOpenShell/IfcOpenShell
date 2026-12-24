@@ -548,6 +548,49 @@ def test_the_moments_of_a_slab_are_those_of_a_beam_of_its_width(shells, analyse)
     assert [abs(row["MYY"]) for row in rows] == pytest.approx(expected, abs=0.01 * q * span**2 / 2)
 
 
+def _by_side(analysis, item, rows, axis, at):
+    """The rows of a surface member at the nodes where its coordinate axis is at, in two lists: the rows of the elements
+    before that line, then the rows of the elements past it."""
+    before, past = set(), set()
+    for element in analysis.project.read_results(analysis.mesh, "LoadCase", ["SurfaceElements"]):
+        if element["item"] == item:
+            along = [rows[row][axis] for row in element["rows"]]
+            on_line = [row for row, place in zip(element["rows"], along) if place == pytest.approx(at)]
+            (past if np.mean(along) > at else before).update(on_line)
+    assert not before & past
+    return [[rows[row] for row in sorted(side)] for side in (before, past)]
+
+
+def test_a_wall_over_two_storeys_has_the_force_below_a_floor_and_above_it(shells, analyse):
+    """The wall is one member, with a floor framing into it at mid-height and a roof at its top. Each slab brings it the
+    load on the slab less the reaction of the slab's far support. Above the floor the wall carries the roof's part, and
+    below it both. The force varies a little along the floor's line, so its sum there is compared, to a hundredth."""
+    analysis = analyse(shells.storeys(), "storeys", 0.5)
+    (rows,) = _internal_forces(analysis, "Wall")
+    load = shells.STOREY_PRESSURE * shells.STOREY_S * shells.STOREY_W
+    reactions = [row for row in analysis.rows if row["result"] == "Reactions"]
+    roof = load - sum(row["FZ"] for row in reactions if row["item"] == "Far roof")
+    floor = load - sum(row["FZ"] for row in reactions if row["item"] == "Far floor")
+    assert floor > 0.9 * roof  # The two sides differ by far more than the tolerance.
+    below, above = _by_side(analysis, "Wall", rows, "z", shells.STOREY_H)
+    for side, carried in ((below, roof + floor), (above, roof)):
+        x, force = np.array(sorted((row["x"], row["NYY"]) for row in side)).T
+        assert len(x) == round(shells.STOREY_W / 0.5) + 1
+        assert np.sum(np.diff(x) * (force[1:] + force[:-1]) / 2) == pytest.approx(-carried, rel=1e-2)
+
+
+def test_a_slab_clamped_on_a_line_inside_has_the_moment_of_each_side(shells, analyse):
+    """The slab is two cantilevers of A and B from the line, under a pressure q: q A^2 / 2 and q B^2 / 2 by width there,
+    to a hundredth of the larger at this mesh."""
+    analysis = analyse(shells.clamped_strip(), "clamped_strip", 0.25)
+    (rows,) = _internal_forces(analysis, "Slab")
+    q, a, b = shells.STRIP_PRESSURE, shells.STRIP_A, shells.STRIP_B
+    for side, span in zip(_by_side(analysis, "Slab", rows, "y", a), (a, b), strict=True):
+        assert len(side) == round(shells.STRIP_W / 0.25) + 1
+        for row in side:
+            assert abs(row["MYY"]) == pytest.approx(q * span**2 / 2, abs=0.01 * q * a**2 / 2)
+
+
 def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, analyse):
     """A pinned post 2 micrometres under the plate's centre and an edge support 2 micrometres outside its edge,
     within the model's tolerance, hold the plate as the same supports drawn exactly: the same reactions and the

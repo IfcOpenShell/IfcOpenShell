@@ -22,12 +22,11 @@
 
 Each row is a dict. Displacements and internal forces have one row per member, case and mesh node of the
 member; reactions have one row per case and support point. The internal forces at a node are the mean over the
-member's own elements that meet there. Between the ends of a curve member they may jump where a point connection
-joins it, with a support, a load or another member, where a line crosses it, and where a line or surface connection
-along it begins or ends: the node there has two rows, before it along the member, then after it (_joints). The
-elements of the surface members have one row each, the same in every case. Values are as Code_Aster wrote them, in
-SI units, with every digit; Ifc2CA.read_results gives them in the IFC file's units (units.Units.row), and the
-command line writes them to CSV or JSON with nine significant digits (ca2ifc.written).
+member's own elements that meet there, with a row for each side of the node where a connection may make them jump
+(internal_forces.member_sides). The elements of the surface members have one row each, the same in every case.
+Values are as Code_Aster wrote them, in SI units, with every digit; Ifc2CA.read_results gives them in the IFC file's
+units (units.Units.row), and the command line writes them to CSV or JSON with nine significant digits
+(ca2ifc.written).
 
 A support's reaction at a point is the sum of the constraint forces (REAC_NODA) over every mesh node at that
 point, where the ties between a connection's node and the members' nodes cancel and the restraints to the ground
@@ -67,8 +66,7 @@ def member_rows(result, data: dict, scope: str, field: str, forces=None) -> list
         edge = member["geometry_type"] == "Edge"
         place = {int(node): i for i, node in enumerate(info["points"])}
         if field == "InternalForces":
-            joints = _joints(result, group, member, place) if edge else ()
-            nodes, by_case = internal_forces.member_forces(result, forces, group, member, joints)
+            nodes, by_case = internal_forces.member_forces(result, forces, group, member)
         else:
             labels = field_labels(result, "MODEL_DISP", len(cases))
             nodes, by_case = list(place), [get_item_displacements(result, k, group, member) for k in labels]
@@ -91,32 +89,27 @@ def member_rows(result, data: dict, scope: str, field: str, forces=None) -> list
     return rows
 
 
-def _joints(result, group: str, member: dict, place: dict[int, int]) -> set[int]:
-    """The nodes of a curve member where a connection of the model may make its forces jump: of the nodes the member
-    has on each connection, the first and the last along it (place: the place of each node). On a point connection,
-    and on a line across the member, the two are one."""
-    joints = set()
-    for rel in member["connections"]:
-        for kind in ("0DC", "1DC", "2DC"):
-            name = f"{group}_{kind}_{getGroupName(rel['related_connection'])}"
-            nodes = sorted(map(int, result.point_sets.get(name, ())), key=lambda node: place[node])
-            joints.update(nodes[:1] + nodes[-1:])
-    return joints
-
-
 def surface_element_rows(result, data: dict) -> list[dict]:
-    """The elements of every surface member, a row each: its nodes in order round it."""
-    return [
-        {
-            "result": "SurfaceElements",
-            "item": member["Name"],
-            "global_id": member.get("GlobalId"),
-            "nodes": nodes,
-        }
-        for member in data["members"]
-        if member["geometry_type"] == "Face"
-        for _, _, nodes in internal_forces.member_cells(result, getGroupName(member["ref_id"]), member)
-    ]
+    """The elements of every surface member, a row each: its nodes in order round it, and for each of them the row,
+    from 0, of the member's internal forces in a case that holds the forces on the element's side of the node."""
+    rows = []
+    for member in data["members"]:
+        if member["geometry_type"] != "Face":
+            continue
+        group = getGroupName(member["ref_id"])
+        sides = internal_forces.member_sides(result, group, member)
+        row_of = {place: row for row, (_, side) in enumerate(sides) for place in side}
+        for cell_type, cell, nodes in internal_forces.member_cells(result, group, member):
+            rows.append(
+                {
+                    "result": "SurfaceElements",
+                    "item": member["Name"],
+                    "global_id": member.get("GlobalId"),
+                    "nodes": nodes,
+                    "rows": [row_of[cell_type, cell, corner] for corner in range(len(nodes))],
+                }
+            )
+    return rows
 
 
 def support_points(result, data: dict, tolerance: float) -> list[dict]:
@@ -380,9 +373,10 @@ def nested_rows(rows: list[dict]) -> dict:
     holds the item's name under "item", and each other column once, as the list of its values in the order of the
     rows, which for a member is the order of its nodes. A check, which has no item, is field, then case, then its
     values: data["SolutionEquilibrium"]["LC1"]["relative_force"]. The surface elements, which have no case, are
-    field, then item: data["SurfaceElements"][<GlobalId>]["nodes"]. Every value of every row is kept. Rows this cannot
-    keep apart raise ValueError: an item with no GlobalId, two names under one GlobalId, rows of one item with
-    different columns, and two check rows of one case."""
+    field, then item: data["SurfaceElements"][<GlobalId>]["nodes"] and ["rows"], whose numbers are places in the item's
+    lists of internal forces. Every value of every row is kept. Rows this cannot keep apart raise ValueError: an item
+    with no GlobalId, two names under one GlobalId, rows of one item with different columns, and two check rows of one
+    case."""
     nested: dict = {}
     for row in rows:
         cases = nested.setdefault(row["result"], {})

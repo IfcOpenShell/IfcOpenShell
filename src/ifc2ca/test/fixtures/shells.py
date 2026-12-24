@@ -589,6 +589,42 @@ def walls_loop(looped: bool = True) -> ifcopenshell.file:
     return b.finish()
 
 
+STOREY_W, STOREY_S, STOREY_H, STOREY_PRESSURE = 2.0, 3.0, 3.0, 10.0e3
+
+
+def storeys() -> ifcopenshell.file:
+    """A wall that is one member over two storeys, clamped at its base, with a floor framing into it at mid-height
+    and a roof at its top, each held up along its far edge by a line support, "Far floor" and "Far roof", under a
+    pressure on both. Poisson's ratio is zero and nothing varies along the wall."""
+    b = Builder("A wall over two storeys", material=STRIP)
+    w, s, h = STOREY_W, STOREY_S, STOREY_H
+    wall = b.panel("Wall", [(0, 0, 0), (w, 0, 0), (w, 0, 2 * h), (0, 0, 2 * h)], (0, -1, 0), (1, 0, 0), L_T)
+    b.curve_connection("Base", (0, 0, 0), (w, 0, 0), (0, 0, 1), "fixed", [(wall, "none")])
+    slabs = []
+    for name, z in (("floor", h), ("roof", 2 * h)):
+        slab = b.panel(name.title(), [(0, 0, z), (w, 0, z), (w, s, z), (0, s, z)], (0, 0, 1), (1, 0, 0), L_T)
+        related = [(wall, "none"), (slab, "fixed")]
+        b.curve_connection(f"Joint {name}", (0, 0, z), (w, 0, z), (0, -1, 1), "none", related)
+        b.curve_connection(f"Far {name}", (0, s, z), (w, s, z), (0, 0, 1), "dof:f,f,t,f,f,f", [(slab, "none")])
+        slabs.append((slab, "planar", (0.0, 0.0, -STOREY_PRESSURE)))
+    b.load_case("LC1", slabs)
+    return b.finish()
+
+
+STRIP_W, STRIP_A, STRIP_B, STRIP_PRESSURE = 1.0, 3.0, 2.0, 10.0e3
+
+
+def clamped_strip() -> ifcopenshell.file:
+    """A slab clamped on a line inside it, STRIP_A from one edge and STRIP_B from the other, all its edges free: two
+    cantilevers under a uniform pressure. Poisson's ratio is zero, so that each bends as a beam of its width."""
+    b = Builder("A slab clamped on a line inside it", material=STRIP)
+    w, a, l = STRIP_W, STRIP_A, STRIP_A + STRIP_B
+    slab = b.panel("Slab", [(0, 0, 0), (w, 0, 0), (w, l, 0), (0, l, 0)], (0, 0, 1), (1, 0, 0), L_T)
+    b.curve_connection("Clamp", (0, a, 0), (w, a, 0), (0, 0, 1), "fixed", [(slab, "none")])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -STRIP_PRESSURE))])
+    return b.finish()
+
+
 T_CROSS_X = 1.4  # not a multiple of the test's mesh size, so that only a split puts a node there
 
 

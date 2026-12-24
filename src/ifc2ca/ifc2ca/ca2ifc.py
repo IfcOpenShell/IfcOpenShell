@@ -343,7 +343,7 @@ def internal_forces_to_ifc(ifc_file, result, forces, model_cases, result_root_ca
     from .internal_forces import member_forces
 
     units = units or Units(ifc_file)
-    values = [member_forces(result, forces, getGroupName(item["ref_id"]), item)[1] for item in items]
+    values = [member_forces(result, forces, getGroupName(item["ref_id"]), item, by_side=False)[1] for item in items]
     return _member_results_to_ifc(
         ifc_file, result, model_cases, result_root_cases, items, units, "InternalForces", values
     )

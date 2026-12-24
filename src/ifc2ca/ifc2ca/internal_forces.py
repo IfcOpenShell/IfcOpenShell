@@ -31,10 +31,12 @@ PROFILS/<profile>/PFL: for a field written on some of a type's elements, which o
 
 from __future__ import annotations
 
+from itertools import combinations
+
 import h5py
 import numpy as np
 
-from .ca2ifc import _tagged_cells, get_item_data
+from .ca2ifc import _tagged_cells, get_item_data, getGroupName
 from .errors import Ifc2CAError
 
 CURVE_FORCES = ("N", "VY", "VZ", "MT", "MFY", "MFZ")
@@ -89,32 +91,67 @@ def member_cells(result, group: str, member: dict) -> list[tuple[str, int, list[
     return cells
 
 
-def member_forces(result, forces: list[dict], group: str, member: dict, joints=()) -> tuple[list[int], list[dict]]:
-    """The nodes of a member, in the order of get_item_data, and for each instant the internal forces there, one list
-    per component: at each node the mean over the member's own elements that meet there. A node of `joints` between the
-    ends of a curve member stands twice, with the forces before it along the member, then with those after it."""
-    nodes, meeting = [], []
-    for node, before, after in _elements_at_nodes(result, group, member):
-        sides = [before, after] if node in joints and before and after else [before + after]
-        nodes += [node] * len(sides)
-        meeting += sides
+def member_forces(result, forces: list[dict], group: str, member: dict, by_side=True) -> tuple[list[int], list[dict]]:
+    """The nodes of a member, and for each instant the internal forces there, one list per component: the mean over the
+    member's own elements on each side of a node (member_sides). A node with two sides stands twice in the lists. With
+    by_side false every node stands once, with the mean over all the member's elements there."""
+    nodes, sides = zip(*member_sides(result, group, member, by_side), strict=True)
     components = CURVE_FORCES if member["geometry_type"] == "Edge" else SURFACE_FORCES
     by_instant = []
     for by_type in forces:
-        means = [np.mean([by_type[kind][:, cell, corner] for kind, cell, corner in side], axis=0) for side in meeting]
+        means = [np.mean([by_type[kind][:, cell, corner] for kind, cell, corner in side], axis=0) for side in sides]
         by_instant.append(dict(zip(components, np.array(means).T.tolist(), strict=True)))
-    return nodes, by_instant
+    return list(nodes), by_instant
 
 
-def _elements_at_nodes(result, group: str, member: dict) -> list[tuple[int, list, list]]:
-    """Each node of a member with the places in read_element_forces' arrays, (type, element, node of the element), of
-    its values on the member's elements that meet there: on a curve member those of the element before the node and of
-    the one after it, on a surface member all of them after it."""
+def member_sides(result, group: str, member: dict, by_side=True) -> list[tuple[int, list[tuple[str, int, int]]]]:
+    """Each side of each node of a member: the node, and the member's elements on that side. An element is given by its
+    place in read_element_forces' arrays: (type, element, node of the element). Nodes are in the order of get_item_data.
+
+    A node has one side, with all the member's elements there, unless a connection may make the forces jump (_cuts).
+    There a curve member has two between its ends: the element before the node, then the element after it. On a surface
+    member, elements that share an edge at the node are on one side, unless the edge is cut; the sides are in the order
+    of their first elements in member_cells. With by_side false every node has one side."""
     order = {int(node): i for i, node in enumerate(get_item_data(result, group, member)["points"])}
-    before: dict[int, list] = {node: [] for node in order}
-    after: dict[int, list] = {node: [] for node in order}
-    for cell_type, cell, nodes in member_cells(result, group, member):
-        far_end = max(nodes, key=lambda node: order[node]) if cell_type == "line" else None
+    cells = member_cells(result, group, member)
+    if member["geometry_type"] == "Edge":
+        cells.sort(key=lambda cell: min(order[node] for node in cell[2]))
+    meeting: dict[int, list] = {node: [] for node in order}
+    for cell_type, cell, nodes in cells:
         for corner, node in enumerate(nodes):
-            (before if node == far_end else after)[node].append((cell_type, cell, corner))
-    return [(node, before[node], after[node]) for node in order]
+            neighbours = {nodes[corner - 1], nodes[(corner + 1) % len(nodes)]}
+            meeting[node].append(((cell_type, cell, corner), neighbours))
+    cuts = _cuts(result, group, member, order) if by_side else {}
+    return [(node, side) for node, elements in meeting.items() for side in _sides(elements, cuts.get(node, set()))]
+
+
+def _cuts(result, group: str, member: dict, order: dict[int, int]) -> dict[int, set[int]]:
+    """The nodes of a member where a connection may make its forces jump, each with the nodes on the same connections.
+
+    On a surface member these are the nodes on a curve connection, and the edges between two of them are cut. On a curve
+    member they are the first and the last node along it (order) on each connection: one node for a point connection, or
+    for a line that crosses the member."""
+    curve = member["geometry_type"] == "Edge"
+    cuts: dict[int, set[int]] = {}
+    for rel in member["connections"]:
+        for kind in ("0DC", "1DC", "2DC") if curve else ("1DC",):
+            name = f"{group}_{kind}_{getGroupName(rel['related_connection'])}"
+            nodes = sorted(map(int, result.point_sets.get(name, ())), key=lambda node: order[node])
+            jumps = nodes[:1] + nodes[-1:] if curve else nodes
+            for node in jumps:
+                cuts.setdefault(node, set()).update(nodes)
+    return cuts
+
+
+def _sides(elements: list[tuple], cut: set[int]) -> list[list[tuple]]:
+    """The elements at a node, each with its two neighbours of the node, grouped by side. Two that share a neighbour
+    share the edge to it, and are on one side unless the neighbour is in cut. Where cut is empty all are on one side."""
+    places = [place for place, _ in elements]
+    if not cut:
+        return [places]
+    side_of = list(range(len(elements)))  # The side of each element, numbered by the first element on it.
+    for i, j in combinations(range(len(elements)), 2):
+        if (elements[i][1] & elements[j][1]) - cut:
+            first, other = sorted((side_of[i], side_of[j]))
+            side_of = [first if side == other else side for side in side_of]
+    return [[place for place, of in zip(places, side_of) if of == side] for side in sorted(set(side_of))]

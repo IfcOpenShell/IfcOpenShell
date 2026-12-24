@@ -67,8 +67,10 @@ SLAB = {
     "geometry_type": "Face",
     "origin": [0.0, 5.0, 0.0],
     "orientation": np.eye(3).tolist(),
-    "connections": [],
+    "connections": [{"related_connection": "IfcStructuralCurveConnection|9"}],
 }
+# The slab's nodes on that line where a test draws it across the slab, between its second quadrangle and its triangles.
+SLAB_LINE = {"SM_2_1DC_CC_9": np.array([10, 9])}
 DATA = {"load_cases": [{"Name": "LC1"}, {"Name": "LC2"}], "members": [BEAM, SLAB], "connections": []}
 CASES = pytest.mark.parametrize("instant, case", [(1, "LC1"), (2, "LC2")])
 
@@ -134,11 +136,13 @@ def test_the_values_are_read_in_the_order_of_the_file(run):
                 assert np.isnan(read) if spring else read == _value(i, cell, corner, k)
 
 
-def _assert_beam_means(rows, places, instant):
-    """Each row holds the mean of the values at its places, (cell, node of the cell) of the beam's elements."""
+def _assert_means(rows, places, instant):
+    """Each row holds the mean of the values at its places, (cell, node of the cell) of the member's elements."""
+    components = internal_forces.CURVE_FORCES if "s" in rows[0] else internal_forces.SURFACE_FORCES
     for row, meeting in zip(rows, places, strict=True):
-        for k, name in enumerate(internal_forces.CURVE_FORCES):
-            assert row[name] == np.mean([_value(instant, cell, corner, k) for cell, corner in meeting])
+        for k, name in enumerate(components):
+            expected = np.mean([_value(instant, cell, corner, k) for cell, corner in meeting])
+            assert row[name] == pytest.approx(expected)
 
 
 @CASES
@@ -147,7 +151,7 @@ def test_a_node_where_a_point_connection_or_a_line_joins_a_beam_has_the_forces_b
     # Not at the beam's start, where one element is.
     places = [(0, 0.0), (1, 1.0), (1, 1.0), (2, 3.0), (2, 3.0), (3, 4.0)]
     assert [(row["node"], row["s"]) for row in rows] == places
-    _assert_beam_means(rows, [[(2, 0)], [(2, 1)], [(3, 1)], [(3, 0)], [(0, 1)], [(0, 0)]], instant)
+    _assert_means(rows, [[(2, 0)], [(2, 1)], [(3, 1)], [(3, 0)], [(0, 1)], [(0, 0)]], instant)
 
 
 @CASES
@@ -157,22 +161,32 @@ def test_a_beam_along_a_connection_has_one_mean_inside_it_and_two_rows_where_it_
     run[0].point_sets = {f"CM_1_{kind}_CC_9": np.array([2, 0, 1])}
     rows = _rows(run, "Beam", case)
     assert [row["node"] for row in rows] == [0, 1, 2, 2, 3]
-    _assert_beam_means(rows, [[(2, 0)], [(2, 1), (3, 1)], [(3, 0)], [(0, 1)], [(0, 0)]], instant)
+    _assert_means(rows, [[(2, 0)], [(2, 1), (3, 1)], [(3, 0)], [(0, 1)], [(0, 0)]], instant)
+
+
+def _written_loads(run, ifc_file, item, kind):
+    """The load configuration written into the file for each case, of a member standing in for its one of the kind."""
+    (member,) = ifc_file.by_type(f"IfcStructural{kind}Member")
+    group = {"GlobalId": "0" * 22, "RelatedObjects": []}
+    groups = [{"assignment": ifc_file.create_entity("IfcRelAssignsToGroup", **group)} for _ in DATA["load_cases"]]
+    ca2ifc.internal_forces_to_ifc(ifc_file, *run, DATA["load_cases"], groups, [{**item, "id": member.id()}])
+    loads = [reaction.AppliedLoad for reaction in ifc_file.by_type(f"IfcStructural{kind}Reaction")]
+    assert len(loads) == len(DATA["load_cases"])
+    return loads
 
 
 def test_the_ifc_file_has_one_value_at_a_joint_the_mean_of_both_sides(run, shells):
-    ifc_file = shells.jointed_beam()
-    (member,) = ifc_file.by_type("IfcStructuralCurveMember")
-    group = {"GlobalId": "0" * 22, "RelatedObjects": []}
-    groups = [{"assignment": ifc_file.create_entity("IfcRelAssignsToGroup", **group)} for _ in DATA["load_cases"]]
-    items = [{**BEAM, "id": member.id()}]
-    ca2ifc.internal_forces_to_ifc(ifc_file, *run, DATA["load_cases"], groups, items)
-    reactions = ifc_file.by_type("IfcStructuralCurveReaction")
-    assert len(reactions) == len(DATA["load_cases"])
-    for instant, reaction in enumerate(reactions, start=1):
-        load = reaction.AppliedLoad
+    for instant, load in enumerate(_written_loads(run, shells.jointed_beam(), BEAM, "Curve"), start=1):
         assert load.Locations == ((0.0,), (1.0,), (3.0,), (4.0,)) and len(load.Values) == 4
         assert load.Values[1].ForceX == np.mean([_value(instant, 2, 1, 0), _value(instant, 3, 1, 0)])
+
+
+def test_the_ifc_file_has_one_value_at_a_node_on_a_line_of_a_slab_the_mean_of_its_elements(run, shells):
+    run[0].point_sets = SLAB_LINE
+    for instant, load in enumerate(_written_loads(run, shells.plate(), SLAB, "Surface"), start=1):
+        assert len(set(load.Locations)) == len(load.Values) == len(SLAB_POINTS)
+        # Node 9, the fifth of the slab: the first triangle and the second quadrangle.
+        assert load.Values[4].LinearForceX == np.mean([_value(instant, 0, 0, 0), _value(instant, 1, 1, 0)])
 
 
 @CASES
@@ -192,7 +206,74 @@ def test_a_node_of_a_slab_has_the_mean_of_the_slabs_elements_there(run, instant,
 
 def test_the_elements_of_a_slab_stand_once_with_their_nodes_in_order(run):
     data = results.nested_rows(results.surface_element_rows(run[0], DATA))
-    assert data == {"SurfaceElements": {"S": {"item": "Slab", "nodes": CELLS["triangle"] + CELLS["quad"]}}}
+    nodes = CELLS["triangle"] + CELLS["quad"]
+    # With no line across the slab each node has one row, and the slab's nodes are those from 5.
+    rows = [[node - 5 for node in element] for element in nodes]
+    assert data == {"SurfaceElements": {"S": {"item": "Slab", "nodes": nodes, "rows": rows}}}
+    # The rows are counted from 0 in each member.
+    two = {**DATA, "members": [SLAB, {**SLAB, "Name": "Other", "GlobalId": "O"}]}
+    assert [element["rows"] for element in results.surface_element_rows(run[0], two)] == rows * 2
+
+
+@CASES
+def test_a_node_on_a_line_across_a_slab_has_a_row_for_each_side(run, instant, case):
+    run[0].point_sets = SLAB_LINE
+    rows = _rows(run, "Slab", case)
+    # At nodes 9 and 10 the triangles' side comes first, as member_cells lists them first.
+    assert [row["node"] for row in rows] == [5, 6, 7, 8, 9, 9, 10, 10, 11, 12]
+    node_9, node_10 = [[(0, 0)], [(1, 1)]], [[(0, 2), (1, 2)], [(1, 2)]]
+    places = [[(0, 0)], [(0, 1), (1, 0)], [(0, 2), (1, 3)], [(0, 3)], *node_9, *node_10, [(0, 1), (1, 0)], [(1, 1)]]
+    _assert_means(rows, places, instant)
+    elements = results.surface_element_rows(run[0], DATA)
+    assert [element["rows"] for element in elements] == [[4, 8, 6], [8, 9, 6], [0, 1, 2, 3], [1, 5, 7, 2]]
+
+
+# A square of four by four quadrangles, numbered row by row as its nodes are: the node i, j is 5 j + i. Round the node
+# in the middle, 12, are the elements 5 and 6 below it and 9 and 10 above it.
+ACROSS, UPWARDS = [10, 11, 12, 13, 14], [2, 7, 12, 17, 22]
+LINES = {
+    "across, to the edge": ([ACROSS], {12: [[5, 6], [9, 10]], 10: [[4], [8]], 7: [[1, 2, 5, 6]]}),
+    "ending inside": ([ACROSS[:3]], {11: [[4, 5], [8, 9]], 12: [[5, 6, 9, 10]]}),
+    "crossing": ([ACROSS, UPWARDS], {12: [[5], [6], [9], [10]]}),
+    "a corner": ([ACROSS[2:], UPWARDS[2:]], {12: [[5, 6, 9], [10]]}),
+    "a T": ([ACROSS, UPWARDS[2:]], {12: [[5, 6], [9], [10]]}),
+    "end to end": ([ACROSS[:3], ACROSS[2:]], {12: [[5, 6], [9, 10]]}),
+    "along the edge": ([[0, 1, 2, 3, 4]], {0: [[0]], 2: [[1, 2]]}),
+    # The edge from 7 to 12 joins the two lines and is on neither.
+    "an element apart": ([ACROSS, [5, 6, 7, 8, 9]], {12: [[5, 6], [9, 10]], 7: [[1, 2], [5, 6]]}),
+}
+
+
+def _square(kind, groups):
+    """The square's mesh, with the nodes of each of its connections of the kind, and the square."""
+    points = [[i, j, 0] for j in range(5) for i in range(5)]
+    cells = [[5 * j + i, 5 * j + i + 1, 5 * j + i + 6, 5 * j + i + 5] for j in range(4) for i in range(4)]
+    point_sets = {f"SM_3_{kind}_{i}": np.array(nodes[::-1]) for i, nodes in enumerate(groups)}
+    tags = {"cell_tags": [np.full(len(cells), -3)]}
+    result = meshlane.Mesh(np.array(points, float), [("quad", np.array(cells))], cell_data=tags, point_sets=point_sets)
+    result.cell_tags = {-3: ["SM_3"]}
+    connections = [{"related_connection": str(i)} for i in range(len(groups))]
+    return result, {**SLAB, "origin": [0.0, 0.0, 0.0], "connections": connections}
+
+
+def _elements_by_side(result, square):
+    """By node of the square, the elements on each of its sides, in turn."""
+    by_node = {}
+    for node, side in internal_forces.member_sides(result, "SM_3", square):
+        by_node.setdefault(node, []).append([cell for _, cell, _ in side])
+    return by_node
+
+
+@pytest.mark.parametrize("lines, expected", LINES.values(), ids=LINES)
+def test_the_lines_on_a_surface_part_the_elements_round_their_nodes(lines, expected):
+    by_node = _elements_by_side(*_square("1DC", lines))
+    assert {node: by_node[node] for node in expected} == expected
+    # Each of the 16 elements is on one side of each of its 4 nodes.
+    assert sorted(by_node) == list(range(25)) and sum(len(cells) for s in by_node.values() for cells in s) == 64
+
+
+def test_a_surface_connection_parts_no_surface():
+    assert all(len(sides) == 1 for sides in _elements_by_side(*_square("2DC", [[6, 7, 8, 11, 12, 13]])).values())
 
 
 @pytest.fixture
