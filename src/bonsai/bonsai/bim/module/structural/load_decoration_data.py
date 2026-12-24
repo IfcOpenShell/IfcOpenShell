@@ -319,14 +319,17 @@ def sync_element_connection_eccentricities(
             ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel)
         except ZeroEccentricityError:
             ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel, remove=True)
+            msg = f"Removed eccentricity on connection #{rel_id}: member end now coincides with connection vertex."
             if report:
-                report(
-                    {"INFO"},
-                    f"Removed eccentricity on connection #{rel_id}: member end now coincides with connection vertex.",
-                )
+                report({"INFO"}, msg)
+            else:
+                print(f"INFO: {msg}")
         except ValueError as e:
+            msg = f"Could not update eccentricity on connection #{rel_id}: {e}"
             if report:
-                report({"WARNING"}, f"Could not update eccentricity on connection #{rel_id}: {e}")
+                report({"WARNING"}, msg)
+            else:
+                print(f"WARNING: {msg}")
 
 
 class ShaderInfo:

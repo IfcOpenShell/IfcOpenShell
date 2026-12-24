@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Optional, Union
 
 if TYPE_CHECKING:
@@ -34,6 +34,8 @@ def edit_object_placement(
     surveyor: type[tool.Surveyor],
     obj: Optional[bpy.types.Object] = None,
     apply_scale: bool = True,
+    structural: Optional[type[tool.Structural]] = None,
+    report: Optional[Callable[[set[str], str], None]] = None,
 ) -> None:
     """Sync current object placement.
 
@@ -49,12 +51,8 @@ def edit_object_placement(
     geometry.get_blender_offset_type(obj)
     ifc.run("geometry.edit_object_placement", product=element, matrix=surveyor.get_absolute_matrix(obj))
     geometry.record_object_position(obj)
-    if hasattr(element, "is_a") and (
-        element.is_a("IfcStructuralCurveMember") or element.is_a("IfcStructuralPointConnection")
-    ):
-        from bonsai.bim.module.structural.load_decoration_data import sync_element_connection_eccentricities
-
-        sync_element_connection_eccentricities(ifc.get(), element)
+    if structural is not None:
+        structural.sync_connection_eccentricities(element, report=report)
 
 
 def add_representation(

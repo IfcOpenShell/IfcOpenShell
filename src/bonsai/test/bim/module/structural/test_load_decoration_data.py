@@ -1057,18 +1057,50 @@ class TestConnectionEccentricities(NewIfc):
         # Move the point connection object by +0.5 m in X
         cobj.location = (0.5, 0.0, 0.0)
         bpy.context.view_layer.update()
-        core_geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=cobj)
+        reports: list[tuple[set[str], str]] = []
+        core_geometry.edit_object_placement(
+            tool.Ifc,
+            tool.Geometry,
+            tool.Surveyor,
+            obj=cobj,
+            structural=tool.Structural,
+            report=lambda lvl, msg: reports.append((lvl, msg)),
+        )
         updated = ifc.by_type("IfcRelConnectsWithEccentricity")
         assert len(updated) == 1
         assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -0.75
+        assert reports == []
 
         # Move the member object by +0.25 m in X
         mobj.location = (0.25, 0.0, 0.0)
         bpy.context.view_layer.update()
-        core_geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=mobj)
+        core_geometry.edit_object_placement(
+            tool.Ifc,
+            tool.Geometry,
+            tool.Surveyor,
+            obj=mobj,
+            structural=tool.Structural,
+            report=lambda lvl, msg: reports.append((lvl, msg)),
+        )
         updated = ifc.by_type("IfcRelConnectsWithEccentricity")
         assert len(updated) == 1
         assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -0.5
+        assert reports == []
+
+        # Move the member object onto the connection vertex -> downgrades and reports INFO
+        mobj.location = (0.75, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        core_geometry.edit_object_placement(
+            tool.Ifc,
+            tool.Geometry,
+            tool.Surveyor,
+            obj=mobj,
+            structural=tool.Structural,
+            report=lambda lvl, msg: reports.append((lvl, msg)),
+        )
+        assert not ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
+        assert len(reports) == 1 and reports[0][0] == {"INFO"}
 
     def test_eccentricity_decorator_rebuilt_only_when_ifc_changes(self):
         with mock.patch.object(decorator_module, "sync_eccentricity_decorator") as sync_mock:

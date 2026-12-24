@@ -80,7 +80,9 @@ class EditObjectPlacement(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         objs = [bpy.data.objects.get(self.obj)] if self.obj else context.selected_objects
         for obj in objs:
-            core.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+            core.edit_object_placement(
+                tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural, report=self.report
+            )
 
 
 class OverrideMeshSeparate(bpy.types.Operator, tool.Ifc.Operator):
@@ -268,7 +270,9 @@ class OverrideOriginSet(bpy.types.Operator, tool.Ifc.Operator):
             if not element:
                 continue
             if tool.Ifc.is_moved(obj):
-                core.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+                core.edit_object_placement(
+                    tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural, report=self.report
+                )
             representation = tool.Geometry.get_active_representation(obj)
             if not representation:
                 continue
@@ -563,10 +567,8 @@ class UpdateRepresentation(bpy.types.Operator, tool.Ifc.Operator):
             self.update_obj_mesh_representation(context, obj)
             tool.Ifc.finish_edit(obj)
             product = tool.Ifc.get_entity(obj)
-            if product and (product.is_a("IfcStructuralCurveMember") or product.is_a("IfcStructuralPointConnection")):
-                from bonsai.bim.module.structural.load_decoration_data import sync_element_connection_eccentricities
-
-                sync_element_connection_eccentricities(self.file, product, report=self.report)
+            if product:
+                tool.Structural.sync_connection_eccentricities(product, report=self.report)
         tool.Geometry.reload_representation(objs)
         return {"FINISHED"}
 
@@ -604,7 +606,9 @@ class UpdateRepresentation(bpy.types.Operator, tool.Ifc.Operator):
             return
 
         if tool.Ifc.is_moved(obj) or tool.Geometry.is_scaled(obj):
-            core.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+            core.edit_object_placement(
+                tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural, report=self.report
+            )
 
         old_representation = tool.Geometry.get_active_representation(obj)
         assert old_representation

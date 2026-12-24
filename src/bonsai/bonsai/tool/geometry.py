@@ -1475,7 +1475,7 @@ class Geometry(bonsai.core.tool.Geometry):
         if not tool.Ifc.is_moved(obj):
             return
         bonsai.core.geometry.edit_object_placement(
-            tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, apply_scale=apply_scale
+            tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, apply_scale=apply_scale, structural=tool.Structural
         )
 
     @classmethod
@@ -2654,7 +2654,9 @@ class Geometry(bonsai.core.tool.Geometry):
 
     @classmethod
     def run_edit_object_placement(cls, obj: bpy.types.Object) -> None:
-        return bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+        return bonsai.core.geometry.edit_object_placement(
+            tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural
+        )
 
     @classmethod
     def duplicate_ifc_objects(
