@@ -33,8 +33,9 @@ import ifcopenshell.api.unit
 import meshlane
 import numpy as np
 import pytest
+from fake_mesh import element_forces
 
-from ifc2ca import Ifc2CA, ca2ifc
+from ifc2ca import Ifc2CA, ca2ifc, internal_forces
 from ifc2ca.__main__ import _write_csv, _write_nested
 from ifc2ca.loads import GRAVITY
 from ifc2ca.units import unit_scale, unit_symbol
@@ -263,6 +264,7 @@ def _write_stand_in(ifc_file, tmp_path, monkeypatch):
     result = _stand_in(project.parse_model(model))
     (project.folder_path / f"{mesh['name']}_LC.rmed").touch()
     monkeypatch.setattr(meshlane, "read", lambda *args, **kwargs: result)
+    monkeypatch.setattr(internal_forces, "read_element_forces", lambda path: element_forces(result))
     project.write_results_to_ifc(mesh, "LoadCase", ["InternalForces", "Displacements"])
     return project, model, mesh
 
