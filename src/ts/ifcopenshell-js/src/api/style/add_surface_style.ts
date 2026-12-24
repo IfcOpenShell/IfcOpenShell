@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/style/add_surface_style.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { editSurfaceStyle } from "../../api/style/edit_surface_style.js";
 import { removeSurfaceStyle } from "../../api/style/remove_surface_style.js";

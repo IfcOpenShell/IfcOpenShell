@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/layer/unassign_layer.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function unassignLayer(file: ifcopenshell.File, items: Array<ifcopenshell.EntityInstance>, layer: ifcopenshell.EntityInstance): void {
   const assignedItems = ((t: any) => ((t?.size ?? 0) > 0) ? t : new Set<any>())(new Set<any>(layer.AssignedItems));

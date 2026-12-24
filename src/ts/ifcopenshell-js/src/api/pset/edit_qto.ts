@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/pset/edit_qto.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getTemplate } from "../../util/pset.js";
 

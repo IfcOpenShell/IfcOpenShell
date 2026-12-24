@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/resource/remove_resource_quantity.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeDeep2 } from "../../util/element.js";
 

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/copy_cost_item_values.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeCostValue } from "../../api/cost/remove_cost_value.js";
 import { copyDeep } from "../../util/element.js";

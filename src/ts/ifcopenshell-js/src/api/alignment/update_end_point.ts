@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/update_end_point.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addZeroLengthSegment } from "../../api/alignment/add_zero_length_segment.js";
 import { hasZeroLengthSegment } from "../../api/alignment/has_zero_length_segment.js";

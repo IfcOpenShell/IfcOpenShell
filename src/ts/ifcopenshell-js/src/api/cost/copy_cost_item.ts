@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/copy_cost_item.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignObject } from "../../api/nest/assign_object.js";
 import { unassignObject } from "../../api/nest/unassign_object.js";

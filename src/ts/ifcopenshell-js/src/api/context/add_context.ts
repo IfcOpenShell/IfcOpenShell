@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/context/add_context.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function addContext(file: ifcopenshell.File, options: { contextType?: string; contextIdentifier?: string; targetView?: string; targetScale?: number | null; parent?: ifcopenshell.EntityInstance | null; } = {}): ifcopenshell.EntityInstance {
   let { contextType = null, contextIdentifier = null, targetView = null, targetScale = null, parent = null, } = options;

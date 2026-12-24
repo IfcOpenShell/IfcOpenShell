@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/attribute/edit_attributes.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 import { getType } from "../../util/element.js";

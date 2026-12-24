@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_alignment_start_station.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getParentAlignment } from "../../api/alignment/get_parent_alignment.js";
 import { getComponents, getPset } from "../../util/element.js";

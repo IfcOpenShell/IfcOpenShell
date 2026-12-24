@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/map_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function mapRepresentation(file: ifcopenshell.File, representation: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   const usecase = new Usecase();

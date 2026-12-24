@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/pset/add_pset.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 import { assignPset } from "../../api/pset/assign_pset.js";

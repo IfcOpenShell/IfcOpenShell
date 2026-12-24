@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/cost.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 import * as costGrammar0 from "./cost_grammar0.js";
 import { getEnumItems } from "../util/attribute.js";

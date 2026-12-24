@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/resource/add_resource.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignObject } from "../../api/nest/assign_object.js";
 import { assignDeclaration } from "../../api/project/assign_declaration.js";

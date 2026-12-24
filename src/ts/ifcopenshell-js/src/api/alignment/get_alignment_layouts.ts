@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_alignment_layouts.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function getAlignmentLayouts(alignment: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
   const layouts = [];

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/connect_wall.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { connectPath } from "../../api/geometry/connect_path.js";
 import * as np from "numpy-ts";

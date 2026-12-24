@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_referent_distance_along.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function _referentDistanceAlong(referent: ifcopenshell.EntityInstance): number {
   const placement = referent.ObjectPlacement;

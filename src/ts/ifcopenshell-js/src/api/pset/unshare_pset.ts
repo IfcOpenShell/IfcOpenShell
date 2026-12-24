@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/pset/unshare_pset.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignPset } from "../../api/pset/assign_pset.js";
 import { unassignPset } from "../../api/pset/unassign_pset.js";

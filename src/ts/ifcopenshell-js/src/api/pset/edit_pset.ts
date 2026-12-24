@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/pset/edit_pset.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import * as temporal from "../../helpers/temporal.js";
 import { copyDeep, removeDeep2 } from "../../util/element.js";

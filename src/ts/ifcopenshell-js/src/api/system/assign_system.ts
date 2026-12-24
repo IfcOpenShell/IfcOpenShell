@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/system/assign_system.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignGroup } from "../../api/group/assign_group.js";
 import { isAssignable } from "../../util/system.js";

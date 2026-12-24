@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/structural/edit_structural_activity.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function editStructuralActivity(file: ifcopenshell.File, activity: ifcopenshell.EntityInstance, attributes: { [key: string]: any }): void {
   const globalOrLocal = ((d: any, k: any) => (k in Object(d) ? d[k] : activity.GlobalOrLocal))(attributes, "GlobalOrLocal");

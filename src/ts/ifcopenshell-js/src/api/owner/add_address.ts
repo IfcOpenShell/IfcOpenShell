@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/owner/add_address.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export type ADDRESS_TYPE = "IfcPostalAddress" | "IfcTelecomAddress";
 

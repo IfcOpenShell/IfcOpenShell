@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_update_zero_length_segment_placement.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getLayout } from "../../api/alignment/get_layout.js";
 import * as np from "numpy-ts";

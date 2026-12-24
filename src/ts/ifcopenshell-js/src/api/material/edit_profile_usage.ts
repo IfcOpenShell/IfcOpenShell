@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/material/edit_profile_usage.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import * as geom from "../../geom/index.js";
 import { getRepresentation } from "../../util/representation.js";

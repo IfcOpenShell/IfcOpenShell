@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/selector.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 import * as selectorGrammar0 from "./selector_grammar0.js";
 import * as selectorGrammar1 from "./selector_grammar1.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_layout_segments.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function getLayoutSegments(layout: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
   const segments = [];

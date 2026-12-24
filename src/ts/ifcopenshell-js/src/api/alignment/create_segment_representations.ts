@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/create_segment_representations.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getAxisSubcontext } from "../../api/alignment/get_axis_subcontext.js";
 import { getBasisCurve } from "../../api/alignment/get_basis_curve.js";

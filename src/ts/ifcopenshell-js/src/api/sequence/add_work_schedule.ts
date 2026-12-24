@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/add_work_schedule.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignObject } from "../../api/aggregate/assign_object.js";
 import { getUser } from "../../api/owner/settings.js";

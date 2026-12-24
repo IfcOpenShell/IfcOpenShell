@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/type/map_type_representations.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignRepresentation } from "../../api/geometry/assign_representation.js";
 import { mapRepresentation } from "../../api/geometry/map_representation.js";

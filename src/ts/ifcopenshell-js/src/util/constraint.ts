@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/constraint.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 export function getConstraints(product: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
   const constraints = [];

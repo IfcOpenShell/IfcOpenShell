@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/structural/edit_structural_connection_cs.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import * as np from "numpy-ts";
 import { ifcSafeVectorType } from "../../util/shape_builder.js";

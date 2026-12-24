@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_layout.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function getLayout(segment: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   if (!(segment.isA("IfcAlignmentSegment"))) {

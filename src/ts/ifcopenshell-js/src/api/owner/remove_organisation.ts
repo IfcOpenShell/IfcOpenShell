@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/owner/remove_organisation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeAddress } from "../../api/owner/remove_address.js";
 import { removeApplication } from "../../api/owner/remove_application.js";

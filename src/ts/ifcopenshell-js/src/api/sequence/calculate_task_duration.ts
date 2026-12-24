@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/calculate_task_duration.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addTaskTime } from "../../api/sequence/add_task_time.js";
 import { ifc2datetime } from "../../util/date.js";

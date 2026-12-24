@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/create_layout_segment.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _addSegmentToLayout } from "../../api/alignment/_add_segment_to_layout.js";
 import * as np from "numpy-ts";

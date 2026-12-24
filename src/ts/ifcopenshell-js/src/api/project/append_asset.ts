@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/project/append_asset.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addContext } from "../../api/context/add_context.js";
 import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";

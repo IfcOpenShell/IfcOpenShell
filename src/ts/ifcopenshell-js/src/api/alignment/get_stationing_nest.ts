@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_stationing_nest.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function getStationingNest(file: ifcopenshell.File, alignment: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   if (!(alignment.isA("IfcAlignment"))) {

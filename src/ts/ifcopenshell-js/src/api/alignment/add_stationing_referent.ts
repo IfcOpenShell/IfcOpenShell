@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/add_stationing_referent.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _referentDistanceAlong } from "../../api/alignment/_referent_distance_along.js";
 import { _sortNest } from "../../api/alignment/_sort_nest.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/has_zero_length_segment.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function hasZeroLengthSegment(layout: ifcopenshell.EntityInstance): boolean {
   const expectedTypes = ["IfcAlignmentHorizontal", "IfcAlignmentVertical", "IfcAlignmentCant", "IfcCompositeCurve", "IfcGradientCurve", "IfcSegmentedReferenceCurve"];

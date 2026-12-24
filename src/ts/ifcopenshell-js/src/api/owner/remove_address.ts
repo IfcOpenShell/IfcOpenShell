@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/owner/remove_address.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function removeAddress(file: ifcopenshell.File, address: ifcopenshell.EntityInstance): void {
   for (const inverse of file.getInverse(address)) {

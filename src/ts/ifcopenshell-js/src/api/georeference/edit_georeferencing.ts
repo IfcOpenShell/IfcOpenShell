@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/georeference/edit_georeferencing.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { editPset } from "../../api/pset/edit_pset.js";
 import { getPset } from "../../util/element.js";

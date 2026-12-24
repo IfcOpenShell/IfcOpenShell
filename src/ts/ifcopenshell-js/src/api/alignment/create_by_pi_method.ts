@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/create_by_pi_method.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addStationingReferent } from "../../api/alignment/add_stationing_referent.js";
 import { create } from "../../api/alignment/create.js";

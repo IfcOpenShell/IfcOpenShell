@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/create_baseline.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignControl } from "../../api/control/assign_control.js";
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";

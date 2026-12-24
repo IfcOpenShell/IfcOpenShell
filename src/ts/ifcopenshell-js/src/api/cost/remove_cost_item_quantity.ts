@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/remove_cost_item_quantity.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function removeCostItemQuantity(file: ifcopenshell.File, costItem: ifcopenshell.EntityInstance, physicalQuantity: ifcopenshell.EntityInstance): void {
   if ((file.getTotalInverses(physicalQuantity) === 1)) {

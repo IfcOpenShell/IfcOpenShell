@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/system.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 export const groupTypes: { [key: string]: Array<string> } = ({ "IfcZone": ["IfcZone", "IfcSpace", "IfcSpatialZone"], "IfcBuiltSystem": ["IfcBuiltElement", "IfcFurnishingElement", "IfcElementAssembly", "IfcTransportElement"], "IfcBuildingSystem": ["IfcBuildingElement", "IfcFurnishingElement", "IfcElementAssembly", "IfcTransportElement"], "IfcDistributionSystem": ["IfcDistributionElement"], "IfcStructuralAnalysisModel": ["IfcStructuralMember", "IfcStructuralConnection"], "IfcSystem": ["IfcProduct"], "IfcGroup": ["IfcObjectDefinition"] });
 

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/owner/add_application.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addActor } from "../../api/owner/add_actor.js";
 import { addPset } from "../../api/pset/add_pset.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/edit_cost_value_formula.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addCostValue } from "../../api/cost/add_cost_value.js";
 import { unserialiseCostValue } from "../../util/cost.js";

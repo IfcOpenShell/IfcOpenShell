@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/remove_work_calendar.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignControl } from "../../api/control/unassign_control.js";
 import { unassignDeclaration } from "../../api/project/unassign_declaration.js";

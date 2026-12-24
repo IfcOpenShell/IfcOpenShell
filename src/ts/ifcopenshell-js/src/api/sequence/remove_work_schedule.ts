@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/remove_work_schedule.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignObject } from "../../api/aggregate/unassign_object.js";
 import { unassignDeclaration } from "../../api/project/unassign_declaration.js";

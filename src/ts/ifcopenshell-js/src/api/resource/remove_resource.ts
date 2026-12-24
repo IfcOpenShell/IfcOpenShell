@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/resource/remove_resource.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeResourceQuantity } from "../../api/resource/remove_resource_quantity.js";
 import { unassignResource } from "../../api/resource/unassign_resource.js";

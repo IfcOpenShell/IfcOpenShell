@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/sequence.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 import * as temporal from "../helpers/temporal.js";
 import { ifc2datetime } from "../util/date.js";

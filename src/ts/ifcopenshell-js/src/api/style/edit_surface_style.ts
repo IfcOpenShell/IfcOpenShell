@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/style/edit_surface_style.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function editSurfaceStyle(file: ifcopenshell.File, style: ifcopenshell.EntityInstance, attributes: { [key: string]: any }): void {
   const usecase = new Usecase();

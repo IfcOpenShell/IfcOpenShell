@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/constraint/add_metric_reference.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function addMetricReference(file: ifcopenshell.File, metric: ifcopenshell.EntityInstance, referencePath: string): Array<ifcopenshell.EntityInstance> {
   let i: any, reference: any;

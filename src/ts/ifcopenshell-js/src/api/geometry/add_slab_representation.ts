@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/add_slab_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { Clipping as dataClipping } from "../../util/data.js";
 import { copy } from "../../util/element.js";

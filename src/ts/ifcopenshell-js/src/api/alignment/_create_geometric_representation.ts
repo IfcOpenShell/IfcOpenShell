@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_create_geometric_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getAlignmentLayouts } from "../../api/alignment/get_alignment_layouts.js";
 import { getAxisSubcontext } from "../../api/alignment/get_axis_subcontext.js";

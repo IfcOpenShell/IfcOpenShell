@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/add_cost_item.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignControl } from "../../api/control/assign_control.js";
 import { assignObject } from "../../api/nest/assign_object.js";

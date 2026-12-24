@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/unit.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 import { editGeoreferencing } from "../api/georeference/edit_georeferencing.js";
 import { addConversionBasedUnit } from "../api/unit/add_conversion_based_unit.js";

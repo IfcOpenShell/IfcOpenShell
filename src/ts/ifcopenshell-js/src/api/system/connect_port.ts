@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/system/connect_port.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 import { removeDeep2 } from "../../util/element.js";

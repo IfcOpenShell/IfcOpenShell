@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cogo/add_survey_point.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignContainer } from "../../api/spatial/assign_container.js";
 import { getContext } from "../../util/representation.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/owner/remove_role.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function removeRole(file: ifcopenshell.File, role: ifcopenshell.EntityInstance): void {
   for (const inverse of file.getInverse(role)) {

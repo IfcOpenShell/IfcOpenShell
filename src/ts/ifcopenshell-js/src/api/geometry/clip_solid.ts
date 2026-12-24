@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/clip_solid.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addPset } from "../../api/pset/add_pset.js";
 import { editPset } from "../../api/pset/edit_pset.js";

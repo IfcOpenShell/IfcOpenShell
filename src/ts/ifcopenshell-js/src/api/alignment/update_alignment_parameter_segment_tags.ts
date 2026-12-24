@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/update_alignment_parameter_segment_tags.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _getKeyPointTag } from "../../api/alignment/_get_key_point_tag.js";
 import { _getSegmentStartPointLabel } from "../../api/alignment/_get_segment_start_point_label.js";

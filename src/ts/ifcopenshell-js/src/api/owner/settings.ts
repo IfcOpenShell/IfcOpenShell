@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/owner/settings.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 /** Replace these functions as Python code assigns to ifcopenshell.api.owner.settings. */
 export const overrides: { [name: string]: ((...args: any[]) => any) | undefined } = {};

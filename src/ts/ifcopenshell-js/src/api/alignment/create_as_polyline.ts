@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/create_as_polyline.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignObject as aggregateAssignObject } from "../../api/aggregate/assign_object.js";
 import { _createPolylineRepresentation } from "../../api/alignment/_create_polyline_representation.js";

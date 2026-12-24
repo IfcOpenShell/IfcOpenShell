@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/nest/assign_object.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignObject } from "../../api/aggregate/unassign_object.js";
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";

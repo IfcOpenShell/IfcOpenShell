@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/duplicate_task.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignObject } from "../../api/nest/assign_object.js";
 import { unassignObject } from "../../api/nest/unassign_object.js";

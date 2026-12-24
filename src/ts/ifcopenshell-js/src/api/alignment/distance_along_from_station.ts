@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/distance_along_from_station.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _referentDistanceAlong } from "../../api/alignment/_referent_distance_along.js";
 import { getAlignmentStartStation } from "../../api/alignment/get_alignment_start_station.js";

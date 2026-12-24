@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/create_as_offset_curve.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignObject } from "../../api/aggregate/assign_object.js";
 import { _createOffsetCurveRepresentation } from "../../api/alignment/_create_offset_curve_representation.js";

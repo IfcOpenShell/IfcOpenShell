@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/resource/calculate_resource_work.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addResourceTime } from "../../api/resource/add_resource_time.js";
 import { isAttributeLocked } from "../../util/constraint.js";

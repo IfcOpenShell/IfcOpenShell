@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/resource/edit_resource_time.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { calculateTaskDuration } from "../../api/sequence/calculate_task_duration.js";
 import * as temporal from "../../helpers/temporal.js";

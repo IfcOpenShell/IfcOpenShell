@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/style/assign_material_style.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignRepresentationStyles } from "../../api/style/assign_representation_styles.js";
 import { getElementsByMaterial, getShapeAspects } from "../../util/element.js";

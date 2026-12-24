@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/nest/reorder_nesting.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function reorderNesting(file: ifcopenshell.File, item: ifcopenshell.EntityInstance, options: { oldIndex?: number; newIndex?: number; } = {}): void {
   let { oldIndex = 0, newIndex = 0, } = options;

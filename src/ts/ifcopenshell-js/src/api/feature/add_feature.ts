@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/feature/add_feature.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignObject } from "../../api/aggregate/assign_object.js";
 import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";

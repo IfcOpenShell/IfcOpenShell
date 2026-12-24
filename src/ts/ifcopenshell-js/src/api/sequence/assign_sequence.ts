@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/assign_sequence.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 import { cascadeSchedule } from "../../api/sequence/cascade_schedule.js";

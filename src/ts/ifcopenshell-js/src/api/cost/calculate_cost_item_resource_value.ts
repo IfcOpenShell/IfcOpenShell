@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/calculate_cost_item_resource_value.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addCostValue } from "../../api/cost/add_cost_value.js";
 import { editCostValueFormula } from "../../api/cost/edit_cost_value_formula.js";

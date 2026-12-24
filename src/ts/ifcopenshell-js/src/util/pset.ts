@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/pset.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 import { getFallbackSchema, isA } from "../util/schema.js";
 import { getApplicableTypes } from "../util/type.js";

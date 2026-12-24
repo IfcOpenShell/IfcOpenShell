@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/owner/update_owner_history.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";
 import { getApplication, getUser } from "../../api/owner/settings.js";

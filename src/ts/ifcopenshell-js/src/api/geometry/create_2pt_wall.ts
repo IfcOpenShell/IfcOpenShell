@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/create_2pt_wall.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addWallRepresentation } from "../../api/geometry/add_wall_representation.js";
 import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";

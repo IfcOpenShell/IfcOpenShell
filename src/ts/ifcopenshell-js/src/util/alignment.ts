@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/alignment.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 import { addZeroLengthSegment } from "../api/alignment/add_zero_length_segment.js";
 import { createRepresentation } from "../api/alignment/create_representation.js";

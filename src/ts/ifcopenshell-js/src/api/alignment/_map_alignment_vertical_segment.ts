@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_map_alignment_vertical_segment.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function _polynomialLength(A: number, B: number, C: number, L: number): number {
   const a = ((4.0 * C) * C);

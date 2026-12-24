@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/feature/remove_feature.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignObject } from "../../api/aggregate/unassign_object.js";
 import { removeProduct } from "../../api/root/remove_product.js";

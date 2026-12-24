@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/remove_cost_value.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function removeCostValue(file: ifcopenshell.File, parent: ifcopenshell.EntityInstance, costValue: ifcopenshell.EntityInstance): void {
   let values: any;

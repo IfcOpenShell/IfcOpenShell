@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_map_alignment_horizontal_segment.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _getCantSegment } from "../../api/alignment/_get_cant_segment.js";
 import * as geom from "../../geom/index.js";

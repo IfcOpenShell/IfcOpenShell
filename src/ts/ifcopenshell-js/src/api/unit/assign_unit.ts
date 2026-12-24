@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/unit/assign_unit.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getPrefix, getUnitAssignment as unitGetUnitAssignment, getUnitName, siConversions } from "../../util/unit.js";
 

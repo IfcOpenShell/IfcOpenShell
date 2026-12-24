@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/add_door_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addShapeAspect } from "../../api/geometry/add_shape_aspect.js";
 import { createIfcWindow } from "../../api/geometry/add_window_representation.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/unassign_sequence.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { cascadeSchedule } from "../../api/sequence/cascade_schedule.js";
 import { removeDeep2 } from "../../util/element.js";

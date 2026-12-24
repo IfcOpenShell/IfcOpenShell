@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/add_zero_length_segment.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _getSegmentEndpoint } from "../../api/alignment/_get_segment_endpoint.js";
 import { _updateCurveSegmentTransitionCode } from "../../api/alignment/_update_curve_segment_transition_code.js";

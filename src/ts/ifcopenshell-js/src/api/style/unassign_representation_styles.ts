@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/style/unassign_representation_styles.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function unassignRepresentationStyles(file: ifcopenshell.File, shapeRepresentation: ifcopenshell.EntityInstance, styles: Array<ifcopenshell.EntityInstance>, options: { shouldUsePresentationStyleAssignment?: boolean; } = {}): void {
   let { shouldUsePresentationStyleAssignment = false, } = options;

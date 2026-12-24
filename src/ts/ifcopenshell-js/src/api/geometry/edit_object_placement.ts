@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/edit_object_placement.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 import * as np from "numpy-ts";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_map_alignment_cant_segment.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function _getAxis(file: ifcopenshell.File, Ds: number, railHeadDistance: number): ifcopenshell.EntityInstance {
   const Dh = railHeadDistance;

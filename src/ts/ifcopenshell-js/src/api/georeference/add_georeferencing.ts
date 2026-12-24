@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/georeference/add_georeferencing.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeGeoreferencing } from "../../api/georeference/remove_georeferencing.js";
 import { addPset } from "../../api/pset/add_pset.js";

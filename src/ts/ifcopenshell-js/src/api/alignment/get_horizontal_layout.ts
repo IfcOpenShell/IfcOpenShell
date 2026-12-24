@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_horizontal_layout.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function getHorizontalLayout(alignment: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   for (const rel of alignment.IsNestedBy) {

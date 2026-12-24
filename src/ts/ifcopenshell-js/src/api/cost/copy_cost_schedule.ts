@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/copy_cost_schedule.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignControl } from "../../api/control/assign_control.js";
 import { unassignControl } from "../../api/control/unassign_control.js";

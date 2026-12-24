@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/document/add_reference.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function addReference(file: ifcopenshell.File, information: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   if ((file.schema() === "IFC2X3")) {

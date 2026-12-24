@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/regenerate_wall_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addContext } from "../../api/context/add_context.js";
 import { addBoolean } from "../../api/geometry/add_boolean.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/assign_recurrence_pattern.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function assignRecurrencePattern(file: ifcopenshell.File, parent: ifcopenshell.EntityInstance, options: { recurrenceType?: string; } = {}): ifcopenshell.EntityInstance {
   let { recurrenceType = "WEEKLY", } = options;

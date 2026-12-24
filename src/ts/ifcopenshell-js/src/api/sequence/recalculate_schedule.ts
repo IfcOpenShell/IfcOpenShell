@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/recalculate_schedule.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { editTaskTime } from "../../api/sequence/edit_task_time.js";
 import * as temporal from "../../helpers/temporal.js";

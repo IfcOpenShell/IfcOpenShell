@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/pset_template/edit_prop_template.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function editPropTemplate(file: ifcopenshell.File, propTemplate: ifcopenshell.EntityInstance, attributes: { [key: string]: any }): void {
   let enumValues: any, enumerators: any, measureType: any, name: any, value: any;

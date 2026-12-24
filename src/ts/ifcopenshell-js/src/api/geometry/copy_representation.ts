@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/copy_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignRepresentation } from "../../api/geometry/assign_representation.js";
 import { removeRepresentation } from "../../api/geometry/remove_representation.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/structural/copy_structural_load_case.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { createEntity } from "../../api/root/create_entity.js";
 import { assignStructuralLoadGroup } from "../../api/structural/assign_structural_load_group.js";

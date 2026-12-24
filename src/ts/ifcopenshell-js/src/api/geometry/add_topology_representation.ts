@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/add_topology_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export const _ITEM_TYPE_TO_REP_TYPE: any = ({ "IfcVertex": "Vertex", "IfcEdge": "Edge", "IfcPath": "Path", "IfcFace": "Face", "IfcClosedShell": "Shell", "IfcOpenShell": "Shell" });
 

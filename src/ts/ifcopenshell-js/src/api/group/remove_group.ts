@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/group/remove_group.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removePset } from "../../api/pset/remove_pset.js";
 import { removeDeep2 } from "../../util/element.js";

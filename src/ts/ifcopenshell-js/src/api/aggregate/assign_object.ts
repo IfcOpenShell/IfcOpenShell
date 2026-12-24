@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/aggregate/assign_object.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";

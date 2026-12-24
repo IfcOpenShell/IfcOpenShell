@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/material/edit_profile.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function editProfile(file: ifcopenshell.File, profile: ifcopenshell.EntityInstance, options: { attributes?: { [key: string]: any } | null; profileDef?: ifcopenshell.EntityInstance | null; material?: ifcopenshell.EntityInstance | null; } = {}): void {
   let { attributes = null, profileDef = null, material = null, } = options;

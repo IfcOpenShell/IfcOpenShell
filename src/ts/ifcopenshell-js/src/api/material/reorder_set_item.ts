@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/material/reorder_set_item.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function reorderSetItem(file: ifcopenshell.File, materialSet: ifcopenshell.EntityInstance, options: { oldIndex?: number; newIndex?: number; } = {}): void {
   let { oldIndex = 0, newIndex = 0, } = options;

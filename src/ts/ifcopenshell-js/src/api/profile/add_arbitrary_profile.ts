@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/profile/add_arbitrary_profile.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import * as np from "numpy-ts";
 import { V, ifcSafeVectorType } from "../../util/shape_builder.js";

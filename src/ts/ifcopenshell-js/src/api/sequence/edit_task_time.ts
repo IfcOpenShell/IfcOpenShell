@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/edit_task_time.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { calculateResourceUsage } from "../../api/resource/calculate_resource_usage.js";
 import { cascadeSchedule } from "../../api/sequence/cascade_schedule.js";

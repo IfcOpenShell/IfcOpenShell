@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/structural/assign_structural_load_combination.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignGroup } from "../../api/group/assign_group.js";
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";

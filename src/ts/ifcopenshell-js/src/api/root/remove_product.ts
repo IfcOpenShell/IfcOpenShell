@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/root/remove_product.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeBoundary } from "../../api/boundary/remove_boundary.js";
 import { removeFeature } from "../../api/feature/remove_feature.js";

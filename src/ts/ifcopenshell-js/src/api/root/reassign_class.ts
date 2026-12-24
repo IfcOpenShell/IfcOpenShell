@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/root/reassign_class.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignObject } from "../../api/aggregate/unassign_object.js";
 import { assignRepresentation } from "../../api/geometry/assign_representation.js";

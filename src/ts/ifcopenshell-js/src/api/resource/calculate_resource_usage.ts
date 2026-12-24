@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/resource/calculate_resource_usage.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { isAttributeLocked } from "../../util/constraint.js";
 import { ifc2datetime } from "../../util/date.js";

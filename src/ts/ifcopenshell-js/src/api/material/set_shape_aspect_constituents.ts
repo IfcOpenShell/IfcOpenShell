@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/material/set_shape_aspect_constituents.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { addConstituent } from "../../api/material/add_constituent.js";
 import { addMaterialSet } from "../../api/material/add_material_set.js";

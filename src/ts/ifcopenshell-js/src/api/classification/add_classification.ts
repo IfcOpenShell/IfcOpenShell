@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/classification/add_classification.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { datetime2ifc, ifc2datetime } from "../../util/date.js";
 import { Migrator } from "../../util/schema.js";

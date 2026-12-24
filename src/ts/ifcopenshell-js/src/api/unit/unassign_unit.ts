@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/unit/unassign_unit.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function unassignUnit(file: ifcopenshell.File, options: { units?: Array<ifcopenshell.EntityInstance> | null; } = {}): void {
   let { units = null, } = options;

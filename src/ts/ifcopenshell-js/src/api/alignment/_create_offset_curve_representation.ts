@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_create_offset_curve_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getAxisSubcontext } from "../../api/alignment/get_axis_subcontext.js";
 import { assignRepresentation } from "../../api/geometry/assign_representation.js";

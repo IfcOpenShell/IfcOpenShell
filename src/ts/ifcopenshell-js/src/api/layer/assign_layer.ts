@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/layer/assign_layer.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function assignLayer(file: ifcopenshell.File, items: Array<ifcopenshell.EntityInstance>, layer: ifcopenshell.EntityInstance): void {
   let assignedItems: any;

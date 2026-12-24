@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/constraint/add_metric.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function addMetric(file: ifcopenshell.File, objective: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let benchmarkValues: any;

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/copy_work_schedule.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignControl } from "../../api/control/assign_control.js";
 import { duplicateTask } from "../../api/sequence/duplicate_task.js";

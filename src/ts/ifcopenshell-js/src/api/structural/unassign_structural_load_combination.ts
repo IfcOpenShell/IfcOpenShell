@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/structural/unassign_structural_load_combination.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { updateOwnerHistory } from "../../api/owner/update_owner_history.js";
 import { removeStructuralLoadGroup } from "../../api/structural/remove_structural_load_group.js";

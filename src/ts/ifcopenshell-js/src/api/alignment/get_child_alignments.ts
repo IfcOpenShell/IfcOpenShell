@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_child_alignments.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function getChildAlignments(alignment: ifcopenshell.EntityInstance): Array<ifcopenshell.EntityInstance> {
   const children = [];

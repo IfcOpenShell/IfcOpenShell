@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/root/copy_class.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";
 import { copyMaterial } from "../../api/material/copy_material.js";

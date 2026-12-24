@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/add_cost_value.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function addCostValue(file: ifcopenshell.File, parent: ifcopenshell.EntityInstance): ifcopenshell.EntityInstance {
   let values: any;

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/boundary/edit_attributes.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function editAttributes(file: ifcopenshell.File, entity: ifcopenshell.EntityInstance, relatingSpace: ifcopenshell.EntityInstance, relatedBuildingElement: ifcopenshell.EntityInstance, options: { parentBoundary?: ifcopenshell.EntityInstance | null; correspondingBoundary?: ifcopenshell.EntityInstance | null; physicalOrVirtual?: string; internalOrExternal?: string; } = {}): void {
   let { parentBoundary = null, correspondingBoundary = null, physicalOrVirtual = "NOTDEFINED", internalOrExternal = "NOTDEFINED", } = options;

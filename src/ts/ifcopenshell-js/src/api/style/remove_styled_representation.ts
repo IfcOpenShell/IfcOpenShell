@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/style/remove_styled_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function removeStyledRepresentation(file: ifcopenshell.File, representation: ifcopenshell.EntityInstance): void {
   for (const inverse of file.getInverse(representation)) {

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/get_curve_segment.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getAlignmentSegmentNest } from "../../api/alignment/get_alignment_segment_nest.js";
 import { getLayoutCurve } from "../../api/alignment/get_layout_curve.js";

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/style/assign_representation_styles.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function assignRepresentationStyles(file: ifcopenshell.File, shapeRepresentation: ifcopenshell.EntityInstance, styles: Array<ifcopenshell.EntityInstance>, options: { replacePreviousSameTypeStyle?: boolean; shouldUsePresentationStyleAssignment?: boolean; } = {}): Array<ifcopenshell.EntityInstance> {
   let { replacePreviousSameTypeStyle = true, shouldUsePresentationStyleAssignment = false, } = options;

@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/add_shape_aspect.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function addShapeAspect(file: ifcopenshell.File, name: string, items: Array<ifcopenshell.EntityInstance>, representation: ifcopenshell.EntityInstance, partOfProduct: ifcopenshell.EntityInstance, options: { description?: string; } = {}): ifcopenshell.EntityInstance {
   let { description = null, } = options;

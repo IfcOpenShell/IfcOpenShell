@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/material/remove_material_set.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignMaterial } from "../../api/material/unassign_material.js";
 import { getElementsByMaterial, removeDeep2 } from "../../util/element.js";

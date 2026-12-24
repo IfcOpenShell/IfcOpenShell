@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/assign_cost_item_quantity.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import * as assignCostItemQuantityGrammar0 from "./assign_cost_item_quantity_grammar0.js";
 import { assignControl } from "../../api/control/assign_control.js";

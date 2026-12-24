@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/add_work_calendar.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { assignDeclaration } from "../../api/project/assign_declaration.js";
 import { createEntity } from "../../api/root/create_entity.js";

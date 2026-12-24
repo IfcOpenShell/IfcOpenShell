@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/structural/remove_structural_boundary_condition.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function removeStructuralBoundaryCondition(file: ifcopenshell.File, options: { connection?: ifcopenshell.EntityInstance | null; boundaryCondition?: ifcopenshell.EntityInstance | null; } = {}): void {
   let { connection = null, boundaryCondition = null, } = options;

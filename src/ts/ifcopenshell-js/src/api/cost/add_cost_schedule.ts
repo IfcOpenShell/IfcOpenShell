@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/cost/add_cost_schedule.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { createEntity } from "../../api/root/create_entity.js";
 import { addDateTime } from "../../api/sequence/add_date_time.js";

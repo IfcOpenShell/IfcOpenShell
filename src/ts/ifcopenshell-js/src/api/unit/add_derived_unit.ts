@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/unit/add_derived_unit.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function addDerivedUnit(file: ifcopenshell.File, unitType: string, userdefinedtype: string, attributes: Map<ifcopenshell.EntityInstance, number>): ifcopenshell.EntityInstance {
   const deriveUnitElements = [];

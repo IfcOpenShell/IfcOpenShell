@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_add_segment_to_curve.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _getSegmentEndpoint } from "../../api/alignment/_get_segment_endpoint.js";
 import { _mapAlignmentCantSegment } from "../../api/alignment/_map_alignment_cant_segment.js";

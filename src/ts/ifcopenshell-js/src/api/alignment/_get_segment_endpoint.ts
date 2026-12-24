@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/_get_segment_endpoint.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { _mapAlignmentSegment } from "../../api/alignment/_map_alignment_segment.js";
 import { getLayout } from "../../api/alignment/get_layout.js";

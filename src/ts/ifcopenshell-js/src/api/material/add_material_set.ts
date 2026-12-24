@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/material/add_material_set.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export type MATERIAL_SET_TYPE = "IfcMaterialLayerSet" | "IfcMaterialProfileSet" | "IfcMaterialConstituentSet" | "IfcMaterialList";
 

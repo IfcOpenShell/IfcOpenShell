@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/context/remove_context.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeRepresentation } from "../../api/geometry/remove_representation.js";
 import { unassignRepresentation } from "../../api/geometry/unassign_representation.js";

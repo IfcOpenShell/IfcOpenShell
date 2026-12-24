@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/library/edit_library.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import * as temporal from "../../helpers/temporal.js";
 import { datetime2ifc } from "../../util/date.js";

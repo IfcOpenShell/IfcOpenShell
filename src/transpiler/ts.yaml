@@ -18,7 +18,7 @@ unsupported_method: |-
 header: |-
   // Transpiled from {{ source_path }} by src/transpiler.
 
-  import * as ifcopenshell from "{{ root }}index.js";{% if this_module in overridable %}
+  import * as ifcopenshell from "{{ root }}core.js";{% if this_module in overridable %}
 
   /** Replace these functions as Python code assigns to ifcopenshell.{{ this_module }}. */
   export const overrides: { [name: string]: ((...args: any[]) => any) | undefined } = {};{% endif %}

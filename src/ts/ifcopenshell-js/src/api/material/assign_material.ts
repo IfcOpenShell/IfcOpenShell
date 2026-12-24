@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/material/assign_material.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignMaterial } from "../../api/material/unassign_material.js";
 import { createOwnerHistory } from "../../api/owner/create_owner_history.js";

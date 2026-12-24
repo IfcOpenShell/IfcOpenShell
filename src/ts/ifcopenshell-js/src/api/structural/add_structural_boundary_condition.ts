@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/structural/add_structural_boundary_condition.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getSelectItems } from "../../util/attribute.js";
 import { getBoundaryConditionClass } from "../../util/structural.js";

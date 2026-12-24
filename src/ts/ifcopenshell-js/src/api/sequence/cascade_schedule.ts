@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/sequence/cascade_schedule.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import * as temporal from "../../helpers/temporal.js";
 import { datetime2ifc, ifc2datetime } from "../../util/date.js";

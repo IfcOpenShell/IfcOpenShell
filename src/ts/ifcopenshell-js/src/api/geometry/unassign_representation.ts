@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/geometry/unassign_representation.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeRepresentation } from "../../api/geometry/remove_representation.js";
 import { removeDeep2 } from "../../util/element.js";

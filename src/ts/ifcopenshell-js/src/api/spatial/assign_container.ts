@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/spatial/assign_container.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { unassignObject } from "../../api/aggregate/unassign_object.js";
 import { editObjectPlacement } from "../../api/geometry/edit_object_placement.js";

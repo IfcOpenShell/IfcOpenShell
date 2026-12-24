@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/alignment/add_positioning_referent.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { getCurve } from "../../api/alignment/get_curve.js";
 import { updateFallbackPosition } from "../../api/alignment/update_fallback_position.js";

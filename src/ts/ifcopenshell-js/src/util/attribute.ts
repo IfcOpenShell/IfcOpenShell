@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/util/attribute.py by src/transpiler.
 
-import * as ifcopenshell from "../index.js";
+import * as ifcopenshell from "../core.js";
 
 export type PrimitiveType = "entity" | "string" | "float" | "integer" | "boolean" | "enum" | "binary";
 

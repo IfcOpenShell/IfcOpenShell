@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/georeference/edit_true_north.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 import { removeDeep2 } from "../../util/element.js";
 import { angle2yaxis } from "../../util/geolocation.js";

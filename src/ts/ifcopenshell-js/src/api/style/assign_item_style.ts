@@ -1,6 +1,6 @@
 // Transpiled from src/ifcopenshell-python/ifcopenshell/api/style/assign_item_style.py by src/transpiler.
 
-import * as ifcopenshell from "../../index.js";
+import * as ifcopenshell from "../../core.js";
 
 export function assignItemStyle(file: ifcopenshell.File, item: ifcopenshell.EntityInstance, style: ifcopenshell.EntityInstance | null, options: { shouldUsePresentationStyleAssignment?: boolean; } = {}): ifcopenshell.EntityInstance | null {
   let { shouldUsePresentationStyleAssignment = false, } = options;
