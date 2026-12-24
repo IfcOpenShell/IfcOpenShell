@@ -227,16 +227,17 @@ def _add_results_parser(commands):
         choices=list(FIELDS),
         default=["InternalForces"],
         help="Result types to write. Defaults to InternalForces. SurfaceElements, for csv and json, gives the nodes "
-        "of each element of the surface members, to draw results over them",
+        "of each element of the surface members, and the row of InternalForces on the element's side of each node, to "
+        "draw results over them",
     )
     results.add_argument(
         "--format",
         choices=["csv", "json", "ifc"],
         default="csv",
-        help="csv (the default) writes the results as tables, one file per field: a row per member, case and node (two "
-        "for the internal forces where a connection joins a curve member between its ends), per case and support point "
-        "for reactions, and per element for SurfaceElements. json writes them as one document, nested by field, case "
-        "and item, SurfaceElements by item alone. ifc writes them into the IFC file",
+        help="csv (the default) writes a table per field, one file each. Displacements and InternalForces have a row "
+        "per member, case and node; where a connection may make the internal forces jump, the node has a row for each "
+        "side. Reactions have a row per case and support point, SurfaceElements a row per element. json writes one "
+        "document, nested by field, case and item, SurfaceElements by item alone. ifc writes into the IFC file",
     )
     results.add_argument(
         "-o",

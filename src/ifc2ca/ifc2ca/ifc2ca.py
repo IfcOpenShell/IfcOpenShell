@@ -636,7 +636,7 @@ class Ifc2CA:
 
     def read_results(self, mesh, target: str, fields) -> list[dict]:
         """The results of a Code_Aster run, read from its MED files and nothing written: one dict per member,
-        case and node for "Displacements" and "InternalForces" (two at some nodes of a curve member, see
+        case and node for "Displacements" and "InternalForces" (more at the nodes where these may jump, see
         results.py), one per case and support point for "Reactions", one per element for "SurfaceElements".
         Values are in the IFC file's units (units.py), the unit of each column given by Units.column_symbols. The
         rows go to csv.DictWriter as they are, and to JSON through results.nested_rows."""
