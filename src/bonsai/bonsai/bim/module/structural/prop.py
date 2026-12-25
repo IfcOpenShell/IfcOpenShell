@@ -470,6 +470,13 @@ class BIMStructuralProperties(PropertyGroup):
         arrow_thickness: float
         label_size: float
 
+    @property
+    def active_structural_analysis_model(self) -> StructuralAnalysisModel | None:
+        """The model highlighted in the list of analysis models."""
+        return tool.Blender.get_active_uilist_element(
+            self.structural_analysis_models, self.active_structural_analysis_model_index
+        )
+
 
 class BIMObjectStructuralProperties(PropertyGroup):
     boundary_condition_attributes: CollectionProperty(name="Boundary Condition Attributes", type=Attribute)

@@ -1,0 +1,12 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION($,'2;1');
+FILE_NAME('Psets_BBIM_Structural.ifc','2026-12-25T00:00:00',$,$,'Psets_BBIM_Structural','Psets_BBIM_Structural',$);
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROPERTYSETTEMPLATE('22ORIgOQD1W9c8SihWhE2c',$,'BBIM_Meshing','The finite element mesh a structural analysis asks for.',.PSET_OCCURRENCEDRIVEN.,'IfcGroup',(#2,#3));
+#2=IFCSIMPLEPROPERTYTEMPLATE('1cQZRE_551Ng6BHWytSjtK',$,'MeshSize','The size of the finite elements. On an IfcStructuralAnalysisModel, the size for the whole model; on an IfcGroup the analysis model groups, a finer size at each structural item the group groups.',.P_SINGLEVALUE.,'IfcPositiveLengthMeasure',$,$,$,$,$,.READWRITE.);
+#3=IFCSIMPLEPROPERTYTEMPLATE('08NMA6ZAD9_Q0u14vN0Y8X',$,'ElementOrder','On an IfcStructuralAnalysisModel only: 1 for linear elements, 2 for quadratic ones.',.P_SINGLEVALUE.,'IfcInteger',$,$,$,$,$,.READWRITE.);
+ENDSEC;
+END-ISO-10303-21;
