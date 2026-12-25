@@ -30,10 +30,12 @@ import bonsai.tool as tool
 from test.bim.bootstrap import NewFile
 
 DIES_ON_STARTUP = "import sys; print('boom'); sys.exit(3)"
+NEVER_LISTENS = "import time; time.sleep(60)"
 
 LISTENS_THEN_FLOODS_STDOUT = (
     "import socket, sys, pathlib, time\n"
     "s = socket.socket(); s.bind(('127.0.0.1', int(sys.argv[1]))); s.listen(1)\n"
+    "{first_output}; sys.stdout.flush()\n"
     "sys.stdout.write('x' * 1000 * 1000); sys.stdout.flush()\n"
     "pathlib.Path(sys.argv[2]).write_text('done')\n"
     "time.sleep(60)\n"
@@ -42,11 +44,14 @@ LISTENS_THEN_FLOODS_STDOUT = (
 
 def replace_webapp_process(monkeypatch, script, *extra_args):
     real_popen = subprocess.Popen
+    processes = []
 
     def fake_popen(args, **kwargs):
-        return real_popen([sys.executable, "-c", script, args[-1], *extra_args], **kwargs)
+        processes.append(real_popen([sys.executable, "-c", script, args[-1], *extra_args], **kwargs))
+        return processes[-1]
 
     monkeypatch.setattr(operator.subprocess, "Popen", fake_popen)
+    return processes
 
 
 class TestStartIfcTesterWebapp(NewFile):
@@ -67,9 +72,31 @@ class TestStartIfcTesterWebapp(NewFile):
         time.sleep(4)
         assert not props.webapp_is_running
 
-    def test_a_running_webapp_is_not_blocked_by_its_own_output(self, tmp_path):
+    def test_a_webapp_that_never_listens_is_ended(self):
+        self.monkeypatch.setattr(operator, "WEBAPP_START_TIMEOUT", 1.0)
+        processes = replace_webapp_process(self.monkeypatch, NEVER_LISTENS)
+        assert bpy.ops.bim.start_ifc_tester_webapp() == {"FINISHED"}
+        deadline = time.monotonic() + 15
+        while operator.webapp_process is not None and time.monotonic() < deadline:
+            time.sleep(0.25)
+        ended = processes[0].poll() is not None
+        processes[0].kill()
+        assert operator.webapp_process is None
+        assert ended
+        assert self.opened == []
+
+    @pytest.mark.parametrize(
+        "first_output",
+        [
+            pytest.param("print('plain')", id="plain"),
+            pytest.param(r"print('\u0393\u03b9\u03ac\u03bd\u03bd\u03b7\u03c2')", id="outside the code page"),
+            pytest.param(r"sys.stdout.buffer.write(b'\xe9\n')", id="invalid utf-8"),
+        ],
+    )
+    def test_a_running_webapp_is_not_blocked_by_its_own_output(self, tmp_path, first_output):
         marker = tmp_path / "marker"
-        replace_webapp_process(self.monkeypatch, LISTENS_THEN_FLOODS_STDOUT, str(marker))
+        script = LISTENS_THEN_FLOODS_STDOUT.format(first_output=first_output)
+        replace_webapp_process(self.monkeypatch, script, str(marker))
         assert bpy.ops.bim.start_ifc_tester_webapp() == {"FINISHED"}
         deadline = time.monotonic() + 15
         while not marker.exists() and time.monotonic() < deadline:
