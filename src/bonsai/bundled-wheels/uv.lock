@@ -173,7 +173,7 @@ requires-dist = [
     { name = "brickschema", specifier = ">=0.8.0" },
     { name = "brickschema-rdflib-sqlalchemy", specifier = ">=0.7.1" },
     { name = "cjio", specifier = ">=0.8,<0.10" },
-    { name = "deepdiff", specifier = ">=9.2.1" },
+    { name = "deepdiff", specifier = ">=9.3.0" },
     { name = "elementpath", specifier = ">=5.1.4" },
     { name = "ezdxf", specifier = ">=1.4.5" },
     { name = "flask", specifier = ">=3.1.3" },
@@ -235,30 +235,6 @@ wheels = [
 ]
 
 [[package]]
-name = "cachebox"
-version = "6.2.11"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ea/c5/cb9adef009fd3465d88cde9d42cd6c380f907c276a648693936273f6e386/cachebox-6.2.11.tar.gz", hash = "sha256:1117259f379e173d5cb21817630427d78190e8a5f2363bfe11859ab7a30c6eb6", size = 287918, upload-time = "2026-11-19T08:38:53.624Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b3/f4/e7bafa3282050a77bf4ad8d1acd4800c92d94ddb5447476bc6756e96bbd0/cachebox-6.2.11-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:188245cf6049a6c8b5a1da5f5077a81e169e6080c6d549b2e091b78b4cc76c46", size = 466334, upload-time = "2026-11-19T08:35:58.949Z" },
-    { url = "https://files.pythonhosted.org/packages/98/93/181fc9d2e3219a4afc7bc7fd047a3597544d79efd6bcfc56cd5eabc50aa9/cachebox-6.2.11-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f94bfb5b48e180c07b9fc31de41d17daa9d33779b0ddecd718d1967551eff1eb", size = 509242, upload-time = "2026-11-19T08:36:05.519Z" },
-    { url = "https://files.pythonhosted.org/packages/68/90/c16ff9e672931e360c3c953079e8570dbb063bc323ac39c6e5022b75e10a/cachebox-6.2.11-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:4f0f498d083868bec3c5d99e8e6da6751f3b24d36cfa93459fb7787486d1e402", size = 723156, upload-time = "2026-11-19T08:36:14.988Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/fb/7a9e111dee9850b60bf736d16f90cea5c3c1959f92b80014e15e27858cc7/cachebox-6.2.11-cp311-cp311-win_amd64.whl", hash = "sha256:427ec37b60bac286afb70eb66465f6572de515fea18495038fd370632ef6c350", size = 399849, upload-time = "2026-11-19T08:36:17.973Z" },
-    { url = "https://files.pythonhosted.org/packages/25/83/a6a231ccb67ed8541c643a5c7b4c9969afc6cc40d9e1d6baef3fa91213c6/cachebox-6.2.11-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:6c4eaeaacfd7666adeba24f2821c37c07a574a6fdb6e5360ef30db5b20eb8472", size = 458022, upload-time = "2026-11-19T08:36:21.586Z" },
-    { url = "https://files.pythonhosted.org/packages/8e/96/a2b4e56feaab90b991d6bc82e7ec618422f932d20e8a222404225fcdbed2/cachebox-6.2.11-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:337261e92557e548df024dcbb08da748deab62564236b962cf523cca28c1866c", size = 514934, upload-time = "2026-11-19T08:36:28.2Z" },
-    { url = "https://files.pythonhosted.org/packages/ea/08/89171edea30baee4ab5b95079851abd423179137f3cbba2b6553d6256fa7/cachebox-6.2.11-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:822a319b2ad337e4487cb178105bcf1d200a9e5674a2d63a40654de3e063a711", size = 729206, upload-time = "2026-11-19T08:36:37.607Z" },
-    { url = "https://files.pythonhosted.org/packages/65/22/4648cca706410c903512e0fc9467bbac30e6ff0eba9e74b9513cf4a11a77/cachebox-6.2.11-cp312-cp312-win_amd64.whl", hash = "sha256:4895c31089fd7ff74d4ac00528082c5613f3a3db8758e8de2af38b27e3132a13", size = 405068, upload-time = "2026-11-19T08:36:40.253Z" },
-    { url = "https://files.pythonhosted.org/packages/b8/c0/ce1f9b7226720a1ecf19f131fde9e1b820985c9cbc8cc326f798b24a90d6/cachebox-6.2.11-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0ccbb83c9946e90a92f308f60bfa13d4d9d976376d0321e0d6d369ffc9a11f3b", size = 457456, upload-time = "2026-11-19T08:36:44.122Z" },
-    { url = "https://files.pythonhosted.org/packages/ff/bb/008864016e2f6b718717e0261bda27cfbba0f1bc485b010a2e2305426d04/cachebox-6.2.11-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:d88c67ffa56f4a9e063a798fd9a87703fcb2d67b92fc6e6d113c79d5c4908be6", size = 514791, upload-time = "2026-11-19T08:36:50.498Z" },
-    { url = "https://files.pythonhosted.org/packages/0a/50/2dbea89d7a28d1e959999f1ee1afb4a3f2e126b5717fecfd75c5286efb29/cachebox-6.2.11-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:f9137ef7cc94351527abb4c73326c2d4f9c286e648ceae894856ee66cac41978", size = 729132, upload-time = "2026-11-19T08:36:59.684Z" },
-    { url = "https://files.pythonhosted.org/packages/64/54/6a2335fddd058802ca586dff0e4194aacccb7cce74c1d3287417bae976b6/cachebox-6.2.11-cp313-cp313-win_amd64.whl", hash = "sha256:2ae253be637d420feeae15080dc14fdd62902cae9d08a77a07ab10be8b555967", size = 404688, upload-time = "2026-11-19T08:37:02.13Z" },
-    { url = "https://files.pythonhosted.org/packages/22/8f/ccaa952bec06b76369f86d8885f843c9576d7f3104e9680207b0c96cb8e1/cachebox-6.2.11-pp311-pypy311_pp73-macosx_11_0_arm64.whl", hash = "sha256:dd622f59e9a2049b39454d629bdaa7b1f5a7b54ec89299f534ae939b06975dcd", size = 482647, upload-time = "2026-11-19T08:38:34.241Z" },
-    { url = "https://files.pythonhosted.org/packages/be/92/f08117d183ecd6275410a113abe496398e4b5c807198e0018c4892a2166e/cachebox-6.2.11-pp311-pypy311_pp73-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:fdb32306f7ed1e07ae5369033b06a86ef622bd38f434e2805ee72d4f00e15fd0", size = 529605, upload-time = "2026-11-19T08:38:41.871Z" },
-    { url = "https://files.pythonhosted.org/packages/85/88/756e5179cbe65bbc453948ed9161b30c71e15210e19b0477796c8ea4a9ff/cachebox-6.2.11-pp311-pypy311_pp73-musllinux_1_2_x86_64.whl", hash = "sha256:a5dc69afc630d6775673d8bcbfa009e31add0166f7a1a0432c00b15b7bb91610", size = 744170, upload-time = "2026-11-19T08:38:50.946Z" },
-    { url = "https://files.pythonhosted.org/packages/c7/24/f6d5e7d0fe94b2b742ac545e808bc2648eda6c88898642cb51e8a1f2452d/cachebox-6.2.11-pp311-pypy311_pp73-win_amd64.whl", hash = "sha256:ed8e0455b1050a9577e4d5d8d54da52f45a0fce31c23c02cc1f251acbf5bc7ae", size = 419361, upload-time = "2026-11-19T08:38:52.438Z" },
-]
-
-[[package]]
 name = "cjio"
 version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -291,15 +267,14 @@ wheels = [
 
 [[package]]
 name = "deepdiff"
-version = "9.2.1"
+version = "9.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cachebox" },
     { name = "orderly-set" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f9/da/6ac44e4e37c46643adc3230674517079f7c130c04597df2bb714f3dc5c57/deepdiff-9.2.1.tar.gz", hash = "sha256:6ca37d0c19b6cc75808239992172c9c26942192445073a01a7e58138f5f3594c", size = 410282, upload-time = "2026-11-18T20:37:27.359Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/93/969a24b9afbf3db3a27520d27615bf2142bcb0792a50b9832b490d2b633d/deepdiff-9.3.0.tar.gz", hash = "sha256:9564b630bf16cdd82e1574ba936964dddc1bfe5eb33da75c33bdd39195c9128b", size = 410200, upload-time = "2026-12-11T17:40:50.232Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d6/44/baa39e4928d5e16c925d1c4c33f0e9c86462c24869afa27000b8b6d49176/deepdiff-9.2.1-py3-none-any.whl", hash = "sha256:d96257cc07065bd6355153ec5643a3258802717ae8476ec711fb81cd069d8e5c", size = 201457, upload-time = "2026-11-18T20:37:25.921Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/b5/a9e24b8fa2dca63d7afc93fa35bb662f2f5f8cc3164b641e5268426d8701/deepdiff-9.3.0-py3-none-any.whl", hash = "sha256:076ad16c55adeb15b37daa7d6091733d9311a6c857dcdedec5d9d4f019860fce", size = 200736, upload-time = "2026-12-11T17:40:48.612Z" },
 ]
 
 [[package]]
