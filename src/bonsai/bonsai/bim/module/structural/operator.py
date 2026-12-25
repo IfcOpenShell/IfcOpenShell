@@ -597,6 +597,43 @@ class UnassignStructuralAnalysisModelFromBuilding(bpy.types.Operator, tool.Ifc.O
         )
 
 
+class AssignGroupToStructuralAnalysisModel(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.assign_group_to_structural_analysis_model"
+    bl_label = "Add Group to Model"
+    bl_description = "Put the chosen group in the structural analysis model, so that its property sets apply there"
+    bl_options = {"REGISTER", "UNDO"}
+    structural_analysis_model: bpy.props.IntProperty()
+
+    def _execute(self, context):
+        props = tool.Structural.get_structural_props()
+        if not props.group:
+            self.report({"WARNING"}, "There is no group to add. Add one in the Groups panel first.")
+            return {"CANCELLED"}
+        ifc_file = tool.Ifc.get()
+        core.assign_group_to_model(
+            tool.Ifc,
+            structural_analysis_model=ifc_file.by_id(self.structural_analysis_model),
+            group=ifc_file.by_id(int(props.group)),
+        )
+
+
+class UnassignGroupFromStructuralAnalysisModel(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.unassign_group_from_structural_analysis_model"
+    bl_label = "Remove Group from Model"
+    bl_description = "Take the group out of the structural analysis model. The group itself is kept"
+    bl_options = {"REGISTER", "UNDO"}
+    structural_analysis_model: bpy.props.IntProperty()
+    group: bpy.props.IntProperty()
+
+    def _execute(self, context):
+        ifc_file = tool.Ifc.get()
+        core.unassign_group_from_model(
+            tool.Ifc,
+            structural_analysis_model=ifc_file.by_id(self.structural_analysis_model),
+            group=ifc_file.by_id(self.group),
+        )
+
+
 class AssignStructuralBuildingElements(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.assign_structural_building_elements"
     bl_label = "Link Selected Building Elements"
