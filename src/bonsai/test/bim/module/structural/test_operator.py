@@ -45,6 +45,21 @@ class TestLoadBoundaryConditions(NewFile):
         assert sorted(c.name for c in props.boundary_conditions) == ["Pinned"]
 
 
+class TestDrawBoundaryConditionEditableUi(NewFile):
+    def test_each_attribute_name_has_a_column_of_its_own(self):
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.load_boundary_conditions()
+        bpy.ops.bim.add_boundary_condition(ifc_class="IfcBoundaryNodeCondition")
+        layout = mock.MagicMock()
+        ui.draw_boundary_condition_editable_ui(layout, tool.Structural.get_structural_props())
+        names = [c.kwargs.get("text") for c in layout.split.return_value.label.call_args_list]
+        assert "TranslationalStiffnessX" in names
+        assert "RotationalStiffnessZ" in names
+        # The type dropdown has no label: the name was cut short as its label.
+        types = layout.split.return_value.split.return_value.prop.call_args_list
+        assert types and all(c.kwargs.get("text") == "" for c in types)
+
+
 class TestEnableEditingStructuralItemAxis(NewFile):
     def test_starting_square_to_a_member_stood_up_along_its_axis(self):
         bpy.ops.bim.create_project()

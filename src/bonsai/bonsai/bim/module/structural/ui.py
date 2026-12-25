@@ -97,9 +97,14 @@ def draw_boundary_condition_editable_ui(
             row = layout.row(align=True)
             bonsai.bim.helper.draw_attribute(attribute, row, enable_search=True)
         else:
+            # The name gets a column of its own, as wide as in the read-only rows: as the label of
+            # the type dropdown it was cut to "Translatio...", which hid the axis. The dropdown has
+            # two choices and can be narrow.
             split = layout.split(factor=0.55, align=True)
-            split.prop(attribute, "enum_value", text=attribute["name"])
-            val_row = split.row(align=True)
+            split.label(text=attribute["name"])
+            value = split.split(factor=0.4, align=True)
+            value.prop(attribute, "enum_value", text="")
+            val_row = value.row(align=True)
             if attribute.enum_value == "IfcBoolean":
                 val_row.prop(attribute, "bool_value", text="")
             else:
