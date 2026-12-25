@@ -956,8 +956,8 @@ def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUN
 # it, so a file reads as Bonsai would have declared the unit. IFC itself does not say what such a value is in. Pairs
 # rather than a dict because some repeat a unit type (kN.m/m), mirroring add_structural_units. Section properties are
 # composed from length alone so they follow the project length unit (mm4, not m4); moduli are force per length
-# squared, not the project's PRESSUREUNIT; rotational stiffnesses are per the project's PLANEANGLEUNIT.
-# Dimensionless/logarithmic types (pH, sound levels, compound plane angle) are omitted.
+# squared, not the project's PRESSUREUNIT. Some components are fixed whatever the project's units, see
+# get_fixed_unit_components. Dimensionless/logarithmic types (pH, sound levels, compound plane angle) are omitted.
 derived_unit_compositions: dict[str, tuple[tuple[str, int], ...]] = {
     "ACCELERATIONUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -2)),
     "ANGULARVELOCITYUNIT": (("PLANEANGLEUNIT", 1), ("TIMEUNIT", -1)),
@@ -1030,15 +1030,50 @@ implied_named_units: dict[str, tuple[tuple[str, int], ...]] = {
 }
 
 
+def get_fixed_unit_components(
+    ifc_file: ifcopenshell.file, unit_type: str
+) -> dict[str, tuple[Literal["SI", "CONVERSION"], Optional[str]]]:
+    """Get the components of a derived unit that do not follow the project's units, as Bonsai's structural units
+    write them: a rotational stiffness is per radian, as analysis programs and IFC's own measures give it, and a
+    density is in kg/m3, or in pounds per cubic foot (pcf) when the project's length unit is imperial, never kg/mm3.
+
+    :func:`get_project_si_scale` reads a value of one of these kinds to which the project assigns no unit in them,
+    and Bonsai builds the derived unit from them unless told otherwise.
+
+    Example:
+
+    .. code:: python
+
+        get_fixed_unit_components(ifc_file, "ROTATIONALSTIFFNESSUNIT")  # {"PLANEANGLEUNIT": ("SI", None)}
+        get_fixed_unit_components(ifc_file, "MASSDENSITYUNIT")  # {"MASSUNIT": ("SI", "KILO"), "VOLUMEUNIT": ...}
+
+    :param ifc_file: The IFC file.
+    :param unit_type: An IfcDerivedUnitEnum value.
+    :returns: By named unit type of a component, ``("SI", prefix)`` for the SI unit of that type with the prefix,
+        or ``("CONVERSION", name)`` for a conversion-based unit named as in :data:`si_conversions`. Empty for a
+        kind with no fixed component.
+    """
+    if unit_type in ("ROTATIONALSTIFFNESSUNIT", "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT"):
+        return {"PLANEANGLEUNIT": ("SI", None)}
+    if unit_type == "MASSDENSITYUNIT":
+        length = get_project_unit(ifc_file, "LENGTHUNIT")
+        name = (getattr(length, "Name", None) or "").lower() if length and length.is_a("IfcConversionBasedUnit") else ""
+        if imperial_types.get(name) == "LENGTHUNIT":
+            return {"MASSUNIT": ("CONVERSION", "pound"), "VOLUMEUNIT": ("CONVERSION", "cubic foot")}
+        return {"MASSUNIT": ("SI", "KILO"), "VOLUMEUNIT": ("SI", None)}
+    return {}
+
+
 def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
     """Get the factor that takes a value of a kind of quantity, in the project's unit for it, to the SI system, with
     mass in kilograms (``get_unit_scale(unit, mass_unit="kg")``).
 
     The unit is the one the project assigns to `unit_type` by its UnitType; else, for a kind listed in
     :data:`derived_unit_compositions` or :data:`implied_named_units`, the unit made of the project's units of other
-    kinds, each found the same way; else the SI unit. A file with no IfcProject is in SI. Unlike :func:`get_project_unit`, a unit assigned to another kind of the same
-    dimensions is not taken: a project that assigns a MODULUSOFELASTICITYUNIT and no PRESSUREUNIT has pressures in
-    pascals, however its moduli are given.
+    kinds, each found the same way, except for the components :func:`get_fixed_unit_components` fixes; else the SI
+    unit. A file with no IfcProject is in SI. Unlike :func:`get_project_unit`, a unit assigned to another kind of the
+    same dimensions is not taken: a project that assigns a MODULUSOFELASTICITYUNIT and no PRESSUREUNIT has pressures
+    in pascals, however its moduli are given.
 
     Example:
 
@@ -1057,7 +1092,18 @@ def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
         if getattr(unit, "UnitType", None) == unit_type:
             return get_unit_scale(unit, mass_unit="kg")
     composition = derived_unit_compositions.get(unit_type) or implied_named_units.get(unit_type, ())
-    return prod(get_project_si_scale(ifc_file, kind) ** power for kind, power in composition)
+    fixed = get_fixed_unit_components(ifc_file, unit_type)
+
+    def scale(kind: str) -> float:
+        if kind not in fixed:
+            return get_project_si_scale(ifc_file, kind)
+        system, name = fixed[kind]
+        if system == "CONVERSION":
+            return si_conversions[name]
+        # In kilograms, so a kilogram scales by 1, not by the prefix's 1000.
+        return 1.0 if kind == "MASSUNIT" and name == "KILO" else get_prefix_multiplier(name)
+
+    return prod(scale(kind) ** power for kind, power in composition)
 
 
 def format_length(
