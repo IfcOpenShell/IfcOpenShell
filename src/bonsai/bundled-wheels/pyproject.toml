@@ -70,7 +70,7 @@ dependencies = [
     "platformdirs>=4.14.8",
     # Required by light module
     "pytz>=2026.6",
-    "tzfpy>=2.1.2",
+    "tzfpy>=2.2.0",
     "pyradiance>=1.1.5",
     # Required by ifctester web ui.
     "flask>=3.1.3",
