@@ -40,6 +40,9 @@ from bpy_extras.io_utils import ExportHelper
 import bonsai.bim.handler
 import bonsai.tool as tool
 
+WEBAPP_START_TIMEOUT = 10.0
+"""Seconds the webapp may take to start listening."""
+
 webapp_process = None
 websocket_server_thread = None
 websocket_app = None
@@ -350,6 +353,8 @@ class StartIfcTesterWebapp(bpy.types.Operator):
             env = os.environ.copy()
             env["BONSAI_LIB_PATH"] = str(bonsai_lib_path)
             env["BONSAI_VERSION"] = tool.Blender.get_bonsai_version()
+            # On Windows a piped process writes in the system's code page, which cannot hold every path.
+            env["PYTHONIOENCODING"] = "utf-8"
 
             # Start the Flask server as subprocess, capturing its output to diagnose startup failures.
             webapp_process = subprocess.Popen(
@@ -357,7 +362,8 @@ class StartIfcTesterWebapp(bpy.types.Operator):
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
 
             # Update properties
@@ -369,7 +375,7 @@ class StartIfcTesterWebapp(bpy.types.Operator):
             def wait_for_webapp_and_open_browser():
                 global webapp_process, websocket_server_thread, websocket_app
                 process = webapp_process
-                deadline = time.monotonic() + 10.0
+                deadline = time.monotonic() + WEBAPP_START_TIMEOUT
                 connected = False
 
                 while time.monotonic() < deadline:
@@ -407,10 +413,13 @@ class StartIfcTesterWebapp(bpy.types.Operator):
                     )
                 else:
                     print(
-                        f"IfcTester webapp did not start listening on port {webapp_port} within 10s.\n"
+                        f"IfcTester webapp did not start listening on port {webapp_port} "
+                        f"within {WEBAPP_START_TIMEOUT:g}s.\n"
                         "Ensure ifctester is up to date and Flask is available; check firewall/antivirus "
                         "if the port is blocked."
                     )
+                    process.kill()
+                    process.wait(timeout=5)
 
                 if process.stdout:
                     process.stdout.close()
