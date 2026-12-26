@@ -192,7 +192,7 @@ requires-dist = [
     { name = "pyp6xer", specifier = ">=2.0" },
     { name = "pyradiance", specifier = ">=1.1.5" },
     { name = "pystache", specifier = ">=0.6.8" },
-    { name = "pytest" },
+    { name = "pytest", specifier = ">=9.2.0" },
     { name = "python-dateutil", specifier = ">=4.0.0" },
     { name = "python-socketio", extras = ["asyncio-client"], specifier = ">=5.18.1" },
     { name = "pytz", specifier = ">=2026.6" },
