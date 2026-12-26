@@ -21,9 +21,12 @@
 """Results of a Code_Aster run read from its MED file, as rows for CSV or JSON.
 
 Each row is a dict. Displacements and internal forces have one row per member, case and mesh node of the
-member; reactions have one row per case and support point. Values are as Code_Aster wrote them, in SI units, with
-every digit; Ifc2CA.read_results gives them in the IFC file's units (units.Units.row), and the command line writes
-them to CSV or JSON with nine significant digits (ca2ifc.written).
+member; reactions have one row per case and support point. The internal forces at a node are the mean over the
+member's own elements that meet there, with a row for each side of the node where a connection may make them jump
+(internal_forces.member_sides). The elements of the surface members have one row each, the same in every case.
+Values are as Code_Aster wrote them, in SI units, with every digit; Ifc2CA.read_results gives them in the IFC file's
+units (units.Units.row), and the command line writes them to CSV or JSON with nine significant digits
+(ca2ifc.written).
 
 A support's reaction at a point is the sum of the constraint forces (REAC_NODA) over every mesh node at that
 point, where the ties between a connection's node and the members' nodes cancel and the restraints to the ground
@@ -36,17 +39,15 @@ whose relationship to a member carries springs, whose force is then counted with
 
 from __future__ import annotations
 
+import meshlane
 import numpy as np
 
-from .ca2ifc import field_labels, get_item_data, get_item_result_data, getGroupName
+from . import internal_forces
+from .ca2ifc import field_labels, get_item_data, get_item_displacements, getGroupName
 
-FIELDS = ("Displacements", "InternalForces", "Reactions", "SolutionEquilibrium", "LoadConversion")
+FIELDS = ("Displacements", "InternalForces", "Reactions", "SolutionEquilibrium", "LoadConversion", "SurfaceElements")
 # A residual or a difference above this fraction of the load is reported as a warning after a run.
 EQUILIBRIUM_TOLERANCE = 1e-6
-CURVE_FORCES = ("N", "VY", "VZ", "MT", "MFY", "MFZ")
-# QX and QY, the transverse shear forces, are read and not reported (no ruling yet).
-SURFACE_FORCES = ("NXX", "NYY", "NXY", "MXX", "MYY", "MXY")
-DISPLACEMENTS = ("DX", "DY", "DZ", "DRX", "DRY", "DRZ")
 REACTIONS = ("FX", "FY", "FZ", "MX", "MY", "MZ")
 
 
@@ -54,32 +55,60 @@ def _cases(data: dict, scope: str) -> list[dict]:
     return data["load_cases"] if scope == "LC" else data["load_combinations"]
 
 
-def member_rows(result, data: dict, scope: str, field: str) -> list[dict]:
-    """Displacements or internal forces of every member, per case and node of the member."""
+def member_rows(result, data: dict, scope: str, field: str, forces=None) -> list[dict]:
+    """Displacements or internal forces of every member, per case and node of the member; for the internal forces,
+    forces are those of the run's elements (internal_forces.read_element_forces)."""
     cases = _cases(data, scope)
-    medium = "MODEL_DISP" if field == "Displacements" else "ELEMENT_FORCE"
     rows = []
     for member in data["members"]:
         group = getGroupName(member["ref_id"])
         info = get_item_data(result, group, member)
         edge = member["geometry_type"] == "Edge"
-        components = DISPLACEMENTS if field == "Displacements" else CURVE_FORCES if edge else SURFACE_FORCES
-        for case, label in zip(cases, field_labels(result, medium, len(cases))):
-            values = get_item_result_data(result, label, group, member, field_type=field)
-            for i, (node, coords, local) in enumerate(zip(info["points"], info["coords"], info["local_coords"])):
+        place = {int(node): i for i, node in enumerate(info["points"])}
+        if field == "InternalForces":
+            nodes, by_case = internal_forces.member_forces(result, forces, group, member)
+        else:
+            labels = field_labels(result, "MODEL_DISP", len(cases))
+            nodes, by_case = list(place), [get_item_displacements(result, k, group, member) for k in labels]
+        for case, values in zip(cases, by_case, strict=True):
+            for i, node in enumerate(nodes):
+                coords, local = info["coords"][place[node]], info["local_coords"][place[node]]
                 row = {
                     "result": field,
                     "case": case["Name"],
                     "item": member["Name"],
                     "global_id": member.get("GlobalId"),
-                    "node": int(node),
+                    "node": node,
                     "x": coords[0],
                     "y": coords[1],
                     "z": coords[2],
                 }
                 row.update({"s": local[0]} if edge else {"u": local[0], "v": local[1]})
-                row.update({name: values[name][i] for name in components})
+                row.update({name: column[i] for name, column in values.items()})
                 rows.append(row)
+    return rows
+
+
+def surface_element_rows(result, data: dict) -> list[dict]:
+    """The elements of every surface member, a row each: its nodes in order round it, and for each of them the row,
+    from 0, of the member's internal forces in a case that holds the forces on the element's side of the node."""
+    rows = []
+    for member in data["members"]:
+        if member["geometry_type"] != "Face":
+            continue
+        group = getGroupName(member["ref_id"])
+        sides = internal_forces.member_sides(result, group, member)
+        row_of = {place: row for row, (_, side) in enumerate(sides) for place in side}
+        for cell_type, cell, nodes in internal_forces.member_cells(result, group, member):
+            rows.append(
+                {
+                    "result": "SurfaceElements",
+                    "item": member["Name"],
+                    "global_id": member.get("GlobalId"),
+                    "nodes": nodes,
+                    "rows": [row_of[cell_type, cell, corner] for corner in range(len(nodes))],
+                }
+            )
     return rows
 
 
@@ -281,8 +310,9 @@ def load_conversion_rows(result, data: dict, scope: str, equilibrium: list[dict]
     return rows
 
 
-def field_rows(result, data: dict, scope: str, fields, tolerance: float) -> list[dict]:
-    """The rows of one case of a run for each of the fields (FIELDS), in their order."""
+def field_rows(rmed_path, data: dict, scope: str, fields, tolerance: float) -> list[dict]:
+    """The rows of one case of a run for each of the fields (FIELDS), in their order, read from its MED file."""
+    result = meshlane.read(rmed_path, "med")
     rows = []
     for field in fields:
         if field == "Reactions":
@@ -292,8 +322,11 @@ def field_rows(result, data: dict, scope: str, fields, tolerance: float) -> list
         elif field == "LoadConversion":
             equilibrium = solution_equilibrium_rows(result, data, scope, tolerance)
             rows += load_conversion_rows(result, data, scope, equilibrium)
+        elif field == "SurfaceElements":
+            rows += surface_element_rows(result, data)
         else:
-            rows += member_rows(result, data, scope, field)
+            forces = internal_forces.read_element_forces(rmed_path) if field == "InternalForces" else None
+            rows += member_rows(result, data, scope, field, forces)
     return rows
 
 
@@ -339,9 +372,11 @@ def nested_rows(rows: list[dict]) -> dict:
     """The rows of Ifc2CA.read_results nested as field, then case, then item: data["InternalForces"]["LC1"][<GlobalId>]
     holds the item's name under "item", and each other column once, as the list of its values in the order of the
     rows, which for a member is the order of its nodes. A check, which has no item, is field, then case, then its
-    values: data["SolutionEquilibrium"]["LC1"]["relative_force"]. Every value of every row is kept. Rows this cannot
-    keep apart raise ValueError: an item with no GlobalId, two names under one GlobalId, rows of one item with
-    different columns, and two check rows of one case."""
+    values: data["SolutionEquilibrium"]["LC1"]["relative_force"]. The surface elements, which have no case, are
+    field, then item: data["SurfaceElements"][<GlobalId>]["nodes"] and ["rows"], whose numbers are places in the item's
+    lists of internal forces. Every value of every row is kept. Rows this cannot keep apart raise ValueError: an item
+    with no GlobalId, two names under one GlobalId, rows of one item with different columns, and two check rows of one
+    case."""
     nested: dict = {}
     for row in rows:
         cases = nested.setdefault(row["result"], {})
@@ -353,13 +388,13 @@ def nested_rows(rows: list[dict]) -> dict:
             continue
         key = row.get("global_id")
         if not key:
-            raise ValueError(f"A {row['result']} row of {row['item']!r} in {row['case']} has no GlobalId")
-        items = cases.setdefault(row["case"], {})
+            raise ValueError(f"A {row['result']} row of {row['item']!r} in {row.get('case')} has no GlobalId")
+        items = cases.setdefault(row["case"], {}) if "case" in row else cases
         item = items.get(key)
         if item is None:
             items[key] = item = {"item": row["item"], **{column: [] for column in values}}
         elif item["item"] != row["item"] or set(item) - {"item"} != set(values):
-            raise ValueError(f"The {row['result']} rows of {key} in {row['case']} differ in their item or columns")
+            raise ValueError(f"The {row['result']} rows of {key} in {row.get('case')} differ in their item or columns")
         for column, value in values.items():
             item[column].append(value)
     return nested

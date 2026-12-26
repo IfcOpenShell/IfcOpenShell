@@ -489,17 +489,27 @@ res_Bld_LC = MECA_STATIQUE(
 res_Bld_LC = CALC_CHAMP(
     reuse = res_Bld_LC,
     RESULTAT = res_Bld_LC,
-    CONTRAINTE=('EFGE_NOEU', ),
+    CONTRAINTE=('EFGE_ELNO', ),
+    FORCE=('FORC_NODA', 'REAC_NODA'),
 )
 
 # STEP: RESULT EXTRACTION
 IMPR_RESU(
     FORMAT="MED",
     UNITE=80,
-    RESU=_F(
-        RESULTAT=res_Bld_LC,
-        NOM_CHAM=("DEPL", "EFGE_NOEU"),
-        NOM_CHAM_MED=("MODEL_DISP", "ELEMENT_FORCE"),
+    RESU=(
+        _F(
+            RESULTAT=res_Bld_LC,
+            NOM_CHAM=("DEPL", "REAC_NODA", "FORC_NODA"),
+            NOM_CHAM_MED=("MODEL_DISP", "REACTIONS", "NODAL_FORCES"),
+        ),
+        _F(
+            RESULTAT=res_Bld_LC,
+            GROUP_MA=('CM_59', 'CM_70', 'CM_80'),
+            NOM_CHAM="EFGE_ELNO",
+            NOM_CHAM_MED="CURVE_ELEMENT_FORCE",
+            NOM_CMP=("N", "VY", "VZ", "MT", "MFY", "MFZ"),
+        ),
     ),
 )
 

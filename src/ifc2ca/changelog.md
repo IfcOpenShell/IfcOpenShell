@@ -1,5 +1,15 @@
 # A change log of the ifc2ca files
 
+## 24/12/26
+
+- The internal forces at a node are the mean over the member's own elements that meet there. On a member held by springs along a line their values change: the mean Code_Aster gives took in the force of the spring at the node, so that a moment of 3.93 was given as 2.62
+- Between the ends of a curve member, a node has two rows of internal forces in CSV and JSON, before it along the member and after it, in every load case, where a point connection joins the member, with a support, a load or another member, where a line crosses it, and where a line or surface connection along it begins or ends. One mean hid the jump there: over a support with a moment on one side alone it was half that moment. The IFC file keeps one value at such a node, the mean
+- A node of a surface member on a curve connection, such as a line support or a wall under a slab, has a row of internal forces in CSV and JSON for each side of the line. One mean hid the jump there: 45 kN.m/m on one side of a clamped line and 20 on the other were given as 32.5. The IFC file keeps one value at such a node, the mean over all the elements there
+- `results --fields SurfaceElements`, for CSV and JSON, gives the nodes of each element of the surface members, and the row of internal forces on the element's side of each node, to draw results over them
+- The command file asks for the forces of the members' elements (`EFGE_ELNO`) in place of Code_Aster's means at the nodes (`EFGE_NOEU`). A result file written before has none, and `results` asks to run Code_Aster again for the internal forces
+- `results` for CSV and JSON ends with the message alone where the result file is missing, where it printed a traceback
+- Results are written faster: the factor of each unit is found once, where it was found for every value
+
 ## 17/12/26
 
 - A member's node on a curve connection with springs is moved onto the connection's node where the two lie a rounding error apart, as at 0.43 m along a beam meshed in segments of 0.43 m. The line and the member are meshed apart, and Code_Aster refused the spring between two such nodes as a segment of non-zero length (`MODELISA_90`), so two 2.15 m beams on a sprung line did not run at a mesh size of 0.5 m

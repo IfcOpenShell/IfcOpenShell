@@ -1,0 +1,157 @@
+# Ifc2CA - IFC Code_Aster utility
+# Copyright (C) 2026 Ioannis P. Christovasilis <ipc@aethereng.com>
+#
+# This file is part of Ifc2CA.
+#
+# Ifc2CA is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Ifc2CA is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with Ifc2CA.  If not, see <http://www.gnu.org/licenses/>.
+
+# This file was generated with the assistance of an AI coding tool.
+
+"""The internal forces of the members, from the forces at the nodes of each of their elements.
+
+Those are read from the result file of a Code_Aster run with h5py. meshlane, which reads the rest, takes the values at
+the nodes of the elements in another order than the file's. The parts of the MED file read here:
+
+CHA/<field>: a field. Its attribute NOM holds the names of its components.
+CHA/<field>/<instant>/NOE.<type>/<profile>: its values on one type of element (SE2, TR3, QU4). The attributes NBR and NGA
+    are the number of elements of the type and of nodes of an element. CO holds the values, component by component; in
+    each component, the elements one after the other; in each element, its nodes in turn.
+PROFILS/<profile>/PFL: for a field written on some of a type's elements, which ones, from 1."""
+
+from __future__ import annotations
+
+from itertools import combinations
+
+import h5py
+import numpy as np
+
+from .ca2ifc import _tagged_cells, get_item_data, getGroupName
+from .errors import Ifc2CAError
+
+CURVE_FORCES = ("N", "VY", "VZ", "MT", "MFY", "MFZ")
+# The transverse shear forces, QX and QY, are not written.
+SURFACE_FORCES = ("NXX", "NYY", "NXY", "MXX", "MYY", "MXY")
+# The fields the command file writes the forces in (export_results.jinja), of the curve and of the surface members.
+_FIELDS = {"CURVE_ELEMENT_FORCE": CURVE_FORCES, "SURFACE_ELEMENT_FORCE": SURFACE_FORCES}
+# The types of the members' elements, as MED and as meshlane name them.
+_TYPES = {"SE2": "line", "TR3": "triangle", "QU4": "quad"}
+# MED's name for the profile of a field written on every element of a type.
+_EVERY_ELEMENT = "MED_NO_PROFILE_INTERNAL"
+
+
+def read_element_forces(rmed_path) -> list[dict[str, np.ndarray]]:
+    """The forces at the nodes of the elements, for each instant in turn by type of element ("line", "triangle",
+    "quad"): an array by component (CURVE_FORCES, SURFACE_FORCES), element in the order of meshlane's cells, and node
+    of the element. NaN on the elements of no member, such as springs."""
+    with h5py.File(rmed_path, "r") as med:
+        fields = [name for name in _FIELDS if name in med["CHA"]]
+        if not fields:
+            raise Ifc2CAError(
+                f"{rmed_path} has no field {' or '.join(_FIELDS)}, which InternalForces are read from: an earlier "
+                "ifc2ca wrote it. Run Code_Aster again to get them"
+            )
+        forces: list[dict] = [{} for _ in med["CHA"][fields[0]]]
+        for name in fields:
+            for by_type, instant in zip(forces, med["CHA"][name].values(), strict=True):
+                for support, values in instant.items():
+                    cell_type = _TYPES[support.removeprefix("NOE.")]
+                    by_type[cell_type] = _by_component(med, med["CHA"][name], values, _FIELDS[name])
+    return forces
+
+
+def _by_component(med, field, values, components: tuple) -> np.ndarray:
+    """The values of a field on the elements of one type in one instant, by component, element and node."""
+    ((profile, held),) = values.items()
+    names = field.attrs["NOM"].decode().split()
+    elements, corners = held.attrs["NBR"], held.attrs["NGA"]
+    rows = slice(None) if profile == _EVERY_ELEMENT else med["PROFILS"][profile]["PFL"][()] - 1
+    forces = np.full((len(names), elements, corners), np.nan)
+    forces[:, rows] = held["CO"][()].reshape(len(names), -1, corners)
+    return forces[[names.index(component) for component in components]]
+
+
+def member_cells(result, group: str, member: dict) -> list[tuple[str, int, list[int]]]:
+    """The elements of a member's group: the type of each, its place among the cells of the type, and its nodes, those
+    of a surface element in order round it."""
+    cells = []
+    for cell_type in ("line",) if member["geometry_type"] == "Edge" else ("triangle", "quad"):
+        block, rows = _tagged_cells(result, cell_type, group)
+        cells += [(cell_type, row, block.data[row].tolist()) for row in rows]
+    return cells
+
+
+def member_forces(result, forces: list[dict], group: str, member: dict, by_side=True) -> tuple[list[int], list[dict]]:
+    """The nodes of a member, and for each instant the internal forces there, one list per component: the mean over the
+    member's own elements on each side of a node (member_sides). A node with two sides stands twice in the lists. With
+    by_side false every node stands once, with the mean over all the member's elements there."""
+    nodes, sides = zip(*member_sides(result, group, member, by_side), strict=True)
+    components = CURVE_FORCES if member["geometry_type"] == "Edge" else SURFACE_FORCES
+    by_instant = []
+    for by_type in forces:
+        means = [np.mean([by_type[kind][:, cell, corner] for kind, cell, corner in side], axis=0) for side in sides]
+        by_instant.append(dict(zip(components, np.array(means).T.tolist(), strict=True)))
+    return list(nodes), by_instant
+
+
+def member_sides(result, group: str, member: dict, by_side=True) -> list[tuple[int, list[tuple[str, int, int]]]]:
+    """Each side of each node of a member: the node, and the member's elements on that side. An element is given by its
+    place in read_element_forces' arrays: (type, element, node of the element). Nodes are in the order of get_item_data.
+
+    A node has one side, with all the member's elements there, unless a connection may make the forces jump (_cuts).
+    There a curve member has two between its ends: the element before the node, then the element after it. On a surface
+    member, elements that share an edge at the node are on one side, unless the edge is cut; the sides are in the order
+    of their first elements in member_cells. With by_side false every node has one side."""
+    order = {int(node): i for i, node in enumerate(get_item_data(result, group, member)["points"])}
+    cells = member_cells(result, group, member)
+    if member["geometry_type"] == "Edge":
+        cells.sort(key=lambda cell: min(order[node] for node in cell[2]))
+    meeting: dict[int, list] = {node: [] for node in order}
+    for cell_type, cell, nodes in cells:
+        for corner, node in enumerate(nodes):
+            neighbours = {nodes[corner - 1], nodes[(corner + 1) % len(nodes)]}
+            meeting[node].append(((cell_type, cell, corner), neighbours))
+    cuts = _cuts(result, group, member, order) if by_side else {}
+    return [(node, side) for node, elements in meeting.items() for side in _sides(elements, cuts.get(node, set()))]
+
+
+def _cuts(result, group: str, member: dict, order: dict[int, int]) -> dict[int, set[int]]:
+    """The nodes of a member where a connection may make its forces jump, each with the nodes on the same connections.
+
+    On a surface member these are the nodes on a curve connection, and the edges between two of them are cut. On a curve
+    member they are the first and the last node along it (order) on each connection: one node for a point connection, or
+    for a line that crosses the member."""
+    curve = member["geometry_type"] == "Edge"
+    cuts: dict[int, set[int]] = {}
+    for rel in member["connections"]:
+        for kind in ("0DC", "1DC", "2DC") if curve else ("1DC",):
+            name = f"{group}_{kind}_{getGroupName(rel['related_connection'])}"
+            nodes = sorted(map(int, result.point_sets.get(name, ())), key=lambda node: order[node])
+            jumps = nodes[:1] + nodes[-1:] if curve else nodes
+            for node in jumps:
+                cuts.setdefault(node, set()).update(nodes)
+    return cuts
+
+
+def _sides(elements: list[tuple], cut: set[int]) -> list[list[tuple]]:
+    """The elements at a node, each with its two neighbours of the node, grouped by side. Two that share a neighbour
+    share the edge to it, and are on one side unless the neighbour is in cut. Where cut is empty all are on one side."""
+    places = [place for place, _ in elements]
+    if not cut:
+        return [places]
+    side_of = list(range(len(elements)))  # The side of each element, numbered by the first element on it.
+    for i, j in combinations(range(len(elements)), 2):
+        if (elements[i][1] & elements[j][1]) - cut:
+            first, other = sorted((side_of[i], side_of[j]))
+            side_of = [first if side == other else side for side in side_of]
+    return [[place for place, of in zip(places, side_of) if of == side] for side in sorted(set(side_of))]

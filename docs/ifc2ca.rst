@@ -216,7 +216,7 @@ options:
     - ``--mesh NAME``: the mesh the results were computed on. Required.
     - ``--target``: as for ``run``.
     - ``--fields``: any of ``InternalForces`` (the default), ``Displacements``, ``Reactions`` and, for ``csv``
-      and ``json``, ``LoadConversion`` and ``SolutionEquilibrium``.
+      and ``json``, ``LoadConversion``, ``SolutionEquilibrium`` and ``SurfaceElements``.
     - ``--format``: ``csv`` (the default) and ``json`` write the results read from Code_Aster's result file,
       and leave the IFC file as it is. ``csv`` writes a table per field, one file each with its own columns;
       ``json`` writes one document for the run, nested by field, case and item (below). Each file written is
@@ -235,6 +235,40 @@ apply to the structure, the ground restraints and the forces of the springs to t
 supports meet is one row naming both. Values are written to CSV, JSON and IFC with nine significant digits, a
 change of 5e-10 of each value at most, in shorter files; ``Ifc2CA.read_results`` returns them with every
 digit.
+
+The internal forces at a node of a member are the mean over the member's own elements that meet there. Between
+the ends of a curve member they may jump where a point connection joins it, with a support, a load or another
+member, where a curve connection crosses it, and where a curve or surface connection along it begins or ends.
+The node there stands twice: first with the forces before it along the member, then with those after it.
+
+On a surface member they may jump across a curve connection: a line support, or another member that meets the
+surface along a line. A node on such a line has a row for each side of it, one after the other: two where the line
+passes through the node, three where a second line ends on it, four where two lines cross. A node where a line ends
+inside the member has one row, and so has a node on a line along the member's edge where no other line meets it.
+The rows are there whatever the condition of the connection. Where the line brings the member no force, they
+differ only by the error of the mesh.
+
+Point and surface connections add no rows on a surface member: over a column away from lines, and at the edge of a
+surface support, the one row is the mean over all the elements at the node. The forces may jump at the edge of a
+surface support, and the mean does not show it.
+
+The rows of a node have the same ``node`` and the same place on the member, and every load case has the same
+rows, whether its forces jump there or not. The IFC file holds one value at a node, as IFC allows no more: the mean
+over all the member's elements there. A result file written by an earlier version of Ifc2CA does not hold the
+forces these are made from: run Code_Aster again to get them.
+
+``SurfaceElements`` gives the elements of the surface members, to draw results over them, one row per element.
+``nodes`` holds the element's nodes in order around it, numbered as ``node`` is. ``rows`` says, for each of these
+nodes, which of the member's rows of internal forces is the one on the element's side: 0 is the member's first row
+in a load case. ``rows`` is for ``InternalForces`` alone. ``Displacements`` have one row per node: find them by
+``node``. The elements are the same in every load case, so the JSON document holds them by item alone:
+
+.. code-block:: python
+
+    wall = data["SurfaceElements"]["1X9hJNEW16neephvIt_lyG"]
+    forces = data["InternalForces"]["LC1"]["1X9hJNEW16neephvIt_lyG"]
+    for row in wall["rows"][0]:  # the corners of the first element
+        print(forces["x"][row], forces["y"][row], forces["z"][row], forces["MXX"][row])
 
 Results are given in the file's units, in CSV, JSON and IFC and by ``read_results``: positions and
 displacements in its length unit, rotations in its angle unit, forces in its force unit and moments in its

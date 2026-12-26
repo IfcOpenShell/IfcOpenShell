@@ -636,7 +636,8 @@ class Ifc2CA:
 
     def read_results(self, mesh, target: str, fields) -> list[dict]:
         """The results of a Code_Aster run, read from its MED files and nothing written: one dict per member,
-        case and node for "Displacements" and "InternalForces", one per case and support point for "Reactions".
+        case and node for "Displacements" and "InternalForces" (more at the nodes where these may jump, see
+        results.py), one per case and support point for "Reactions", one per element for "SurfaceElements".
         Values are in the IFC file's units (units.py), the unit of each column given by Units.column_symbols. The
         rows go to csv.DictWriter as they are, and to JSON through results.nested_rows."""
         unknown = set(fields) - set(FIELDS)
@@ -648,7 +649,9 @@ class Ifc2CA:
             rmed_path = self.folder_path / f"{mesh['name']}_{scope}.rmed"
             if not rmed_path.exists():
                 raise Ifc2CAError(f"No result file {rmed_path}")
-            rows += field_rows(meshlane.read(rmed_path, "med"), data, scope, fields, model_tolerance(data))
+            rows += field_rows(rmed_path, data, scope, fields, model_tolerance(data))
+            # The mesh is the same in the file of the load cases and in that of the combinations.
+            fields = [field for field in fields if field != "SurfaceElements"]
         return [self.units.row(row) for row in rows]
 
     def parse_model_results(self, model: ios.entity_instance, result_type: str = "ALL"):

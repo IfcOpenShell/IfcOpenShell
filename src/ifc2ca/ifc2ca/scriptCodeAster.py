@@ -465,7 +465,7 @@ class CommandFileConstructor:
                 names = {"analysis_time": f"analysis_time_{case}", "load": f"load_{case}", "res_Bld": f"res_Bld_{case}"}
                 f.write(self._render("run_analysis", **names))
             for case in cases:
-                f.write(self._render("export_results", unit_number=CASES[case][1], res_Bld=f"res_Bld_{case}"))
+                f.write(self._export_results(case))
             f.write(self._render("finish_process"))
 
     def _render(self, name, **arguments):
@@ -599,4 +599,16 @@ class CommandFileConstructor:
             vertexLoadElements=_loaded(connections, "Vertex"),
             edgeLoadElements=_loaded(members + connections, "Edge"),
             faceLoadElements=_loaded(members + connections, "Face"),
+        )
+
+    def _export_results(self, case):
+        """The block writing a case's results to its MED file: the fields at the nodes, and the forces of each element of
+        the members at its own nodes. The elements of springs and rigid arms belong to no member and are left out."""
+        members = self.data["members"]
+        return self._render(
+            "export_results",
+            unit_number=CASES[case][1],
+            res_Bld=f"res_Bld_{case}",
+            edgeGroupNames=self._group_names(members, "Edge"),
+            faceGroupNames=self._group_names(members, "Face"),
         )
