@@ -536,6 +536,7 @@ class BIM_PT_structural_analysis_models(Panel):
                 "active_structural_analysis_model_index",
             )
             self.draw_served_buildings()
+            self.draw_groups()
 
         if self.props.active_structural_analysis_model_id:
             draw_attributes(self.props.structural_analysis_model_attributes, self.layout)
@@ -560,6 +561,27 @@ class BIM_PT_structural_analysis_models(Panel):
             prop_with_search(row, self.props, "building", text="")
             op = row.operator("bim.assign_structural_analysis_model_to_building", text="", icon="ADD")
             op.structural_analysis_model = model_id
+
+    def draw_groups(self) -> None:
+        index = self.props.active_structural_analysis_model_index
+        if not 0 <= index < len(self.props.structural_analysis_models):
+            return
+        model_id = self.props.structural_analysis_models[index].ifc_definition_id
+        box = self.layout.box()
+        box.label(text="Groups", icon="OUTLINER")
+        for group_id, name in StructuralAnalysisModelsData.data["model_groups"].get(model_id, []):
+            row = box.row(align=True)
+            row.label(text=name)
+            op = row.operator("bim.unassign_group_from_structural_analysis_model", text="", icon="X")
+            op.structural_analysis_model = model_id
+            op.group = group_id
+        if StructuralAnalysisModelsData.data["groups_not_in_model"].get(model_id):
+            row = box.row(align=True)
+            prop_with_search(row, self.props, "group", text="")
+            op = row.operator("bim.assign_group_to_structural_analysis_model", text="", icon="ADD")
+            op.structural_analysis_model = model_id
+        elif not StructuralAnalysisModelsData.data["model_groups"].get(model_id):
+            box.label(text="No group in the project", icon="INFO")
 
 
 class BIM_UL_structural_analysis_models(UIList):
@@ -836,6 +858,7 @@ class BIM_PT_structural_load_combinations(Panel):
             draw_attributes(self.props.load_combination_attributes, self.layout)
             self.draw_factors_ui()
             self.draw_models_ui(combination)
+            self.draw_groups_ui(combination)
 
     def draw_factors_ui(self) -> None:
         box = self.layout.box()
@@ -861,6 +884,24 @@ class BIM_PT_structural_load_combinations(Panel):
             op.load_case = combination["id"]
             op.structural_analysis_model = model["id"]
             row.label(text=model["name"])
+
+    def draw_groups_ui(self, combination: dict[str, Any]) -> None:
+        box = self.layout.box()
+        box.label(text="Groups", icon="OUTLINER")
+        names = dict(StructuralLoadCombinationsData.data["groups"])
+        for group_id in combination["group_ids"]:
+            row = box.row(align=True)
+            row.label(text=names.get(group_id, "Unnamed"))
+            op = row.operator("bim.unassign_group_from_structural_load_combination", text="", icon="X")
+            op.load_combination = combination["id"]
+            op.group = group_id
+        if any(group_id not in combination["group_ids"] for group_id in names):
+            row = box.row(align=True)
+            prop_with_search(row, self.props, "load_combination_group", text="")
+            op = row.operator("bim.assign_group_to_structural_load_combination", text="", icon="ADD")
+            op.load_combination = combination["id"]
+        elif not combination["group_ids"]:
+            box.label(text="No group in the project", icon="INFO")
 
 
 class BIM_UL_structural_activities(UIList):

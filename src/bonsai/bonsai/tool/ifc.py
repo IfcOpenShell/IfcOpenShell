@@ -52,6 +52,8 @@ class Ifc(bonsai.core.tool.Ifc):
         "WorkSchedule",
         "Group",
         "Zone",
+        "StructuralAnalysisModel",
+        "StructuralLoadCombination",
     ]
 
     @classmethod

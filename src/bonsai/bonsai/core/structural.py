@@ -86,6 +86,38 @@ def unassign_from_building(
     ifc.run("structural.unassign_from_building", structural_analysis_model=structural_analysis_model, building=building)
 
 
+def assign_group_to_model(
+    ifc: type[tool.Ifc],
+    structural_analysis_model: ifcopenshell.entity_instance,
+    group: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("group.assign_group", products=[group], group=structural_analysis_model)
+
+
+def unassign_group_from_model(
+    ifc: type[tool.Ifc],
+    structural_analysis_model: ifcopenshell.entity_instance,
+    group: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("group.unassign_group", products=[group], group=structural_analysis_model)
+
+
+def assign_group_to_load_combination(
+    ifc: type[tool.Ifc],
+    load_combination: ifcopenshell.entity_instance,
+    group: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("group.assign_group", products=[group], group=load_combination)
+
+
+def unassign_group_from_load_combination(
+    ifc: type[tool.Ifc],
+    load_combination: ifcopenshell.entity_instance,
+    group: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("group.unassign_group", products=[group], group=load_combination)
+
+
 def disable_editing_structural_analysis_model(structural: type[tool.Structural]) -> None:
     structural.disable_editing_structural_analysis_model()
 
