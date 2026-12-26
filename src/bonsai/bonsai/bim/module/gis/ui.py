@@ -18,6 +18,8 @@
 
 from bpy.types import Panel
 
+import bonsai.tool as tool
+
 
 class BIM_PT_cityjson_converter(Panel):
     bl_label = "CityJSON"
@@ -30,8 +32,7 @@ class BIM_PT_cityjson_converter(Panel):
 
     def draw(self, context):
         layout = self.layout
-        scene = context.scene
-        props = scene.ifccityjson_properties
+        props = tool.Gis.get_cityjson_props()
 
         row = layout.row(align=True)
         row.prop(props, "input")
