@@ -1377,6 +1377,13 @@ class Spatial(bonsai.core.tool.Spatial):
         coords_2d = cls.get_2d_vertices_from_polygon(poly, obj, polygon_is_si)
 
         curve = builder.polyline(coords_2d, closed=True)
+        # Keep holes, e.g. a free-standing column inside the space.
+        inner_curves = [
+            builder.polyline(cls.get_2d_vertices_from_polygon(Polygon(ring), obj, polygon_is_si), closed=True)
+            for ring in poly.interiors
+        ]
+        if inner_curves:
+            curve = builder.profile(curve, inner_curves=inner_curves)
         item = builder.extrude(curve, magnitude=depth_ifc)
 
         context = cls._remove_existing_body_representations(element)
@@ -1451,6 +1458,12 @@ class Spatial(bonsai.core.tool.Spatial):
 
         # Detect planes in world SI (same coordinate system as the geom cache).
         strategy, top_planes, bottom_planes = cls.get_space_volume_strategy(poly_si, base_z, bounding_walls, container)
+        if strategy == "EXTRUDE_CLIP" and not top_planes and not bottom_planes:
+            # Nothing above or below to clip against (e.g. no slab or roof):
+            # extrude to the auto-detected height rather than building a B-rep
+            # from space boundaries, which needs a floor and ceiling to close.
+            cls.set_extrusion_representation_from_polygon(obj, element, poly, h / unit_scale, polygon_is_si)
+            return
 
         # Build the geometry in the space's local coordinate system so the IFC
         # representation is relative to the object's ObjectPlacement.
