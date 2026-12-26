@@ -519,7 +519,10 @@ class BIMCameraProperties(PropertyGroup):
         update=get_update_layer_callback("linework_mode", "LineworkMode"),
     )
     generate_material_layers: bpy.props.BoolProperty(
-        name="Generate Material Layers", description="Generate material layer linework in drawings", default=True
+        name="Generate Material Layers",
+        description="Generate material layer linework in drawings",
+        default=True,
+        update=get_update_layer_callback("generate_material_layers", "GenerateMaterialLayers"),
     )
     fill_mode: EnumProperty(
         items=[
@@ -638,6 +641,7 @@ class BIMCameraProperties(PropertyGroup):
 
     if TYPE_CHECKING:
         linework_mode: Literal["OPENCASCADE", "FREESTYLE"]
+        generate_material_layers: bool
         fill_mode: Literal["NONE", "SHAPELY", "SVGFILL"]
         cut_mode: Literal["BISECT", "OPENCASCADE"]
 
