@@ -345,9 +345,10 @@ def format_distance(
             if frac:
                 tx_dist += str(frac) + "/" + str(base)
             if add_inches or frac:
-                # Only add inch symbol if we actually added inch content
-                if inches > 0 or frac > 0 or feet == 0:
-                    tx_dist += '"'
+                # Inch content was written, so it takes its inch symbol. A zero
+                # of whole feet ("57' - 0") is inch content too: left without
+                # the symbol it reads as no inches at all.
+                tx_dist += '"'
 
             if precision == "12" and unit_system == "IMPERIAL":
                 tx_dist = str(round(decFeet)) + "'"
