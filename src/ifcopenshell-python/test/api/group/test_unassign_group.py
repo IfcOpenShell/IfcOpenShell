@@ -18,6 +18,7 @@
 
 import ifcopenshell.api.group
 import ifcopenshell.api.root
+import ifcopenshell.guid
 import test.bootstrap
 
 
@@ -42,6 +43,27 @@ class TestAssignGroup(test.bootstrap.IFC4):
         ifcopenshell.api.group.assign_group(self.file, products=[element, element2], group=group)
         ifcopenshell.api.group.unassign_group(self.file, products=[element, element2], group=group)
         assert len(self.file.by_type("IfcRelAssignsToGroup")) == 0
+
+
+class TestUnassignGroupIFC4(test.bootstrap.IFC4):
+    def test_from_whichever_relationship_groups_it(self):
+        combination = ifcopenshell.api.root.create_entity(
+            self.file, ifc_class="IfcStructuralLoadGroup", predefined_type="LOAD_COMBINATION"
+        )
+        load_case = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcStructuralLoadCase")
+        by_factor = self.file.create_entity(
+            "IfcRelAssignsToGroupByFactor",
+            GlobalId=ifcopenshell.guid.new(),
+            RelatedObjects=[load_case],
+            RelatingGroup=combination,
+            Factor=1.35,
+        )
+        group = ifcopenshell.api.group.add_group(self.file)
+        ifcopenshell.api.group.assign_group(self.file, products=[group], group=combination)
+        ifcopenshell.api.group.unassign_group(self.file, products=[group], group=combination)
+        assert combination.IsGroupedBy == (by_factor,)
+        assert by_factor.RelatedObjects == (load_case,)
+        assert not group.HasAssignments
 
 
 class TestAssignGroupIFC2X3(test.bootstrap.IFC2X3, TestAssignGroup):
