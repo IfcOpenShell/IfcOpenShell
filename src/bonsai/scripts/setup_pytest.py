@@ -33,7 +33,7 @@ subprocess.check_call([py_exec, "-m", "pip", "install", "--upgrade", "pip"])
 
 sys_paths = [p for p in sys.path if "site-packages" in p and p.startswith(base_python_path)]
 # Keep the pytest cap in sync with the dev group in pyproject.toml:
-dependencies = ["pytest", "pytest-bdd>=9.0.1", "pytest-blender", "pygments"]
+dependencies = ["pytest", "pytest-bdd>=9.0.1", "pytest-blender"]
 
 if sys_paths:
     print("Detected installation directory:", sys_paths[-1])
@@ -47,7 +47,6 @@ else:
 subprocess.check_call(command + dependencies)
 
 try:
-    import pygments  # ruff: ignore[unused-import]
     import pytest  # ruff: ignore[unused-import]
     import pytest_bdd  # ruff: ignore[unused-import]
     import pytest_blender  # ruff: ignore[unused-import]

@@ -63,7 +63,6 @@ type-check = [
   "pandas",
   "pillow",
   "platformdirs",
-  "pygments",
   "pyradiance",
   "pystache",
   "pytest",
