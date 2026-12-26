@@ -475,6 +475,13 @@ class TestIdentifyUnitDimensions(test.bootstrap.IFC4):
 
 
 class TestFormatLength(test.bootstrap.IFC4):
+    def test_rounding_inches_to_a_whole_foot(self):
+        assert subject.format_length(2.99999994, 12) == "3'"
+        assert subject.format_length(-2.999, 12) == "-3'"
+        assert subject.format_length(35.99, 12, input_unit="inch", suppress_zero_inches=False) == "3' - 0\""
+        assert subject.format_length(35.99, 12, input_unit="inch", output_unit="inch") == '36"'
+        assert subject.format_length(35.95, 12, input_unit="inch") == "2' - 11 11/12\""
+
     def test_run(self):
         assert subject.format_length(1, 1, decimal_places=0, unit_system="metric") == "1"
         assert subject.format_length(1, 1, decimal_places=2, unit_system="metric") == "1.00"
