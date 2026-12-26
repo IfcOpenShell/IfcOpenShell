@@ -192,9 +192,10 @@ def unassign_material(ifc: type[tool.Ifc], material_tool: type[tool.Material], o
         material = material_tool.get_material(element, should_inherit=False)
         inherited_material = material_tool.get_material(element, should_inherit=True)
         if material:
-            if "Usage" in material.is_a():
-                element_type = material_tool.get_type(element)
-                assert element_type  # Type checker.
+            # A usage's set is on the element's type, when it has one. An
+            # element without a type has its usage of a set of its own.
+            element_type = material_tool.get_type(element) if "Usage" in material.is_a() else None
+            if element_type:
                 ifc.run("material.unassign_material", products=[element_type])
                 material_tool.ensure_material_unassigned(elements=[element_type])
             else:
