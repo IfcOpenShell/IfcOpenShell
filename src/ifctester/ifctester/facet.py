@@ -74,6 +74,16 @@ def get_psets(element):
     return ifcopenshell.util.element.get_psets(element)
 
 
+def convert_to_standard_unit(value, unit, to_prefix=None):
+    if unit.is_a("IfcDerivedUnit"):
+        # get_unit_scale() scales mass to grams, but the IDS standard unit is the kilogram
+        mass_exponent = sum(e.Exponent for e in unit.Elements if e.Unit.UnitType == "MASSUNIT")
+        return value * ifcopenshell.util.unit.get_unit_scale(unit) / 1000**mass_exponent
+    return ifcopenshell.util.unit.convert(
+        value, getattr(unit, "Prefix", None), unit.Name, to_prefix, ifcopenshell.util.unit.si_type_names[unit.UnitType]
+    )
+
+
 Cardinality = Literal["required", "optional", "prohibited"]
 
 
@@ -759,12 +769,8 @@ class Property(Facet):
                         if unit and getattr(unit, "Name", None):
                             # TODO support unnamed derived units
                             output_prefix = "KILO" if unit.UnitType == "MASSUNIT" else None
-                            props[pset_name][prop_entity.Name] = ifcopenshell.util.unit.convert(
-                                prop_entity.NominalValue.wrappedValue,
-                                getattr(unit, "Prefix", None),
-                                unit.Name,
-                                output_prefix,
-                                ifcopenshell.util.unit.si_type_names[unit.UnitType],
+                            props[pset_name][prop_entity.Name] = convert_to_standard_unit(
+                                prop_entity.NominalValue.wrappedValue, unit, output_prefix
                             )
                     elif prop_entity.is_a("IfcPhysicalSimpleQuantity"):
                         prop_schema = prop_entity.declaration.as_entity()
@@ -777,13 +783,7 @@ class Property(Facet):
 
                         unit = ifcopenshell.util.unit.get_property_unit(prop_entity, inst.file)
                         if unit:
-                            props[pset_name][prop_entity.Name] = ifcopenshell.util.unit.convert(
-                                prop_entity[3],
-                                getattr(unit, "Prefix", None),
-                                unit.Name,
-                                None,
-                                ifcopenshell.util.unit.si_type_names[unit.UnitType],
-                            )
+                            props[pset_name][prop_entity.Name] = convert_to_standard_unit(prop_entity[3], unit)
                     elif prop_entity.is_a("IfcPropertyEnumeratedValue"):
                         if not prop_entity.EnumerationValues:
                             is_pass = False
@@ -807,14 +807,7 @@ class Property(Facet):
                         unit = ifcopenshell.util.unit.get_property_unit(prop_entity, inst.file)
                         if unit:
                             props[pset_name][prop_entity.Name] = [
-                                ifcopenshell.util.unit.convert(
-                                    v,
-                                    getattr(unit, "Prefix", None),
-                                    unit.Name,
-                                    None,
-                                    ifcopenshell.util.unit.si_type_names[unit.UnitType],
-                                )
-                                for v in props[pset_name][prop_entity.Name]
+                                convert_to_standard_unit(v, unit) for v in props[pset_name][prop_entity.Name]
                             ]
                     elif prop_entity.is_a("IfcPropertyBoundedValue"):
                         values = []
@@ -831,16 +824,7 @@ class Property(Facet):
                             break
                         unit = ifcopenshell.util.unit.get_property_unit(prop_entity, inst.file)
                         if unit:
-                            values = [
-                                ifcopenshell.util.unit.convert(
-                                    v,
-                                    getattr(unit, "Prefix", None),
-                                    unit.Name,
-                                    None,
-                                    ifcopenshell.util.unit.si_type_names[unit.UnitType],
-                                )
-                                for v in values
-                            ]
+                            values = [convert_to_standard_unit(v, unit) for v in values]
                         props[pset_name][prop_entity.Name] = values
                     elif prop_entity.is_a("IfcPropertyTableValue"):
                         values = []
@@ -855,16 +839,7 @@ class Property(Facet):
                                 column_values = [v.wrappedValue for v in column_values]
                                 unit = units[f"{attribute}Unit"]
                                 if unit:
-                                    column_values = [
-                                        ifcopenshell.util.unit.convert(
-                                            v,
-                                            getattr(unit, "Prefix", None),
-                                            unit.Name,
-                                            None,
-                                            ifcopenshell.util.unit.si_type_names[unit.UnitType],
-                                        )
-                                        for v in column_values
-                                    ]
+                                    column_values = [convert_to_standard_unit(v, unit) for v in column_values]
                                 values.extend(column_values)
                         if not values:
                             is_pass = False
