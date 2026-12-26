@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import bpy
 import ifcopenshell
 import ifcopenshell.api.group
+import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.structural
 import ifcopenshell.guid
@@ -355,3 +356,48 @@ class TestModelAxes(NewFile):
         assert subject.to_model_axes(load, {"PlanarForceZ": -2.0})["PlanarForceZ"] == 2.0
         turned = subject.to_model_axes(load, {"LinearForceZ": -2.0, "LinearMomentY": 1.0})
         assert (turned["LinearForceZ"], turned["LinearMomentY"]) == (2.0, -1.0)
+
+
+class TestGetImperfections(NewFile):
+    def combination(self, **settings):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        combination = ifcopenshell.api.structural.add_structural_load_combination(ifc, name="ULS 1")
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=combination, name="BBIM_SecondOrder")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties=settings)
+        return ifc, combination
+
+    def bow(self, ifc, combination, **settings):
+        group = ifcopenshell.api.group.add_group(ifc, name="Bowed")
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=group, name="BBIM_Imperfection")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties=settings)
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        ifcopenshell.api.group.assign_group(ifc, products=[member], group=group)
+        ifcopenshell.api.group.assign_group(ifc, products=[group], group=combination)
+        return group, member
+
+    def test_sway_and_bows_of_a_combination_analysed_to_second_order(self):
+        ifc, combination = self.combination(Enabled=True, SwayX=1 / 200)
+        group, member = self.bow(ifc, combination, BowRatio=-1 / 300, BowAxis=2)
+        imperfections = subject.get_imperfections(combination)
+        assert imperfections["sway"] == pytest.approx((1 / 200, 0.0))
+        assert imperfections["bows"] == [
+            {"group": group, "ratio": pytest.approx(-1 / 300), "axis": 2, "members": [member]}
+        ]
+
+    def test_none_when_not_enabled(self):
+        ifc, combination = self.combination(Enabled=False, SwayX=1 / 200)
+        assert subject.get_imperfections(combination) is None
+
+    def test_none_for_a_load_case(self):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        case = ifcopenshell.api.structural.add_structural_load_case(ifc, name="Dead")
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=case, name="BBIM_SecondOrder")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Enabled": True, "SwayX": 0.005})
+        assert subject.get_imperfections(case) is None
+
+    def test_a_bow_along_no_section_axis_is_left_out(self):
+        ifc, combination = self.combination(Enabled=True)
+        self.bow(ifc, combination, BowRatio=1 / 300, BowAxis=3)
+        assert subject.get_imperfections(combination) == {"sway": (0.0, 0.0), "bows": []}
