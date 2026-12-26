@@ -37,6 +37,7 @@ from bonsai.bim.module.pset.data import (
     ResourcePsetsData,
     ResourceQtosData,
     StructuralAnalysisModelPsetsData,
+    StructuralLoadCombinationPsetsData,
     TaskQtosData,
     WorkSchedulePsetsData,
     ZonePsetsData,
@@ -874,6 +875,44 @@ class BIM_PT_structural_analysis_model_psets(Panel):
             draw_psetqto_ui(context, 0, {}, props, self.layout, self.obj_type)
 
         for pset in StructuralAnalysisModelPsetsData.data["psets"]:
+            draw_psetqto_ui(context, pset["id"], pset, props, self.layout, self.obj_type)
+
+
+class BIM_PT_structural_load_combination_psets(Panel):
+    bl_label = "Structural Load Combination Property Sets"
+    bl_idname = "BIM_PT_structural_load_combination_psets"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "scene"
+    bl_parent_id = "BIM_PT_structural_load_combinations"
+
+    obj_type: Literal["StructuralLoadCombination"] = "StructuralLoadCombination"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(tool.Structural.get_structural_props().active_load_combination_id)
+
+    def draw(self, context):
+        combination_id = tool.Structural.get_structural_props().active_load_combination_id
+        if (
+            not StructuralLoadCombinationPsetsData.is_loaded
+            or combination_id != StructuralLoadCombinationPsetsData.data["ifc_definition_id"]
+        ):
+            StructuralLoadCombinationPsetsData.load()
+
+        assert self.layout
+        combination = tool.Ifc.get().by_id(combination_id)
+        self.layout.label(text=combination.Name or "Unnamed", icon="MOD_ARRAY")
+        props = tool.Pset.get_pset_props("", self.obj_type)
+        row = self.layout.row(align=True)
+        prop_with_search(row, props, "pset_name", text="")
+        op = row.operator("bim.add_pset", icon="ADD", text="")
+        op.obj_type = self.obj_type
+
+        if not props.active_pset_id and props.active_pset_name and props.active_pset_type == "PSET":
+            draw_psetqto_ui(context, 0, {}, props, self.layout, self.obj_type)
+
+        for pset in StructuralLoadCombinationPsetsData.data["psets"]:
             draw_psetqto_ui(context, pset["id"], pset, props, self.layout, self.obj_type)
 
 

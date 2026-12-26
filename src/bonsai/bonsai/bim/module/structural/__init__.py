@@ -42,6 +42,8 @@ classes = (
     operator.UnassignStructuralAnalysisModelFromBuilding,
     operator.AssignGroupToStructuralAnalysisModel,
     operator.UnassignGroupFromStructuralAnalysisModel,
+    operator.AssignGroupToStructuralLoadCombination,
+    operator.UnassignGroupFromStructuralLoadCombination,
     operator.EnableEditingStructuralAnalysisModel,
     operator.DisableEditingStructuralAnalysisModel,
     operator.AddStructuralBoundaryCondition,

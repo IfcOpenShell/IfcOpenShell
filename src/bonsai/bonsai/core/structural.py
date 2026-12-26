@@ -102,6 +102,22 @@ def unassign_group_from_model(
     ifc.run("group.unassign_group", products=[group], group=structural_analysis_model)
 
 
+def assign_group_to_load_combination(
+    ifc: type[tool.Ifc],
+    load_combination: ifcopenshell.entity_instance,
+    group: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("group.assign_group", products=[group], group=load_combination)
+
+
+def unassign_group_from_load_combination(
+    ifc: type[tool.Ifc],
+    load_combination: ifcopenshell.entity_instance,
+    group: ifcopenshell.entity_instance,
+) -> None:
+    ifc.run("group.unassign_group", products=[group], group=load_combination)
+
+
 def disable_editing_structural_analysis_model(structural: type[tool.Structural]) -> None:
     structural.disable_editing_structural_analysis_model()
 
