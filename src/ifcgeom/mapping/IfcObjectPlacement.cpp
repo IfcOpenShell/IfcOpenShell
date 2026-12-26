@@ -24,6 +24,7 @@ using namespace ifcopenshell::geom;
 #include <deque>
 
 taxonomy::ptr mapping::map_impl(const IfcSchema::IfcObjectPlacement& inst) {
+	bool ignore_translation = false;
 	if (placement_rel_to_type_ || placement_rel_to_instance_) {
 		using queue_item = std::pair<IfcSchema::IfcObjectPlacement, int>;
 		std::deque<queue_item> q = {{inst, 0}};
@@ -39,7 +40,10 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcObjectPlacement& inst) {
 			for (auto& placed_product : self_places) {
 				if ((placement_rel_to_type_ && placed_product.declaration().is(*placement_rel_to_type_)) ||
 					(placement_rel_to_instance_ && placed_product == placement_rel_to_instance_)) {
-					return taxonomy::make<taxonomy::matrix4>();
+					if (!placement_ignore_translation_only_) {
+						return taxonomy::make<taxonomy::matrix4>();
+					}
+					ignore_translation = true;
 				}
 			}
 
@@ -91,7 +95,7 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcObjectPlacement& inst) {
 #endif
 
 	bool parent_placement_ignored = false;
-	if (relative_to && (placement_rel_to_type_ || placement_rel_to_instance_)) {
+	if (!placement_ignore_translation_only_ && relative_to && (placement_rel_to_type_ || placement_rel_to_instance_)) {
 		std::vector<IfcSchema::IfcProduct> parent_places = relative_to.PlacesObject();
         for (auto& pp : parent_places) {
             if ((placement_rel_to_type_ && pp.declaration().is(*placement_rel_to_type_)) ||
@@ -129,6 +133,10 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcObjectPlacement& inst) {
             ifcopenshell::logger::root().warning("Computed placement differs from fallback", inst);
         }
     }
+
+	if (ignore_translation) {
+		result->components().block<3, 1>(0, 3).setZero();
+	}
 
 	result->components() = offset_and_rotation_ * result->ccomponents();
 

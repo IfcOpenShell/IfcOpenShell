@@ -185,6 +185,8 @@
 %ignore ValidateQuantities;
 %ignore EdgeArrows;
 %ignore SiteLocalPlacement;
+%ignore SiteLocalTranslation;
+%ignore BuildingLocalTranslation;
 %ignore BuildingLocalPlacement;
 %ignore NoParallelMapping;
 %ignore PermissiveShapeReuse;
