@@ -436,6 +436,8 @@ class IfcCsv:
             reader = csv.reader(f, delimiter=delimiter)
             headers = []
             for row in reader:
+                if not row:
+                    continue
                 if not headers:
                     headers = row
                     if not attributes:
