@@ -17,19 +17,28 @@
 # along with ifccityjson.  If not, see <http://www.gnu.org/licenses/>.
 
 import argparse
+from typing import NamedTuple
 
 from cjio import cityjson
 
 from .cityjson2ifc import Cityjson2ifc
 
 
-def cmdline():
+class Args(NamedTuple):
+    input: str
+    output: str
+    name: str | None
+    split: bool
+    lod: str | None
+
+
+def parse_args() -> Args:
     # Example:
     # python ifccityjson.py -i example/3DBAG_example.json -o example/output.ifc -n identificatie
     # python ifccityjson.py -i example/geometries.json -o example/geometry_output.ifc
     parser = argparse.ArgumentParser(description="")
     parser.add_argument("-i", "--input", type=str, help="input CityJSON file", required=True)
-    parser.add_argument("-o", "--output", type=str, help="output IFC file. Standard is output.ifc")
+    parser.add_argument("-o", "--output", type=str, default="output.ifc", help="output IFC file (default: %(default)s)")
     parser.add_argument("-n", "--name", type=str, help="Attribute containing the name")
     parser.add_argument("--split-lod", dest="split", action="store_true", help="Split the file in multiple LoDs")
     parser.add_argument(
@@ -38,19 +47,26 @@ def cmdline():
     parser.add_argument("--lod", type=str, help="extract LOD value (example: 1.2)")
     parser.set_defaults(split=True)
     args = parser.parse_args()
+    return Args(
+        input=args.input,
+        output=args.output,
+        name=args.name,
+        split=args.split,
+        lod=args.lod,
+    )
+
+
+def cmdline() -> None:
+    args = parse_args()
 
     city_model = cityjson.load(args.input, transform=False)
-    data = {}
-    if args.name:
-        data["name_attribute"] = args.name
-    if args.output:
-        data["file_destination"] = args.output
-    if args.lod:
-        data["lod"] = args.lod
-    data["split"] = args.split
-
     converter = Cityjson2ifc()
-    converter.configuration(**data)
+    converter.configuration(
+        file_destination=args.output,
+        name_attribute=args.name,
+        split=args.split,
+        lod=args.lod,
+    )
     converter.convert(city_model)
 
 
