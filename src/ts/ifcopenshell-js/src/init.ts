@@ -97,7 +97,7 @@ async function initialize(
   try {
     raw = await createModule(initModule, assets.wasmUrl, {
       pluginBaseUrl: assets.pluginBaseUrl,
-      pluginManifest: assets.manifest as Record<string, Record<string, { wasm: string; depends?: string[] }>>,
+      pluginManifest: assets.manifest as Record<string, Record<string, { wasm: string; json?: string; depends?: string[] }>>,
       pluginLoader: loader,
     });
   } catch (error) {

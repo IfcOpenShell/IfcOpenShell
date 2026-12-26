@@ -19,7 +19,7 @@
 
 /********************************************************************************
  *                                                                              *
- * This file has been generated from IFC4_ADD2_TC1.exp. Do not make modifications*
+ * This file has been generated from IFC4.exp. Do not make modifications        *
  * but instead modify the python script that has been used to generate this.    *
  *                                                                              *
  ********************************************************************************/
@@ -36,7 +36,7 @@ const char* const Ifc4::Identifier = "IFC4";
 using namespace ifcopenshell;
 
 // External definitions
-extern declaration* IFC4_types[1173];
+extern declaration** IFC4_types;
 
 
 // const ifcopenshell::enumeration_type& Ifc4::IfcActionRequestTypeEnum::declaration() const { return *((ifcopenshell::enumeration_type*)IFC4_types[3]); }
