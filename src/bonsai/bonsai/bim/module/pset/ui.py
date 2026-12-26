@@ -177,8 +177,9 @@ def draw_psetqto_ui(
                 box_.label(text="Warning! This pset should not be edited directly", icon="ERROR")
                 box_.label(text="and should be edited from Parametric Geometry UI.")
 
+            numbered = obj_type == "Object" and props.active_pset_type == "PSET" and not is_parametric_pset
             for prop in props.properties:
-                draw_psetqto_editable_ui(box, props, prop)
+                draw_psetqto_editable_ui(box, props, prop, numbered)
 
             if not props.active_pset_has_template and not is_parametric_pset:
                 row = box.row(align=True)
@@ -230,9 +231,20 @@ def draw_psetqto_ui(
                 row.label(text="No Properties")
 
 
-def draw_psetqto_editable_ui(box: bpy.types.UILayout, props: PsetProperties, prop: IfcProperty) -> None:
+def draw_psetqto_editable_ui(
+    box: bpy.types.UILayout, props: PsetProperties, prop: IfcProperty, numbered: bool = False
+) -> None:
     row = box.row(align=True)
     draw_property(prop, row, copy_operator="bim.copy_property_to_selection")
+    # Open IFC Naming and Numbering to fill this text property on the selected objects.
+    if (
+        numbered
+        and prop.value_type == "IfcPropertySingleValue"
+        and prop.metadata.data_type == "string"
+        and prop.metadata.special_type != "URI"
+    ):
+        op = row.operator("bim.numbering_dialog", text="", icon="LINENUMBERS_ON")
+        op.save_type, op.pset_name, op.property_name = "Pset", props.active_pset_name, prop.metadata.name
 
 
 class BIM_PT_object_psets(Panel):
