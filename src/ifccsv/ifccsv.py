@@ -332,7 +332,7 @@ class IfcCsv:
             df.to_excel(output, index=False, engine="odf")
 
     def set_cell_value(self, cell, value):
-        for item in cell.childNodes:
+        for item in list(cell.childNodes):
             cell.removeChild(item)
 
         if isinstance(value, (int, float)):
