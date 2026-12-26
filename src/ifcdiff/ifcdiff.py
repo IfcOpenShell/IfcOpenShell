@@ -93,31 +93,62 @@ class IfcDiff:
         self.is_shallow = is_shallow
         self.filter_elements = filter_elements
 
-    def diff(self) -> None:
-        logging.disable(logging.CRITICAL)
+    def _get_elements(self, ifc: ifcopenshell.file) -> list[ifcopenshell.entity_instance]:
+        if self.filter_elements:
+            return list(ifcopenshell.util.selector.filter_elements(ifc, self.filter_elements))
+        elements = ifc.by_type("IfcElement")
+        if ifc.schema == "IFC2X3":
+            elements += ifc.by_type("IfcSpatialStructureElement")
+        else:
+            elements += ifc.by_type("IfcSpatialElement")
+        return [e for e in elements if not e.is_a("IfcFeatureElement")]
 
+    def _get_element_guids(
+        self, old_elements: list[ifcopenshell.entity_instance], new_elements: list[ifcopenshell.entity_instance]
+    ) -> tuple[set[str], set[str]]:
+        missing_sections: list[str] = []
+        for label, elements in (("old model", old_elements), ("new model", new_elements)):
+            missing = sorted((e for e in elements if e.GlobalId is None), key=lambda e: e.id())
+            if missing:
+                entries = ", ".join(f"#{e.id()} {e.is_a()}" for e in missing)
+                missing_sections.append(f"{label}: {entries}")
+        if missing_sections:
+            raise ValueError(f"Missing GlobalId(s) found in {'; '.join(missing_sections)}")
+        return {e.GlobalId for e in old_elements}, {e.GlobalId for e in new_elements}
+
+    def _find_duplicate_guids(
+        self, ifc: ifcopenshell.file, guids: set[str]
+    ) -> dict[str, list[ifcopenshell.entity_instance]]:
+        if not guids:
+            return {}
+        matches: dict[str, list[ifcopenshell.entity_instance]] = {}
+        for entity in ifc.by_type("IfcRoot"):
+            guid = entity.GlobalId
+            if guid is not None and guid in guids:
+                matches.setdefault(guid, []).append(entity)
+        return {guid: entities for guid, entities in matches.items() if len(entities) > 1}
+
+    def _validate_unique_guids(self, old_guids: set[str], new_guids: set[str]) -> None:
+        sections: list[str] = []
+        for label, ifc, guids in (("old model", self.old, old_guids), ("new model", self.new, new_guids)):
+            duplicates = self._find_duplicate_guids(ifc, guids)
+            if not duplicates:
+                continue
+            entries = []
+            for guid, entities in sorted(duplicates.items()):
+                entity_list = ", ".join(f"#{e.id()} {e.is_a()}" for e in sorted(entities, key=lambda e: e.id()))
+                entries.append(f"{guid or repr(guid)} ({entity_list})")
+            sections.append(f"{label}: {', '.join(entries)}")
+        if sections:
+            raise ValueError(f"Duplicate GlobalId(s) found in {'; '.join(sections)}")
+
+    def diff(self) -> None:
         self.precision = self.get_precision()
 
-        if self.filter_elements:
-            old_elements = set(
-                e.GlobalId for e in ifcopenshell.util.selector.filter_elements(self.old, self.filter_elements)
-            )
-            new_elements = set(
-                e.GlobalId for e in ifcopenshell.util.selector.filter_elements(self.new, self.filter_elements)
-            )
-        else:
-            old_elements = self.old.by_type("IfcElement")
-            if self.old.schema == "IFC2X3":
-                old_elements += self.old.by_type("IfcSpatialStructureElement")
-            else:
-                old_elements += self.old.by_type("IfcSpatialElement")
-            old_elements = set(e.GlobalId for e in old_elements if not e.is_a("IfcFeatureElement"))
-            new_elements = self.new.by_type("IfcElement")
-            if self.new.schema == "IFC2X3":
-                new_elements += self.new.by_type("IfcSpatialStructureElement")
-            else:
-                new_elements += self.new.by_type("IfcSpatialElement")
-            new_elements = set(e.GlobalId for e in new_elements if not e.is_a("IfcFeatureElement"))
+        old_elements, new_elements = self._get_element_guids(self._get_elements(self.old), self._get_elements(self.new))
+        self._validate_unique_guids(old_elements, new_elements)
+
+        logging.disable(logging.CRITICAL)
 
         print(" - {} item(s) are in the old model".format(len(old_elements)))
         print(" - {} item(s) are in the new model".format(len(new_elements)))
