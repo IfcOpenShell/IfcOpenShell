@@ -349,8 +349,10 @@ class IFC_PARSE_API entity : public declaration {
     }
 
     void set_attributes(const std::vector<const attribute*>& attributes, const std::vector<bool>& derived) {
-        attributes_ = attributes;
-        derived_ = derived;
+        auto new_attributes = attributes;
+        auto new_derived = derived;
+        attributes_.swap(new_attributes);
+        derived_.swap(new_derived);
     }
 
     void set_inverse_attributes(const std::vector<const inverse_attribute*>& inverse_attributes) {

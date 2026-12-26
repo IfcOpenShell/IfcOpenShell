@@ -1,6 +1,7 @@
 
 export interface PluginEntry {
   wasm: string;
+  json?: string;
   depends?: string[];
 }
 
@@ -17,7 +18,7 @@ export type EmscriptenModuleFactory = (options?: Record<string, unknown>) => Pro
 
 export type PluginLoader = (
   url: string,
-  plugin: { kind: string; id: string; entry: PluginEntry },
+  plugin: { kind: string; id: string; asset?: 'wasm' | 'json'; entry: PluginEntry },
 ) => Promise<Uint8Array | ArrayBuffer | ArrayBufferView> | Uint8Array | ArrayBuffer | ArrayBufferView;
 
 export type IfcOpenshellApiFactory = (

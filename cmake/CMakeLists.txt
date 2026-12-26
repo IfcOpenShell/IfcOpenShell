@@ -142,6 +142,7 @@ option(
     OFF
 )
 option(SCHEMA_VERSIONS "Explicitly specify schemas to build." "")
+option(USE_JSON_SCHEMA_METADATA "Load schema reflection metadata from JSON files." ON)
 
 option(
     BUILD_FUZZERS
@@ -366,7 +367,7 @@ if(BUILD_IFCGEOM)
     list(APPEND GEOMETRY_KERNELS passthrough)
 endif()
 
-if(GLTF_SUPPORT)
+if(GLTF_SUPPORT OR USE_JSON_SCHEMA_METADATA)
     # 3.6.1 is the version currently used on the Windows build.
     # 3.10.5 is the version shipped with Ubuntu 22.04.
     find_package(nlohmann_json 3.6.1 REQUIRED)

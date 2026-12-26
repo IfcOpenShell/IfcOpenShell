@@ -2,9 +2,9 @@
 export { createIfcOpenshellModule, initModule, wasmUrl, pluginBaseUrl } from './core.js';
 export const manifest = {
   "schema": {
-    "ifc2x3": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc2x3.wasm", import.meta.url).href },
-    "ifc4": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc4.wasm", import.meta.url).href },
-    "ifc4x3_add2": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc4x3_add2.wasm", import.meta.url).href },
+    "ifc2x3": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc2x3.wasm", import.meta.url).href, json: new URL("./wasm/plugins/Ifc2x3.json", import.meta.url).href },
+    "ifc4": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc4.wasm", import.meta.url).href, json: new URL("./wasm/plugins/Ifc4.json", import.meta.url).href },
+    "ifc4x3_add2": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc4x3_add2.wasm", import.meta.url).href, json: new URL("./wasm/plugins/Ifc4x3_add2.json", import.meta.url).href },
   },
   "kernel": {
     "cgal": { wasm: new URL("./wasm/plugins/ifcopenshell_geometry_kernel_cgal.wasm", import.meta.url).href },

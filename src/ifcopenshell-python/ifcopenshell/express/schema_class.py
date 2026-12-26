@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import json
 import operator
 import re
 from collections import defaultdict
@@ -136,7 +137,77 @@ class string_pool:
         return iter(self.di.keys())
 
 
-class EarlyBoundCodeWriter:
+class LateBoundJsonWriter:
+    """Reflection metadata in construction order, with stable alphabetical indices."""
+
+    def __init__(self, schema_name):
+        self.schema_name = schema_name.upper()
+        self.names = []
+        self.declarations = []
+        self.by_name = {}
+
+    def declare(self, definition_type, name):
+        self.names.append(str(name))
+
+    def begin_schema(self):
+        self.names.sort(key=str.lower)
+        self.indices = {name.lower(): i for i, name in enumerate(self.names)}
+
+    def index(self, name):
+        return self.indices[str(name).lower()]
+
+    def aggregation_type(self, aggr_type, bound1, bound2, decl_type):
+        return dict(kind="aggregation", type=str(aggr_type), lower=bound1, upper=bound2, element=decl_type)
+
+    def simple_type(self, type):
+        return dict(kind="simple", type=str(type))
+
+    def named_type(self, type):
+        return dict(kind="named", declaration=self.index(type))
+
+    def add(self, name, kind, **fields):
+        decl = dict(kind=kind, name=str(name), index_in_schema=self.index(name), **fields)
+        self.declarations.append(decl)
+        self.by_name[str(name)] = decl
+
+    def typedef(self, name, declared_type):
+        self.add(name, "type_declaration", declared_type=declared_type)
+
+    def enumeration(self, name, enum):
+        self.add(name, "enumeration", items=list(map(str, enum.values)))
+
+    def entity(self, name, type):
+        self.add(name, "entity", abstract=bool(type.abstract),
+                 supertype=self.index(type.supertypes[0]) if type.supertypes else None)
+
+    def select(self, name, type):
+        self.add(name, "select", members=[self.index(v) for v in sorted(map(str, type.values))])
+
+    def entity_attributes(self, name, attribute_definitions, is_derived):
+        self.by_name[str(name)].update(
+            attributes=[dict(name=str(n), type=t, optional=bool(o)) for n, t, o in attribute_definitions],
+            derived=list(is_derived),
+        )
+
+    def inverse_attributes(self, name, inv_attrs):
+        self.by_name[str(name)]["inverse_attributes"] = [
+            dict(name=str(n), aggregation=str(a), lower=l, upper=u, entity=self.index(e),
+                 attribute_owner=self.index(owner), attribute_index=i)
+            for n, a, l, u, e, owner, i in inv_attrs
+        ]
+
+    def entity_subtypes(self, name, tys):
+        # Preserve the existing public subtype ordering as well as membership.
+        self.by_name[str(name)]["subtypes"] = [self.index(t) for t in tys]
+
+    def finalize(self, can_be_instantiated_set):
+        pass
+
+    def __str__(self):
+        return json.dumps(dict(format_version=1, name=self.schema_name, declarations=self.declarations))
+
+
+class LateBoundCodeWriter:
     def __init__(self, schema_name):
         self.strings = string_pool(lambda i: "strings[%d]" % i)
         self.schema_name = schema_name
@@ -176,7 +247,8 @@ class EarlyBoundCodeWriter:
         self.names.sort(key=str.lower)
         schema_name = self.schema_name.upper()
         num_names = len(self.names)
-        self.statements.append("declaration* %(schema_name)s_types[%(num_names)d] = {nullptr};" % locals())
+        self.statements.append("static declaration* %(schema_name)s_type_storage[%(num_names)d] = {nullptr};" % locals())
+        self.statements.append("declaration** %(schema_name)s_types = %(schema_name)s_type_storage;" % locals())
 
         # self.statements.append("{factory_placeholder}")
 
@@ -382,7 +454,7 @@ const std::string strings[] = {%s};
 
 
 class SchemaClass(codegen.Base):
-    def __init__(self, mapping: mapping.Mapping, code=EarlyBoundCodeWriter):
+    def __init__(self, mapping: mapping.Mapping, code=LateBoundCodeWriter):
         class UnmetDependenciesException(Exception):
             pass
 
@@ -410,7 +482,7 @@ class SchemaClass(codegen.Base):
                         )
                 return declared_type
 
-            return wrapper if code == EarlyBoundCodeWriter else fn
+            return wrapper if code == LateBoundCodeWriter else fn
 
         @transform_to_indexed
         def get_declared_type(type, emitted_names=None):
@@ -596,7 +668,7 @@ class SchemaClass(codegen.Base):
         x.finalize(can_be_instantiated_set)
 
         self.str = str(x)
-        self.file_name = "%s-schema.cpp" % self.schema_name
+        self.file_name = "%s.json" % self.schema_name if code == LateBoundJsonWriter else "%s-schema.cpp" % self.schema_name
         self.code = x
 
     def __repr__(self):

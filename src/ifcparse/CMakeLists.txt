@@ -13,8 +13,13 @@ endforeach()
 
 list(REMOVE_ITEM IFCPARSE_CPP_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/schema_plugin.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/schema_json.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/alignment_helper.cpp
 )
+
+if(NOT USE_JSON_SCHEMA_METADATA)
+    list(REMOVE_ITEM IFCPARSE_CPP_FILES ${CMAKE_CURRENT_SOURCE_DIR}/schema_json_reader.cpp)
+endif()
 
 foreach(schema ${SCHEMA_VERSIONS})
     list(APPEND IFCPARSE_SCHEMA_H_FILES
@@ -28,12 +33,23 @@ list(APPEND IFCPARSE_SCHEMA_H_FILES
 )
 list(APPEND IFCPARSE_CPP_FILES
     schemas/Header_section_schema.cpp
-    schemas/Header_section_schema-schema.cpp
 )
+if(USE_JSON_SCHEMA_METADATA)
+    list(APPEND IFCPARSE_CPP_FILES schema_json.cpp)
+    # Keep the built-in adapter's schema macros off the rest of IfcParse and
+    # its WASM import interface. Plugins supply their own target definitions.
+    set_source_files_properties(schema_json.cpp PROPERTIES COMPILE_DEFINITIONS
+        "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,IfcParse>:IfcSchema=Header_section_schema>;$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,IfcParse>:IfcSchema_UPPER=HEADER_SECTION_SCHEMA>")
+else()
+    list(APPEND IFCPARSE_CPP_FILES schemas/Header_section_schema-schema.cpp)
+endif()
 
 set(IFCPARSE_FILES ${IFCPARSE_CPP_FILES} ${IFCPARSE_H_FILES} ${IFCPARSE_SCHEMA_H_FILES})
 
 add_library(IfcParse ${IFCPARSE_FILES})
+if(USE_JSON_SCHEMA_METADATA)
+    target_link_libraries(IfcParse PRIVATE nlohmann_json::nlohmann_json)
+endif()
 set_target_properties(IfcParse PROPERTIES
         OUTPUT_NAME "ifcopenshell_parse"
 )
@@ -59,13 +75,13 @@ if (NOT CREATE_BUNDLE)
 endif()
 if(WASM_BUILD)
     # No Boost link libraries for wasm, but the headers are still needed.
-    target_link_libraries(IfcParse plugin Boost::headers)
+    target_link_libraries(IfcParse PUBLIC plugin Boost::headers)
 else()
-    target_link_libraries(IfcParse plugin ${Boost_LIBRARIES})
+    target_link_libraries(IfcParse PUBLIC plugin ${Boost_LIBRARIES})
 endif()
 
 if(WITH_ROCKSDB)
-    target_link_libraries(IfcParse ${IFCOPENSHELL_ROCKSDB_TARGETS})
+    target_link_libraries(IfcParse PUBLIC ${IFCOPENSHELL_ROCKSDB_TARGETS})
 endif()
 
 if(WASM_BUILD)
@@ -74,28 +90,61 @@ endif()
 
 ifcopenshell_wasm_plugin_dependency(plugin_when_not_wasm)
 
+# Keep data beside its owning module in build trees and native installations.
+# An always-run copy target also handles JSON edits that require no relinking.
+function(ifcopenshell_schema_json TARGET SCHEMA_NAME)
+    set(schema_json "${CMAKE_CURRENT_SOURCE_DIR}/schemas/${SCHEMA_NAME}.json")
+    set_property(TARGET ${TARGET} PROPERTY IFCOPENSHELL_PLUGIN_SCHEMA_JSON "${schema_json}")
+    add_custom_target(${TARGET}_json
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${TARGET}>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${schema_json}" "$<TARGET_FILE_DIR:${TARGET}>/${SCHEMA_NAME}.json"
+        VERBATIM)
+    add_dependencies(${TARGET} ${TARGET}_json)
+    if(WIN32)
+        set(destination "${CMAKE_INSTALL_BINDIR}")
+    else()
+        set(destination "${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    install(FILES "${schema_json}" DESTINATION "${destination}")
+endfunction()
+
+if(USE_JSON_SCHEMA_METADATA)
+    ifcopenshell_schema_json(IfcParse Header_section_schema)
+    set(schema_json_files "${CMAKE_CURRENT_SOURCE_DIR}/schemas/Header_section_schema.json")
+endif()
+
 foreach(schema ${SCHEMA_VERSIONS})
     set(SCHEMA_PLUGIN_TARGET parse_schema_ifc${schema})
     set(SCHEMA_PLUGIN_SOURCES
         schema_plugin.cpp
         hierarchy_helper.i
         schemas/Ifc${schema}.cpp
-        schemas/Ifc${schema}-schema.cpp
     )
+    if(USE_JSON_SCHEMA_METADATA)
+        list(APPEND SCHEMA_PLUGIN_SOURCES schema_json.cpp)
+    else()
+        list(APPEND SCHEMA_PLUGIN_SOURCES schemas/Ifc${schema}-schema.cpp)
+    endif()
     if(schema STREQUAL "4x3_add2")
         list(APPEND SCHEMA_PLUGIN_SOURCES alignment_helper.cpp)
     endif()
 
     add_library(${SCHEMA_PLUGIN_TARGET} SHARED ${SCHEMA_PLUGIN_SOURCES})
+    string(TOUPPER "Ifc${schema}" schema_upper)
     target_compile_definitions(${SCHEMA_PLUGIN_TARGET} PRIVATE
         IFC_SCHEMA_EXPORTS
         BOOST_DLL_USE_STD_FS
         IfcSchema=Ifc${schema}
+        IfcSchema_UPPER=${schema_upper}
     )
     set_target_properties(${SCHEMA_PLUGIN_TARGET} PROPERTIES
         OUTPUT_NAME "ifcopenshell_parse_schema_ifc${schema}"
     )
     ifcopenshell_plugin_target(${SCHEMA_PLUGIN_TARGET})
+    if(USE_JSON_SCHEMA_METADATA)
+        ifcopenshell_schema_json(${SCHEMA_PLUGIN_TARGET} Ifc${schema})
+        list(APPEND schema_json_files "${CMAKE_CURRENT_SOURCE_DIR}/schemas/Ifc${schema}.json")
+    endif()
     if(WASM_BUILD)
         ifcopenshell_wasm_configure_plugin_target(
             ${SCHEMA_PLUGIN_TARGET}
@@ -138,3 +187,4 @@ install(
 )
 
 set(schema_libraries ${schema_libraries} PARENT_SCOPE)
+set(schema_json_files ${schema_json_files} PARENT_SCOPE)
