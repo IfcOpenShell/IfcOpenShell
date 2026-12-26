@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import json
 import math
-from typing import TYPE_CHECKING, Any, Union
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import bpy
 import ifcopenshell
@@ -767,3 +768,13 @@ class Structural(bonsai.core.tool.Structural):
         ifcopenshell.api.structural.edit_structural_boundary_condition(
             ifc_file, condition=boundary_condition, attributes=attributes
         )
+
+    @classmethod
+    def sync_connection_eccentricities(
+        cls,
+        element: ifcopenshell.entity_instance,
+        report: Optional[Callable[[set[str], str], None]] = None,
+    ) -> None:
+        from bonsai.bim.module.structural.load_decoration_data import sync_element_connection_eccentricities
+
+        sync_element_connection_eccentricities(tool.Ifc.get(), element, report=report)

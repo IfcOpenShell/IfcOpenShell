@@ -1143,6 +1143,7 @@ class Structural:
     def load_structural_analysis_model_attributes(cls, data): pass
     def load_structural_analysis_models(cls): pass
     def set_current_structural_analysis_model(cls, model): pass
+    def sync_connection_eccentricities(cls, element, report=None): pass
 
 
 @interface

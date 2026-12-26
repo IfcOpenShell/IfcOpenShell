@@ -206,7 +206,31 @@ class BIM_PT_connected_structural_members(Panel):
             ):
                 row.operator("bim.disable_editing_structural_connection_condition", text="", icon="CANCEL")
                 row.enabled = not connection["is_active_condition"]
-                draw_boundary_condition_ui(self.layout.box(), connection["condition"], connection["id"], self.props)
+                box = self.layout.box()
+                draw_boundary_condition_ui(box, connection["condition"], connection["id"], self.props)
+                if connection.get("is_point_connection"):
+                    erow = box.row(align=True)
+                    if (ecc := connection.get("eccentricity")) is not None:
+                        unit = connection.get("length_unit") or ""
+                        unit_suffix = f" {unit}" if unit else ""
+                        erow.label(
+                            text=f"Eccentricity: ({ecc[0]:g}, {ecc[1]:g}, {ecc[2]:g}){unit_suffix}",
+                            icon="EMPTY_ARROWS",
+                        )
+                        op = erow.operator("bim.edit_structural_connection_eccentricity", text="", icon="FILE_REFRESH")
+                        op.connects_structural_member = connection["id"]
+                        op.remove = False
+                        op = erow.operator("bim.edit_structural_connection_eccentricity", text="", icon="X")
+                        op.connects_structural_member = connection["id"]
+                        op.remove = True
+                    else:
+                        op = erow.operator(
+                            "bim.edit_structural_connection_eccentricity",
+                            text="Set Eccentricity from Geometry",
+                            icon="EMPTY_ARROWS",
+                        )
+                        op.connects_structural_member = connection["id"]
+                        op.remove = False
             elif self.props.active_connects_structural_member:
                 op = row.operator("bim.remove_structural_connection_condition", text="", icon="X")
                 op.connects_structural_member = connection["id"]
@@ -215,6 +239,14 @@ class BIM_PT_connected_structural_members(Panel):
                 op.connects_structural_member = connection["id"]
                 op = row.operator("bim.remove_structural_connection_condition", text="", icon="X")
                 op.connects_structural_member = connection["id"]
+                if (ecc := connection.get("eccentricity")) is not None:
+                    unit = connection.get("length_unit") or ""
+                    unit_suffix = f" {unit}" if unit else ""
+                    sub = self.layout.row()
+                    sub.label(
+                        text=f"  Eccentricity: ({ecc[0]:g}, {ecc[1]:g}, {ecc[2]:g}){unit_suffix}",
+                        icon="EMPTY_ARROWS",
+                    )
 
 
 class BIM_PT_structural_member(Panel):

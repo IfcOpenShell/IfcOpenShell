@@ -38,12 +38,14 @@ from mathutils import Matrix, Vector
 import bonsai.bim.handler
 import bonsai.bim.module.structural.decorator as decorator_module
 import bonsai.tool as tool
-from bonsai.bim.module.structural.decorator import LoadsDecorator
+from bonsai.bim.module.structural.decorator import EccentricityDecorator, LoadsDecorator
 from bonsai.bim.module.structural.load_decoration_data import (
     PLANAR_LOAD_COLOR,
     ScreenGrid,
     ShaderInfo,
     box_crosses_segments,
+    get_connection_eccentricities,
+    sync_element_connection_eccentricities,
 )
 from bonsai.bim.module.structural.shader import ARROW_HEAD_FLARE
 from test.bim.bootstrap import NewFile, NewIfc
@@ -787,6 +789,347 @@ class TestAreaLoadLabels(NewIfc):
         info = self.get_planar_loads()
         assert info.text_info == []
         assert info.info == []
+
+
+class TestConnectionEccentricities(NewIfc):
+    def test_rigid_arm_drawn_from_geometry_points(self):
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 3.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 3.6)))
+        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        mesh = bpy.data.meshes.new("Column")
+        mesh.from_pydata([(0.0, 0.0, 0.0), (0.0, 0.0, 3.0)], [(0, 1)], [])
+        mobj = bpy.data.objects.new("Column", mesh)
+        cobj = bpy.data.objects.new("Joint", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        bpy.context.view_layer.update()
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc,
+            relating_structural_member=member,
+            related_structural_connection=connection,
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+        assert rel.is_a("IfcRelConnectsWithEccentricity")
+
+        arms = get_connection_eccentricities()
+        assert len(arms) == 1
+        assert arms[0]["object"] == mobj.name
+        assert tuple(round(float(v), 4) for v in arms[0]["start"]) == (0.0, 0.0, 3.0)
+        assert tuple(round(float(v), 4) for v in arms[0]["end"]) == (0.0, 0.0, 3.6)
+
+        from bonsai.bim.module.structural.decorator import sync_eccentricity_decorator
+
+        assert not tool.Structural.get_structural_props().show_loads
+        sync_eccentricity_decorator()
+        assert EccentricityDecorator.is_installed
+        assert len(EccentricityDecorator.arms) == 1
+        assert EccentricityDecorator.line_width >= 4.0
+        EccentricityDecorator.uninstall()
+
+    def test_operator_sets_and_clears_eccentricity_from_geometry(self):
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.25, 0.0, -0.4)))
+        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        mobj = bpy.data.objects.new("Beam", bpy.data.meshes.new("Beam"))
+        cobj = bpy.data.objects.new("Conn", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        bpy.context.view_layer.objects.active = cobj
+        bpy.ops.bim.enable_editing_structural_connection_condition(connects_structural_member=rel.id())
+        bpy.ops.bim.edit_structural_connection_eccentricity(connects_structural_member=rel.id(), remove=False)
+
+        updated = ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(updated) == 1
+        props = tool.Structural.get_object_structural_props(cobj)
+        assert props.active_connects_structural_member == updated[0].id()
+        c = updated[0].ConnectionConstraint
+        assert c.PointOnRelatingElement.VertexGeometry.Coordinates == (4.0, 0.0, 0.0)
+        assert c.PointOnRelatedElement.VertexGeometry.Coordinates == (4.25, 0.0, -0.4)
+        assert (round(c.EccentricityInX, 4), round(c.EccentricityInY, 4), round(c.EccentricityInZ, 4)) == (
+            -0.25,
+            0.0,
+            0.4,
+        )
+
+        bpy.ops.bim.edit_structural_connection_eccentricity(connects_structural_member=updated[0].id(), remove=True)
+        assert not ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
+
+    def test_rigid_arm_respects_rotated_member_placement(self):
+        import math
+
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+        member.ObjectPlacement = ifc.createIfcLocalPlacement(
+            None,
+            ifc.createIfcAxis2Placement3D(
+                ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)),
+                ifc.createIfcDirection((0.0, 0.0, 1.0)),
+                ifc.createIfcDirection((0.0, 1.0, 0.0)),
+            ),
+        )
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 4.5, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        mesh = bpy.data.meshes.new("RotatedBeam")
+        mesh.from_pydata([(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)], [(0, 1)], [])
+        mobj = bpy.data.objects.new("RotatedBeam", mesh)
+        mobj.rotation_euler = (0.0, 0.0, math.pi / 2.0)
+        cobj = bpy.data.objects.new("Joint", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        bpy.context.view_layer.update()
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+        assert rel.ConnectionConstraint.PointOnRelatingElement.VertexGeometry.Coordinates == (4.0, 0.0, 0.0)
+        assert round(rel.ConnectionConstraint.EccentricityInX, 4) == -0.5
+
+        arms = get_connection_eccentricities()
+        assert len(arms) == 1
+        assert tuple(round(float(v), 4) for v in arms[0]["start"]) == (0.0, 4.0, 0.0)
+        assert tuple(round(float(v), 4) for v in arms[0]["end"]) == (0.0, 4.5, 0.0)
+
+    def test_editing_curve_member_edge_updates_eccentricity(self):
+        ifc = tool.Ifc.get()
+        context = ifcopenshell.api.context.add_context(ifc, context_type="Model")
+        ref = ifcopenshell.api.context.add_context(
+            ifc, context_type="Model", context_identifier="Reference", target_view="GRAPH_VIEW", parent=context
+        )
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(ref, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.25, 0.0, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(ref, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        mesh = bpy.data.meshes.new("Beam")
+        mesh.from_pydata([(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)], [(0, 1)], [])
+        tool.Geometry.link(m_rep, mesh)
+        mobj = bpy.data.objects.new("Beam", mesh)
+        cobj = bpy.data.objects.new("Joint", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        bpy.context.view_layer.update()
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+        assert rel.ConnectionConstraint.PointOnRelatingElement.VertexGeometry.Coordinates == (4.0, 0.0, 0.0)
+        assert round(rel.ConnectionConstraint.EccentricityInX, 4) == -0.25
+
+        # Move the beam's far end back to 3.5 m and save the edited representation
+        mobj.data.vertices[1].co = (3.5, 0.0, 0.0)
+        bpy.ops.bim.update_representation(obj=mobj.name)
+
+        updated = ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(updated) == 1
+        c = updated[0].ConnectionConstraint
+        assert tuple(round(float(v), 4) for v in c.PointOnRelatingElement.VertexGeometry.Coordinates) == (
+            3.5,
+            0.0,
+            0.0,
+        )
+        assert round(c.EccentricityInX, 4) == -0.75
+
+    def test_coincident_edge_edit_removes_eccentricity_and_reports_info(self):
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.25, 0.0, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+        assert rel.is_a("IfcRelConnectsWithEccentricity")
+
+        # Move beam end directly onto the connection vertex
+        v1.VertexGeometry.Coordinates = (4.25, 0.0, 0.0)
+        reports: list[tuple[set[str], str]] = []
+        sync_element_connection_eccentricities(ifc, member, report=lambda lvl, msg: reports.append((lvl, msg)))
+
+        assert not ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
+        assert len(reports) == 1 and reports[0][0] == {"INFO"}
+
+    def test_non_coincident_value_error_preserves_eccentricity_and_reports_warning(self):
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.25, 0.0, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+
+        # Strip the member's representation to trigger a non-coincident ValueError
+        member.Representation = None
+        reports: list[tuple[set[str], str]] = []
+        sync_element_connection_eccentricities(ifc, member, report=lambda lvl, msg: reports.append((lvl, msg)))
+
+        assert len(ifc.by_type("IfcRelConnectsWithEccentricity")) == 1
+        assert len(reports) == 1 and reports[0][0] == {"WARNING"}
+
+    def test_moving_member_or_connection_placement_updates_eccentricity(self):
+        import bonsai.core.geometry as core_geometry
+
+        ifc = tool.Ifc.get()
+        member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
+        v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        edge = ifc.createIfcEdge(v0, v1)
+        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
+
+        connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.25, 0.0, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
+
+        mesh = bpy.data.meshes.new("Beam")
+        mesh.from_pydata([(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)], [(0, 1)], [])
+        mobj = bpy.data.objects.new("Beam", mesh)
+        cobj = bpy.data.objects.new("Joint", None)
+        bpy.context.scene.collection.objects.link(mobj)
+        bpy.context.scene.collection.objects.link(cobj)
+        bpy.context.view_layer.update()
+        tool.Ifc.link(member, mobj)
+        tool.Ifc.link(connection, cobj)
+
+        rel = ifcopenshell.api.structural.add_structural_member_connection(
+            ifc, relating_structural_member=member, related_structural_connection=connection
+        )
+        rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
+        assert round(rel.ConnectionConstraint.EccentricityInX, 4) == -0.25
+
+        # Move the point connection object by +0.5 m in X
+        cobj.location = (0.5, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        reports: list[tuple[set[str], str]] = []
+        core_geometry.edit_object_placement(
+            tool.Ifc,
+            tool.Geometry,
+            tool.Surveyor,
+            obj=cobj,
+            structural=tool.Structural,
+            report=lambda lvl, msg: reports.append((lvl, msg)),
+        )
+        updated = ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(updated) == 1
+        assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -0.75
+        assert reports == []
+
+        # Move the member object by +0.25 m in X
+        mobj.location = (0.25, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        core_geometry.edit_object_placement(
+            tool.Ifc,
+            tool.Geometry,
+            tool.Surveyor,
+            obj=mobj,
+            structural=tool.Structural,
+            report=lambda lvl, msg: reports.append((lvl, msg)),
+        )
+        updated = ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(updated) == 1
+        assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -0.5
+        assert reports == []
+
+        # Move the member object onto the connection vertex -> downgrades and reports INFO
+        mobj.location = (0.75, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        core_geometry.edit_object_placement(
+            tool.Ifc,
+            tool.Geometry,
+            tool.Surveyor,
+            obj=mobj,
+            structural=tool.Structural,
+            report=lambda lvl, msg: reports.append((lvl, msg)),
+        )
+        assert not ifc.by_type("IfcRelConnectsWithEccentricity")
+        assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
+        assert len(reports) == 1 and reports[0][0] == {"INFO"}
+
+    def test_eccentricity_decorator_rebuilt_only_when_ifc_changes(self):
+        with mock.patch.object(decorator_module, "sync_eccentricity_decorator") as sync_mock:
+            EccentricityDecorator.ifc_state = LoadsDecorator.get_ifc_state()
+            obj = bpy.data.objects.new("SelectionObj", None)
+            bpy.context.scene.collection.objects.link(obj)
+            bpy.context.view_layer.objects.active = obj
+            bonsai.bim.handler.active_object_callback()
+            sync_mock.assert_not_called()
+
+            # Changing the IFC file invalidates is_ifc_changed()
+            tool.Ifc.set(ifcopenshell.file())
+            bonsai.bim.handler.refresh_ui_data()
+            sync_mock.assert_called_once()
+            EccentricityDecorator.ifc_state = ()
 
 
 class TestLineLoadLabels(NewIfc):

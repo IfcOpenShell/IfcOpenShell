@@ -17,7 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 import bonsai.core.geometry as subject
-from test.core.bootstrap import geometry, ifc, style, surveyor  # ruff: ignore[unused-import]
+from test.core.bootstrap import geometry, ifc, structural, style, surveyor  # ruff: ignore[unused-import]
 
 
 class TestEditObjectPlacement:
@@ -32,6 +32,11 @@ class TestEditObjectPlacement:
     def test_run(self, ifc, geometry, surveyor):
         self.predict(ifc, geometry, surveyor)
         subject.edit_object_placement(ifc, geometry, surveyor, obj="obj")
+
+    def test_run_syncs_structural_eccentricities(self, ifc, geometry, surveyor, structural):
+        self.predict(ifc, geometry, surveyor)
+        structural.sync_connection_eccentricities("element", report="report").should_be_called()
+        subject.edit_object_placement(ifc, geometry, surveyor, obj="obj", structural=structural, report="report")
 
 
 class TestAddRepresentation:
