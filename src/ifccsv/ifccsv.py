@@ -269,13 +269,14 @@ class IfcCsv:
     def sort_results(self, sort, attributes, include_global_id):
         if not self.results:
             return
+        # A numeric column holds strings where the value is missing, so sort numbers before strings.
         if sort:
 
             def natural_sort(value):
                 if isinstance(value, str):
                     convert = lambda text: int(text) if text.isdigit() else text.lower()
-                    return [convert(c) for c in re.split("([0-9]+)", value)]
-                return value
+                    return (True, [convert(c) for c in re.split("([0-9]+)", value)])
+                return (False, value)
 
             # Sort least important keys first, then more important keys.
             # https://stackoverflow.com/questions/11476371/sort-by-multiple-keys-using-different-orderings
@@ -285,9 +286,9 @@ class IfcCsv:
                 self.results = sorted(self.results, key=lambda x: natural_sort(x[i]), reverse=reverse)
         else:
             if include_global_id and len(next(iter(self.results))) > 1:
-                self.results = sorted(self.results, key=lambda x: x[1])
+                self.results = sorted(self.results, key=lambda x: (isinstance(x[1], str), x[1]))
             elif not include_global_id:
-                self.results = sorted(self.results, key=lambda x: x[0])
+                self.results = sorted(self.results, key=lambda x: (isinstance(x[0], str), x[0]))
 
     def export_csv(self, output: str, delimiter: Optional[str] = None) -> None:
         with open(output, "w", newline="", encoding="utf-8") as f:
