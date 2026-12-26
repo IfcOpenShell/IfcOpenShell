@@ -19,6 +19,8 @@
 import bpy
 from bpy.types import Operator
 
+import bonsai.tool as tool
+
 
 class BIM_OT_cityjson2ifc(Operator):
     bl_idname = "bim.convert_cityjson2ifc"
@@ -29,7 +31,7 @@ class BIM_OT_cityjson2ifc(Operator):
         from cjio import cityjson
         from ifccityjson.cityjson2ifc.cityjson2ifc import Cityjson2ifc
 
-        props = context.scene.ifccityjson_properties
+        props = tool.Gis.get_cityjson_props()
         city_model = cityjson.load(props.input, transform=False)
         data = {
             "file_destination": props.output,
@@ -55,7 +57,7 @@ class BIM_OT_find_cityjson_lod(Operator):
     def execute(self, context):
         from cjio import cityjson
 
-        props = context.scene.ifccityjson_properties
+        props = tool.Gis.get_cityjson_props()
         city_model = cityjson.load(props.input)
         lods = set()
         for obj_id, obj in city_model.get_cityobjects().items():
