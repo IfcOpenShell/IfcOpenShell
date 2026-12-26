@@ -26,10 +26,9 @@ Issues = "https://github.com/IfcOpenShell/IfcOpenShell/issues"
 [dependency-groups]
 # Test tooling for `make test-*` (pytest runs inside Blender for tool/bim).
 dev = [
-  # pytest-bdd 9.0.0 uses FixtureManager._arg2fixturedefs, removed in pytest 9.2.
-  "pytest<9.2",
+  "pytest",
   "pytest-blender",
-  "pytest-bdd",
+  "pytest-bdd>=9.0.1",
   "fake-bpy-module-latest",
   # Brick support: brickschema with its persistence extra spelled out. The SQLAlchemy store
   # must be 0.7.1 or later: that is where SQLAlchemy 2.1 and rdflib 7 work, and where the
