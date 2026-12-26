@@ -214,6 +214,13 @@ CLI Manual
                                             of surface normals, even if the faces 
                                             are not properly oriented in the IFC 
                                             file.
+      --max-faces-to-reorient arg (= 0)     Specifies the maximum number of faces
+                                            of an IfcConnectedFaceSet that
+                                            reorient-shells will orient in the
+                                            OpenCASCADE kernel. 0 means unlimited.
+                                            Face sets with more faces are left as
+                                            they are in the IFC file, as they are
+                                            without reorient-shells.
       --dimensionality arg (= 1)            Specifies whether to include curves 
                                             and/or surfaces and solids in the 
                                             output result. Defaults to only 

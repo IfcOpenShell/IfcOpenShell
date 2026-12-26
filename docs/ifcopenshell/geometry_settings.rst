@@ -539,6 +539,19 @@ length-unit
 
 Override the length unit being defined in the IFC as a factor of meters.
 
+max-faces-to-reorient
+^^^^^^^^^^^^^^^^^^^^^
+
++------+-----------------------------+---------+
+| Type | IfcConvert Option           | Default |
++======+=============================+=========+
+| INT  | ``--max-faces-to-reorient`` | 0       |
++------+-----------------------------+---------+
+
+The maximum number of faces of a connected face set that ``reorient-shells`` will orient in the OpenCASCADE kernel. Orienting
+takes disproportionately longer on larger face sets. Face sets with more faces are left as they are in the IFC file, as they
+are without ``reorient-shells``. 0 means unlimited.
+
 mesher-angular-deflection
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 

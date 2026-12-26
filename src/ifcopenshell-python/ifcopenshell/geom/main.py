@@ -103,6 +103,7 @@ SETTING = Literal[
     "make-volume",
     "max-offset-deviation",
     "max-offset",
+    "max-faces-to-reorient",
     "max-voids-per-element",
     "mesher-angular-deflection",
     "mesher-linear-deflection",
