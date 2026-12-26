@@ -345,6 +345,8 @@ class StructuralAnalysisModelsData:
             "buildings": cls.buildings(),
             "served_buildings": cls.served_buildings(),
             "unserved_buildings": cls.unserved_buildings(),
+            "model_groups": cls.model_groups(),
+            "groups_not_in_model": cls.groups_not_in_model(),
         }
         cls.is_loaded = True
 
@@ -368,6 +370,25 @@ class StructuralAnalysisModelsData:
         for model in tool.Ifc.get().by_type("IfcStructuralAnalysisModel"):
             served = {b for rel in model.ServicesBuildings or () for b in rel.RelatedBuildings}
             results[model.id()] = [(str(b.id()), b.Name or "Unnamed", "") for b in buildings if b not in served]
+        return results
+
+    @classmethod
+    def model_groups(cls) -> dict[int, list[tuple[int, str]]]:
+        """The groups each model groups, such as those giving a mesh size at their items"""
+        results = {}
+        for model in tool.Ifc.get().by_type("IfcStructuralAnalysisModel"):
+            groups = [g for rel in model.IsGroupedBy or () for g in rel.RelatedObjects if g.is_a("IfcGroup")]
+            results[model.id()] = [(g.id(), g.Name or "Unnamed") for g in groups]
+        return results
+
+    @classmethod
+    def groups_not_in_model(cls) -> dict[int, list[tuple[str, str, str]]]:
+        """The plain groups each model does not group yet, as the choices to put in it"""
+        groups = tool.Ifc.get().by_type("IfcGroup", include_subtypes=False)
+        results = {}
+        for model in tool.Ifc.get().by_type("IfcStructuralAnalysisModel"):
+            grouped = {g for rel in model.IsGroupedBy or () for g in rel.RelatedObjects}
+            results[model.id()] = [(str(g.id()), g.Name or "Unnamed", "") for g in groups if g not in grouped]
         return results
 
     @classmethod
@@ -518,8 +539,13 @@ class StructuralLoadCombinationsData:
 
     @classmethod
     def load(cls):
-        cls.data = {"load_combinations": cls.load_combinations()}
+        cls.data = {"load_combinations": cls.load_combinations(), "groups": cls.groups()}
         cls.is_loaded = True
+
+    @classmethod
+    def groups(cls) -> list[tuple[int, str]]:
+        """The plain groups of the project, which a combination may group, such as those bowing members"""
+        return [(g.id(), g.Name or "Unnamed") for g in tool.Ifc.get().by_type("IfcGroup", include_subtypes=False)]
 
     @classmethod
     def load_combinations(cls) -> list[dict]:
@@ -537,6 +563,10 @@ class StructuralLoadCombinationsData:
                     "purpose": combination.Purpose or "",
                     "total_load_cases": len(load_cases),
                     "model_ids": [m.id() for m in combination.LoadGroupFor],
+                    # Plain groups only: the load cases and the groups giving them factors are load groups.
+                    "group_ids": [
+                        g.id() for rel in combination.IsGroupedBy for g in rel.RelatedObjects if g.is_a() == "IfcGroup"
+                    ],
                 }
             )
         return results

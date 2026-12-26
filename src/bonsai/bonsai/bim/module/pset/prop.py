@@ -88,6 +88,10 @@ def get_pset_name(self: "PsetProperties", context: bpy.types.Context) -> tool.Bl
         results = get_work_schedule_pset_names(self, context)
     elif prop_type == "ZonePsetProperties":
         results = get_zone_pset_names(self, context)
+    elif prop_type == "StructuralAnalysisModelPsetProperties":
+        results = get_structural_analysis_model_pset_names(self, context)
+    elif prop_type == "StructuralLoadCombinationPsetProperties":
+        results = get_structural_load_combination_pset_names(self, context)
 
     if not PsetsGeneralData.is_loaded:
         PsetsGeneralData.load()
@@ -219,6 +223,30 @@ def get_zone_pset_names(self: "PsetProperties", context: object) -> tool.Blender
         psets = bonsai.bim.schema.ifc.psetqto.get_applicable(ifc_class, pset_only=True, schema=tool.Ifc.get_schema())
         psetnames[ifc_class] = blender_formatted_enum_from_psets(psets)
     return psetnames[ifc_class]
+
+
+def get_structural_analysis_model_pset_names(
+    self: "PsetProperties", context: object
+) -> tool.Blender.BLENDER_ENUM_ITEMS:
+    global psetnames
+    ifc_class = "IfcStructuralAnalysisModel"
+    if ifc_class not in psetnames:
+        psets = bonsai.bim.schema.ifc.psetqto.get_applicable(ifc_class, pset_only=True, schema=tool.Ifc.get_schema())
+        psetnames[ifc_class] = blender_formatted_enum_from_psets(psets)
+    return psetnames[ifc_class]
+
+
+def get_structural_load_combination_pset_names(
+    self: "PsetProperties", context: object
+) -> tool.Blender.BLENDER_ENUM_ITEMS:
+    global psetnames
+    key = "IfcStructuralLoadGroup/LOAD_COMBINATION"
+    if key not in psetnames:
+        psets = bonsai.bim.schema.ifc.psetqto.get_applicable(
+            "IfcStructuralLoadGroup", "LOAD_COMBINATION", pset_only=True, schema=tool.Ifc.get_schema()
+        )
+        psetnames[key] = blender_formatted_enum_from_psets(psets)
+    return psetnames[key]
 
 
 # TODO: unsafe?

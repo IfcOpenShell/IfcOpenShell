@@ -38,6 +38,7 @@ from bonsai.bim.module.structural.data import (
     LoadGroupDecorationData,
     StructuralAnalysisModelsData,
     StructuralLoadCasesData,
+    StructuralLoadCombinationsData,
     StructuralLoadsData,
 )
 from bonsai.bim.prop import Attribute
@@ -72,6 +73,38 @@ def get_buildings(self: "BIMStructuralProperties", context: bpy.types.Context) -
         return []
     model_id = self.structural_analysis_models[index].ifc_definition_id
     return StructuralAnalysisModelsData.data["unserved_buildings"].get(model_id, [])
+
+
+def get_groups(self: "BIMStructuralProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
+    if not StructuralAnalysisModelsData.is_loaded:
+        StructuralAnalysisModelsData.load()
+    index = self.active_structural_analysis_model_index
+    if not 0 <= index < len(self.structural_analysis_models):
+        return []
+    model_id = self.structural_analysis_models[index].ifc_definition_id
+    return StructuralAnalysisModelsData.data["groups_not_in_model"].get(model_id, [])
+
+
+def get_load_combination_groups(
+    self: "BIMStructuralProperties", context: bpy.types.Context
+) -> list[tuple[str, str, str]]:
+    if not StructuralLoadCombinationsData.is_loaded:
+        StructuralLoadCombinationsData.load()
+    combination = next(
+        (
+            c
+            for c in StructuralLoadCombinationsData.data["load_combinations"]
+            if c["id"] == self.active_load_combination_id
+        ),
+        None,
+    )
+    if not combination:
+        return []
+    return [
+        (str(group_id), name, "")
+        for group_id, name in StructuralLoadCombinationsData.data["groups"]
+        if group_id not in combination["group_ids"]
+    ]
 
 
 STRUCTURAL_ITEM_CLASSES = (
@@ -255,6 +288,8 @@ class BIMStructuralProperties(PropertyGroup):
         description="The predefined type of the structural item the Structural Tool adds",
     )
     building: EnumProperty(items=get_buildings, name="Building")
+    group: EnumProperty(items=get_groups, name="Group")
+    load_combination_group: EnumProperty(items=get_load_combination_groups, name="Group")
     load_case_attributes: CollectionProperty(name="Load Case Attributes", type=Attribute)
     load_case_has_self_weight: BoolProperty(name="Include Self-Weight", default=False)
     load_case_self_weight: FloatVectorProperty(
@@ -415,6 +450,15 @@ class BIMStructuralProperties(PropertyGroup):
         min=0,
         update=update_loads_display,
     )
+    imperfection_scale: FloatProperty(
+        name="Imperfection Scale",
+        description=(
+            "How many times their size to draw the sway and bows a load combination is analysed to second order "
+            "with. Zero fits them automatically"
+        ),
+        min=0,
+        update=update_loads_display,
+    )
 
     if TYPE_CHECKING:
         structural_analysis_model_attributes: bpy.types.bpy_prop_collection_idprop[Attribute]
@@ -424,6 +468,8 @@ class BIMStructuralProperties(PropertyGroup):
         active_structural_analysis_model_id: int
         current_structural_analysis_model_id: int
         building: str
+        group: str
+        load_combination_group: str
         load_case_attributes: bpy.types.bpy_prop_collection_idprop[Attribute]
         load_case_has_self_weight: bool
         load_case_self_weight: tuple[float, float, float]
@@ -465,10 +511,18 @@ class BIMStructuralProperties(PropertyGroup):
         load_group_to_show: str
         force_display: str
         force_scale: float
+        imperfection_scale: float
         force_decimals: int
         angle_decimals: int
         arrow_thickness: float
         label_size: float
+
+    @property
+    def active_structural_analysis_model(self) -> StructuralAnalysisModel | None:
+        """The model highlighted in the list of analysis models."""
+        return tool.Blender.get_active_uilist_element(
+            self.structural_analysis_models, self.active_structural_analysis_model_index
+        )
 
 
 class BIMObjectStructuralProperties(PropertyGroup):

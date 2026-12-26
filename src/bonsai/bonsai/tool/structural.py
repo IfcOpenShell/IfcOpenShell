@@ -27,6 +27,7 @@ import ifcopenshell
 import ifcopenshell.api.context
 import ifcopenshell.api.structural
 import ifcopenshell.util.attribute
+import ifcopenshell.util.element
 import ifcopenshell.util.representation
 import ifcopenshell.util.shape_builder
 import ifcopenshell.util.structural
@@ -213,6 +214,41 @@ class Structural(bonsai.core.tool.Structural):
             if combined and all(c in inferred for c in combined):
                 inferred.append(combination)
         return inferred
+
+    @classmethod
+    def get_imperfections(cls, group: ifcopenshell.entity_instance) -> Union[dict[str, Any], None]:
+        """The imperfections a load combination is analysed to second order with, None if it is not.
+
+        A load combination is analysed to second order when its BBIM_SecondOrder is enabled. SwayX and SwayY incline
+        the structure along the project x and y; each plain group it groups with a BBIM_Imperfection bows the curve
+        members in it, BowRatio times their length at mid-length, along their section axis BowAxis: 1 along the
+        profile's depth, the local z, and 2 across it, x cross z. A value of no use, such as a BowAxis other than 1
+        or 2, is left out, as the analysis refuses it.
+
+        :return: {"sway": (x, y), "bows": [{"group": group, "ratio": float, "axis": 1 or 2, "members": [...]}]}
+        """
+        if not group.is_a("IfcStructuralLoadGroup") or group.PredefinedType != "LOAD_COMBINATION":
+            return None
+        settings = ifcopenshell.util.element.get_pset(group, "BBIM_SecondOrder") or {}
+        if settings.get("Enabled") is not True:
+            return None
+        sway = tuple(float(settings.get(k) or 0.0) for k in ("SwayX", "SwayY"))
+        bows = []
+        for rel in group.IsGroupedBy:
+            for imperfection in rel.RelatedObjects:
+                if not imperfection.is_a("IfcGroup") or imperfection.is_a("IfcStructuralLoadGroup"):
+                    continue
+                if imperfection.is_a("IfcStructuralAnalysisModel"):
+                    continue
+                bow = ifcopenshell.util.element.get_pset(imperfection, "BBIM_Imperfection") or {}
+                ratio, axis = bow.get("BowRatio"), bow.get("BowAxis")
+                if not ratio or axis not in (1, 2):
+                    continue
+                members = [
+                    m for r in imperfection.IsGroupedBy for m in r.RelatedObjects if m.is_a("IfcStructuralCurveMember")
+                ]
+                bows.append({"group": imperfection, "ratio": float(ratio), "axis": axis, "members": members})
+        return {"sway": sway, "bows": bows}
 
     @classmethod
     def get_model_rotation(cls, load: ifcopenshell.entity_instance) -> Union[np.ndarray, None]:
