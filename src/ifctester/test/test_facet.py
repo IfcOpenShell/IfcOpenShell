@@ -796,6 +796,353 @@ class TestAttribute:
             expected=True,
         )
 
+    def test_measure_attribute_converts_project_length_units(self):
+        # Millimetre project
+        ifc = ifcopenshell.file()
+        ifc.createIfcProject()
+        mm = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT", prefix="MILLI")
+        ifcopenshell.api.unit.assign_unit(ifc, units=[mm])
+        door = ifc.createIfcDoor(OverallWidth=800.0)
+
+        min_width = Restriction(options={"minInclusive": 0.9}, base="double")
+        facet = Attribute(name="OverallWidth", value=min_width)
+        result = facet(door)
+        assert bool(result) is False
+        assert result.reason == {"type": "VALUE", "actual": 0.8}
+
+        run(
+            "Exact match converts millimetre attribute to metres",
+            facet=Attribute(name="OverallWidth", value="0.8"),
+            inst=door,
+            expected=True,
+        )
+        run(
+            "Upper bound converts millimetre attribute to metres",
+            facet=Attribute(name="OverallWidth", value=Restriction(options={"maxInclusive": 0.85}, base="double")),
+            inst=door,
+            expected=True,
+        )
+        run(
+            "Prohibited cardinality converts millimetre attribute to metres",
+            facet=Attribute(name="OverallWidth", value="0.8", cardinality="prohibited"),
+            inst=door,
+            expected=False,
+        )
+        run(
+            "Enumeration restriction matches converted millimetre attribute 1/2",
+            facet=Attribute(name="OverallWidth", value=Restriction(options={"enumeration": ["0.8", "0.9"]})),
+            inst=door,
+            expected=True,
+        )
+        run(
+            "Enumeration restriction matches converted millimetre attribute 2/2",
+            facet=Attribute(name="OverallWidth", value=Restriction(options={"enumeration": ["0.7", "0.9"]})),
+            inst=door,
+            expected=False,
+        )
+
+        storey = ifc.createIfcBuildingStorey(Elevation=-3000.0)
+        run(
+            "Negative length measure converts millimetre attribute to metres",
+            facet=Attribute(name="Elevation", value="-3.0"),
+            inst=storey,
+            expected=True,
+        )
+
+        # End-to-end IDS validation (applicability + requirement)
+        specs = ifctester.ids.Ids(title="Door width unit case")
+        spec = ifctester.ids.Specification(name="Door width", ifcVersion=["IFC4"])
+        spec.applicability.append(Entity(name="IFCDOOR"))
+        spec.applicability.append(
+            Attribute(name="OverallWidth", value=Restriction(options={"maxInclusive": 0.85}, base="double"))
+        )
+        spec.requirements.append(Attribute(name="OverallWidth", value=min_width))
+        specs.specifications.append(spec)
+        specs.validate(ifc)
+        assert spec.applicable_entities == [door]
+        assert spec.status is False
+
+        # Metre project
+        ifc_m = ifcopenshell.file()
+        ifc_m.createIfcProject()
+        metre = ifcopenshell.api.unit.add_si_unit(ifc_m, unit_type="LENGTHUNIT")
+        ifcopenshell.api.unit.assign_unit(ifc_m, units=[metre])
+        door_m = ifc_m.createIfcDoor(OverallWidth=0.8)
+        run(
+            "Metre project fails lower bound 0.9 for 0.8m door",
+            facet=Attribute(name="OverallWidth", value=min_width),
+            inst=door_m,
+            expected=False,
+        )
+        run(
+            "Metre project passes exact match 0.8 for 0.8m door",
+            facet=Attribute(name="OverallWidth", value="0.8"),
+            inst=door_m,
+            expected=True,
+        )
+
+        # Imperial feet project (3 ft = 0.9144 m)
+        ifc_ft = ifcopenshell.file()
+        ifc_ft.createIfcProject()
+        foot = ifcopenshell.api.unit.add_conversion_based_unit(ifc_ft, name="foot")
+        ifcopenshell.api.unit.assign_unit(ifc_ft, units=[foot])
+        door_ft = ifc_ft.createIfcDoor(OverallWidth=3.0)
+        run(
+            "Imperial foot project passes >= 0.9 for 3 ft door",
+            facet=Attribute(name="OverallWidth", value=min_width),
+            inst=door_ft,
+            expected=True,
+        )
+        run(
+            "Imperial foot project matches exact SI length",
+            facet=Attribute(name="OverallWidth", value="0.9144"),
+            inst=door_ft,
+            expected=True,
+        )
+        run(
+            "Imperial foot project fails >= 1.0 for 3 ft door",
+            facet=Attribute(name="OverallWidth", value=Restriction(options={"minInclusive": 1.0}, base="double")),
+            inst=door_ft,
+            expected=False,
+        )
+
+        # Imperial inch project (36 in = 0.9144 m)
+        ifc_in = ifcopenshell.file()
+        ifc_in.createIfcProject()
+        inch = ifcopenshell.api.unit.add_conversion_based_unit(ifc_in, name="inch")
+        ifcopenshell.api.unit.assign_unit(ifc_in, units=[inch])
+        door_in = ifc_in.createIfcDoor(OverallWidth=36.0)
+        run(
+            "Imperial inch project matches exact SI length",
+            facet=Attribute(name="OverallWidth", value="0.9144"),
+            inst=door_in,
+            expected=True,
+        )
+
+        # Custom/plural conversion-based unit name (e.g. Revit "FEET")
+        ifc_custom = ifcopenshell.file()
+        ifc_custom.createIfcProject()
+        si_metre = ifc_custom.createIfcSIUnit(UnitType="LENGTHUNIT", Name="METRE")
+        dims = ifc_custom.createIfcDimensionalExponents(1, 0, 0, 0, 0, 0, 0)
+        custom_feet = ifc_custom.createIfcConversionBasedUnit(
+            dims,
+            "LENGTHUNIT",
+            "FEET",
+            ifc_custom.createIfcMeasureWithUnit(ifc_custom.createIfcLengthMeasure(0.3048), si_metre),
+        )
+        ifcopenshell.api.unit.assign_unit(ifc_custom, units=[custom_feet])
+        door_custom = ifc_custom.createIfcDoor(OverallWidth=3.0)
+        run(
+            "Conversion-based unit with non-standard name converts via ConversionFactor",
+            facet=Attribute(name="OverallWidth", value="0.9144"),
+            inst=door_custom,
+            expected=True,
+        )
+
+    def test_measure_attribute_converts_other_unit_types(self):
+        # Area (mm2 -> m2), volume (mm3 -> m3), and angle (degree -> rad)
+        ifc = ifcopenshell.file()
+        ifc.createIfcProject()
+        mm2 = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="AREAUNIT", prefix="MILLI")
+        mm3 = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="VOLUMEUNIT", prefix="MILLI")
+        deg = ifcopenshell.api.unit.add_conversion_based_unit(ifc, name="degree")
+        gram = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="MASSUNIT")
+        metre = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT")
+        kn = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="FORCEUNIT", prefix="KILO")
+        kn_m = ifc.createIfcDerivedUnit(
+            [ifc.createIfcDerivedUnitElement(kn, 1), ifc.createIfcDerivedUnitElement(metre, 1)],
+            "TORQUEUNIT",
+        )
+        ifcopenshell.api.unit.assign_unit(ifc, units=[mm2, mm3, deg, gram, metre, kn_m])
+
+        area_qto = ifc.createIfcQuantityArea(Name="Area", AreaValue=2_000_000.0)
+        run(
+            "Area measure converts mm2 to m2",
+            facet=Attribute(name="AreaValue", value="2.0"),
+            inst=area_qto,
+            expected=True,
+        )
+
+        volume_qto = ifc.createIfcQuantityVolume(Name="Volume", VolumeValue=2_000_000_000.0)
+        run(
+            "Volume measure converts mm3 to m3",
+            facet=Attribute(name="VolumeValue", value="2.0"),
+            inst=volume_qto,
+            expected=True,
+        )
+
+        spot = ifc.createIfcLightSourceSpot(SpreadAngle=90.0)
+        run(
+            "Angle measure converts degrees to radians",
+            facet=Attribute(
+                name="SpreadAngle", value=Restriction(options={"minInclusive": 1.5, "maxInclusive": 1.6}, base="double")
+            ),
+            inst=spot,
+            expected=True,
+        )
+
+        # Mass uses kg (not g) as the IDS standard unit
+        weight_qto = ifc.createIfcQuantityWeight(Name="Weight", WeightValue=6000.0)
+        run(
+            "Mass measure converts grams to kilograms",
+            facet=Attribute(name="WeightValue", value="6.0"),
+            inst=weight_qto,
+            expected=True,
+        )
+
+        # Derived unit containing NEWTON (already kg-based, must not divide by 1000)
+        load = ifc.createIfcStructuralLoadSingleForce(MomentX=5.0)
+        run(
+            "Derived unit kN*m converts to N*m",
+            facet=Attribute(name="MomentX", value="5000.0"),
+            inst=load,
+            expected=True,
+        )
+
+        # Quantity with explicit per-instance Unit overrides project metre unit
+        mm = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT", prefix="MILLI")
+        length_qto = ifc.createIfcQuantityLength(Name="Width", LengthValue=800.0, Unit=mm)
+        run(
+            "PhysicalSimpleQuantity explicit Unit overrides project unit",
+            facet=Attribute(name="LengthValue", value="0.8"),
+            inst=length_qto,
+            expected=True,
+        )
+
+        # Imperial mass unit (pound -> kg: 10 lb = 4.54 kg)
+        ifc_lb = ifcopenshell.file()
+        ifc_lb.createIfcProject()
+        pound = ifcopenshell.api.unit.add_conversion_based_unit(ifc_lb, name="pound")
+        ifcopenshell.api.unit.assign_unit(ifc_lb, units=[pound])
+        weight_lb = ifc_lb.createIfcQuantityWeight(Name="Weight", WeightValue=10.0)
+        run(
+            "Imperial pound mass converts to kilograms",
+            facet=Attribute(name="WeightValue", value="4.54"),
+            inst=weight_lb,
+            expected=True,
+        )
+
+        # Imperial volume unit (cubic foot -> m3: 10 ft3 = 0.2831684671168849 m3)
+        ifc_ft3 = ifcopenshell.file()
+        ifc_ft3.createIfcProject()
+        cubic_foot = ifcopenshell.api.unit.add_conversion_based_unit(ifc_ft3, name="cubic foot")
+        ifcopenshell.api.unit.assign_unit(ifc_ft3, units=[cubic_foot])
+        volume_ft3 = ifc_ft3.createIfcQuantityVolume(Name="Volume", VolumeValue=10.0)
+        run(
+            "Imperial cubic foot volume converts to cubic metres",
+            facet=Attribute(name="VolumeValue", value="0.2831684671168849"),
+            inst=volume_ft3,
+            expected=True,
+        )
+
+        # Derived unit containing GRAM (g/cm3 -> kg/m3: 2.4 g/cm3 = 2400 kg/m3)
+        ifc23 = ifcopenshell.file(schema="IFC2X3")
+        ifc23.createIfcProject()
+        g_unit = ifc23.createIfcSIUnit(UnitType="MASSUNIT", Name="GRAM")
+        cm_unit = ifc23.createIfcSIUnit(UnitType="LENGTHUNIT", Prefix="CENTI", Name="METRE")
+        g_per_cm3 = ifc23.createIfcDerivedUnit(
+            [ifc23.createIfcDerivedUnitElement(g_unit, 1), ifc23.createIfcDerivedUnitElement(cm_unit, -3)],
+            "MASSDENSITYUNIT",
+        )
+        ifcopenshell.api.unit.assign_unit(ifc23, units=[g_per_cm3])
+        mat_props = ifc23.createIfcGeneralMaterialProperties(MassDensity=2.4)
+        run(
+            "Derived unit with GRAM converts g/cm3 to kg/m3",
+            facet=Attribute(name="MassDensity", value="2400.0"),
+            inst=mat_props,
+            expected=True,
+        )
+
+    def test_measure_attribute_unit_conversion_edge_cases(self):
+        # File without IfcProject does not crash and compares raw value
+        ifc_no_proj = ifcopenshell.file()
+        door = ifc_no_proj.createIfcDoor(OverallWidth=0.8)
+        run(
+            "No IfcProject compares raw measure value",
+            facet=Attribute(name="OverallWidth", value="0.8"),
+            inst=door,
+            expected=True,
+        )
+
+        # IfcProject without UnitsInContext does not crash
+        ifc_no_units = ifcopenshell.file()
+        ifc_no_units.createIfcProject()
+        door_no_units = ifc_no_units.createIfcDoor(OverallWidth=0.8)
+        run(
+            "IfcProject without UnitsInContext compares raw measure value",
+            facet=Attribute(name="OverallWidth", value="0.8"),
+            inst=door_no_units,
+            expected=True,
+        )
+
+        # Non-measure numeric attributes and simple_type attributes are not converted
+        ifc_mm = ifcopenshell.file()
+        ifc_mm.createIfcProject()
+        mm = ifcopenshell.api.unit.add_si_unit(ifc_mm, unit_type="LENGTHUNIT", prefix="MILLI")
+        ifcopenshell.api.unit.assign_unit(ifc_mm, units=[mm])
+        run(
+            "Integer attribute is not converted",
+            facet=Attribute(name="NumberOfRisers", value="10"),
+            inst=ifc_mm.createIfcStairFlight(NumberOfRisers=10),
+            expected=True,
+        )
+        run(
+            "Plain IfcReal attribute is not converted",
+            facet=Attribute(name="RefractionIndex", value="1.5"),
+            inst=ifc_mm.createIfcSurfaceStyleRefraction(RefractionIndex=1.5),
+            expected=True,
+        )
+        run(
+            "Primitive simple_type attribute does not crash",
+            facet=Attribute(name="Exponent", value="2"),
+            inst=ifc_mm.createIfcDerivedUnitElement(Unit=mm, Exponent=2),
+            expected=True,
+        )
+        run(
+            "Dimensionless IfcRatioMeasure attribute is not converted",
+            facet=Attribute(name="Factor", value="0.5"),
+            inst=ifc_mm.createIfcRelAssignsToGroupByFactor(Factor=0.5),
+            expected=True,
+        )
+        run(
+            "Dimensionless IfcNormalisedRatioMeasure attribute is not converted",
+            facet=Attribute(name="Red", value="0.5"),
+            inst=ifc_mm.createIfcColourRgb(Red=0.5, Green=0.5, Blue=0.5),
+            expected=True,
+        )
+
+        # Restriction attribute name with empty + measure attributes stays aligned
+        door_empty_name = ifc_mm.createIfcDoor(Name=None, OverallWidth=800.0)
+        name_restriction = Restriction(options={"enumeration": ["Name", "OverallWidth"]})
+        run(
+            "Attribute name restriction keeps names aligned after filtering empty values",
+            facet=Attribute(name=name_restriction, value="0.8"),
+            inst=door_empty_name,
+            expected=True,
+        )
+
+        # IFC4X3 IfcNumericMeasure is not converted by USERDEFINED project unit,
+        # but honours an explicit per-instance Unit on IfcQuantityNumber.
+        ifc43 = ifcopenshell.file(schema="IFC4X3_ADD2")
+        ifc43.createIfcProject()
+        mm43 = ifcopenshell.api.unit.add_si_unit(ifc43, unit_type="LENGTHUNIT", prefix="MILLI")
+        user_derived = ifc43.createIfcDerivedUnit([ifc43.createIfcDerivedUnitElement(mm43, 1)], "USERDEFINED", "CUSTOM")
+        ifcopenshell.api.unit.assign_unit(ifc43, units=[mm43, user_derived])
+        num_qto = ifc43.createIfcQuantityNumber(Name="Count", NumberValue=42.0)
+        run(
+            "IfcNumericMeasure is not converted by USERDEFINED project unit",
+            facet=Attribute(name="NumberValue", value="42.0"),
+            inst=num_qto,
+            expected=True,
+        )
+        num_qto_with_unit = ifc43.createIfcQuantityNumber(Name="CustomLen", NumberValue=800.0, Unit=mm43)
+        run(
+            "IfcQuantityNumber with explicit Unit converts using that unit",
+            facet=Attribute(name="NumberValue", value="0.8"),
+            inst=num_qto_with_unit,
+            expected=True,
+        )
+
 
 class TestClassification:
     def test_creating_a_classification_facet(self):
