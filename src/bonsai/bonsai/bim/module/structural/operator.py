@@ -1668,6 +1668,11 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
     load_group: bpy.props.EnumProperty(name="Load Case", items=get_edit_load_groups, options={"SKIP_SAVE"})
     initial_load_group: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     new_load_case_name: bpy.props.StringProperty(name="New Load Case", default="Load Case")
+    remove: bpy.props.BoolProperty(
+        name="Remove This Applied Load",
+        description="Remove the applied load instead of editing it. Its load definition is kept",
+        options={"SKIP_SAVE"},
+    )
 
     def get_load(self) -> ifcopenshell.entity_instance:
         ifc_file = tool.Ifc.get()
@@ -1716,6 +1721,11 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
         load = self.get_load()
         category = get_load_category(load)
         layout = self.layout
+        if self.activity:
+            layout.prop(self, "remove")
+            if self.remove:
+                layout.label(text=f"{load.Name or 'Unnamed'} stays in the Load Definitions", icon="INFO")
+                return
         if self.get_movable_activities():
             layout.prop(self, "load_group")
             if self.load_group == "0":
@@ -1739,6 +1749,8 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
 
     def _execute(self, context):
         ShaderInfo.preview = {}  # The edit below refreshes the shown loads.
+        if self.activity and self.remove:
+            return self.remove_activity()
         load = self.get_load()
         if not (category := get_load_category(load)):
             return self.edit_in_loads_panel(load)  # Run without its dialog, as from a script.
@@ -1757,6 +1769,17 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
                 self.move_activity(ifc_file, activity, target)
         if tool.Structural.get_structural_props().is_editing_loads:
             bpy.ops.bim.load_structural_loads()
+        return {"FINISHED"}
+
+    def remove_activity(self) -> set[str]:
+        ifcopenshell.api.structural.remove_structural_activity(
+            tool.Ifc.get(), activity=tool.Ifc.get().by_id(self.activity)
+        )
+        props = tool.Structural.get_structural_props()
+        if props.active_load_group_id and props.load_group_editing_type == "ACTIVITY":
+            bpy.ops.bim.enable_editing_structural_load_group_activities(load_group=props.active_load_group_id)
+        if props.is_editing_loads:
+            bpy.ops.bim.load_structural_loads()  # Its load is used once less.
         return {"FINISHED"}
 
     def get_movable_activities(self) -> list[ifcopenshell.entity_instance]:
