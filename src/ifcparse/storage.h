@@ -342,6 +342,15 @@ namespace ifcopenshell {
                 base_.reserve(size);
             }
 
+            // Moves the records of another index to the end of this one. Both
+            // are still bulk loading: nothing sorted, no delta.
+            void append(inverse_index&& other) {
+                base_.insert(base_.end(), other.base_.begin(), other.base_.end());
+                other.base_.clear();
+                sorted_ = false;
+                invalidate_materialized();
+            }
+
             void add(uint32_t referenced_id, uint32_t source_id, uint16_t source_entity, int attribute_index) {
                 const inverse_record record{referenced_id, source_id, source_entity, (int16_t)attribute_index};
                 if (sorted_) {
