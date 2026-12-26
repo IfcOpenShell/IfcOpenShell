@@ -1003,3 +1003,31 @@ TEST_CASE("IfcGeom vertex rebase keeps vertices, offset and placement in file un
     REQUIRE(translation_of(rebased).isApprox(Eigen::Vector3d(1000.0, 2000.0, 0.0) + original_centre, 1e-9));
     REQUIRE(world_first_vertex(rebased).isApprox(world_first_vertex(original), 1e-9));
 }
+
+TEST_CASE("IfcRightCircularCone is converted", "[ifcgeom][csg]") {
+    hierarchy_helper<IfcSchema> file;
+    file.addProject(); // in millimeters
+    auto cone = file.create<IfcSchema::IfcRightCircularCone>();
+    cone.setPosition(file.addPlacement3d(1000., 2000., 3000.));
+    cone.setHeight(1200.);
+    cone.setBottomRadius(500.);
+
+    ifcopenshell::geom::settings settings;
+    ifcopenshell::logger log;
+    ifcopenshell::geom::converter converter(
+        ifcopenshell::geom::kernels::construct(&file, "opencascade", settings, log), &file, settings, log);
+    const auto results = converter.convert(cone);
+    REQUIRE(results.size() == 1);
+
+    // 1/3 pi r^2 h, and pi r (r + l) with the slant l = 1300.
+    const double pi = 3.14159265358979323846;
+    const auto shape = results.front().shape();
+    CHECK(shape->volume().to_double() == Catch::Approx(pi * 0.5 * 0.5 * 1.2 / 3.).epsilon(1.e-6));
+    CHECK(shape->area().to_double() == Catch::Approx(pi * 0.5 * (0.5 + 1.3)).epsilon(1.e-6));
+
+    auto flat = file.create<IfcSchema::IfcRightCircularCone>();
+    flat.setPosition(file.addPlacement3d());
+    flat.setHeight(0.);
+    flat.setBottomRadius(500.);
+    CHECK(converter.convert(flat).empty());
+}

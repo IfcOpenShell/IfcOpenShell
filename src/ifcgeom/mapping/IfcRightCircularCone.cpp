@@ -21,20 +21,35 @@
 #define mapping POSTFIX_SCHEMA(mapping)
 using namespace ifcopenshell::geom;
 
-taxonomy::ptr mapping::map_impl(const IfcSchema::IfcRightCircularCone&) {
-	// @todo
-	return nullptr;
-	/*
+#include "../profile_helper.h"
+
+taxonomy::ptr mapping::map_impl(const IfcSchema::IfcRightCircularCone& inst) {
 	const double r = inst.BottomRadius() * length_unit_;
 	const double h = inst.Height() * length_unit_;
+	const double eps = settings_.get<settings::Precision>().get();
+	if (r < eps || h < eps) {
+		logger_.error("GEO", 417, "Radius or height is not positive:", inst);
+		return nullptr;
+	}
 
-	BRepPrimAPI_MakeCone builder(r, 0., h);
-	gp_Trsf trsf;
-	ifcopenshell::geom::Kernel::convert(inst.Position(),trsf);
+	// Half of the cone's section through its axis, revolved about that axis.
+	const auto center = taxonomy::make<taxonomy::point3>(0., 0., 0.);
+	auto loop = polygon_from_points({
+		center,
+		taxonomy::make<taxonomy::point3>(r, 0., 0.),
+		taxonomy::make<taxonomy::point3>(0., 0., h),
+		center
+	});
+	loop->external = true;
 
-	// IfcCsgPrimitive3D.Position has unit scale factor
-	shape = builder.Solid().Moved(trsf);
+	auto face = taxonomy::make<taxonomy::face>();
+	face->children = { loop };
 
-	return true;
-	*/
+	return taxonomy::make<taxonomy::revolve>(
+		taxonomy::cast<taxonomy::matrix4>(map(inst.Position())),
+		face,
+		center,
+		taxonomy::make<taxonomy::direction3>(0., 0., 1.),
+		std::nullopt
+	);
 }
