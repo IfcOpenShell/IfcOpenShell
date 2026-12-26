@@ -26,7 +26,8 @@ Issues = "https://github.com/IfcOpenShell/IfcOpenShell/issues"
 [dependency-groups]
 # Test tooling for `make test-*` (pytest runs inside Blender for tool/bim).
 dev = [
-  "pytest",
+  # Keep `pytest*` in sync with `scripts/setup_pytest.py` and `bundled-wheels/pyproject.toml`.
+  "pytest>=9.2.0",
   "pytest-blender",
   "pytest-bdd>=9.0.1",
   "fake-bpy-module-latest",

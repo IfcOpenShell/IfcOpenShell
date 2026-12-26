@@ -32,8 +32,8 @@ subprocess.check_call([py_exec, "-m", "ensurepip", "--user"])
 subprocess.check_call([py_exec, "-m", "pip", "install", "--upgrade", "pip"])
 
 sys_paths = [p for p in sys.path if "site-packages" in p and p.startswith(base_python_path)]
-# Keep the pytest cap in sync with the dev group in pyproject.toml:
-dependencies = ["pytest", "pytest-bdd>=9.0.1", "pytest-blender"]
+# Keep in sync with the dev group in pyproject.toml and bundled-wheels/pyproject.toml.
+dependencies = ["pytest>=9.2.0", "pytest-bdd>=9.0.1", "pytest-blender"]
 
 if sys_paths:
     print("Detected installation directory:", sys_paths[-1])
