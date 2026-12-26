@@ -40,6 +40,41 @@
 #include <optional>
 
 namespace {
+	// A subtraction that hands the first operand back untouched although a
+	// tool reaches into it is not a failure in OpenCASCADE's terms: the result
+	// is valid and manifold, so the fuzziness ladder would stop here. Tools
+	// coincident with the operand's faces to within the fuzziness produce
+	// exactly this (#380, #394). Tools that only touch the operand are left
+	// alone, an unchanged volume is the correct result for them.
+	bool subtraction_removed_nothing(const TopoDS_Shape& a, const NCollection_List<TopoDS_Shape>& b, const TopoDS_Shape& r, double tol) {
+		Bnd_Box box_a;
+		BRepBndLib::AddOptimal(a, box_a, false, false);
+		if (box_a.IsVoid()) {
+			return false;
+		}
+		double a_min[3], a_max[3];
+		box_a.Get(a_min[0], a_min[1], a_min[2], a_max[0], a_max[1], a_max[2]);
+		bool reaches_inside = false;
+		for (NCollection_List<TopoDS_Shape>::Iterator it(b); it.More() && !reaches_inside; it.Next()) {
+			Bnd_Box box_b;
+			BRepBndLib::AddOptimal(it.Value(), box_b, false, false);
+			if (box_b.IsVoid()) {
+				continue;
+			}
+			double b_min[3], b_max[3];
+			box_b.Get(b_min[0], b_min[1], b_min[2], b_max[0], b_max[1], b_max[2]);
+			reaches_inside = true;
+			for (int i = 0; i < 3; ++i) {
+				reaches_inside = reaches_inside && std::min(a_max[i], b_max[i]) - std::max(a_min[i], b_min[i]) > tol;
+			}
+		}
+		if (!reaches_inside) {
+			return false;
+		}
+		const double va = ifcopenshell::geom::util::shape_volume(a);
+		return va > 0. && std::fabs(va - ifcopenshell::geom::util::shape_volume(r)) <= va * 1.e-9;
+	}
+
 	// A degenerate or nearly planar solid can make AddOBB fall back to an
 	// axis-aligned box. Retain the polygonal shell test in native coordinates:
 	// use the support plane of the face with the largest vertex bounding box.
@@ -1393,7 +1428,10 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 					int result_n_faces = count(r, TopAbs_FACE);
 					int first_op_n_faces = count(a, TopAbs_FACE);
 
-					if (op == BOPAlgo_CUT && has_open_shells && all_faces_included_in_result && result_n_faces > first_op_n_faces) {
+					if (op == BOPAlgo_CUT && subtraction_removed_nothing(a, b, r, settings.precision)) {
+						success = false;
+						settings.log().notice("GEO", 144, "Boolean subtraction left the first operand unchanged while a tool reaches into it");
+					} else if (op == BOPAlgo_CUT && has_open_shells && all_faces_included_in_result && result_n_faces > first_op_n_faces) {
 						success = false;
 						settings.log().notice("GEO", 149, "Boolean result discarded because subtractions results in only the addition of faces");
 					} else {
