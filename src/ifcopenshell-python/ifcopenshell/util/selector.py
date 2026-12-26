@@ -1078,10 +1078,10 @@ class FacetTransformer(lark.Transformer):
             references = ifcopenshell.util.classification.get_references(element)
             result = False if references else None
             for reference in references:
-                if self.compare(reference.Name, comparison, value):
+                if self.compare(reference.Name, "=", value):
                     result = True
                 if self.compare(
-                    getattr(reference, "Identification", getattr(reference, "ItemReference", None)), comparison, value
+                    getattr(reference, "Identification", getattr(reference, "ItemReference", None)), "=", value
                 ):
                     result = True
             if result is not None:
