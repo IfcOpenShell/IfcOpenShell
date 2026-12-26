@@ -276,6 +276,67 @@ class TestStructuralAnalysisModelsIFC2X3(NewFile):
         assert model.Name == "Frame"
 
 
+class TestBoundaryConditionsIFC2X3(NewFile):
+    # IFC2X3 gives each stiffness as a plain number, not a choice of a boolean or a measure.
+    def setup_project(self) -> None:
+        tool.Project.get_project_props().export_schema = "IFC2X3"
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.add_structural_analysis_model()
+        (model,) = tool.Ifc.get().by_type("IfcStructuralAnalysisModel")
+        bpy.ops.bim.set_current_structural_analysis_model(structural_analysis_model=model.id())
+
+    def set_values(self, attributes) -> None:
+        attributes["LinearStiffnessX"].float_value = -1.0
+        attributes["LinearStiffnessZ"].float_value = 5000.0
+        attributes["RotationalStiffnessX"].is_null = True
+
+    def test_editing_a_connection_condition(self):
+        self.setup_project()
+        tool.Structural.get_structural_props().structural_item_class = "IfcStructuralPointConnection"
+        bpy.ops.bim.add_structural_item()
+        connection = tool.Ifc.get_entity(bpy.context.active_object)
+        bpy.ops.bim.add_structural_boundary_condition(connection=connection.id())
+        condition = connection.AppliedCondition
+        bpy.ops.bim.enable_editing_structural_boundary_condition(boundary_condition=condition.id())
+        props = tool.Structural.get_object_structural_props(bpy.context.active_object)
+        assert props.boundary_condition_attributes["LinearStiffnessX"].enum_value == "IfcLinearStiffnessMeasure"
+        self.set_values(props.boundary_condition_attributes)
+        bpy.ops.bim.edit_structural_boundary_condition(connection=connection.id())
+        assert condition.LinearStiffnessX == -1.0
+        assert condition.LinearStiffnessZ == 5000.0
+        assert condition.RotationalStiffnessX is None
+
+    def test_editing_in_the_boundary_conditions_panel(self):
+        self.setup_project()
+        assert ui.BIM_PT_boundary_conditions.poll(bpy.context)
+        bpy.ops.bim.load_boundary_conditions()
+        bpy.ops.bim.add_boundary_condition(ifc_class="IfcBoundaryNodeCondition")
+        (condition,) = tool.Ifc.get().by_type("IfcBoundaryNodeCondition")
+        props = tool.Structural.get_structural_props()
+        assert props.active_boundary_condition_id == condition.id()
+        self.set_values(props.boundary_condition_attributes)
+        bpy.ops.bim.edit_boundary_condition()
+        assert condition.LinearStiffnessX == -1.0
+        assert condition.LinearStiffnessZ == 5000.0
+        assert condition.RotationalStiffnessX is None
+
+    def test_minus_one_is_shown_as_rigid(self):
+        # IFC2X3 has no boolean for a rigid stiffness: -1 stands for it, which the panel says.
+        self.setup_project()
+        bpy.ops.bim.load_boundary_conditions()
+        bpy.ops.bim.add_boundary_condition(ifc_class="IfcBoundaryNodeCondition")
+        props = tool.Structural.get_structural_props()
+        layout = mock.MagicMock()
+        ui.draw_boundary_condition_editable_ui(layout, props)
+        assert "A stiffness of -1 means rigid" in [c.kwargs.get("text") for c in layout.label.call_args_list]
+        layout = mock.MagicMock()
+        values = [{"name": "LinearStiffnessX", "value": -1.0, "is_bool": False}]
+        values.append({"name": "LinearStiffnessZ", "value": 5000.0, "is_bool": False})
+        ui.draw_boundary_condition_read_only_ui(layout, {"attributes": values})
+        labels = [c.kwargs.get("text") for c in layout.split.return_value.row.return_value.label.call_args_list]
+        assert labels == ["Rigid (-1)", "5000.0"]
+
+
 class TestToggleStructuralItems(NewFile):
     def add_member(self) -> bpy.types.Object:
         bpy.ops.bim.create_project()
