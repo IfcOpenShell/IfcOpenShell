@@ -141,6 +141,56 @@ class TestPolygonalFaceSetToFacetedBrep(test.bootstrap.IFC4):
         with pytest.raises(ValueError, match="outside CoordList range"):
             polygonal_face_set_to_faceted_brep(face_set)
 
+    def test_triangulated_face_set_resolves_pn_index(self):
+        # Two tetrahedra share one point list; PnIndex picks the second one.
+        tetrahedron = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+        shifted = tuple((x + 10.0, y, z) for x, y, z in tetrahedron)
+        triangles = [(1, 3, 2), (1, 2, 4), (2, 3, 4), (3, 1, 4)]
+        coords = self.file.create_entity("IfcCartesianPointList3D", CoordList=tetrahedron + shifted)
+        face_set = self.file.create_entity(
+            "IfcTriangulatedFaceSet", Coordinates=coords, CoordIndex=triangles, PnIndex=(5, 6, 7, 8)
+        )
+
+        brep = polygonal_face_set_to_faceted_brep(face_set)
+
+        loops = [[tuple(p.Coordinates) for p in f.Bounds[0].Bound.Polygon] for f in brep.Outer.CfsFaces]
+        assert loops == [[shifted[i - 1] for i in triangle] for triangle in triangles]
+
+    def test_polygonal_face_set_resolves_pn_index(self):
+        # Quad with a triangular hole; the point list is stored in reverse and PnIndex restores the order.
+        quad = ((0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 4.0, 0.0), (0.0, 4.0, 0.0))
+        hole = ((1.0, 1.0, 0.0), (3.0, 1.0, 0.0), (2.0, 3.0, 0.0))
+        coords = self.file.create_entity("IfcCartesianPointList3D", CoordList=(quad + hole)[::-1])
+        face = self.file.create_entity(
+            "IfcIndexedPolygonalFaceWithVoids", CoordIndex=(1, 2, 3, 4), InnerCoordIndices=[(5, 6, 7)]
+        )
+        face_set = self.file.create_entity(
+            "IfcPolygonalFaceSet", Coordinates=coords, Faces=[face], PnIndex=(7, 6, 5, 4, 3, 2, 1)
+        )
+
+        brep = polygonal_face_set_to_faceted_brep(face_set)
+
+        outer, inner = brep.Outer.CfsFaces[0].Bounds
+        assert tuple(tuple(p.Coordinates) for p in outer.Bound.Polygon) == quad
+        assert tuple(tuple(p.Coordinates) for p in inner.Bound.Polygon) == hole
+
+    def test_out_of_range_pn_index_raises_valueerror(self):
+        coords = self.file.create_entity(
+            "IfcCartesianPointList3D", CoordList=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+        )
+        # PnIndex 4 doesn't exist in a 3-vertex coord list.
+        face_set = self.file.create_entity(
+            "IfcTriangulatedFaceSet", Coordinates=coords, CoordIndex=[(1, 2, 3)], PnIndex=(1, 2, 4)
+        )
+        with pytest.raises(ValueError, match="outside CoordList range"):
+            polygonal_face_set_to_faceted_brep(face_set)
+        # CoordIndex 3 doesn't exist in a 2-entry PnIndex.
+        face_set = self.file.create_entity(
+            "IfcTriangulatedFaceSet", Coordinates=coords, CoordIndex=[(1, 2, 3)], PnIndex=(1, 2)
+        )
+        with pytest.raises(ValueError, match="outside PnIndex range"):
+            polygonal_face_set_to_faceted_brep(face_set)
+
 
 class TestRectangle(test.bootstrap.IFC4):
     def test_get_rectangle_coords(self):
