@@ -974,6 +974,9 @@ def format_length(
 
         # Create a fraction based on the rounded value and the precision
         frac = Fraction(nearest, precision)
+        if abs(frac) == 12:
+            feet += 1 if frac > 0 else -1
+            frac = Fraction(0)
 
         # If fraction is a whole number, format it accordingly
         if frac.denominator == 1:
