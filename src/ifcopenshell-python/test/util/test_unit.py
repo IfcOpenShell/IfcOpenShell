@@ -409,7 +409,7 @@ class TestGetUnitScaleMassUnit(test.bootstrap.IFC4):
         assert subject.get_unit_scale(kilogram, mass_unit="kg") == pytest.approx(1.0)
         assert subject.get_unit_scale(gram, mass_unit="kg") == pytest.approx(0.001)
         assert subject.get_unit_scale(tonne, mass_unit="kg") == pytest.approx(1000.0)
-        assert subject.get_unit_scale(pound, mass_unit="kg") == pytest.approx(0.454)
+        assert subject.get_unit_scale(pound, mass_unit="kg") == pytest.approx(0.45359237)
 
     def test_derived_units_with_mass_are_in_kilograms(self):
         ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
@@ -444,6 +444,26 @@ class TestGetUnitScaleMassUnit(test.bootstrap.IFC4):
         kip_per_foot = self.file.createIfcConversionBasedUnit(dimensions, "USERDEFINED", "kip/ft", factor)
         assert subject.get_unit_scale(kip_per_foot) == pytest.approx(14593.903)
         assert subject.get_unit_scale(kip_per_foot, mass_unit="kg") == pytest.approx(14593.903)
+
+    def test_conversion_based_unit_of_a_derived_unit_with_mass(self):
+        ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcProject")
+        kilogram = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="MASSUNIT", prefix="KILO")
+        metre = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT")
+        second = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="TIMEUNIT")
+        newton = self.file.createIfcDerivedUnit(
+            [
+                self.file.createIfcDerivedUnitElement(kilogram, 1),
+                self.file.createIfcDerivedUnitElement(metre, 1),
+                self.file.createIfcDerivedUnitElement(second, -2),
+            ],
+            "USERDEFINED",
+            "kg m/s2",
+        )
+        factor = self.file.createIfcMeasureWithUnit(self.file.createIfcReal(4448.22), newton)
+        dimensions = self.file.createIfcDimensionalExponents(1, 1, -2, 0, 0, 0, 0)
+        kip = self.file.createIfcConversionBasedUnit(dimensions, "FORCEUNIT", "kip", factor)
+        assert subject.get_unit_scale(kip) == pytest.approx(4448.22)
+        assert subject.get_unit_scale(kip, mass_unit="kg") == pytest.approx(4448.22)
 
 
 class TestGetProjectSiScale(test.bootstrap.IFC4):
@@ -498,6 +518,11 @@ class TestGetProjectSiScale(test.bootstrap.IFC4):
         assert subject.get_project_si_scale(self.file, "MASSDENSITYUNIT") == pytest.approx(
             subject.si_conversions["pound"] / subject.si_conversions["cubic foot"]
         )
+
+    def test_a_density_is_in_pounds_per_cubic_foot_in_a_us_survey_foot_project(self):
+        foot = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="US survey foot")
+        self.assign(foot)
+        assert subject.get_project_si_scale(self.file, "MASSDENSITYUNIT") == pytest.approx(16.018463)
 
     def test_an_assigned_density_unit_comes_before_the_fixed_one(self):
         millimetre, kilonewton = self.millimetres_and_kilonewtons()

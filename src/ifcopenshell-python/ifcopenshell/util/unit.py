@@ -187,6 +187,7 @@ named_dimensions: dict[str, DimensionalExponents] = {
 si_conversions = {
     "thou": 0.0000254,
     "inch": 0.0254,
+    "US survey foot": 1200 / 3937,
     "foot": 0.3048,
     "yard": 0.914,
     "mile": 1609,
@@ -210,7 +211,7 @@ si_conversions = {
     "gallon US": 0.003785,
     "degree": pi / 180,
     "ounce": 0.02835,
-    "pound": 0.454,
+    "pound": 0.45359237,
     "ton UK": 1016.0469088,
     "ton US": 907.18474,
     "tonne": 1000.0,
@@ -234,6 +235,7 @@ si_offsets = {
 imperial_types = {
     "thou": "LENGTHUNIT",
     "inch": "LENGTHUNIT",
+    "US survey foot": "LENGTHUNIT",  # Before "foot", for get_unit_name_universal().
     "foot": "LENGTHUNIT",
     "yard": "LENGTHUNIT",
     "mile": "LENGTHUNIT",
@@ -330,6 +332,7 @@ unit_symbols = {
     "pound-force per square inch": "psi",
     "thou": "th",
     "inch": "in",
+    "US survey foot": "ftUS",
     "foot": "ft",
     "yard": "yd",
     "mile": "mi",
@@ -853,7 +856,9 @@ def get_named_unit_scale(unit: ifcopenshell.entity_instance, mass_unit: Literal[
         scale *= conversion_factor.ValueComponent.wrappedValue
         unit = conversion_factor.UnitComponent
         if unit.is_a("IfcDerivedUnit"):
-            return scale * get_derived_unit_scale(unit, mass_unit=mass_unit)
+            # A unit defined through a derived unit (a kip as 4448.22 kg m/s2) is not a mass unit, so its value
+            # is in SI with mass in kilograms, whatever mass_unit says.
+            return scale * get_derived_unit_scale(unit, mass_unit="kg")
     if unit.is_a("IfcSIUnit"):
         prefix_multiplier = get_prefix_multiplier(unit.Prefix)
         # An SI prefix attaches to the base unit symbol, and the prefixed
@@ -1058,7 +1063,7 @@ def get_fixed_unit_components(
     if unit_type == "MASSDENSITYUNIT":
         length = get_project_unit(ifc_file, "LENGTHUNIT")
         name = (getattr(length, "Name", None) or "").lower() if length and length.is_a("IfcConversionBasedUnit") else ""
-        if imperial_types.get(name) == "LENGTHUNIT":
+        if any(n.lower() == name and t == "LENGTHUNIT" for n, t in imperial_types.items()):
             return {"MASSUNIT": ("CONVERSION", "pound"), "VOLUMEUNIT": ("CONVERSION", "cubic foot")}
         return {"MASSUNIT": ("SI", "KILO"), "VOLUMEUNIT": ("SI", None)}
     return {}
