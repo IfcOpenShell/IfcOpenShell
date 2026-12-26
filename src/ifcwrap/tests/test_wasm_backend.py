@@ -321,16 +321,19 @@ def test_math_llround_returns_bigint(tmp_path: Path) -> None:
     )
     subprocess.run([node, str(script)], check=True, capture_output=True, text=True)
 
+
 def test_schema_plugin_json_loading(tmp_path: Path) -> None:
-    node = shutil.which('node')
+    node = shutil.which("node")
     if node is None:
-        pytest.skip('Node is required')
-    (tmp_path / 'api.mjs').write_text(
-        _render_handle_classes(make_metadata()) + _render_module_factory(make_metadata())
-        + '\nfunction invoke_ifcopenshell_parse_schema_by_name(module, name) { return module.lookupSchema(name); }\n'
+        pytest.skip("Node is required")
+    (tmp_path / "api.mjs").write_text(
+        _render_handle_classes(make_metadata())
+        + _render_module_factory(make_metadata())
+        + "\nfunction invoke_ifcopenshell_parse_schema_by_name(module, name) { return module.lookupSchema(name); }\n"
     )
-    node_loader = (Path(__file__).parents[2] / 'ts/ifcopenshell-wasm/index.js').resolve().as_uri()
-    (tmp_path / 'test.mjs').write_text("""
+    node_loader = (Path(__file__).parents[2] / "ts/ifcopenshell-wasm/index.js").resolve().as_uri()
+    (tmp_path / "test.mjs").write_text(
+        """
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { createIfcOpenshellModule } from './api.mjs';
@@ -436,51 +439,67 @@ const nodeRuntime = await createIfcOpenshellModule(async () => nodeModule, undef
 });
 await nodeRuntime.loadPlugin('schema', 'ifc4');
 assert.equal(nodeModule.loads, 1);
-""".replace('NODE_LOADER', node_loader))
-    subprocess.run([node, str(tmp_path / 'test.mjs')], check=True, capture_output=True, text=True)
+""".replace("NODE_LOADER", node_loader)
+    )
+    subprocess.run([node, str(tmp_path / "test.mjs")], check=True, capture_output=True, text=True)
 
 
 def test_wasm_manifest_includes_schema_json(tmp_path: Path) -> None:
-    cmake = shutil.which('cmake')
+    cmake = shutil.which("cmake")
     if cmake is None:
-        pytest.skip('CMake is required')
-    output = tmp_path / 'plugins.json'
-    script = Path(__file__).parents[1] / 'wasm_plugins.cmake'
-    subprocess.run([
-        cmake, f'-DIFCOPENSHELL_WASM_PLUGINS_JSON={output}',
-        '-DIFCOPENSHELL_WASM_PLUGIN_ENTRIES=schema|ifc4|parse_ifc4||Ifc4.json@schema|legacy|parse_legacy|@mapping|ifc4|map_ifc4|schema:ifc4',
-        '-P', str(script),
-    ], check=True, capture_output=True, text=True)
+        pytest.skip("CMake is required")
+    output = tmp_path / "plugins.json"
+    script = Path(__file__).parents[1] / "wasm_plugins.cmake"
+    subprocess.run(
+        [
+            cmake,
+            f"-DIFCOPENSHELL_WASM_PLUGINS_JSON={output}",
+            "-DIFCOPENSHELL_WASM_PLUGIN_ENTRIES=schema|ifc4|parse_ifc4||Ifc4.json@schema|legacy|parse_legacy|@mapping|ifc4|map_ifc4|schema:ifc4",
+            "-P",
+            str(script),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     manifest = json.loads(output.read_text())
-    assert manifest['schema']['ifc4'] == {'wasm': 'plugins/parse_ifc4.wasm', 'json': 'plugins/Ifc4.json'}
-    assert manifest['schema']['legacy'] == {'wasm': 'plugins/parse_legacy.wasm'}
-    assert manifest['mapping']['ifc4']['depends'] == ['schema:ifc4']
+    assert manifest["schema"]["ifc4"] == {"wasm": "plugins/parse_ifc4.wasm", "json": "plugins/Ifc4.json"}
+    assert manifest["schema"]["legacy"] == {"wasm": "plugins/parse_legacy.wasm"}
+    assert manifest["mapping"]["ifc4"]["depends"] == ["schema:ifc4"]
 
 
 def test_npm_staging_carries_schema_json(tmp_path: Path) -> None:
-    node = shutil.which('node')
-    package = Path(__file__).parents[2] / 'ts/ifcopenshell-wasm'
+    node = shutil.which("node")
+    package = Path(__file__).parents[2] / "ts/ifcopenshell-wasm"
     if node is None:
-        pytest.skip('Node is required')
-    source = tmp_path / 'build'
-    (source / 'plugins').mkdir(parents=True)
-    for name in ('ifcopenshell_api.mjs', 'ifcopenshell_wasm.mjs', 'ifcopenshell_wasm.node.mjs'):
-        (source / name).write_text('export default {};')
-    (source / 'ifcopenshell_api.d.ts').write_text('export {};')
-    (source / 'ifcopenshell_wasm.wasm').write_bytes(b'wasm')
-    (source / 'plugins/schema.wasm').write_bytes(b'plugin')
-    (source / 'plugins/Ifc4.json').write_text('{"name":"IFC4"}')
-    manifest = {'schema': {'ifc4': {'wasm': 'plugins/schema.wasm', 'json': 'plugins/Ifc4.json'}}}
-    (source / 'ifcopenshell_plugins.json').write_text(json.dumps(manifest))
+        pytest.skip("Node is required")
+    source = tmp_path / "build"
+    (source / "plugins").mkdir(parents=True)
+    for name in ("ifcopenshell_api.mjs", "ifcopenshell_wasm.mjs", "ifcopenshell_wasm.node.mjs"):
+        (source / name).write_text("export default {};")
+    (source / "ifcopenshell_api.d.ts").write_text("export {};")
+    (source / "ifcopenshell_wasm.wasm").write_bytes(b"wasm")
+    (source / "plugins/schema.wasm").write_bytes(b"plugin")
+    (source / "plugins/Ifc4.json").write_text('{"name":"IFC4"}')
+    manifest = {"schema": {"ifc4": {"wasm": "plugins/schema.wasm", "json": "plugins/Ifc4.json"}}}
+    (source / "ifcopenshell_plugins.json").write_text(json.dumps(manifest))
     # Run a copy of the staging script in a temporary package; keep local assets intact.
-    script = tmp_path / 'package/scripts/stage.mjs'
+    script = tmp_path / "package/scripts/stage.mjs"
     script.parent.mkdir(parents=True)
     # Minification is independent of asset copying and manifest generation.
-    script.write_text((package / 'scripts/stage.mjs').read_text().replace(
-        "import { transform } from 'esbuild';", "const transform = async source => ({code: source});"))
-    subprocess.run([node, str(script)], env=os.environ | {'IFCOPENSHELL_WASM_DIR': str(source)},
-                   check=True, capture_output=True, text=True)
-    staged = tmp_path / 'package'
-    assert (staged / 'wasm/plugins/Ifc4.json').read_text() == '{"name":"IFC4"}'
-    assert 'json: new URL("./wasm/plugins/Ifc4.json"' in (staged / 'asset-manifest.js').read_text()
-    assert 'json: new URL("../../wasm/plugins/Ifc4.json"' in (staged / 'plugins/schema/ifc4.js').read_text()
+    script.write_text(
+        (package / "scripts/stage.mjs")
+        .read_text()
+        .replace("import { transform } from 'esbuild';", "const transform = async source => ({code: source});")
+    )
+    subprocess.run(
+        [node, str(script)],
+        env=os.environ | {"IFCOPENSHELL_WASM_DIR": str(source)},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    staged = tmp_path / "package"
+    assert (staged / "wasm/plugins/Ifc4.json").read_text() == '{"name":"IFC4"}'
+    assert 'json: new URL("./wasm/plugins/Ifc4.json"' in (staged / "asset-manifest.js").read_text()
+    assert 'json: new URL("../../wasm/plugins/Ifc4.json"' in (staged / "plugins/schema/ifc4.js").read_text()

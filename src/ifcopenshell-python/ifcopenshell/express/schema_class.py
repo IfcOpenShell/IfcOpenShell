@@ -177,8 +177,12 @@ class LateBoundJsonWriter:
         self.add(name, "enumeration", items=list(map(str, enum.values)))
 
     def entity(self, name, type):
-        self.add(name, "entity", abstract=bool(type.abstract),
-                 supertype=self.index(type.supertypes[0]) if type.supertypes else None)
+        self.add(
+            name,
+            "entity",
+            abstract=bool(type.abstract),
+            supertype=self.index(type.supertypes[0]) if type.supertypes else None,
+        )
 
     def select(self, name, type):
         self.add(name, "select", members=[self.index(v) for v in sorted(map(str, type.values))])
@@ -191,8 +195,15 @@ class LateBoundJsonWriter:
 
     def inverse_attributes(self, name, inv_attrs):
         self.by_name[str(name)]["inverse_attributes"] = [
-            dict(name=str(n), aggregation=str(a), lower=l, upper=u, entity=self.index(e),
-                 attribute_owner=self.index(owner), attribute_index=i)
+            dict(
+                name=str(n),
+                aggregation=str(a),
+                lower=l,
+                upper=u,
+                entity=self.index(e),
+                attribute_owner=self.index(owner),
+                attribute_index=i,
+            )
             for n, a, l, u, e, owner, i in inv_attrs
         ]
 
@@ -247,7 +258,9 @@ class LateBoundCodeWriter:
         self.names.sort(key=str.lower)
         schema_name = self.schema_name.upper()
         num_names = len(self.names)
-        self.statements.append("static declaration* %(schema_name)s_type_storage[%(num_names)d] = {nullptr};" % locals())
+        self.statements.append(
+            "static declaration* %(schema_name)s_type_storage[%(num_names)d] = {nullptr};" % locals()
+        )
         self.statements.append("declaration** %(schema_name)s_types = %(schema_name)s_type_storage;" % locals())
 
         # self.statements.append("{factory_placeholder}")
@@ -668,7 +681,9 @@ class SchemaClass(codegen.Base):
         x.finalize(can_be_instantiated_set)
 
         self.str = str(x)
-        self.file_name = "%s.json" % self.schema_name if code == LateBoundJsonWriter else "%s-schema.cpp" % self.schema_name
+        self.file_name = (
+            "%s.json" % self.schema_name if code == LateBoundJsonWriter else "%s-schema.cpp" % self.schema_name
+        )
         self.code = x
 
     def __repr__(self):
