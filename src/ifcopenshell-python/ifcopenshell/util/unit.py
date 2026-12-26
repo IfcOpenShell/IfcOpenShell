@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from fractions import Fraction
-from math import pi
+from math import pi, prod
 from typing import TYPE_CHECKING, Literal, Optional, TypeAlias, Union
 
 import ifcopenshell
@@ -187,6 +187,7 @@ named_dimensions: dict[str, DimensionalExponents] = {
 si_conversions = {
     "thou": 0.0000254,
     "inch": 0.0254,
+    "US survey foot": 1200 / 3937,
     "foot": 0.3048,
     "yard": 0.914,
     "mile": 1609,
@@ -210,7 +211,7 @@ si_conversions = {
     "gallon US": 0.003785,
     "degree": pi / 180,
     "ounce": 0.02835,
-    "pound": 0.454,
+    "pound": 0.45359237,
     "ton UK": 1016.0469088,
     "ton US": 907.18474,
     "tonne": 1000.0,
@@ -234,6 +235,7 @@ si_offsets = {
 imperial_types = {
     "thou": "LENGTHUNIT",
     "inch": "LENGTHUNIT",
+    "US survey foot": "LENGTHUNIT",  # Before "foot", for get_unit_name_universal().
     "foot": "LENGTHUNIT",
     "yard": "LENGTHUNIT",
     "mile": "LENGTHUNIT",
@@ -330,6 +332,7 @@ unit_symbols = {
     "pound-force per square inch": "psi",
     "thou": "th",
     "inch": "in",
+    "US survey foot": "ftUS",
     "foot": "ft",
     "yard": "yd",
     "mile": "mi",
@@ -835,14 +838,16 @@ def convert(value: float, from_prefix: Optional[str], from_unit: str, to_prefix:
     return value
 
 
-def get_named_unit_scale(unit: ifcopenshell.entity_instance) -> float:
+def get_named_unit_scale(unit: ifcopenshell.entity_instance, mass_unit: Literal["g", "kg"] = "g") -> float:
     """Get the scale factor to convert a value in a named unit to SI units.
 
     Supports IfcSIUnit and IfcConversionBasedUnit (including chains of
-    conversion-based units). Does not support IfcDerivedUnit -- see
-    :func:`get_derived_unit_scale` for that.
+    conversion-based units, and one defined in terms of an IfcDerivedUnit).
 
     :param unit: The IfcNamedUnit.
+    :param mass_unit: The unit mass is scaled to: "g", the gram, as the
+        IfcSIUnitName is GRAM, or "kg", the SI base unit, for values that go
+        on to a calculation in SI such as a structural analysis.
     :returns: The scale factor.
     """
     scale = 1.0
@@ -850,6 +855,10 @@ def get_named_unit_scale(unit: ifcopenshell.entity_instance) -> float:
         conversion_factor = unit.ConversionFactor
         scale *= conversion_factor.ValueComponent.wrappedValue
         unit = conversion_factor.UnitComponent
+        if unit.is_a("IfcDerivedUnit"):
+            # A unit defined through a derived unit (a kip as 4448.22 kg m/s2) is not a mass unit, so its value
+            # is in SI with mass in kilograms, whatever mass_unit says.
+            return scale * get_derived_unit_scale(unit, mass_unit="kg")
     if unit.is_a("IfcSIUnit"):
         prefix_multiplier = get_prefix_multiplier(unit.Prefix)
         # An SI prefix attaches to the base unit symbol, and the prefixed
@@ -869,34 +878,47 @@ def get_named_unit_scale(unit: ifcopenshell.entity_instance) -> float:
         if length_exponent > 0 and not any(other_exponents):
             prefix_multiplier **= length_exponent
         scale *= prefix_multiplier
+        if unit.Name == "GRAM" and mass_unit == "kg":
+            scale *= 0.001
     return scale
 
 
-def get_derived_unit_scale(unit: ifcopenshell.entity_instance) -> float:
+def get_derived_unit_scale(unit: ifcopenshell.entity_instance, mass_unit: Literal["g", "kg"] = "g") -> float:
     """Get the scale factor to convert a value in an IfcDerivedUnit to SI units.
 
     :param unit: The IfcDerivedUnit.
+    :param mass_unit: The unit mass is scaled to, see :func:`get_named_unit_scale`.
     :returns: The scale factor.
     """
     scale = 1.0
     for element in unit.Elements:
-        scale *= get_named_unit_scale(element.Unit) ** element.Exponent
+        scale *= get_named_unit_scale(element.Unit, mass_unit=mass_unit) ** element.Exponent
     return scale
 
 
-def get_unit_scale(unit: ifcopenshell.entity_instance) -> float:
+def get_unit_scale(unit: ifcopenshell.entity_instance, mass_unit: Literal["g", "kg"] = "g") -> float:
     """Get the scale factor to convert a value in `unit` to SI units.
 
     Dispatches to :func:`get_derived_unit_scale` for IfcDerivedUnit, or
     :func:`get_named_unit_scale` otherwise (IfcSIUnit / IfcConversionBasedUnit,
     including chains).
 
+    Example:
+
+    .. code:: python
+
+        get_unit_scale(kilogram)  # 1000.0, in grams
+        get_unit_scale(kilogram, mass_unit="kg")  # 1.0
+        get_unit_scale(kilogram_per_cubic_metre, mass_unit="kg")  # 1.0
+
     :param unit: The unit to get the scale factor for.
+    :param mass_unit: The unit mass is scaled to, "g" or "kg", see
+        :func:`get_named_unit_scale`.
     :returns: The scale factor.
     """
     if unit.is_a("IfcDerivedUnit"):
-        return get_derived_unit_scale(unit)
-    return get_named_unit_scale(unit)
+        return get_derived_unit_scale(unit, mass_unit=mass_unit)
+    return get_named_unit_scale(unit, mass_unit=mass_unit)
 
 
 def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUNIT") -> float:
@@ -932,6 +954,161 @@ def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUN
             continue
         unit_scale *= get_unit_scale(unit)
     return unit_scale
+
+
+# How each IfcDerivedUnitEnum type is composed from named unit types. Bonsai builds a derived unit out of the
+# project's own units by it, and get_project_si_scale reads a value of a kind to which a project assigns no unit by
+# it, so a file reads as Bonsai would have declared the unit. IFC itself does not say what such a value is in. Pairs
+# rather than a dict because some repeat a unit type (kN.m/m), mirroring add_structural_units. Section properties are
+# composed from length alone so they follow the project length unit (mm4, not m4); moduli are force per length
+# squared, not the project's PRESSUREUNIT. Some components are fixed whatever the project's units, see
+# get_fixed_unit_components. Dimensionless/logarithmic types (pH, sound levels, compound plane angle) are omitted.
+derived_unit_compositions: dict[str, tuple[tuple[str, int], ...]] = {
+    "ACCELERATIONUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -2)),
+    "ANGULARVELOCITYUNIT": (("PLANEANGLEUNIT", 1), ("TIMEUNIT", -1)),
+    "AREADENSITYUNIT": (("MASSUNIT", 1), ("AREAUNIT", -1)),
+    "CURVATUREUNIT": (("PLANEANGLEUNIT", 1), ("LENGTHUNIT", -1)),
+    "DYNAMICVISCOSITYUNIT": (("PRESSUREUNIT", 1), ("TIMEUNIT", 1)),
+    "HEATFLUXDENSITYUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1)),
+    "HEATINGVALUEUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1)),
+    "INTEGERCOUNTRATEUNIT": (("TIMEUNIT", -1),),
+    "IONCONCENTRATIONUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
+    "ISOTHERMALMOISTURECAPACITYUNIT": (("VOLUMEUNIT", 1), ("MASSUNIT", -1)),
+    "KINEMATICVISCOSITYUNIT": (("AREAUNIT", 1), ("TIMEUNIT", -1)),
+    "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
+    "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
+    "LINEARVELOCITYUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -1)),
+    "LUMINOUSINTENSITYDISTRIBUTIONUNIT": (("LUMINOUSINTENSITYUNIT", 1), ("LUMINOUSFLUXUNIT", -1)),
+    "MASSDENSITYUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
+    "MASSFLOWRATEUNIT": (("MASSUNIT", 1), ("TIMEUNIT", -1)),
+    "MASSPERLENGTHUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", -1)),
+    "MODULUSOFELASTICITYUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "MODULUSOFLINEARSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (
+        ("FORCEUNIT", 1),
+        ("LENGTHUNIT", 1),
+        ("LENGTHUNIT", -1),
+        ("PLANEANGLEUNIT", -1),
+    ),
+    "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
+    "MOISTUREDIFFUSIVITYUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
+    "MOLECULARWEIGHTUNIT": (("MASSUNIT", 1), ("AMOUNTOFSUBSTANCEUNIT", -1)),
+    "MOMENTOFINERTIAUNIT": (("LENGTHUNIT", 4),),
+    "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "ROTATIONALFREQUENCYUNIT": (("TIMEUNIT", -1),),
+    "ROTATIONALMASSUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", 2)),
+    "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("PLANEANGLEUNIT", -1)),
+    "SECTIONAREAINTEGRALUNIT": (("LENGTHUNIT", 5),),
+    "SECTIONMODULUSUNIT": (("LENGTHUNIT", 3),),
+    "SHEARMODULUSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    # IfcDerivedUnit WR1 forbids a lone element with exponent 1, so W and Pa are spelled out.
+    "SOUNDPOWERUNIT": (("ENERGYUNIT", 1), ("TIMEUNIT", -1)),
+    "SOUNDPRESSUREUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
+    "SPECIFICHEATCAPACITYUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "TEMPERATUREGRADIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("LENGTHUNIT", -1)),
+    "TEMPERATURERATEOFCHANGEUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("TIMEUNIT", -1)),
+    "THERMALADMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "THERMALCONDUCTANCEUNIT": (("POWERUNIT", 1), ("LENGTHUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "THERMALEXPANSIONCOEFFICIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", -1),),
+    "THERMALRESISTANCEUNIT": (("AREAUNIT", 1), ("THERMODYNAMICTEMPERATUREUNIT", 1), ("POWERUNIT", -1)),
+    "THERMALTRANSMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
+    "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
+    "VAPORPERMEABILITYUNIT": (
+        ("MASSUNIT", 1),
+        ("TIMEUNIT", -1),
+        ("LENGTHUNIT", -1),
+        ("PRESSUREUNIT", -1),
+    ),
+    "VOLUMETRICFLOWRATEUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
+    "WARPINGCONSTANTUNIT": (("LENGTHUNIT", 6),),
+    "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
+}
+
+
+# Named unit types a project may leave unassigned that are read as made of its length unit,
+# as a project in millimetres has areas in square millimetres unless it says otherwise. Any
+# other named unit type left unassigned is the SI unit.
+implied_named_units: dict[str, tuple[tuple[str, int], ...]] = {
+    "AREAUNIT": (("LENGTHUNIT", 2),),
+    "VOLUMEUNIT": (("LENGTHUNIT", 3),),
+}
+
+
+def get_fixed_unit_components(
+    ifc_file: ifcopenshell.file, unit_type: str
+) -> dict[str, tuple[Literal["SI", "CONVERSION"], Optional[str]]]:
+    """Get the components of a derived unit that do not follow the project's units, as Bonsai's structural units
+    write them: a rotational stiffness is per radian, as analysis programs and IFC's own measures give it, and a
+    density is in kg/m3, or in pounds per cubic foot (pcf) when the project's length unit is imperial, never kg/mm3.
+
+    :func:`get_project_si_scale` reads a value of one of these kinds to which the project assigns no unit in them,
+    and Bonsai builds the derived unit from them unless told otherwise.
+
+    Example:
+
+    .. code:: python
+
+        get_fixed_unit_components(ifc_file, "ROTATIONALSTIFFNESSUNIT")  # {"PLANEANGLEUNIT": ("SI", None)}
+        get_fixed_unit_components(ifc_file, "MASSDENSITYUNIT")  # {"MASSUNIT": ("SI", "KILO"), "VOLUMEUNIT": ...}
+
+    :param ifc_file: The IFC file.
+    :param unit_type: An IfcDerivedUnitEnum value.
+    :returns: By named unit type of a component, ``("SI", prefix)`` for the SI unit of that type with the prefix,
+        or ``("CONVERSION", name)`` for a conversion-based unit named as in :data:`si_conversions`. Empty for a
+        kind with no fixed component.
+    """
+    if unit_type in ("ROTATIONALSTIFFNESSUNIT", "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT"):
+        return {"PLANEANGLEUNIT": ("SI", None)}
+    if unit_type == "MASSDENSITYUNIT":
+        length = get_project_unit(ifc_file, "LENGTHUNIT")
+        name = (getattr(length, "Name", None) or "").lower() if length and length.is_a("IfcConversionBasedUnit") else ""
+        if any(n.lower() == name and t == "LENGTHUNIT" for n, t in imperial_types.items()):
+            return {"MASSUNIT": ("CONVERSION", "pound"), "VOLUMEUNIT": ("CONVERSION", "cubic foot")}
+        return {"MASSUNIT": ("SI", "KILO"), "VOLUMEUNIT": ("SI", None)}
+    return {}
+
+
+def get_project_si_scale(ifc_file: ifcopenshell.file, unit_type: str) -> float:
+    """Get the factor that takes a value of a kind of quantity, in the project's unit for it, to the SI system, with
+    mass in kilograms (``get_unit_scale(unit, mass_unit="kg")``).
+
+    The unit is the one the project assigns to `unit_type` by its UnitType; else, for a kind listed in
+    :data:`derived_unit_compositions` or :data:`implied_named_units`, the unit made of the project's units of other
+    kinds, each found the same way, except for the components :func:`get_fixed_unit_components` fixes; else the SI
+    unit. A file with no IfcProject is in SI. Unlike :func:`get_project_unit`, a unit assigned to another kind of the
+    same dimensions is not taken: a project that assigns a MODULUSOFELASTICITYUNIT and no PRESSUREUNIT has pressures
+    in pascals, however its moduli are given.
+
+    Example:
+
+    .. code:: python
+
+        # A project in millimetres and kilonewtons that assigns no PLANARFORCEUNIT
+        get_project_si_scale(ifc_file, "PLANARFORCEUNIT")  # 1e9: 1 kN/mm2 is 1e9 N/m2
+
+    :param ifc_file: The IFC file.
+    :param unit_type: An IfcUnitEnum or IfcDerivedUnitEnum value, such as "LENGTHUNIT" or "PLANARFORCEUNIT".
+    :returns: The scale factor.
+    """
+    projects = ifc_file.by_type("IfcProject")
+    assignment = projects[0].UnitsInContext if projects else None
+    for unit in (assignment.Units or ()) if assignment else ():
+        if getattr(unit, "UnitType", None) == unit_type:
+            return get_unit_scale(unit, mass_unit="kg")
+    composition = derived_unit_compositions.get(unit_type) or implied_named_units.get(unit_type, ())
+    fixed = get_fixed_unit_components(ifc_file, unit_type)
+
+    def scale(kind: str) -> float:
+        if kind not in fixed:
+            return get_project_si_scale(ifc_file, kind)
+        system, name = fixed[kind]
+        if system == "CONVERSION":
+            return si_conversions[name]
+        # In kilograms, so a kilogram scales by 1, not by the prefix's 1000.
+        return 1.0 if kind == "MASSUNIT" and name == "KILO" else get_prefix_multiplier(name)
+
+    return prod(scale(kind) ** power for kind, power in composition)
 
 
 def format_length(

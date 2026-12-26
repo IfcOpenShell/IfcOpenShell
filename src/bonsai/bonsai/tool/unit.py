@@ -362,71 +362,9 @@ class Unit(bonsai.core.tool.Unit):
             return name
 
     # How each IfcDerivedUnitEnum type is composed from named unit types, for building it out
-    # of the project's own units (see add_derived_unit). Pairs rather than a dict because some
-    # repeat a unit type (kN.m/m), mirroring add_structural_units. Section properties are
-    # composed from length alone so they follow the project length unit (mm4, not m4).
-    # Dimensionless/logarithmic types (pH, sound levels, compound plane angle) are omitted.
-    DERIVED_UNIT_COMPOSITIONS: dict[str, tuple[tuple[str, int], ...]] = {
-        "ACCELERATIONUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -2)),
-        "ANGULARVELOCITYUNIT": (("PLANEANGLEUNIT", 1), ("TIMEUNIT", -1)),
-        "AREADENSITYUNIT": (("MASSUNIT", 1), ("AREAUNIT", -1)),
-        "CURVATUREUNIT": (("PLANEANGLEUNIT", 1), ("LENGTHUNIT", -1)),
-        "DYNAMICVISCOSITYUNIT": (("PRESSUREUNIT", 1), ("TIMEUNIT", 1)),
-        "HEATFLUXDENSITYUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1)),
-        "HEATINGVALUEUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1)),
-        "INTEGERCOUNTRATEUNIT": (("TIMEUNIT", -1),),
-        "IONCONCENTRATIONUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
-        "ISOTHERMALMOISTURECAPACITYUNIT": (("VOLUMEUNIT", 1), ("MASSUNIT", -1)),
-        "KINEMATICVISCOSITYUNIT": (("AREAUNIT", 1), ("TIMEUNIT", -1)),
-        "LINEARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
-        "LINEARMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("LENGTHUNIT", -1)),
-        "LINEARSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -1)),
-        "LINEARVELOCITYUNIT": (("LENGTHUNIT", 1), ("TIMEUNIT", -1)),
-        "LUMINOUSINTENSITYDISTRIBUTIONUNIT": (("LUMINOUSINTENSITYUNIT", 1), ("LUMINOUSFLUXUNIT", -1)),
-        "MASSDENSITYUNIT": (("MASSUNIT", 1), ("VOLUMEUNIT", -1)),
-        "MASSFLOWRATEUNIT": (("MASSUNIT", 1), ("TIMEUNIT", -1)),
-        "MASSPERLENGTHUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", -1)),
-        "MODULUSOFELASTICITYUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "MODULUSOFLINEARSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT": (
-            ("FORCEUNIT", 1),
-            ("LENGTHUNIT", 1),
-            ("LENGTHUNIT", -1),
-            ("PLANEANGLEUNIT", -1),
-        ),
-        "MODULUSOFSUBGRADEREACTIONUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -3)),
-        "MOISTUREDIFFUSIVITYUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
-        "MOLECULARWEIGHTUNIT": (("MASSUNIT", 1), ("AMOUNTOFSUBSTANCEUNIT", -1)),
-        "MOMENTOFINERTIAUNIT": (("LENGTHUNIT", 4),),
-        "PLANARFORCEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "ROTATIONALFREQUENCYUNIT": (("TIMEUNIT", -1),),
-        "ROTATIONALMASSUNIT": (("MASSUNIT", 1), ("LENGTHUNIT", 2)),
-        "ROTATIONALSTIFFNESSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1), ("PLANEANGLEUNIT", -1)),
-        "SECTIONAREAINTEGRALUNIT": (("LENGTHUNIT", 5),),
-        "SECTIONMODULUSUNIT": (("LENGTHUNIT", 3),),
-        "SHEARMODULUSUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        # IfcDerivedUnit WR1 forbids a lone element with exponent 1, so W and Pa are spelled out.
-        "SOUNDPOWERUNIT": (("ENERGYUNIT", 1), ("TIMEUNIT", -1)),
-        "SOUNDPRESSUREUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", -2)),
-        "SPECIFICHEATCAPACITYUNIT": (("ENERGYUNIT", 1), ("MASSUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "TEMPERATUREGRADIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("LENGTHUNIT", -1)),
-        "TEMPERATURERATEOFCHANGEUNIT": (("THERMODYNAMICTEMPERATUREUNIT", 1), ("TIMEUNIT", -1)),
-        "THERMALADMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "THERMALCONDUCTANCEUNIT": (("POWERUNIT", 1), ("LENGTHUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "THERMALEXPANSIONCOEFFICIENTUNIT": (("THERMODYNAMICTEMPERATUREUNIT", -1),),
-        "THERMALRESISTANCEUNIT": (("AREAUNIT", 1), ("THERMODYNAMICTEMPERATUREUNIT", 1), ("POWERUNIT", -1)),
-        "THERMALTRANSMITTANCEUNIT": (("POWERUNIT", 1), ("AREAUNIT", -1), ("THERMODYNAMICTEMPERATUREUNIT", -1)),
-        "TORQUEUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 1)),
-        "VAPORPERMEABILITYUNIT": (
-            ("MASSUNIT", 1),
-            ("TIMEUNIT", -1),
-            ("LENGTHUNIT", -1),
-            ("PRESSUREUNIT", -1),
-        ),
-        "VOLUMETRICFLOWRATEUNIT": (("VOLUMEUNIT", 1), ("TIMEUNIT", -1)),
-        "WARPINGCONSTANTUNIT": (("LENGTHUNIT", 6),),
-        "WARPINGMOMENTUNIT": (("FORCEUNIT", 1), ("LENGTHUNIT", 2)),
-    }
+    # of the project's own units (see add_derived_unit). The same table reads a value of a kind
+    # the project assigns no unit (ifcopenshell.util.unit.get_project_si_scale).
+    DERIVED_UNIT_COMPOSITIONS = ifcopenshell.util.unit.derived_unit_compositions
 
     @classmethod
     def get_derived_unit_types(cls) -> list[str]:
@@ -489,12 +427,16 @@ class Unit(bonsai.core.tool.Unit):
         return list(dict.fromkeys(t for t, _ in cls.DERIVED_UNIT_COMPOSITIONS.get(unit_type, ())))
 
     @classmethod
-    def get_component_unit_choices(cls, unit_type: str) -> list[tuple[str, str, str]]:
+    def get_component_unit_choices(
+        cls, unit_type: str, derived_unit_type: Union[str, None] = None
+    ) -> list[tuple[str, str, str]]:
         """Choices for one component (a named `unit_type`, e.g. "FORCEUNIT") of a derived unit.
 
-        Identifiers: "0" for the project's unit (or a new SI unit if it has none), a STEP id for
-        a unit already in the file, "+SI:<prefix>" or "+CONV:<name>" for a unit not in the file
-        yet, created on demand by `resolve_unit_choice` -- so e.g. kip/in2 needs no setup.
+        Identifiers: "0" for the project's unit (or a new SI unit if it has none), or the unit
+        the `derived_unit_type` fixes for this component (radians for a rotational stiffness,
+        see ifcopenshell.util.unit.get_fixed_unit_components), a STEP id for a unit already in
+        the file, "+SI:<prefix>" or "+CONV:<name>" for a unit not in the file yet, created on
+        demand by `resolve_unit_choice` -- so e.g. kip/in2 needs no setup.
         """
         ifc_file = tool.Ifc.get()
         si_name = ifcopenshell.util.unit.si_type_names[unit_type]
@@ -504,8 +446,18 @@ class Unit(bonsai.core.tool.Unit):
                 si_name, "?"
             )
 
+        fixed = {}
+        if derived_unit_type:
+            fixed = ifcopenshell.util.unit.get_fixed_unit_components(ifc_file, derived_unit_type)
         project_unit = ifcopenshell.util.unit.get_project_unit(ifc_file, unit_type)
-        if project_unit and project_unit.is_a("IfcNamedUnit"):
+        if unit_type in fixed:
+            system, name = fixed[unit_type]
+            if system == "CONVERSION":
+                symbol = ifcopenshell.util.unit.unit_symbols.get(name, name)
+            else:
+                symbol = si_symbol(name)
+            choices = [("0", f"Default ({symbol})", f"A {derived_unit_type} takes this unit whatever the project's")]
+        elif project_unit and project_unit.is_a("IfcNamedUnit"):
             symbol = ifcopenshell.util.unit.get_unit_symbol(project_unit)
             choices = [("0", f"Default ({symbol})", "The project's unit")]
         else:
@@ -579,14 +531,31 @@ class Unit(bonsai.core.tool.Unit):
     ) -> ifcopenshell.entity_instance:
         """Create an IfcDerivedUnit of `unit_type` composed from the project's assigned units,
         e.g. MOMENTOFINERTIAUNIT becomes mm4 in a millimetre project and LINEARFORCEUNIT kN/m
-        with kN and m assigned. A component type the project has no unit for falls back to a
-        new, unassigned SI unit (kilogram for mass) so the result is always well defined.
+        with kN and m assigned. A component the unit type fixes is in that unit instead
+        (ifcopenshell.util.unit.get_fixed_unit_components): a rotational stiffness is per radian
+        and a density kg/m3, or pcf in an imperial project. A component type the project has no
+        unit for falls back to a new, unassigned SI unit (kilogram for mass) so the result is
+        always well defined.
 
         :param component_units: Units to use instead of the project's, by named unit type,
             e.g. {"FORCEUNIT": kip, "LENGTHUNIT": inch} for a kip/in2 modulus in a foot project.
         """
         ifc_file = tool.Ifc.get()
         components: dict[str, ifcopenshell.entity_instance] = dict(component_units or {})
+        fixed = ifcopenshell.util.unit.get_fixed_unit_components(ifc_file, unit_type)
+        for named_type, (system, name) in fixed.items():
+            if named_type in components:
+                continue
+            project_unit = ifcopenshell.util.unit.get_project_unit(ifc_file, named_type)
+            if system == "CONVERSION":
+                if project_unit and project_unit.is_a("IfcConversionBasedUnit") and project_unit.Name.lower() == name:
+                    components[named_type] = project_unit
+                else:
+                    components[named_type] = ifcopenshell.api.unit.add_conversion_based_unit(ifc_file, name=name)
+            elif project_unit and project_unit.is_a("IfcSIUnit") and project_unit.Prefix == name:
+                components[named_type] = project_unit
+            else:
+                components[named_type] = ifcopenshell.api.unit.add_si_unit(ifc_file, unit_type=named_type, prefix=name)
         elements: list[ifcopenshell.entity_instance] = []
         for named_type, exponent in cls.DERIVED_UNIT_COMPOSITIONS[unit_type]:
             if named_type not in components:

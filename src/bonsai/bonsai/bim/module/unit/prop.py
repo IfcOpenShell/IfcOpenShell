@@ -79,7 +79,7 @@ def derived_component_property(unit_type: str) -> EnumProperty:
             return [("0", "Default", "")]
         return [
             (cache_string(i), cache_string(label), cache_string(description))
-            for i, label, description in tool.Unit.get_component_unit_choices(unit_type)
+            for i, label, description in tool.Unit.get_component_unit_choices(unit_type, self.derived_unit_types)
         ]
 
     label = DERIVED_COMPONENT_LABELS[unit_type]
