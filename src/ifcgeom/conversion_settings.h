@@ -188,6 +188,12 @@ namespace ifcopenshell {
 				static constexpr bool defaultvalue = true;
 			};
 
+			struct EliminateSlivers : public SettingBase<EliminateSlivers, bool> {
+				static constexpr const char* const name = "eliminate-slivers";
+				static constexpr const char* const description = "Remove solids from a boolean subtraction result that are glued to a thicker solid along an edge and are thinner than ten times the precision. Such solids are always reported.";
+				static constexpr bool defaultvalue = false;
+			};
+
 			// These are the old IteratorSettings
 
 			struct WeldVertices : public SettingBase<WeldVertices, bool> {
@@ -962,6 +968,7 @@ using geometry_setting_types = std::tuple<
 			settings_detail::PrecisionFactor,
 			settings_detail::DebugBooleanOperations,
 			settings_detail::BooleanAttempt2d,
+			settings_detail::EliminateSlivers,
 			settings_detail::SurfaceColour,
 			settings_detail::WeldVertices,
 			settings_detail::UseWorldCoords,
@@ -1067,6 +1074,7 @@ using geometry_setting_types = std::tuple<
 			using PrecisionFactor = settings_detail::PrecisionFactor;
 			using DebugBooleanOperations = settings_detail::DebugBooleanOperations;
 			using BooleanAttempt2d = settings_detail::BooleanAttempt2d;
+			using EliminateSlivers = settings_detail::EliminateSlivers;
 			using SurfaceColour = settings_detail::SurfaceColour;
 			using WeldVertices = settings_detail::WeldVertices;
 			using UseWorldCoords = settings_detail::UseWorldCoords;
