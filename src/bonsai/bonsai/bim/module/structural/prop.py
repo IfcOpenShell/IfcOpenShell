@@ -450,6 +450,15 @@ class BIMStructuralProperties(PropertyGroup):
         min=0,
         update=update_loads_display,
     )
+    imperfection_scale: FloatProperty(
+        name="Imperfection Scale",
+        description=(
+            "How many times their size to draw the sway and bows a load combination is analysed to second order "
+            "with. Zero fits them automatically"
+        ),
+        min=0,
+        update=update_loads_display,
+    )
 
     if TYPE_CHECKING:
         structural_analysis_model_attributes: bpy.types.bpy_prop_collection_idprop[Attribute]
@@ -502,6 +511,7 @@ class BIMStructuralProperties(PropertyGroup):
         load_group_to_show: str
         force_display: str
         force_scale: float
+        imperfection_scale: float
         force_decimals: int
         angle_decimals: int
         arrow_thickness: float

@@ -204,6 +204,7 @@ class ShaderInfo:
         self.get_planar_loads()
         self.get_temperature_loads()
         self.tag_new_entries(None)
+        self.get_imperfections()
         if len(self.info) or len(self.text_info):
             self.is_empty = False
 
@@ -820,6 +821,143 @@ class ShaderInfo:
                 "dashed": dashed,
             }
         )
+
+    def add_polyline(self, points: list[np.ndarray], width: float, color: tuple) -> None:
+        """Add a solid line through points, as one drawing, width wide"""
+        position, coord, indices = [], [], []
+        for start, end in zip(points, points[1:]):
+            length = np.linalg.norm(end - start)
+            if not length:
+                continue
+            for axis in self.get_perpendicular_axes((end - start) / length):
+                n = len(position)
+                position += [start + width * axis, start - width * axis, end + width * axis, end - width * axis]
+                coord += [(1, 0, 0), (-1, 0, 0), (1, 0, 0), (-1, 0, 0)]
+                indices += [(n, n + 1, n + 2), (n + 1, n + 3, n + 2)]
+        if not position:
+            return
+        self.info.append(
+            {
+                "shader": self.shader.new("DASHED LINE"),
+                "args": {"position": position, "coord": coord},
+                "indices": indices,
+                # Never dashed, as no coord runs along it.
+                "uniforms": [["color", color], ["spacing", 1.0]],
+            }
+        )
+
+    def get_imperfections(self) -> None:
+        """Draw the structure as a load combination shown is analysed to second order: inclined by its sway and its
+        imperfection groups' curve members bowed, magnified by Imperfection Scale, else fitted to be seen.
+
+        Sway moves each point by the inclination times its height above the lowest support, or the lowest point
+        without supports. A bow moves the points of a member by BowRatio times its length times sin(pi t) along its
+        section axis, t the point's place along the line between its ends, which do not move."""
+        props = tool.Structural.get_structural_props()
+        if props.activity_type != "Action":
+            return
+        ifc_file = tool.Ifc.get()
+        try:
+            group = ifc_file.by_id(int(props.load_group_to_show))
+        except (ValueError, RuntimeError):
+            return
+        if not (imperfections := tool.Structural.get_imperfections(group)):
+            return
+        lean = np.array((*imperfections["sway"], 0.0))
+        bows: dict[ifcopenshell.entity_instance, list[tuple[float, int]]] = {}
+        for bow in imperfections["bows"]:
+            for member in bow["members"]:
+                bows.setdefault(member, []).append((bow["ratio"], bow["axis"]))
+        if not lean.any() and not bows:
+            return
+
+        # The items of the analysis models the combination loads, else of the one being edited, else all.
+        models = [m for m in ifc_file.by_type("IfcStructuralAnalysisModel") if group in (m.LoadedBy or ())]
+        if not models and (model := tool.Structural.get_current_structural_analysis_model()):
+            models = [model]
+        if models:
+            items = {i for m in models for i in ifcopenshell.util.structural.get_model_items(m)}
+        else:
+            items = set(ifc_file.by_type("IfcStructuralItem"))
+        meshes = {}
+        for item in sorted(items, key=lambda i: i.id()):
+            obj = tool.Ifc.get_object(item)
+            if isinstance(obj, bpy.types.Object) and obj.type == "MESH" and obj.data.vertices:
+                meshes[item] = (obj, [np.array(obj.matrix_world @ v.co) for v in obj.data.vertices])
+        points = [p for _, vertices in meshes.values() for p in vertices]
+        if not points:
+            return
+        supports = [
+            p
+            for item, (_, vertices) in meshes.items()
+            if item.is_a("IfcStructuralConnection") and item.AppliedCondition
+            for p in vertices
+        ]
+        base = min(p[2] for p in supports or points)
+
+        # Each member's lines, as points and how far each moves.
+        lines: list[tuple[bpy.types.Object, list[np.ndarray], list[np.ndarray]]] = []
+        for item, (obj, vertices) in meshes.items():
+            edges = [(vertices[a], vertices[b]) for a, b in (e.vertices for e in obj.data.edges)]
+            if item.is_a("IfcStructuralCurveMember") and item in bows:
+                rotation = self.get_curve_member_rotation(item)
+                if rotation is None:
+                    continue
+                x = rotation[:, 0]
+                # Section axis 1 along the local z, 2 = x cross 1, as the analysis has them.
+                axes = {1: rotation[:, 2], 2: np.cross(x, rotation[:, 2])}
+                start = min(vertices, key=lambda p: p @ x)
+                end = max(vertices, key=lambda p: p @ x)
+                length = np.linalg.norm(end - start)
+                if not length:
+                    continue
+                along = (end - start) / length
+
+                def move(p: np.ndarray) -> np.ndarray:
+                    t = min(max((p - start) @ along / length, 0.0), 1.0)
+                    bow = sum(ratio * length * axes[axis] for ratio, axis in bows[item])
+                    return lean * (p[2] - base) + bow * math.sin(math.pi * t)
+
+                for a, b in edges:
+                    line = [a + (b - a) * t for t in np.linspace(0.0, 1.0, 17)]
+                    lines.append((obj, line, [move(p) for p in line]))
+            elif lean.any() and (item.is_a("IfcStructuralCurveMember") or item.is_a("IfcStructuralSurfaceMember")):
+                # Sway keeps straight lines straight.
+                for a, b in edges:
+                    lines.append((obj, [a, b], [lean * (a[2] - base), lean * (b[2] - base)]))
+        largest = max((np.linalg.norm(m) for _, _, moves in lines for m in moves), default=0.0)
+        if not largest:
+            return
+        extent = float(np.max(np.ptp(np.array(points), axis=0)))
+        # Fitted, the largest move is drawn a twentieth of the structure's size.
+        scale = props.imperfection_scale or (0.05 * extent / largest if extent else 1.0)
+
+        color = (1.0, 0.45, 0.0, 2.0)  # Alpha 2, as the shader halves it.
+        width = 0.006
+        for obj, line, moves in lines:
+            self.tag_new_entries(obj)
+            self.add_polyline([p + m * scale for p, m in zip(line, moves)], width, color)
+        for item in bows:
+            if item not in meshes:
+                continue
+            obj, vertices = meshes[item]
+            self.tag_new_entries(obj)
+            middle = sum(vertices) / len(vertices)
+            label = ", ".join(f"Bow {self.get_ratio_label(r)} L, axis {a}" for r, a in bows[item])
+            self.text_info.append({"position": middle, "text": label, "color": color, "away": np.array((0, 0, 1.0))})
+        self.tag_new_entries(None)
+        top = max(points, key=lambda p: p[2])
+        sway = [f"{self.get_ratio_label(v)} {axis}" for v, axis in zip(lean, "xy") if v]
+        label = (f"Sway {', '.join(sway)}; " if sway else "") + f"imperfections drawn \u00d7{scale:.3g}"
+        self.text_info.append(
+            {"position": top + lean * (top[2] - base) * scale, "text": label, "color": color, "away": lean + (0, 0, 1)}
+        )
+
+    def get_ratio_label(self, ratio: float) -> str:
+        """A ratio as 1/n when it is one, as imperfections often are"""
+        if ratio and abs(1 / ratio - round(1 / ratio)) < 1e-6 * abs(1 / ratio):
+            return f"{'-' if ratio < 0 else ''}1/{abs(round(1 / ratio))}"
+        return f"{ratio:g}"
 
     def get_point_moment_args(self, moments: Iterable, location: np.ndarray, rotation: np.ndarray) -> None:
         """get the args to the point shader for the X, Y and Z moments at a point"""

@@ -956,6 +956,8 @@ class BIM_PT_show_structural_activities(Panel):
         row = self.layout.row(align=True)
         row.prop(self.props, "force_scale")
         row = self.layout.row(align=True)
+        row.prop(self.props, "imperfection_scale")
+        row = self.layout.row(align=True)
         row.prop(self.props, "force_decimals")
         row.prop(self.props, "angle_decimals")
         row = self.layout.row(align=True)
