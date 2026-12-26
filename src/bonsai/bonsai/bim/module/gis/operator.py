@@ -33,16 +33,13 @@ class BIM_OT_cityjson2ifc(Operator):
 
         props = tool.Gis.get_cityjson_props()
         city_model = cityjson.load(props.input, transform=False)
-        data = {
-            "file_destination": props.output,
-            "lod": props.lod,
-            "split": props.split_lod,
-        }
-        if props.name != "":
-            data["name_attribute"] = props.name
-
         converter = Cityjson2ifc()
-        converter.configuration(**data)
+        converter.configuration(
+            file_destination=props.output,
+            name_attribute=props.name or None,
+            split=props.split_lod,
+            lod=props.lod,
+        )
         converter.convert(city_model)
         if props.load_after_convert:
             bpy.ops.bim.load_project(filepath=props.output)
