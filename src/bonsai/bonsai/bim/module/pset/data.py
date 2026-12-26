@@ -45,6 +45,7 @@ def refresh():
     WorkSchedulePsetsData.is_loaded = False
     ZonePsetsData.is_loaded = False
     StructuralAnalysisModelPsetsData.is_loaded = False
+    StructuralLoadCombinationPsetsData.is_loaded = False
     AddEditCustomPropertiesData.is_loaded = False
     PsetsGeneralData.is_loaded = False
 
@@ -371,6 +372,22 @@ class StructuralAnalysisModelPsetsData(Data):
         cls.data = {
             "ifc_definition_id": ifc_definition_id,
             "psets": cls.psetqtos(tool.Ifc.get().by_id(ifc_definition_id), psets_only=True) if model else [],
+        }
+        cls.is_loaded = True
+
+
+class StructuralLoadCombinationPsetsData(Data):
+    data = {}
+    is_loaded = False
+
+    @classmethod
+    def load(cls):
+        ifc_definition_id = tool.Structural.get_structural_props().active_load_combination_id
+        cls.data = {
+            "ifc_definition_id": ifc_definition_id,
+            "psets": (
+                cls.psetqtos(tool.Ifc.get().by_id(ifc_definition_id), psets_only=True) if ifc_definition_id else []
+            ),
         }
         cls.is_loaded = True
 

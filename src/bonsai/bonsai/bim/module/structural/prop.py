@@ -38,6 +38,7 @@ from bonsai.bim.module.structural.data import (
     LoadGroupDecorationData,
     StructuralAnalysisModelsData,
     StructuralLoadCasesData,
+    StructuralLoadCombinationsData,
     StructuralLoadsData,
 )
 from bonsai.bim.prop import Attribute
@@ -82,6 +83,28 @@ def get_groups(self: "BIMStructuralProperties", context: bpy.types.Context) -> l
         return []
     model_id = self.structural_analysis_models[index].ifc_definition_id
     return StructuralAnalysisModelsData.data["groups_not_in_model"].get(model_id, [])
+
+
+def get_load_combination_groups(
+    self: "BIMStructuralProperties", context: bpy.types.Context
+) -> list[tuple[str, str, str]]:
+    if not StructuralLoadCombinationsData.is_loaded:
+        StructuralLoadCombinationsData.load()
+    combination = next(
+        (
+            c
+            for c in StructuralLoadCombinationsData.data["load_combinations"]
+            if c["id"] == self.active_load_combination_id
+        ),
+        None,
+    )
+    if not combination:
+        return []
+    return [
+        (str(group_id), name, "")
+        for group_id, name in StructuralLoadCombinationsData.data["groups"]
+        if group_id not in combination["group_ids"]
+    ]
 
 
 STRUCTURAL_ITEM_CLASSES = (
@@ -266,6 +289,7 @@ class BIMStructuralProperties(PropertyGroup):
     )
     building: EnumProperty(items=get_buildings, name="Building")
     group: EnumProperty(items=get_groups, name="Group")
+    load_combination_group: EnumProperty(items=get_load_combination_groups, name="Group")
     load_case_attributes: CollectionProperty(name="Load Case Attributes", type=Attribute)
     load_case_has_self_weight: BoolProperty(name="Include Self-Weight", default=False)
     load_case_self_weight: FloatVectorProperty(
@@ -436,6 +460,7 @@ class BIMStructuralProperties(PropertyGroup):
         current_structural_analysis_model_id: int
         building: str
         group: str
+        load_combination_group: str
         load_case_attributes: bpy.types.bpy_prop_collection_idprop[Attribute]
         load_case_has_self_weight: bool
         load_case_self_weight: tuple[float, float, float]
