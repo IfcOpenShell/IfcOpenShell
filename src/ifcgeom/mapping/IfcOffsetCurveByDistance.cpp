@@ -97,8 +97,11 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcOffsetCurveByDistances& inst
         return nullptr;
     }
 
+    // Offsets are evaluated at the same distances along as the basis curve, over its domain
+    // [start, curve_end], which need not begin at 0 (an IfcGradientCurve whose vertical starts past
+    // the start of its base curve starts there): lay the spans out over that domain.
     double start = basis_curve_fn->start();
-    double basis_curve_length = basis_curve_fn->length();
+    double curve_end = basis_curve_fn->end();
 
     taxonomy::piecewise_function::span_list offset_spans;
 
@@ -109,11 +112,11 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcOffsetCurveByDistances& inst
 #endif
    first_distance *= length_unit_;
 
-   if (first_distance < 0.0) {
+   if (first_distance < start) {
         logger_.warning("GEO", 272, "IfcOffsetCurveByDistance first offset value is before the start of the curve.");
    }
 
-   if(0.0 < first_distance)
+   if(start < first_distance)
    {
       // First offset is defined after the start of the curve so the lateral and vertical offsets
 		// implicitly continue with the same value towards the start of the basis curve
@@ -123,7 +126,7 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcOffsetCurveByDistances& inst
         pz *= length_unit_;
 
         auto fn = std::make_shared<constant_offset_function>(py, pz);
-        offset_spans.emplace_back(taxonomy::make<taxonomy::functor_item>(first_distance, fn, offset_span_info(taxonomy::span_curve::CONSTANT), inst));
+        offset_spans.emplace_back(taxonomy::make<taxonomy::functor_item>(std::min(first_distance, curve_end) - start, fn, offset_span_info(taxonomy::span_curve::CONSTANT), inst));
 	}
 
     auto iter = offset_values.begin();
@@ -153,35 +156,20 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcOffsetCurveByDistances& inst
         double zn = next->OffsetVertical().value_or(0.0) * length_unit_;
         double zp = prev->OffsetVertical().value_or(0.0) * length_unit_;
 
-        if ( (dp < 0.0 && dn < 0.0) || (basis_curve_length < dp && basis_curve_length < dn) ) {
+        if ( (dp < start && dn < start) || (curve_end < dp && curve_end < dn) ) {
             // both points are either before the start of the curve or after the end of the curve. ignore them.
             continue;
         }
 
-        if (dp < 0.0) {
-            // previous is before the start of the curve
-            // compute y and z offsets at the start of the curve
-            auto yp_at_start = yp - (yn - yp) * dp / l;
-            auto zp_at_start = zp - (zn - zp) * dp / l;
-
-            dp = 0.0;
-            yp = yp_at_start;
-            zp = zp_at_start;
-        }
-
-        if (basis_curve_length < dn) {
-            // next is after the end of the curve
-            // compute y and z offsets at the end of the curve
-            auto yn_at_end = yn - (yn - yp) * (dn - basis_curve_length) / l;
-            auto zn_at_end = zn - (zn - zp) * (dn - basis_curve_length) / l;
-            dn = basis_curve_length;
-            yn = yn_at_end;
-            zn = zn_at_end;
-        }
-
-
-        auto fn = std::make_shared<linear_offset_function>(yp, yn, zp, zn, l);
-        offset_spans.emplace_back(taxonomy::make<taxonomy::functor_item>(l, fn, offset_span_info(taxonomy::span_curve::LINEAR), inst));
+        // The authored offsets at a distance along this span. Where the span is cut at the start or the
+        // end of the curve, both cut ends are read from the authored ends, so cutting one does not move
+        // the other, and the span runs between the cut distances.
+        const auto at = [&](double p, double n, double d) { return l == 0.0 ? p : p + (n - p) * (d - dp) / l; };
+        double span_start = std::max(dp, start);
+        double span_end = std::min(dn, curve_end);
+        auto fn = std::make_shared<linear_offset_function>(
+            at(yp, yn, span_start), at(yp, yn, span_end), at(zp, zn, span_start), at(zp, zn, span_end), span_end - span_start);
+        offset_spans.emplace_back(taxonomy::make<taxonomy::functor_item>(span_end - span_start, fn, offset_span_info(taxonomy::span_curve::LINEAR), inst));
     }
 
 	 // at this point, next == end and prev == end-1
@@ -191,14 +179,14 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcOffsetCurveByDistances& inst
     double last_distance = (double) prev->DistanceAlong().as<IfcSchema::IfcLengthMeasure>() * length_unit_;
     #endif
 
-    if (last_distance < basis_curve_length) {
+    if (last_distance < curve_end) {
          // Last offset is defined before the end of the curve so the lateral and vertical offsets
          // implicitly continue with the same value towards the end of the basis curve
          double py = prev->OffsetLateral().value_or(0.0);
          double pz = prev->OffsetVertical().value_or(0.0);
          py *= length_unit_;
          pz *= length_unit_;
-         double l = basis_curve_length - last_distance;
+         double l = curve_end - std::max(last_distance, start);
          auto fn = std::make_shared<constant_offset_function>(py, pz);
          offset_spans.emplace_back(taxonomy::make<taxonomy::functor_item>(l, fn, offset_span_info(taxonomy::span_curve::CONSTANT), inst));
     }
