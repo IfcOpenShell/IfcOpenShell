@@ -35,7 +35,6 @@ import shapely
 import ifcopenshell
 import ifcopenshell.api.geometry
 import ifcopenshell.geom
-import ifcopenshell.ifcopenshell_wrapper
 import ifcopenshell.util.boundary
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
@@ -77,7 +76,7 @@ def build_bounding_tree(
         num_threads = multiprocessing.cpu_count()
     settings = ifcopenshell.geom.settings()
     settings.set("disable-opening-subtractions", True)
-    settings.set("iterator-output", ifcopenshell.ifcopenshell_wrapper.NATIVE)
+    settings.set("iterator-output", ifcopenshell.geom.IteratorOutput.NATIVE)
     settings.set("use-world-coords", True)
     settings.set("reorient-shells", True)
     tree = ifcopenshell.geom.tree()

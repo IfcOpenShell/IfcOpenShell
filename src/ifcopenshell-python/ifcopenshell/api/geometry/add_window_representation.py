@@ -26,7 +26,7 @@ import numpy as np
 
 import ifcopenshell.api.geometry
 import ifcopenshell.util.unit
-from ifcopenshell.util.shape_builder import ShapeBuilder, V
+from ifcopenshell.util.shape_builder import ShapeBuilder, V, VectorArray
 from ifcopenshell.util.unit import mm_to_m as mm
 
 # SCHEMAS describe panels setup
@@ -61,7 +61,7 @@ DEFAULT_PANEL_SCHEMAS = {
 
 
 def create_ifc_window_frame_simple(
-    builder: ShapeBuilder, size: np.ndarray, thickness: list[float] | float, position: np.ndarray | None = None
+    builder: ShapeBuilder, size: VectorArray, thickness: list[float] | float, position: VectorArray | None = None
 ) -> list[ifcopenshell.entity_instance]:
     """`thickness` of the profile is defined as list in the following order:
     `(LEFT, TOP, RIGHT, BOTTOM)`
@@ -171,14 +171,14 @@ def window_l_shape_check(
 
 def create_ifc_window(
     builder: ShapeBuilder,
-    lining_size: np.ndarray,
+    lining_size: VectorArray,
     lining_thickness: list[float],
     lining_to_panel_offset_x: float,
     lining_to_panel_offset_y_full: float,
-    frame_size: np.ndarray,
+    frame_size: VectorArray,
     frame_thickness: float,
     glass_thickness: float,
-    position: np.ndarray,
+    position: VectorArray,
     x_offsets: list[float] | None = None,
 ) -> dict[str, list[ifcopenshell.entity_instance]]:
     """`lining_thickness` and `x_offsets` are expected to be defined as a list,
@@ -709,7 +709,7 @@ class Usecase:
                 base_frame_clear = lining_to_panel_offset_x + frame_thickness - lining_thickness
                 current_offset_x = base_frame_clear - frame_thickness + mullion_thickness
                 current_offset_z = base_frame_clear - frame_thickness + transom_thickness
-                x_offsets = [
+                x_offsets: list[float] = [
                     current_offset_x if right_to_mullion  else lining_to_panel_offset_x,  # LEFT
                     current_offset_z if bottom_to_transom else lining_to_panel_offset_x,  # TOP
                     current_offset_x if left_to_mullion   else lining_to_panel_offset_x,  # RIGHT
@@ -776,7 +776,7 @@ class Usecase:
     @overload
     def convert_si_to_unit(self, value: float) -> float: ...
     @overload
-    def convert_si_to_unit(self, value: np.ndarray) -> np.ndarray: ...
+    def convert_si_to_unit(self, value: VectorArray) -> VectorArray: ...
     def convert_si_to_unit(self, value: float | np.ndarray) -> float | np.ndarray:
         si_conversion = 1 / self.unit_scale
         return value * si_conversion

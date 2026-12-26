@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import enum
 from collections.abc import Generator, Iterable, Sequence
 from os import PathLike, fspath
 from typing import TYPE_CHECKING, Any, Literal, Optional, TypeVar, Union, cast, overload
@@ -31,7 +32,7 @@ from . import has_occ
 if TYPE_CHECKING:
     from OCC.Core import TopoDS  # pyright: ignore[reportMissingImports]  # ty:ignore[import-not-found]
 
-    IteratorOutput = Union["ShapeElementType", "utils.shape_tuple"]
+    IteratorItem = Union["ShapeElementType", "utils.shape_tuple"]
 
 T = TypeVar("T")
 ShapeElementType = Union[
@@ -40,6 +41,22 @@ ShapeElementType = Union[
     ifcopenshell_wrapper.serialized_element,
 ]
 ShapeType = Union[ifcopenshell_wrapper.native, ifcopenshell_wrapper.triangulation, ifcopenshell_wrapper.serialization]
+
+
+class Dimensionality(enum.IntEnum):
+    """Values of the dimensionality setting."""
+
+    CURVES = ifcopenshell_wrapper.CURVES
+    SURFACES_AND_SOLIDS = ifcopenshell_wrapper.SURFACES_AND_SOLIDS
+    CURVES_SURFACES_AND_SOLIDS = ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS
+
+
+class IteratorOutput(enum.IntEnum):
+    """Values of the iterator-output setting."""
+
+    TRIANGULATED = ifcopenshell_wrapper.TRIANGULATED
+    NATIVE = ifcopenshell_wrapper.NATIVE
+    SERIALIZED = ifcopenshell_wrapper.SERIALIZED
 
 
 def wrap_shape_creation(use_python_opencascade: bool, shape):
@@ -225,7 +242,7 @@ class settings_mixin:
             if not has_occ:
                 raise AttributeError("Python OpenCASCADE is not installed")
             if v:
-                self.set_("iterator-output", ifcopenshell_wrapper.SERIALIZED)
+                self.set_("iterator-output", IteratorOutput.SERIALIZED)
                 self.set_("use-world-coords", True)
                 self.use_python_opencascade = True
         else:
@@ -388,7 +405,7 @@ class iterator(ifcopenshell_wrapper.iterator):
         def get(self):
             return wrap_shape_creation(self.use_python_opencascade, ifcopenshell_wrapper.iterator.get(self))
 
-    def __iter__(self) -> Generator[IteratorOutput]:
+    def __iter__(self) -> Generator[IteratorItem]:
         if self.initialize():
             while True:
                 yield self.get()
@@ -631,14 +648,12 @@ def map_shape(settings: settings, inst: entity_instance) -> ifcopenshell_wrapper
 
 
 @overload
-def consume_iterator(it: iterator, with_progress: Literal[False] = False) -> Generator[IteratorOutput]: ...
+def consume_iterator(it: iterator, with_progress: Literal[False] = False) -> Generator[IteratorItem]: ...
 @overload
-def consume_iterator(it: iterator, with_progress: Literal[True]) -> Generator[tuple[int, IteratorOutput]]: ...
+def consume_iterator(it: iterator, with_progress: Literal[True]) -> Generator[tuple[int, IteratorItem]]: ...
 @overload
-def consume_iterator(it: iterator, with_progress: bool) -> Generator[IteratorOutput | tuple[int, IteratorOutput]]: ...
-def consume_iterator(
-    it: iterator, with_progress: bool = False
-) -> Generator[IteratorOutput | tuple[int, IteratorOutput]]:
+def consume_iterator(it: iterator, with_progress: bool) -> Generator[IteratorItem | tuple[int, IteratorItem]]: ...
+def consume_iterator(it: iterator, with_progress: bool = False) -> Generator[IteratorItem | tuple[int, IteratorItem]]:
     if it.initialize():
         while True:
             if with_progress:
@@ -662,7 +677,7 @@ def iterate(
     with_progress: Literal[False] = False,
     geometry_library: GEOMETRY_LIBRARY = "opencascade",
     logger=None,
-) -> Generator[IteratorOutput]: ...
+) -> Generator[IteratorItem]: ...
 @overload
 def iterate(
     settings: settings,
@@ -674,7 +689,7 @@ def iterate(
     with_progress: Literal[True] = True,
     geometry_library: GEOMETRY_LIBRARY = "opencascade",
     logger=None,
-) -> Generator[tuple[int, IteratorOutput]]: ...
+) -> Generator[tuple[int, IteratorItem]]: ...
 @overload
 def iterate(
     settings: settings,
@@ -686,7 +701,7 @@ def iterate(
     with_progress: bool = False,
     geometry_library: GEOMETRY_LIBRARY = "opencascade",
     logger=None,
-) -> Generator[IteratorOutput | tuple[int, IteratorOutput]]: ...
+) -> Generator[IteratorItem | tuple[int, IteratorItem]]: ...
 def iterate(
     settings: settings,
     file_or_filename: Union[file, str],
@@ -697,7 +712,7 @@ def iterate(
     with_progress: bool = False,
     geometry_library: GEOMETRY_LIBRARY = "opencascade",
     logger=None,
-) -> Generator[IteratorOutput | tuple[int, IteratorOutput]]:
+) -> Generator[IteratorItem | tuple[int, IteratorItem]]:
     """Get a geometry iterator for the provided file."""
     it = iterator(settings, file_or_filename, num_threads, include, exclude, geometry_library, logger)
     yield from consume_iterator(it, with_progress=with_progress)

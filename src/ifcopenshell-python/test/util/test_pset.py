@@ -23,6 +23,8 @@ from ifcopenshell.util.pset import ApplicableEntity
 
 
 class TestPsetQto:
+    pset_qto: pset.PsetQto
+
     @classmethod
     def setup_class(cls):
         cls.pset_qto = pset.PsetQto("IFC4")

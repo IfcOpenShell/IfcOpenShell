@@ -18,8 +18,6 @@
 
 from typing import Union
 
-import numpy as np
-
 import ifcopenshell
 import ifcopenshell.api.alignment
 import ifcopenshell.geom
@@ -38,6 +36,7 @@ from ifcopenshell.api.alignment._update_curve_segment_transition_code import (
     _update_curve_segment_transition_code,
 )
 from ifcopenshell.api.alignment._update_zero_length_segment_placement import _update_zero_length_segment_placement
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
 def _add_curve_segment_to_composite_curve(
@@ -45,7 +44,7 @@ def _add_curve_segment_to_composite_curve(
     layout_segment: entity_instance,
     curve_segment: entity_instance,
     composite_curve: entity_instance,
-) -> Union[np.array, None]:
+) -> Union[MatrixArray, None]:
     """
     Adds a curve segment to a composite curve and returns the end point of the added segment.
 
@@ -119,7 +118,7 @@ def _add_curve_segment_to_composite_curve(
 
 def _add_segment_to_curve(
     file: ifcopenshell.file, layout_segment: entity_instance, curve: entity_instance
-) -> Union[np.array, None]:
+) -> Union[MatrixArray, None]:
     """
     Creates an IfcCurveSegment from the IfcAlignmentSegment and adds it to the representation curve. The IfcCurveSegment is added
     at the end of the curve, but before the manditory zero length segment. The IfcCurveSegment.Transition for the segment
@@ -172,7 +171,7 @@ def _add_segments_to_curve(
     file: ifcopenshell.file,
     layout_segments: list[entity_instance],
     curve: entity_instance,
-    end_point: np.ndarray,
+    end_point: MatrixArray,
 ) -> None:
     """
     Adds the IfcCurveSegments of several IfcAlignmentSegments to the representation curve, as
