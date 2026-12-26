@@ -1402,6 +1402,27 @@ if "occ" in targets:
     elif OCCT_VERSION >= "7.7.2":
         occt_args.append("-DBUILD_MODULE_DETools=OFF")
 
+    # BRepFill_Sweep mirrors the shared ring of a swept disk at small tangent
+    # discontinuities of the spine (IfcOpenShell #435, #382, #424, #468).
+    patches.append("./patches/occt/sweep-ring-pcurve-reversal.patch")
+
+    # Nearly coplanar planar faces produce section lines with metre-scale tangential
+    # tolerances that the pave filler commits to vertices (#1948). Verified against 7.8.1.
+    if "7.8" <= OCCT_VERSION < "7.9":
+        patches.append("./patches/occt/nearly-coplanar-faces-are-tangent.patch")
+
+    # The pave filler takes the length of an edge/face common part as a spherical
+    # tolerance when pairing the new vertex with section curves, so a vertex can be
+    # paved tens of mm sideways onto a neighbouring curve (#423). Verified against 7.8.1.
+    if "7.8" <= OCCT_VERSION < "7.9":
+        patches.append("./patches/occt/pave-filler-extended-tolerance-segment.patch")
+
+    # UnifySameDomain never marks the first face of a same-domain group as processed, so a
+    # later group can merge that face a second time; ReShape::Merge then drops the other
+    # faces of the first group and opens the shell (#455). Verified against 7.8.1.
+    if "7.8" <= OCCT_VERSION < "7.9":
+        patches.append("./patches/occt/unifysamedomain-starter-face-processed.patch")
+
     if WASM:
         patches.append("./patches/occt/no_em_js.patch")
     if NATIVE_WASM:

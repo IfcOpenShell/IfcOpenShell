@@ -1,0 +1,10 @@
+--- a/src/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
++++ b/src/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
+@@ -2915,6 +2915,7 @@ void ShapeUpgrade_UnifySameDomain::IntUnifyFaces(const TopoDS_Shape& theInpShape
+ 
+     if (aProcessed.Contains(aFace))
+       continue;
++    aProcessed.Add(aFace);
+ 
+     // Boundary edges for the new face
+     TopTools_SequenceOfShape edges;
