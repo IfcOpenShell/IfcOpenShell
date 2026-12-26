@@ -1,4 +1,4 @@
-import { IfcOpenshellGeomIterator } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellGeomIterator } from '@ifcopenshell/wasm/api';
 import type { File } from '../file.js';
 import { IfcOpenShellError, ifcopenshell } from '../init.js';
 import type { Settings } from './settings.js';
@@ -15,7 +15,7 @@ export interface IteratorOptions {
 }
 
 /** Synchronous native iterator. Load schema, mapping and kernel plugins before construction. */
-export class Iterator extends IfcOpenshellGeomIterator {
+export class Iterator extends IfcOpenShellGeomIterator {
   private readonly sourceFile: File;
 
   constructor(

@@ -20,6 +20,6 @@ export async function resolveUrls(baseUrl) {
     pluginBaseUrl: normalizedBase,
     manifest,
     apiModuleUrl,
-    createIfcOpenshellModule: apiModule.createIfcOpenshellModule,
+    createIfcOpenShellModule: apiModule.createIfcOpenShellModule,
   };
 }

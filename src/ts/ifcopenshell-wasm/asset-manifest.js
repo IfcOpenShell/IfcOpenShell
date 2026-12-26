@@ -1,5 +1,5 @@
 
-export { createIfcOpenshellModule, initModule, wasmUrl, pluginBaseUrl } from './core.js';
+export { createIfcOpenShellModule, initModule, wasmUrl, pluginBaseUrl } from './core.js';
 export const manifest = {
   "schema": {
     "ifc2x3": { wasm: new URL("./wasm/plugins/ifcopenshell_parse_schema_ifc2x3.wasm", import.meta.url).href },

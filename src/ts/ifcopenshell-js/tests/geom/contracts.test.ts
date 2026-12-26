@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { IfcOpenshellGeomIterator } from '@ifcopenshell/wasm/api';
+import { IfcOpenShellGeomIterator } from '@ifcopenshell/wasm/api';
 import { File as makeFile, type IfcOpenShell } from 'ifcopenshell';
 import * as geomApi from 'ifcopenshell/geom';
 import { createInstance, describeOrSkip } from '../_helper.js';
@@ -36,13 +36,13 @@ describeOrSkip('native geometry iterator contract', () => {
     const { geom, runtime, file } = fixture();
     using ownedFile = file;
     const settings = new geomApi.Settings();
-    const initialize = vi.spyOn(IfcOpenshellGeomIterator.prototype, 'initialize');
+    const initialize = vi.spyOn(IfcOpenShellGeomIterator.prototype, 'initialize');
     try {
       using iterator = new geomApi.Iterator(settings, file);
-      expect(iterator).toBeInstanceOf(IfcOpenshellGeomIterator);
-      expect(iterator.initialize).toBe(IfcOpenshellGeomIterator.prototype.initialize);
-      expect(iterator.get).toBe(IfcOpenshellGeomIterator.prototype.get);
-      expect(iterator.next).toBe(IfcOpenshellGeomIterator.prototype.next);
+      expect(iterator).toBeInstanceOf(IfcOpenShellGeomIterator);
+      expect(iterator.initialize).toBe(IfcOpenShellGeomIterator.prototype.initialize);
+      expect(iterator.get).toBe(IfcOpenShellGeomIterator.prototype.get);
+      expect(iterator.next).toBe(IfcOpenShellGeomIterator.prototype.next);
       expect(geom.createIterator).toHaveBeenCalledWith('opencascade', settings, file, 1);
       expect(runtime.loadPlugin).not.toHaveBeenCalled();
       expect(initialize).not.toHaveBeenCalled();

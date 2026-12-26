@@ -83,7 +83,7 @@ function writeAssetManifest() {
   rmSync(join(PACKAGE_ROOT, 'plugins'), { recursive: true, force: true });
   const lines = [
     '',
-    "export { createIfcOpenshellModule, initModule, wasmUrl, pluginBaseUrl } from './core.js';",
+    "export { createIfcOpenShellModule, initModule, wasmUrl, pluginBaseUrl } from './core.js';",
     'export const manifest = {',
   ];
 

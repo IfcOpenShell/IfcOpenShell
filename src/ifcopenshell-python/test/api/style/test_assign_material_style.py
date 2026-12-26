@@ -42,7 +42,7 @@ class TestAssignMaterialStyleIFC2X3(test.bootstrap.IFC2X3):
             assert item.Styles == (style,)
         else:
             # IfcPresentationStyleAssignment
-            assert len(item.Styles[0]) == 1
+            assert len(item.Styles[0].Styles) == 1
             assert item.Styles[0].Styles == (style,)
 
         style2 = self.file.createIfcSurfaceStyle()

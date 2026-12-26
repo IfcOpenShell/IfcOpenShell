@@ -18,16 +18,15 @@
 
 from typing import Union
 
-import numpy as np
-
 import ifcopenshell
 from ifcopenshell import entity_instance
 from ifcopenshell.api.alignment._add_segment_to_layout import _add_segment_to_layout
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
 def create_layout_segment(
     file: ifcopenshell.file, layout: entity_instance, design_parameters: entity_instance
-) -> Union[np.array, None]:
+) -> Union[MatrixArray, None]:
     """
     Creates a new IfcAlignmentSegment using the IfcAlignmentParameterSegment design parameters.
     The new segment is appended to the layout alignment and the corresponding IfcCurveSegment is created in the geometric representation if it exists.
