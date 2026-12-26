@@ -213,6 +213,7 @@
 %ignore SvgUseEdgeClassification;
 %ignore SvgRenderCreaseEdges;
 %ignore SvgRenderSharpEdges;
+%ignore SvgRenderHiddenEdges;
 %ignore LoftUseRuledSurfaces;
 
 %ignore ifcopenshell::geom::settings_detail::to_string;

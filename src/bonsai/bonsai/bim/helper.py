@@ -512,6 +512,8 @@ def draw_filter(
                 row.operator("bim.edit_element_filter", icon="CHECKMARK", text="").filter_mode = "INCLUDE"
             if module == "drawing_exclude":
                 row.operator("bim.edit_element_filter", icon="CHECKMARK", text="").filter_mode = "EXCLUDE"
+            if module == "drawing_hidden_linework":
+                row.operator("bim.edit_element_filter", icon="CHECKMARK", text="").filter_mode = "HIDDEN_LINEWORK"
             row.operator("bim.enable_editing_element_filter", icon="CANCEL", text="").filter_mode = "NONE"
     row = layout.row(align=True)
     preferences = tool.Blender.get_addon_preferences()
