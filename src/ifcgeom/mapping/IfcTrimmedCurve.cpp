@@ -72,7 +72,13 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcTrimmedCurve& inst) {
 
 	const double tol = settings_.get<settings::Precision>().get();
 
-	trim_cartesian &= has_pnts[0] && has_pnts[1];
+	// MasterRepresentation is a preference between the two trim representations, not a
+	// promise that the preferred one is present. Use what the file carries (test file 452).
+	if (trim_cartesian && !(has_pnts[0] && has_pnts[1])) {
+		trim_cartesian = false;
+	} else if (!trim_cartesian && !(has_flts[0] && has_flts[1])) {
+		trim_cartesian = has_pnts[0] && has_pnts[1];
+	}
 	if (trim_cartesian) {
 		if ((pnts[0]->ccomponents() - pnts[1]->ccomponents()).norm() < (2 * tol)) {
 			logger_.message(ifcopenshell::logger::LOG_WARNING, "GEO", 295, "Skipping segment with length below tolerance level:", inst);
