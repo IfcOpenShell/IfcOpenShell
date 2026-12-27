@@ -27,6 +27,19 @@ Creating Elevations and Sections
 The process for creating elevations and sections is similar:
 
 
+Viewing Several Drawings
+------------------------
+
+If two or more 3D viewports are open, each of them can display its own drawing or the 3D model. As soon as a drawing was
+activated, there's a lock button at the left end of their headers.
+
+- A locked viewport stays on its drawing or on the 3D model, activating the same one again only refreshes it.
+- Other drawings are displayed in unlocked viewports. The ones that display the 3D model are only used if there's no
+  other viewport for the drawing.
+- ``ALT+CLICK`` on a drawing locks the viewport of the current drawing and opens the new one in the next unlocked
+  viewport.
+- **Activate Model** displays the 3D model in all unlocked viewports.
+
 Annotations
 ===========
 

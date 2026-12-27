@@ -2486,6 +2486,25 @@ class ActivateModel(bpy.types.Operator):
             self.report({"INFO"}, f"{self.bl_label} was finished in {operator_time:.2f} seconds.")
 
 
+class ToggleViewportLock(bpy.types.Operator):
+    bl_idname = "bim.toggle_viewport_lock"
+    bl_label = "Lock Viewport"
+    bl_options = {"REGISTER", "UNDO"}
+    bl_description = (
+        "Keep what this viewport displays when another drawing or the model is activated, other viewports display it"
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return isinstance(context.space_data, bpy.types.SpaceView3D) and len(tool.Blender.get_viewport_spaces()) > 1
+
+    def execute(self, context):
+        space = context.space_data
+        tool.Drawing.set_viewport_lock(space, not tool.Drawing.is_viewport_locked(space))
+        tool.Drawing.sync_viewports()
+        return {"FINISHED"}
+
+
 class ActivateDrawingBase(tool.Ifc.Operator):
     # Ifc Operator is necessary, because sync_references may create or remove IFC elements.
     bl_label = "Activate Drawing"

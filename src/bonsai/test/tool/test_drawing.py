@@ -49,6 +49,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import DecoratorData
 from bonsai.bim.module.drawing.decoration import BaseDecorator, CutDecorator, DecorationsHandler
 from bonsai.bim.module.drawing.operator import ActivateDrawing, ActivateModel
+from bonsai.bim.module.drawing.ui import draw_viewport_lock
 from bonsai.tool.drawing import Drawing as subject
 from test.bim.bootstrap import NewFile
 
@@ -1377,9 +1378,9 @@ class TestIsolateViewports(NewFile):
         ]
 
     def toggle_lock(self, viewport: int = 0) -> None:
-        space = self.get_spaces()[viewport]
-        subject.set_viewport_lock(space, not subject.is_viewport_locked(space))
-        subject.sync_viewports()
+        """The same as clicking the button in the header of the viewport."""
+        with bpy.context.temp_override(**tool.Blender.get_viewport_contexts()[viewport]):
+            bpy.ops.bim.toggle_viewport_lock()
 
     def redraw(self) -> None:
         """Viewports are not drawn in background mode and timers don't run by themselves."""
@@ -1805,6 +1806,53 @@ class TestIsolateViewports(NewFile):
         self.toggle_lock()
         assert self.get_displayed() == [self.model("B"), self.drawing("B")]
         assert self.get_displayed_shapes()[0][door.name] == 8
+
+    def test_lock_button(self, monkeypatch):
+        def get_buttons() -> list[tuple[str, str, bool]]:
+            """Get names, icons and states of the buttons for each viewport, if there are any."""
+            buttons = []
+            for viewport in tool.Blender.get_viewport_contexts():
+                header = MagicMock()
+                with bpy.context.temp_override(**viewport):
+                    draw_viewport_lock(header, bpy.context)
+                buttons.extend(tuple(call.kwargs.values()) for call in header.layout.operator.call_args_list)
+            return buttons
+
+        self.setup_drawings(viewports=1)
+        self.activate("A")
+        assert get_buttons() == []  # Activated drawings have nowhere else to go.
+        with bpy.context.temp_override(**tool.Blender.get_viewport_contexts()[0]):
+            assert not bpy.ops.bim.toggle_viewport_lock.poll()
+        with bpy.context.temp_override(**tool.Blender.get_viewport_contexts()[0]):
+            bpy.ops.screen.area_split(direction="VERTICAL", factor=0.5)
+        with bpy.context.temp_override(area=None):
+            assert not bpy.ops.bim.toggle_viewport_lock.poll()
+        assert get_buttons() == [("", "UNLOCKED", False)] * 2
+        self.toggle_lock()
+        assert get_buttons() == [(self.drawings["A"].Name, "LOCKED", True), ("", "UNLOCKED", False)]
+        # User may leave the camera, it's still the same drawing.
+        self.get_spaces()[0].region_3d.view_perspective = "PERSP"
+        bpy.ops.bim.activate_model()
+        self.toggle_lock(1)
+        assert get_buttons() == [(self.drawings["A"].Name, "LOCKED", True), ("", "LOCKED", True)]
+        # There's no other viewport, so ALT+click only keeps the camera of the previous drawing.
+        self.toggle_lock(1)
+        self.activate("B")
+        self.toggle_maximized(1)
+        self.activate("C", keep_viewport=True)
+        self.toggle_maximized()
+        assert self.get_displayed()[1] == ("Camera B", self.drawing("C")[1])
+        assert get_buttons() == [(self.drawings["A"].Name, "LOCKED", True), ("", "UNLOCKED", False)]
+        self.toggle_lock(1)
+        assert self.get_displayed()[1] == self.drawing("C")
+        assert get_buttons() == [(self.drawings[name].Name, "LOCKED", True) for name in "AC"]
+        # There's nothing to lock without drawings, but viewports can still be unlocked.
+        self.toggle_lock(1)
+        bpy.context.scene.camera = None
+        self.drawings["A"].Name = None
+        assert get_buttons() == [("Unnamed", "LOCKED", True)]
+        monkeypatch.setattr(tool.Ifc, "get", lambda: None)
+        assert get_buttons() == []
 
     def test_locked_drawings_are_kept_when_the_model_is_activated(self):
         self.setup_drawings(viewports=3, model_viewports=(2,))

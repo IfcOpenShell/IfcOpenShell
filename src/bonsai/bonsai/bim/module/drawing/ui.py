@@ -38,6 +38,21 @@ if TYPE_CHECKING:
     from bonsai.bim.module.drawing.prop import DocProperties, Drawing, Sheet
 
 
+def draw_viewport_lock(self: bpy.types.Header, context: bpy.types.Context) -> None:
+    # Without other viewports there's nowhere else to display activated drawings.
+    if not tool.Ifc.get() or len(tool.Blender.get_viewport_spaces()) < 2:
+        return
+    assert context.scene and self.layout and isinstance(space := context.space_data, bpy.types.SpaceView3D)
+    is_locked = tool.Drawing.is_viewport_locked(space)
+    if not is_locked and not tool.Drawing.get_camera_drawing(context.scene.camera):
+        return
+    text = ""
+    if is_locked and (drawing := tool.Ifc.get_entity_by_id(tool.Drawing.get_displayed_drawing_id(space))):
+        text = drawing.Name or "Unnamed"
+    icon = "LOCKED" if is_locked else "UNLOCKED"
+    self.layout.operator("bim.toggle_viewport_lock", text=text, icon=icon, depress=is_locked)
+
+
 class BIM_PT_camera(Panel):
     bl_label = "Active Drawing"
     bl_idname = "BIM_PT_camera"
