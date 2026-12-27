@@ -2583,7 +2583,7 @@ class ActivateDrawingBase(tool.Ifc.Operator):
                         v3d_space.camera = previous_camera
                         v3d_space.use_local_camera = True
             else:
-                viewport_position = tool.Blender.get_viewport_position()
+                viewport_position = tool.Blender.get_viewport_position(v3d_space)
 
         core.activate_drawing_view(tool.Ifc, tool.Blender, tool.Drawing, drawing=drawing)
 
@@ -2593,7 +2593,7 @@ class ActivateDrawingBase(tool.Ifc.Operator):
                 # so nothing to do after drawing view activation.
                 pass
             else:
-                tool.Blender.set_viewport_position(viewport_position)
+                tool.Blender.set_viewport_position(v3d_space, viewport_position)
 
         dprops.active_drawing_id = self.drawing
         dprops.drawing_styles.clear()
