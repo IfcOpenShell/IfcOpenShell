@@ -131,10 +131,12 @@ class TestSelectByMaterial:
 
 class TestUnassignMaterial:
     def usage(self):
-        import ifcopenshell
+        # Core tests run without ifcopenshell: a stand-in for a usage.
+        class Usage:
+            def is_a(self):
+                return "IfcMaterialProfileSetUsage"
 
-        self.file = ifcopenshell.file(schema="IFC4")  # Keeps the usage alive.
-        return self.file.createIfcMaterialProfileSetUsage()
+        return Usage()
 
     def test_unassigning_a_usage_from_the_type_it_comes_with(self, ifc, material):
         usage = self.usage()
