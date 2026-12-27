@@ -244,11 +244,11 @@ class DecoratorData:
     @classmethod
     def clear_cache(cls):
         cls.cut_cache = {}
-        cls.layerset_cache = {}
+        cls.slice_cache = {}
         cls.fill_cache = {}
 
     @classmethod
-    def load(cls, handler):
+    def load(cls, handler, drawing: ifcopenshell.entity_instance) -> None:
         cls.is_loaded = True
 
         text = {}
@@ -277,7 +277,8 @@ class DecoratorData:
             "dimension": dimension,
             "fall": fall,
             "symbol": symbol,
-            "object_decorators": cls.object_decorators(handler),
+            "object_decorators": cls.object_decorators(handler, drawing),
+            "drawing_pset_data": ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing"),
         }
 
     @classmethod
@@ -828,14 +829,10 @@ class DecoratorData:
         return tool.Drawing.get_annotation_symbol(element)
 
     @classmethod
-    def object_decorators(cls, handler):
+    def object_decorators(cls, handler, drawing: ifcopenshell.entity_instance):
         import bonsai.bim.module.drawing.decoration
 
         if not bonsai.bim.module.drawing.decoration.DecorationsHandler.installed:
-            return []
-
-        props = tool.Drawing.get_document_props()
-        if (drawing := props.get_active_drawing()) is None:
             return []
 
         camera = tool.Ifc.get_object(drawing)
