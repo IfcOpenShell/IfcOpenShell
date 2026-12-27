@@ -3160,7 +3160,6 @@ class Drawing(bonsai.core.tool.Drawing):
             props.viewport_copies = bpy.data.collections.new("Viewport Copies")
         copy = bpy.data.objects.new(f"Copy of {obj.name}", data)
         copy.hide_render = True
-        copy.hide_select = True
         # The original object overrides it, so the copy disappears when there's no original anymore.
         copy.scale = (0, 0, 0)
         copy.constraints.new("COPY_TRANSFORMS").target = obj
@@ -3191,6 +3190,63 @@ class Drawing(bonsai.core.tool.Drawing):
         for old_data in old_shapes:
             if not tool.Geometry.has_data_users(old_data):
                 tool.Geometry.delete_data(old_data)
+
+    @classmethod
+    def sync_viewport_copies(cls) -> None:
+        """Make copies look like the original objects and select the original one instead of its copy."""
+        if cls.followers is not None:
+            return
+
+        def get_look(obj: bpy.types.Object) -> tuple[Any, ...]:
+            return obj.hide_get(), obj.display_type, *obj.color
+
+        IS_HIDDEN = "is_hidden"  # Only to find out which of them was hidden by user.
+
+        copies = cls.get_viewport_copies()
+        changed_copies = {c: o for c, o in copies.items() if o and (c.select_get() or get_look(c) != get_look(o))}
+        if not changed_copies:
+            return
+        objs = bpy.context.view_layer.objects
+        existing_objs = set(objs)
+        # An object may have several copies, unchanged ones follow it after the changed one.
+        changed_objs = set(changed_copies.values())
+        for copy, original in (changed_copies | {c: o for c, o in copies.items() if o in changed_objs}).items():
+            if copy not in existing_objs or original not in existing_objs:
+                continue
+            is_hidden = copy.hide_get()
+            if is_hidden == copy.get(IS_HIDDEN, False):
+                is_hidden = original.hide_get()
+            copy[IS_HIDDEN] = is_hidden
+            copy.hide_set(is_hidden)
+            original.hide_set(is_hidden)
+            copy.display_type = original.display_type
+            copy.color = original.color
+            if copy.select_get():
+                cls.swap_viewport_copy(copy, original)
+                copy.select_set(False)
+                original.select_set(True)
+                if objs.active == copy:
+                    objs.active = original
+
+    @classmethod
+    def swap_viewport_copy(cls, copy: bpy.types.Object, original: bpy.types.Object) -> None:
+        """Display the original object in viewports of the copy and the other way round.
+
+        Operators ignore selected objects that are not displayed in their viewport.
+        """
+        old_data = original.data
+        if not (context := cls.get_data_context(old_data)):
+            return
+        for viewport in tool.Blender.get_viewport_contexts():
+            space = viewport["space_data"]
+            if space.local_view:
+                is_displayed = original.local_view_get(space)
+                original.local_view_set(space, copy.local_view_get(space))
+                copy.local_view_set(space, is_displayed)
+        original.data = copy.data
+        copy.data = old_data
+        tool.Blender.get_object_bim_props(copy).copied_context_id = context.id()
+        cls.outdate_hidden_viewports()
 
     @classmethod
     def display_added_objects(cls) -> None:

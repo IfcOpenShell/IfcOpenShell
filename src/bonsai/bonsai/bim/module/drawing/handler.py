@@ -45,6 +45,7 @@ def depsgraph_update_pre_handler(scene):
 
 @persistent
 def depsgraph_update_post_handler(scene):
+    tool.Drawing.sync_viewport_copies()
     tool.Drawing.display_added_objects()
 
 

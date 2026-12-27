@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import Union
+from typing import Any, Union
 from unittest.mock import MagicMock
 
 import bpy
@@ -2259,6 +2259,44 @@ class TestIsolateViewports(NewFile):
         assert not any(mesh.use_fake_user or not mesh.users for mesh in bpy.data.meshes)
         assert len(bpy.data.meshes) == meshes
 
+    def test_copies_work_as_their_originals(self):
+        self.setup_drawings(model_viewports=(1,))
+        door = self.add_door()
+        door.color = (1, 0, 0, 1)
+        door.display_type = "WIRE"
+        self.activate("A")
+        wall = next(obj for obj, name in self.names.items() if name == "Wall B")
+        copy = self.get_displayed_doors()[1]
+        assert copy != door and copy.color[:] == (1, 0, 0, 1) and copy.display_type == "WIRE"
+        plan_vertices = len(door.data.vertices)
+        # The original object is displayed in the viewport where it's selected, otherwise operators would ignore it.
+        for viewport, vertices in enumerate((plan_vertices, 8)):
+            for i in range(2):
+                bpy.ops.object.select_all(action="DESELECT")
+                for obj in (wall, self.get_displayed_doors()[1 - viewport if i else viewport]):
+                    obj.select_set(True)
+                    bpy.context.view_layer.objects.active = obj
+                bpy.context.view_layer.update()
+                assert set(bpy.context.selected_objects) == {wall, door} and not copy.select_get()
+                assert bpy.context.view_layer.objects.active == door
+            doors = self.get_displayed_doors()
+            assert doors[1 - viewport] == door and doors[viewport] == copy
+            assert [len(door.data.vertices) for door in doors] == [plan_vertices, 8]
+            assert len(doors[viewport].data.vertices) == vertices
+        assert [tool.Geometry.get_active_representation(door).ContextOfItems.ContextType, len(door.data.vertices)] == [
+            "Plan",
+            plan_vertices,
+        ]
+        door.color = (0, 1, 0, 1)
+        for is_hidden in (True, False):
+            door.hide_set(is_hidden)
+            bpy.context.view_layer.update()
+            assert copy.visible_get(viewport=self.get_spaces()[1]) != is_hidden
+        assert copy.color[:] == (0, 1, 0, 1)
+        # Both of them have the right shape again when the model is activated.
+        bpy.ops.bim.activate_model()
+        assert self.get_displayed_doors() == [door, door] and len(door.data.vertices) == 8
+
     def test_model_is_restored_after_drawings_without_some_of_its_objects(self):
         self.setup_drawings(model_viewports=(1,))
         door = self.add_door()
@@ -2359,6 +2397,44 @@ class TestIsolateViewports(NewFile):
         self.redraw()
         assert len(self.get_displayed_doors()[1].data.vertices) == 8
 
+    def test_copies_are_hidden_by_user(self):
+        self.setup_drawings(model_viewports=(1,))
+        door = self.add_door()
+        self.activate("A")
+        (copy,) = subject.get_viewport_copies()
+        for obj, is_hidden in ((copy, True), (door, False), (door, True), (copy, False), (copy, True), (copy, False)):
+            obj.hide_set(is_hidden)
+            bpy.context.view_layer.update()
+            assert door.hide_get() == copy.hide_get() == is_hidden
+
+    def test_different_copies_of_an_element_are_hidden_together(self):
+        self.setup_drawings(viewports=3, model_viewports=(0,))
+        door = self.add_door()
+        ifc_file = tool.Ifc.get()
+        context = ifcopenshell.api.context.add_context(
+            ifc_file,
+            context_type="Model",
+            context_identifier="Body",
+            target_view="SECTION_VIEW",
+            parent=ifcopenshell.util.representation.get_context(ifc_file, "Model"),
+        )
+        ifcopenshell.api.geometry.assign_representation(
+            ifc_file,
+            product=tool.Ifc.get_entity(door),
+            representation=ifcopenshell.api.geometry.add_door_representation(ifc_file, context=context),
+        )
+        self.add_section()
+        self.activate("A")
+        self.toggle_lock(1)
+        self.activate("SECTION")
+        copies = subject.get_viewport_copies()
+        assert len(copies) == 2 and set(copies.values()) == {door}
+        for copy in copies:
+            for is_hidden in (True, False):
+                copy.hide_set(is_hidden)
+                bpy.context.view_layer.update()
+                assert [obj.hide_get() for obj in (door, *copies)] == [is_hidden] * 3
+
     def test_viewports_with_the_same_shapes_share_copies(self):
         self.setup_drawings(viewports=3, model_viewports=(0, 2))
         door = self.add_door()
@@ -2367,6 +2443,38 @@ class TestIsolateViewports(NewFile):
         assert self.get_displayed_doors() == [copy, door, copy]
         assert copy not in subject.get_drawing_objects(self.drawings["A"]) | subject.get_model_objects()
         assert copy.name not in subject.get_displayed_shapes(self.get_spaces()[0])
+
+    def test_viewports_are_not_isolated_after_using_copies(self):
+        self.setup_drawings()
+        self.add_section()
+        door = self.add_door()
+        self.activate("A")
+        self.toggle_lock()
+        self.activate("SECTION")
+        next(iter(subject.get_viewport_copies())).select_set(True)
+        subject.sync_viewport_copies()
+        assert self.get_displayed_doors()[0] == door
+        self.toggle_lock()
+        assert self.get_displayed_doors() == [door, door] and len(door.data.vertices) == 8
+        assert not subject.get_document_props().viewports_isolated
+
+    @pytest.mark.parametrize("is_locked", (True, False))
+    def test_shapes_that_are_not_used_anymore_are_removed(self, is_locked: bool):
+        self.setup_drawings(viewports=3, model_viewports=(1,))
+        self.add_door().data.use_fake_user = True
+        self.activate("A")
+        if is_locked:
+            self.toggle_lock()
+        meshes = []
+        for _ in range(3):
+            self.activate("B")
+            self.activate("A")
+            next(iter(subject.get_viewport_copies())).select_set(True)
+            subject.sync_viewport_copies()
+            bpy.ops.bim.activate_model()
+            meshes.append(len(bpy.data.meshes))
+        assert len(set(meshes)) == 1
+        assert [mesh.name for mesh in bpy.data.meshes if mesh.use_fake_user]  # Only because user wants to keep it.
 
     def test_objects_that_are_deleted_by_activating_a_drawing(self, monkeypatch):
         self.setup_drawings(model_viewports=(1,))
@@ -2399,12 +2507,85 @@ class TestIsolateViewports(NewFile):
         subject.restore_shapes({wall.name_full: curve})
         assert wall.data == data
 
+    def test_elements_are_edited_after_their_copy_was_selected(self):
+        self.setup_drawings(model_viewports=(1,))
+        door = self.add_door()
+        self.activate("A")
+
+        def select_copy() -> None:
+            (copy,) = subject.get_viewport_copies()
+            copy.select_set(True)
+            bpy.context.view_layer.update()
+
+        select_copy()
+        vertices = self.edit_door(door, width=2)
+        plan_door, model_door = self.get_displayed_doors()
+        assert model_door == door and len(model_door.data.vertices) == vertices
+        x = [vertex.co.x for vertex in plan_door.data.vertices]
+        assert max(x) - min(x) == pytest.approx(2)
+
+        # Hidden viewports are updated when they are displayed again.
+        self.toggle_maximized()
+        select_copy()
+        self.toggle_maximized()
+        self.redraw()
+        assert [len(door.data.vertices) for door in self.get_displayed_doors()] == [len(x), vertices]
+
+    def test_elements_are_duplicated_and_deleted_in_different_viewports(self):
+        self.setup_drawings(model_viewports=(1,))
+        door = self.add_door()
+        self.activate("A")
+        plan_vertices = len(door.data.vertices)
+
+        def get_doors(viewport: int) -> list[bpy.types.Object]:
+            bpy.context.view_layer.update()
+            space = self.get_spaces()[viewport]
+            objs = [obj for obj in bpy.context.view_layer.objects if obj.visible_get(viewport=space)]
+            return [obj for obj in objs if "IfcDoor" in obj.name and obj.matrix_world.to_scale().length]
+
+        def run(viewport: int, operator: Callable[..., set[str]], **properties: Any) -> None:
+            """Run the operator for all doors in the viewport."""
+            bpy.ops.object.select_all(action="DESELECT")
+            for obj in get_doors(viewport):
+                obj.select_set(True)
+            bpy.context.view_layer.update()
+            with bpy.context.temp_override(**tool.Blender.get_viewport_contexts()[viewport]):
+                operator(**properties)
+
+        run(0, bpy.ops.bim.override_object_duplicate_move, is_interactive=False)
+        self.activate("A")  # Until then new elements have the same shape in all viewports.
+        doors = [[len(obj.data.vertices) for obj in get_doors(viewport)] for viewport in range(2)]
+        assert doors == [[plan_vertices] * 2, [8] * 2]
+        run(1, bpy.ops.bim.override_object_delete)
+        assert not tool.Ifc.get().by_type("IfcDoor") and not get_doors(0) and not get_doors(1)
+
+    def test_copies_that_are_excluded_from_the_view_layer(self):
+        self.setup_drawings(model_viewports=(1,))
+        door = self.add_door()
+        self.activate("A")
+        collection = subject.get_document_props().viewport_copies
+        layer_collection = bpy.context.view_layer.layer_collection.children[collection.name]
+        layer_collection.exclude = True
+        door.hide_set(True)
+        subject.sync_viewport_copies()
+        door.hide_set(False)
+        # The same for the original object.
+        layer_collection.exclude = False
+        door_layer_collection = tool.Blender.get_layer_collection(door.users_collection[0])
+        door_layer_collection.exclude = True
+        next(iter(subject.get_viewport_copies())).select_set(True)
+        subject.sync_viewport_copies()
+        door_layer_collection.exclude = False
+        bpy.ops.bim.activate_model()
+        assert self.get_displayed_doors() == [door, door]
+
     def test_copies_without_constraints_are_removed(self):
         self.setup_drawings(model_viewports=(1,))
         door = self.add_door()
         self.activate("A")
         self.get_displayed_doors()[1].constraints.clear()
         assert set(subject.get_viewport_copies().values()) == {None}
+        subject.sync_viewport_copies()
         tool.Geometry.change_object_data(door, door.data.copy())
         bpy.ops.bim.activate_model()
         assert self.get_displayed_doors() == [door, door] and not subject.get_document_props().viewport_copies
