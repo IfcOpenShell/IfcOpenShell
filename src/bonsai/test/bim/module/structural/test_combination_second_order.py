@@ -5,6 +5,7 @@ from unittest import mock
 import bpy
 import ifcopenshell
 import ifcopenshell.api.group
+import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.structural
 import ifcopenshell.util.element
