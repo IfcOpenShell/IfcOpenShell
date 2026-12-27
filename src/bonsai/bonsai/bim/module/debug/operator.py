@@ -100,6 +100,7 @@ class ConvertToBlender(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
+        tool.Drawing.leave_isolated_viewports()
         for obj in bpy.data.objects:
             if obj.library:
                 continue

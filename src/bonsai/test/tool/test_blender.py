@@ -134,6 +134,19 @@ class TestIsolateObjectsInViewport(NewFile):
         assert bpy.context.selected_objects == [c]
         assert viewport["space_data"].region_3d.view_perspective == "CAMERA"
 
+    def test_leaving_local_view_keeps_local_camera(self):
+        viewport, _ = self.setup_scene()
+        cameras = [bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")) for _ in range(2)]
+        space = viewport["space_data"]
+        space.use_local_camera = True
+        space.camera = cameras[0]
+        subject.isolate_objects_in_viewport(viewport, {self.objs[0]})
+        space.camera = cameras[1]
+        tool.Drawing.leave_local_views()
+        assert space.local_view is None
+        assert space.camera == cameras[1]
+        assert self.get_visible(viewport) == "ABC"
+
 
 class TestCopyNodeGraph(NewFile):
     def test_run(self):

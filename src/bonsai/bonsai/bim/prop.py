@@ -791,6 +791,10 @@ class BIMObjectProperties(PropertyGroup):
     )
     location_checksum: StringProperty(name="Location Checksum")
     rotation_checksum: StringProperty(name="Rotation Checksum")
+    copied_context_id: IntProperty(
+        name="Copied Context ID",
+        description="Context of the displayed representation, if it's a copy created to isolate viewports",
+    )
 
     if TYPE_CHECKING:
         collection: Union[bpy.types.Collection, None]
@@ -801,6 +805,7 @@ class BIMObjectProperties(PropertyGroup):
         is_renaming: bool
         location_checksum: str
         rotation_checksum: str
+        copied_context_id: int
 
 
 def get_profiles(self: "BIMMeshProperties", context: bpy.types.Context):

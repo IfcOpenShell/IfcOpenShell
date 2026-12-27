@@ -1663,7 +1663,7 @@ class CutDecorator:
         cls.installed = None
 
     def __call__(self, context):
-        self.camera = context.scene.camera
+        self.camera = tool.Drawing.get_displayed_camera(context.space_data)
         if not self.camera:
             return
 
@@ -1672,7 +1672,9 @@ class CutDecorator:
         for area in context.screen.areas:
             if area.type == "VIEW_3D":
                 space = area.spaces.active
-                if isinstance(space, bpy.types.SpaceView3D) and space.local_view:
+                # Isolated viewports are in local view just to display their own objects.
+                is_isolated = tool.Drawing.get_document_props().viewports_isolated
+                if isinstance(space, SpaceView3D) and space.local_view and not is_isolated:
                     in_local_view = True
                     break
 
@@ -1692,6 +1694,14 @@ class CutDecorator:
         if in_local_view and not self.__class__.local_view_has_annotation:
             return
 
+        self.originals = tool.Drawing.get_viewport_copies()
+        if self.camera == context.scene.camera:
+            self.draw(context)
+        else:
+            with DecoratorData.use_locked_cut(tool.Blender.get_ifc_definition_id(self.camera)):
+                self.draw(context)
+
+    def draw(self, context: bpy.types.Context) -> None:
         self.addon_prefs = tool.Blender.get_addon_preferences()
         selected_elements_color = self.addon_prefs.decorator_color_selected
         self.fallback_colour = (0.3, 0.3, 0.3, 1)
@@ -1714,7 +1724,11 @@ class CutDecorator:
         classes_no_cut = [word.strip() for word in classes_no_cut_str.split(",")]
 
         for obj in [o for o in bpy.context.visible_objects if o.type == "MESH"]:
-            if not (element := tool.Ifc.get_entity(obj)):
+            original = self.originals.get(obj, obj)
+            if not (element := tool.Ifc.get_entity(original)):
+                continue
+            # New viewports display both of them until they are isolated.
+            if original != obj and original.visible_get(viewport=context.space_data):
                 continue
             # Skip the elements in the following classes
             if element.is_a() in classes_no_cut:
@@ -1723,7 +1737,7 @@ class CutDecorator:
 
             verts, edges = DecoratorData.cut_cache[element.id()]
             if verts:
-                if obj.select_get():
+                if original.select_get():
                     selected_vertices.extend(verts)
                     selected_edges.extend([[vi + selected_vertex_i_offset for vi in e] for e in edges])
                     selected_vertex_i_offset += len(verts)
@@ -1734,7 +1748,7 @@ class CutDecorator:
 
             verts, edges = DecoratorData.slice_cache.get(element.id(), (None, None))
             if verts:
-                if obj.select_get():
+                if original.select_get():
                     selected_vertices.extend(verts)
                     selected_edges.extend([[vi + selected_vertex_i_offset for vi in e] for e in edges])
                     selected_vertex_i_offset += len(verts)
@@ -1825,7 +1839,8 @@ class CutDecorator:
 
         # Currently selected objects must be recalculated as they may be being moved / edited.
         # If the camera is selected, we also recalculate as the user may be moving the camera.
-        is_selected = obj.select_get()
+        # Copies are never selected, but they follow the original object.
+        is_selected = self.originals.get(obj, obj).select_get()
         recalc_cut = not has_cut_cache or is_selected or self.camera_moved
         recalc_fill = not has_fill_cache or is_selected or self.camera_moved
         if not (recalc_cut or recalc_fill):
@@ -2106,7 +2121,9 @@ class DecorationsHandler:
         for area in context.screen.areas:
             if area.type == "VIEW_3D":
                 space = area.spaces.active
-                if isinstance(space, bpy.types.SpaceView3D) and space.local_view:
+                # Isolated viewports are in local view just to display their own objects.
+                is_isolated = tool.Drawing.get_document_props().viewports_isolated
+                if isinstance(space, SpaceView3D) and space.local_view and not is_isolated:
                     in_local_view = True
                     break
 
@@ -2133,12 +2150,13 @@ class DecorationsHandler:
         if not DrawingsData.is_loaded:
             DrawingsData.load()
 
-        BaseDecorator.camera = context.scene.camera
+        BaseDecorator.camera = tool.Drawing.get_displayed_camera(context.space_data)
         drawing = tool.Drawing.get_document_props().get_active_drawing()
+        if tool.Drawing.get_document_props().viewports_isolated:
+            drawing = tool.Drawing.get_camera_drawing(BaseDecorator.camera)
         if not drawing or not BaseDecorator.camera:
             return
-        if not DecoratorData.is_loaded:
-            DecoratorData.load(self, drawing)
+        DecoratorData.load(self, drawing)
 
         for obj, decorator in DecoratorData.data["object_decorators"]:
             decorator.decorate(context, obj)

@@ -356,6 +356,7 @@ def undo_post(scene: bpy.types.Scene) -> None:
         IfcStore.undo(until_key=props.last_transaction)
         refresh_ui_data()
     tool.Ifc.rebuild_element_maps()
+    tool.Drawing.sync_viewports()
 
 
 @persistent
@@ -366,6 +367,7 @@ def redo_post(scene: bpy.types.Scene) -> None:
         IfcStore.redo(until_key=props.last_transaction)
         refresh_ui_data()
     tool.Ifc.rebuild_element_maps()
+    tool.Drawing.sync_viewports()
 
 
 # Cache is important as those entities will be retrieved very often,

@@ -145,12 +145,15 @@ class Blender(bonsai.core.tool.Blender):
     @classmethod
     def activate_camera(cls, obj: bpy.types.Object) -> None:
 
-        area = cls.get_view3d_area()
-        assert area
-        assert isinstance((space := area.spaces[0]), bpy.types.SpaceView3D)
-        is_local_view = space.local_view is not None
-
         assert bpy.context.screen and bpy.context.scene
+        unlocked = [space for space in tool.Drawing.get_followers() if not tool.Drawing.is_viewport_locked(space)]
+        space = next(iter(tool.Drawing.followers or unlocked), None)
+        if not space:  # All viewports are locked.
+            bpy.context.scene.camera = obj
+            return
+        # Isolated viewports are in local view just to display their own objects.
+        is_local_view = space.local_view is not None and not tool.Drawing.get_document_props().viewports_isolated
+
         if is_local_view:
             # Turn off local view before activating drawing, and then turn it on again.
             for a in bpy.context.screen.areas:

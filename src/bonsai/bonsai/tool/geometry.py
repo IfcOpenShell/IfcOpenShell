@@ -101,6 +101,7 @@ class Geometry(bonsai.core.tool.Geometry):
             cls.replace_object_data_globally(obj.data, data)
         else:
             obj.data = data
+        tool.Drawing.update_viewport_copies(data)
 
     @classmethod
     def replace_object_data_globally(cls, old_data: bpy.types.ID, new_data: bpy.types.ID) -> None:

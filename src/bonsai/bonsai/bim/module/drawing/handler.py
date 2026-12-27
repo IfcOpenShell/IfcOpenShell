@@ -25,6 +25,9 @@ import bonsai.tool as tool
 
 @persistent
 def load_post(*args):
+    # The IFC project was loaded by an earlier handler.
+    tool.Drawing.load_isolated_viewports()
+
     props = tool.Drawing.get_document_props()
     if props.should_draw_decorations:
         decoration.DecorationsHandler.install(bpy.context)
@@ -38,6 +41,11 @@ def load_post(*args):
 @persistent
 def depsgraph_update_pre_handler(scene):
     set_active_camera_resolution(scene)
+
+
+@persistent
+def depsgraph_update_post_handler(scene):
+    tool.Drawing.display_added_objects()
 
 
 def set_active_camera_resolution(scene: bpy.types.Scene) -> None:
