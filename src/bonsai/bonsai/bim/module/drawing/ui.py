@@ -275,6 +275,8 @@ class BIM_PT_drawing_underlay(Panel):
 
         row = layout.row()
         row.prop(drawing_style, "render_type")
+        row = layout.row()
+        row.prop(drawing_style, "use_drawing_relative_shadows")
 
         row = layout.row(align=True)
         row.operator("bim.save_drawing_style")

@@ -32,7 +32,7 @@ import mathutils
 import numpy as np
 import pytest
 from ifcopenshell.util.shape_builder import ShapeBuilder
-from mathutils import Vector
+from mathutils import Euler, Vector
 
 import bonsai.core.drawing
 import bonsai.core.tool
@@ -1081,6 +1081,41 @@ class TestDrawingStyles(NewFile):
         self.drawing_styles.clear()
         bpy.ops.bim.reload_drawing_styles()
         assert len(self.drawing_styles) == 3
+
+    def test_use_drawing_relative_shadows_is_saved_and_reloaded(self):
+        self.setup_project_with_drawing()
+        self.drawing_styles["Shaded"].use_drawing_relative_shadows = True
+        bpy.ops.bim.save_drawing_styles_data()
+        bpy.ops.bim.reload_drawing_styles()
+        assert self.drawing_styles["Shaded"].use_drawing_relative_shadows
+
+
+class TestGetCameraLightDirection(NewFile):
+    @pytest.mark.parametrize(
+        "rotation, expected",
+        [
+            ((np.pi / 2, 0, 0), (-1, 1, 1)),
+            ((np.pi / 2, 0, np.pi / 2), (1, 1, 1)),
+            ((0, 0, 0), (-1, 1, -1)),
+        ],
+        ids=["front", "side", "plan"],
+    )
+    def test_run(self, rotation, expected):
+        camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+        camera.matrix_world = Euler(rotation).to_matrix().to_4x4()
+        result = subject.get_camera_light_direction(camera, Vector((-1, 1, 1)))
+        assert tool.Cad.are_vectors_equal(result, Vector(expected))
+
+
+class TestCameraRelativeLight(NewFile):
+    def test_the_light_is_restored_even_after_an_error(self):
+        camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+        display = bpy.context.scene.display
+        display.light_direction = (-0.5, 0.5, 0.5)
+        with pytest.raises(RuntimeError), subject.camera_relative_light(bpy.context.scene, camera):
+            assert tool.Cad.are_vectors_equal(display.light_direction, Vector((-0.5, 0.5, -0.5)))
+            raise RuntimeError
+        assert tool.Cad.are_vectors_equal(display.light_direction, Vector((-0.5, 0.5, 0.5)))
 
 
 class TestAddReferenceImage(NewFile):
