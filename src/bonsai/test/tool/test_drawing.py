@@ -1074,16 +1074,17 @@ class TestDrawingStyles(NewFile):
 
     def test_drawing_styles_are_loaded_even_if_underlay_is_inactive(self):
         self.setup_project_with_drawing()
-        assert len(self.drawing_styles) == 3
+        assert len(self.drawing_styles) == 4
 
     def test_drawing_styles_reload(self):
         self.setup_project_with_drawing()
         self.drawing_styles.clear()
         bpy.ops.bim.reload_drawing_styles()
-        assert len(self.drawing_styles) == 3
+        assert len(self.drawing_styles) == 4
 
     def test_use_drawing_relative_shadows_is_saved_and_reloaded(self):
         self.setup_project_with_drawing()
+        assert self.drawing_styles["Technical with Conventional Shadows"].use_drawing_relative_shadows
         self.drawing_styles["Shaded"].use_drawing_relative_shadows = True
         bpy.ops.bim.save_drawing_styles_data()
         bpy.ops.bim.reload_drawing_styles()
