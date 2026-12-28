@@ -111,6 +111,54 @@ class TestGetPlacementForTransformationOperatorIFC4(test.bootstrap.IFC4):
         assert np.allclose(matrix[:3, 1], (0.0, -1.0, 0.0))
         assert np.linalg.det(matrix[:3, :3]) == pytest.approx(-1.0)
 
+    @pytest.mark.parametrize(
+        "axis2, expected_y",
+        [((0.0, 0.0, 1.0), (0.0, 0.0, 1.0)), ((0.0, 0.0, -1.0), (0.0, 0.0, -1.0))],
+    )
+    def test_default_axis1_when_axis3_is_along_x(self, axis2, expected_y):
+        # IfcFirstProjAxis uses (0, 1, 0) and not (1, 0, 0) when Axis3 is (1, 0, 0).
+        operator = self.file.createIfcCartesianTransformationOperator3D(
+            Axis2=self.file.createIfcDirection(axis2),
+            LocalOrigin=self.file.createIfcCartesianPoint((0.0, 0.0, 0.0)),
+            Axis3=self.file.createIfcDirection((1.0, 0.0, 0.0)),
+        )
+        matrix = subject.get_placement(operator)
+        assert np.allclose(matrix[:3, 0], (0.0, 1.0, 0.0))
+        assert np.allclose(matrix[:3, 1], expected_y)
+        assert np.allclose(matrix[:3, 2], (1.0, 0.0, 0.0))
+
+    def test_default_axis1_with_non_uniform_scaling(self):
+        operator = self.file.createIfcCartesianTransformationOperator3DnonUniform(
+            Axis2=self.file.createIfcDirection((0.0, 0.0, 1.0)),
+            LocalOrigin=self.file.createIfcCartesianPoint((0.0, 0.0, 0.0)),
+            Scale=2.0,
+            Axis3=self.file.createIfcDirection((5.0, 0.0, 0.0)),
+            Scale2=3.0,
+            Scale3=4.0,
+        )
+        matrix = subject.get_placement(operator)
+        assert np.allclose(matrix[:3, 0], (0.0, 2.0, 0.0))
+        assert np.allclose(matrix[:3, 1], (0.0, 0.0, 3.0))
+        assert np.allclose(matrix[:3, 2], (4.0, 0.0, 0.0))
+
+    @pytest.mark.parametrize(
+        "axis3, axis2",
+        [((1.0, 0.0, 0.0), None), ((-1.0, 0.0, 0.0), None), ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0))],
+    )
+    def test_right_handed_axes_when_axis3_is_along_x(self, axis3, axis2):
+        # IFC leaves the Y axis (and for (-1, 0, 0) also the X axis) indeterminate here.
+        operator = self.file.createIfcCartesianTransformationOperator3D(
+            Axis2=self.file.createIfcDirection(axis2) if axis2 else None,
+            LocalOrigin=self.file.createIfcCartesianPoint((0.0, 0.0, 0.0)),
+            Axis3=self.file.createIfcDirection(axis3),
+        )
+        rotation = subject.get_placement(operator)[:3, :3]
+        assert np.allclose(rotation @ rotation.T, np.eye(3))
+        assert np.linalg.det(rotation) > 0.0
+        assert np.allclose(rotation[:, 2], axis3)
+        if axis2:
+            assert np.allclose(rotation[:, 1], axis2)
+
     def test_2d_operator(self):
         operator = self.file.createIfcCartesianTransformationOperator2D(
             Axis1=self.file.createIfcDirection((0.0, 1.0)),
