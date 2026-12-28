@@ -252,13 +252,25 @@ class Web(bonsai.core.tool.Web):
         Loading a project replaces the scene, resetting its props to "not
         connected" while the client stays connected - so the UI misreports it, and
         the next connect would start a second client. Called on load_post.
+
+        Both directions matter, and only one of them used to be handled. A file
+        saved while connected restores props that say *connected* into a Blender
+        whose client is gone, so the Web UI panel reports a connection that does
+        not exist - and anything that trusts the flag rather than asking the
+        client waits for answers that will never come. These props are a mirror
+        of the client, so they are written from it either way rather than left at
+        whatever the file happened to hold.
+
+        `is_running` is this Blender's own server process, which a loaded file
+        cannot know either, and is restored on the same terms.
         """
-        if sio is None:
-            return
         props = cls.get_web_props()
+        props.is_running = ws_process is not None and ws_process.poll() is None
+        if not cls.is_connected():
+            props.is_connected = False
+            return
         if connected_port is not None:
             props.webserver_port = connected_port
-        props.is_running = ws_process is not None and ws_process.poll() is None
         props.is_connected = True
         cls.ensure_queue_timer()
 
