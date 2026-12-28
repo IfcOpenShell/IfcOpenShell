@@ -468,7 +468,11 @@ class Web(bonsai.core.tool.Web):
         and renaming a sheet or a drawing moves files and relinks layouts, which
         only Bonsai does.
 
-        Both answer with `sheet_edit_result`, carrying the request's id. A failure
+        `setRedlines` is a third kind: markup the tool holds, pushed in to be drawn
+        over the drawing it is about. It touches neither the IFC nor the sheet - it
+        only reaches `RedlineDecorator` - and so it leaves no undo step.
+
+        All of them answer with `sheet_edit_result`, carrying the request's id. A failure
         is reported rather than raised: the caller is a remote tool and has no
         other way to learn why nothing happened.
 
@@ -485,6 +489,40 @@ class Web(bonsai.core.tool.Web):
                 data=values,
                 data_key="template_values",
                 event="sheet_template_values",
+                use_web_data=False,
+            )
+            return
+
+        if request_type == "setRedlines":
+            # Markup from a reviewing tool, to be drawn over the drawing it is about.
+            # Deliberately not an IFC write and not an undo step: a redline is a remark
+            # about the model rather than part of it, and this only puts it on screen.
+            # It is also not a delta - a push is the whole truth, replacing whatever was
+            # showing - so a tool that goes quiet leaves nothing stale behind it.
+            from bonsai.bim.module.drawing.decoration import RedlineOverlays
+
+            ifc = tool.Ifc.get()
+            by_drawing: dict[str, list[dict]] = {}
+            for redline in operator_data.get("redlines") or []:
+                global_id = redline.get("drawing") if isinstance(redline, dict) else None
+                if not ifc or not global_id:
+                    continue
+                try:
+                    ifc.by_guid(global_id)
+                except RuntimeError:
+                    # A drawing this model hasn't got: another file's redline, or one
+                    # left over from a deleted drawing. There is nothing to draw it on.
+                    continue
+                by_drawing.setdefault(global_id, []).append(redline)
+            RedlineOverlays.replace(by_drawing)
+            cls.send_webui_data(
+                data={
+                    "requestId": operator_data.get("requestId"),
+                    "ok": True,
+                    "drawn": sum(len(group) for group in by_drawing.values()),
+                },
+                data_key="edit_result",
+                event="sheet_edit_result",
                 use_web_data=False,
             )
             return

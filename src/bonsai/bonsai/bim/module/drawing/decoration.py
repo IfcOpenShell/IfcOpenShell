@@ -367,10 +367,12 @@ class BaseDecorator:
         box_alignment=None,
         multiline=False,
         multiline_to_bottom=True,
+        color=None,
     ):
         """Draw text label
 
         :param pos: bottom-center
+        :param color: RGBA to draw in; defaults to the decorations colour preference
         :param multiline: ``\n`` characters will be interpreted as line breaks
             aligned and centered at segment middle
 
@@ -395,13 +397,15 @@ class BaseDecorator:
                     font_size_mm=font_size_mm,
                     line_no=line_no,
                     box_alignment=box_alignment,
+                    color=color,
                 )
                 line_no += 1 if multiline_to_bottom else -1
             return
 
         font_id = self.font_id
 
-        color = tool.Blender.get_addon_preferences().decorations_colour
+        if color is None:
+            color = tool.Blender.get_addon_preferences().decorations_colour
 
         ang = -Vector((1, 0)).angle_signed(text_dir)
         cos = math.cos(ang)
@@ -1638,6 +1642,131 @@ class SymbolDecorator(BaseDecorator):
         self.draw_symbol(context, obj, annotation_dir)
 
 
+class RedlineOverlays:
+    """Markup pushed in from outside, to be drawn over the drawing it is about.
+
+    A redline is a reviewer's remark *about* the model, not a part of it, so it
+    is deliberately not IFC: this is a view of somebody else's data. It is held
+    in memory, keyed by the GlobalId of the drawing it was marked up on, and it
+    goes away with the session. Promoting one into an IfcAnnotation is a
+    separate and deliberate act, not something a push can do.
+    """
+
+    by_drawing: dict[str, list[dict]] = {}
+
+    @classmethod
+    def replace(cls, by_drawing: dict[str, list[dict]]) -> None:
+        """Replace the lot. A push is the whole truth, not a delta."""
+        cls.by_drawing = by_drawing
+        tool.Blender.update_all_viewports()
+
+    @classmethod
+    def clear(cls) -> None:
+        cls.replace({})
+
+    @classmethod
+    def for_drawing(cls, global_id: Optional[str]) -> list[dict]:
+        if not global_id:
+            return []
+        return cls.by_drawing.get(global_id, [])
+
+
+class RedlineDecorator(BaseDecorator):
+    """Draws pushed-in redlines over the drawing they were marked up on.
+
+    Unlike every other decorator here, this one is not backed by a Blender
+    object. The geometry arrives already in world metres, with pen widths and
+    type sizes in paper millimetres, so there is no scene to read and no plane
+    arithmetic to do - only coordinates to draw. `DecorationsHandler` calls it
+    once per redraw, after the object decorators.
+    """
+
+    objecttype = "REDLINE"
+
+    DEFAULT_COLOR = (0.9, 0.1, 0.1, 1.0)
+
+    def px_per_paper_mm(self, context: bpy.types.Context) -> float:
+        """Pixels one paper millimetre covers at the current zoom.
+
+        `get_viewport_drawing_scale` is this times 0.25, because it answers in
+        pens rather than millimetres: `get_camera_width_mm` in fact returns
+        paper metres, and 0.00025 of one is a 0.25 mm pen. Redlines carry real
+        millimetres, so the conversion happens once, here.
+        """
+        factor = self.camera_zoom_to_factor(context.space_data.region_3d.view_camera_zoom)
+        px_per_paper_m = (factor * context.region.width) / self.get_camera_width_mm()
+        return px_per_paper_m / 1000
+
+    def color_of(self, shape: dict) -> tuple[float, float, float, float]:
+        """A reviewer's colour, as an sRGB hex string, in the linear space the GPU wants."""
+        text = str(shape.get("colour") or "").lstrip("#")
+        if len(text) != 6:
+            return self.DEFAULT_COLOR
+        try:
+            srgb = [int(text[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+        except ValueError:
+            return self.DEFAULT_COLOR
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
+        alpha = shape.get("alpha")
+        return (*linear, float(alpha) if isinstance(alpha, (int, float)) else 1.0)
+
+    def draw_redline_polyline(self, context: bpy.types.Context, shape: dict, px_per_mm: float) -> None:
+        points = shape.get("points") or []
+        if len(points) < 2:
+            return
+        verts = worldspace_to_winspace([Vector(p) for p in points], context)
+        indices = [(i, i + 1) for i in range(len(verts) - 1)]
+        if shape.get("closed"):
+            indices.append((len(verts) - 1, 0))
+        width = shape.get("widthMm")
+        width = float(width) if isinstance(width, (int, float)) else 0.25
+        self.draw_lines(
+            context,
+            None,
+            verts,
+            indices,
+            color=self.color_of(shape),
+            # Below a pixel a line stops existing, and a hairline pen is still a mark.
+            line_width=max(width * px_per_mm, 1.0),
+        )
+
+    def draw_redline_text(self, context: bpy.types.Context, shape: dict) -> None:
+        text = str(shape.get("text") or "")
+        if not text:
+            return
+        pos = worldspace_to_winspace([Vector(shape.get("at") or (0, 0, 0))], context)[0].to_2d()
+        size = shape.get("sizeMm")
+        size = float(size) if isinstance(size, (int, float)) else 2.5
+        color = self.color_of(shape)
+        # `draw_label`'s own multiline splits on a literal backslash-n, which is how
+        # annotation text is stored in IFC. A redline carries real newlines instead.
+        for line_no, line in enumerate(text.split("\n")):
+            if not line:
+                continue
+            self.draw_label(
+                context,
+                line,
+                pos,
+                Vector((1, 0)),
+                gap=0,
+                center=False,
+                box_alignment="top_left",
+                font_size_mm=size,
+                line_no=line_no,
+                color=color,
+            )
+
+    def decorate_overlays(self, context: bpy.types.Context, overlays: list[dict]) -> None:
+        px_per_mm = self.px_per_paper_mm(context)
+        for overlay in overlays:
+            for shape in overlay.get("shapes") or []:
+                kind = shape.get("kind")
+                if kind == "polyline":
+                    self.draw_redline_polyline(context, shape, px_per_mm)
+                elif kind == "text":
+                    self.draw_redline_text(context, shape)
+
+
 class CutDecorator:
     installed = None
     cache = {}
@@ -2039,6 +2168,8 @@ class DecorationsHandler:
         SymbolDecorator,
         BattingDecorator,
         FallDecorator,
+        # Not matched against any object - see the redline pass in __call__.
+        RedlineDecorator,
     ]
 
     installed = None
@@ -2141,3 +2272,16 @@ class DecorationsHandler:
         object_decorators = DecoratorData.data.get("object_decorators", [])
         for obj, decorator in object_decorators:
             decorator.decorate(context, obj)
+
+        # Redlines are the one decoration with no Blender object behind it: they belong
+        # to the drawing the camera *is*, not to anything in the scene.
+        #
+        # The camera is checked here because this runs whether or not any object
+        # decorator did: the view can report a CAMERA perspective while the scene has
+        # no active camera assigned - a deleted drawing camera leaves exactly that -
+        # and `get_camera_width_mm` reads `camera.data`.
+        if RedlineOverlays.by_drawing and context.scene.camera is not None:
+            element = tool.Ifc.get_entity(context.scene.camera)
+            overlays = RedlineOverlays.for_drawing(getattr(element, "GlobalId", None))
+            if overlays:
+                self.decorators["REDLINE"].decorate_overlays(context, overlays)
