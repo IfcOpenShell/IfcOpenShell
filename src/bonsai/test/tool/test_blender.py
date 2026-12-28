@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+import addon_utils
 import bpy
 import numpy as np
 import pytest
@@ -260,6 +261,68 @@ class TestFatalErrorPanel(NewFile):
         advice = " ".join(self.draw_box_labels(monkeypatch, error, {"binary_python_version": "2.7"}))
         assert "wrong Python version" in advice
         assert "restart Blender" not in advice
+
+
+class TestRepairMissingIfcopenshell(NewFile):
+    """Blender on Windows can lose ifcopenshell during an update, see #10670."""
+
+    def load_extension(self, monkeypatch, tmp_path, name, refresh_installs):
+        site_packages = tmp_path / "site-packages"
+        site_packages.mkdir()
+        cache = tmp_path / ".cache" / "compat.dat"
+        cache.parent.mkdir()
+        cache.touch()
+        refreshes = []
+
+        class MissingUntilInstalled:
+            @staticmethod
+            def find_spec(name, path=None, target=None):
+                if name == "ifcopenshell" and not (site_packages / "ifcopenshell").exists():
+                    raise ModuleNotFoundError("No module named 'ifcopenshell'", name="ifcopenshell")
+
+        def extensions_refresh(addon_modules_pending):
+            refreshes.append((addon_modules_pending, cache.exists()))
+            if refresh_installs:
+                api = site_packages / "ifcopenshell" / "api"
+                api.mkdir(parents=True)
+                (api.parent / "__init__.py").touch()
+                (api / "__init__.py").write_text("def add_pre_listener(*args): pass")
+
+        spec = importlib.util.spec_from_file_location(
+            name, bonsai.__file__, submodule_search_locations=[str(tmp_path / "unused")]
+        )
+        module = importlib.util.module_from_spec(spec)
+        with monkeypatch.context() as m:
+            for loaded in [n for n in sys.modules if n.split(".")[0] == "ifcopenshell"]:
+                m.delitem(sys.modules, loaded)
+            m.setattr(sys, "meta_path", [MissingUntilInstalled, *sys.meta_path])
+            m.syspath_prepend(site_packages)
+            m.setattr(bpy.utils, "user_resource", lambda *args, **kwargs: str(tmp_path))
+            m.setattr(addon_utils, "extensions_refresh", extensions_refresh)
+            spec.loader.exec_module(module)
+            for loaded in [n for n in sys.modules if n.split(".")[0] == "ifcopenshell"]:
+                del sys.modules[loaded]
+        if hasattr(module, "show_scene_properties"):
+            bpy.app.timers.unregister(module.show_scene_properties)
+        return module, refreshes
+
+    def test_extension_reinstalls_the_wheels_and_loads(self, monkeypatch, tmp_path):
+        name = "bl_ext.test_repo.bonsai"
+        module, refreshes = self.load_extension(monkeypatch, tmp_path, name, refresh_installs=True)
+        assert refreshes == [([name], False)]
+        assert module.last_error is None
+        assert not hasattr(module, "BIM_PT_fatal_error")
+
+    def test_error_panel_is_shown_if_the_repair_does_not_help(self, monkeypatch, tmp_path):
+        name = "bl_ext.test_repo.bonsai"
+        module, refreshes = self.load_extension(monkeypatch, tmp_path, name, refresh_installs=False)
+        assert len(refreshes) == 1
+        assert hasattr(module, "BIM_PT_fatal_error")
+
+    def test_wheels_are_left_alone_outside_of_an_extension(self, monkeypatch, tmp_path):
+        module, refreshes = self.load_extension(monkeypatch, tmp_path, "bonsai_dev", refresh_installs=True)
+        assert refreshes == []
+        assert hasattr(module, "BIM_PT_fatal_error")
 
 
 class TestNpFrombufferLegacy(NewFile):
