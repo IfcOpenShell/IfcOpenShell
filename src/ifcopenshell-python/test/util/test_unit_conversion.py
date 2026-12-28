@@ -67,3 +67,41 @@ def test_file_units_length_convert(ifc_file: str):
     for target_unit in target_units:
         new_f = convert_file_and_test(f, base_project_unit, target_unit)
         convert_file_and_test(new_f, target_unit, base_project_unit)
+
+
+_IN, _FT, _YD, _MI, _LB = 0.0254, 0.3048, 0.9144, 1609.344, 0.45359237
+_US_GALLON = 231 * _IN**3
+_UK_GALLON = 4.54609e-3
+EXACT_SI_CONVERSIONS = {
+    "thou": _IN / 1000,
+    "inch": _IN,
+    "foot": _FT,
+    "yard": _YD,
+    "mile": _MI,
+    "square thou": (_IN / 1000) ** 2,
+    "square inch": _IN**2,
+    "square foot": _FT**2,
+    "square yard": _YD**2,
+    "acre": 4046.8564224,
+    "square mile": _MI**2,
+    "cubic thou": (_IN / 1000) ** 3,
+    "cubic inch": _IN**3,
+    "cubic foot": _FT**3,
+    "cubic yard": _YD**3,
+    "cubic mile": _MI**3,
+    "fluid ounce UK": _UK_GALLON / 160,
+    "fluid ounce US": _US_GALLON / 128,
+    "pint UK": _UK_GALLON / 8,
+    "pint US": _US_GALLON / 8,
+    "gallon UK": _UK_GALLON,
+    "gallon US": _US_GALLON,
+    "ounce": _LB / 16,
+    "pound": _LB,
+    "ton UK": 2240 * _LB,
+    "ton US": 2000 * _LB,
+}
+
+
+@pytest.mark.parametrize("name,exact", EXACT_SI_CONVERSIONS.items())
+def test_imperial_si_conversions_are_exact(name: str, exact: float):
+    assert ifcopenshell.util.unit.si_conversions[name] == pytest.approx(exact, rel=1e-9)
