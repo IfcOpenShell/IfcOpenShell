@@ -29,7 +29,9 @@ def assign_group(
     """Assigns products to a group
 
     If a product is already assigned to the group, it will not be assigned
-    twice.
+    twice. The products are added to the group's IfcRelAssignsToGroup, never
+    to an IfcRelAssignsToGroupByFactor, whose factor is for what it groups
+    already, such as the load cases of a load combination.
 
     :param products: A list of IfcProduct elements to assign to the group
     :param group: The IfcGroup to assign the products to
@@ -47,22 +49,23 @@ def assign_group(
     if not products:
         return
 
-    is_grouped_by: tuple[ifcopenshell.entity_instance, ...]
-    if not (is_grouped_by := group.IsGroupedBy):
+    # A factor is for what it groups (load cases in a load combination), not for anything else put in the group.
+    plain = [rel for rel in group.IsGroupedBy if rel.is_a() == "IfcRelAssignsToGroup"]
+    grouped = {o for rel in group.IsGroupedBy for o in rel.RelatedObjects}
+    new_products = [p for p in products if p not in grouped]
+    if not new_products:
+        return next((rel for rel in group.IsGroupedBy if set(products) & set(rel.RelatedObjects)), None)
+    if not plain:
         return file.create_entity(
             "IfcRelAssignsToGroup",
             **{
                 "GlobalId": ifcopenshell.guid.new(),
                 "OwnerHistory": ifcopenshell.api.owner.create_owner_history(file),
-                "RelatedObjects": products,
+                "RelatedObjects": new_products,
                 "RelatingGroup": group,
             },
         )
-    rel = is_grouped_by[0]
-    related_objects = set(rel.RelatedObjects) or set()
-    products_set = set(products)
-    if products_set.issubset(related_objects):
-        return rel
-    rel.RelatedObjects = list(related_objects | products_set)
+    rel = plain[0]
+    rel.RelatedObjects = list(rel.RelatedObjects) + new_products
     ifcopenshell.api.owner.update_owner_history(file, element=rel)
     return rel
