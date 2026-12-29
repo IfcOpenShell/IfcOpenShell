@@ -92,6 +92,10 @@ def create_profile(kind, unit_scale):
     if kind == "rectangle":
         position = ifc_file.createIfcAxis2Placement2D(point(1.5, 2.0))
         return ifc_file.createIfcRectangleProfileDef("AREA", None, position, 3.0 / unit_scale, 2.0 / unit_scale)
+    elif kind == "circular hole":
+        return ifc_file.createIfcArbitraryProfileDefWithVoids(
+            "AREA", None, indexed(SQUARE + SQUARE[:1]), [circle(1.0, 2.0, 0.5)]
+        )
     elif kind == "polyline":
         points = [point(*co) for co in SQUARE]
         curve = ifc_file.createIfcPolyline(points + points[:1])
@@ -100,12 +104,8 @@ def create_profile(kind, unit_scale):
     elif kind == "arc":
         line, arc = ifc_file.createIfcLineIndex, ifc_file.createIfcArcIndex
         curve = indexed(ARC, [line((1, 2)), line((2, 3)), arc((3, 4, 5)), line((5, 1))])
-    elif kind == "circle":
+    else:
         curve = circle(1.0, 2.0, 0.5)
-    elif kind == "circular hole":
-        return ifc_file.createIfcArbitraryProfileDefWithVoids(
-            "AREA", None, indexed(SQUARE + SQUARE[:1]), [circle(1.0, 2.0, 0.5)]
-        )
     return ifc_file.createIfcArbitraryClosedProfileDef("AREA", None, curve)
 
 
