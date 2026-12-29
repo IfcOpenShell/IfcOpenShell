@@ -705,13 +705,14 @@ def propped_beam(rest: bool = True) -> ifcopenshell.file:
 
 
 # Two beams end to end along a fixed line support, each joined to it by a spring of SPRUNG_K by length along z
-# (rigid along x and y and in twist), under a uniform load: each settles by SPRUNG_LOAD / SPRUNG_K everywhere.
+# (rigid along x and y and in twist), under a uniform load: each settles by SPRUNG_LOAD / SPRUNG_K everywhere. Beams
+# of another length than SPRUNG_L may be meshed into segments that are not whole binary fractions of a metre.
 SPRUNG_L, SPRUNG_K, SPRUNG_LOAD = 2.0, 1.0e7, 10.0e3
 
 
-def sprung_beams() -> ifcopenshell.file:
+def sprung_beams(length: float = SPRUNG_L) -> ifcopenshell.file:
     b = Builder("Two beams on a sprung line")
-    l = SPRUNG_L
+    l = length
     profile = b.f.create_entity(
         "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
     )

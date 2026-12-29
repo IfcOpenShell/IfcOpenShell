@@ -134,7 +134,11 @@ class SheetBuilder:
 
     def next_drawing_location(self, layout_root: ET.Element, next_width: float) -> list:
         titleblocks = layout_root.findall(f'{SVG}g[@data-type="titleblock"]')
-        drawings = layout_root.findall(f'{SVG}g[@data-type="drawing"]')
+        drawings = [
+            g
+            for g in layout_root.findall(f"{SVG}g")
+            if g.attrib.get("data-type") in ("drawing", "schedule", "reference")
+        ]
 
         # how wide is the title block frame
         try:

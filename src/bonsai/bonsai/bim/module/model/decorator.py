@@ -1323,6 +1323,8 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
                 grouped_verts = [(v[0], v[1] - y_offset, v[2]) for v in grouped_verts]
             case "9":
                 grouped_verts = [(v[0] + x_offset, v[1] - y_offset, v[2]) for v in grouped_verts]
+            case _:
+                pass  # Cardinal points 10-19 are not supported, leave the profile as is.
 
         # Create extrusion bmesh
         bm = bmesh.new()
@@ -1440,6 +1442,8 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
                 grouped_verts = [(v[0], v[1] - y_offset, v[2]) for v in grouped_verts]
             case "9":
                 grouped_verts = [(v[0] + x_offset, v[1] - y_offset, v[2]) for v in grouped_verts]
+            case _:
+                pass  # Cardinal points 10-19 are not supported, leave the profile as is.
 
         data: dict[str, Any] = {}
         data["verts"] = []

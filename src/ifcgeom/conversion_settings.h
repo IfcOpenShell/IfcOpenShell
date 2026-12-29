@@ -350,6 +350,18 @@ namespace ifcopenshell {
 				static constexpr bool defaultvalue = false;
 			};
 
+			struct SiteLocalTranslation : public SettingBase<SiteLocalTranslation, bool> {
+				static constexpr const char* const name = "site-local-translation";
+				static constexpr const char* const description = "Ignore translation up to the parent IfcSite placement, preserving rotation";
+				static constexpr bool defaultvalue = false;
+			};
+
+			struct BuildingLocalTranslation : public SettingBase<BuildingLocalTranslation, bool> {
+				static constexpr const char* const name = "building-local-translation";
+				static constexpr const char* const description = "Ignore translation up to the parent IfcBuilding placement, preserving rotation";
+				static constexpr bool defaultvalue = false;
+			};
+
 			struct NoParallelMapping : public SettingBase<NoParallelMapping, bool> {
 				static constexpr const char* const name = "no-parallel-mapping";
 				static constexpr const char* const description = "Perform mapping upfront (single-threaded) as opposed to in parallel. May decrease performance, but also decrease output size (in the future)";
@@ -984,6 +996,8 @@ using geometry_setting_types = std::tuple<
 			settings_detail::EdgeArrows,
 			settings_detail::BuildingLocalPlacement,
 			settings_detail::SiteLocalPlacement,
+			settings_detail::BuildingLocalTranslation,
+			settings_detail::SiteLocalTranslation,
 			settings_detail::ForceSpaceTransparency,
 			settings_detail::CircleSegments,
 			settings_detail::CgalSmoothAngleDegrees,
@@ -1089,6 +1103,8 @@ using geometry_setting_types = std::tuple<
 			using EdgeArrows = settings_detail::EdgeArrows;
 			using BuildingLocalPlacement = settings_detail::BuildingLocalPlacement;
 			using SiteLocalPlacement = settings_detail::SiteLocalPlacement;
+			using BuildingLocalTranslation = settings_detail::BuildingLocalTranslation;
+			using SiteLocalTranslation = settings_detail::SiteLocalTranslation;
 			using ForceSpaceTransparency = settings_detail::ForceSpaceTransparency;
 			using CircleSegments = settings_detail::CircleSegments;
 			using CgalSmoothAngleDegrees = settings_detail::CgalSmoothAngleDegrees;

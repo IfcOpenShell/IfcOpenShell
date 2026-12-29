@@ -72,13 +72,13 @@ class DecorationShader:
                              SINGLE MOMENT,
                              PLANAR LOAD,
                              DASHED LINE""")
-        if "DISTRIBUTED" in pattern.upper():
+        if pattern in ("PERPENDICULAR DISTRIBUTED FORCE", "PARALLEL DISTRIBUTED FORCE", "DISTRIBUTED MOMENT"):
             shader = self.get_linear_shader(pattern)
             return shader
-        elif "SINGLE" in pattern.upper() or pattern == "DASHED LINE":
+        elif pattern in ("SINGLE FORCE", "SINGLE MOMENT", "DASHED LINE"):
             shader = self.get_point_shader(pattern)
             return shader
-        elif "PLANAR" in pattern.upper():
+        elif pattern == "PLANAR LOAD":
             shader = self.get_planar_shader()
             return shader
 

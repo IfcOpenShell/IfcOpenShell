@@ -22,6 +22,70 @@ def is_entity(inst):
         return isinstance(decl, ifcopenshell.ifcopenshell_wrapper.entity)
     return False
 
+def express_not(v):
+    return INDETERMINATE if is_indeterminate(v) else not v
+
+def aggregate_eq(a, b, eq):
+    if len(a) != len(b):
+        return False
+    if isinstance(a, set):
+        comparisons = [[eq(x, y) for y in b] for x in a]
+
+        def matches(allow_unknown):
+            assigned = [None] * len(b)
+
+            def assign(i, visited):
+                for j, result in enumerate(comparisons[i]):
+                    if j in visited or not (result is True or (allow_unknown and is_indeterminate(result))):
+                        continue
+                    visited.add(j)
+                    if assigned[j] is None or assign(assigned[j], visited):
+                        assigned[j] = i
+                        return True
+                return False
+            return all((assign(i, set()) for i in range(len(a))))
+        if matches(False):
+            return True
+        return INDETERMINATE if matches(True) else False
+    results = [eq(x, y) for x, y in zip(a, b)]
+    if any((result is False for result in results)):
+        return False
+    return INDETERMINATE if any(map(is_indeterminate, results)) else True
+
+def value_eq(a, b):
+    if is_indeterminate(a) or is_indeterminate(b):
+        return INDETERMINATE
+    if isinstance(a, ifcopenshell.entity_instance):
+        if is_entity(a):
+            if not is_entity(b):
+                return False
+            if a.is_a(True) != b.is_a(True):
+                return False
+            if a.identity() == b.identity():
+                return True
+            return a.get_info(recursive=True, include_identifier=False) == b.get_info(recursive=True, include_identifier=False)
+        a = a[0]
+    if isinstance(b, ifcopenshell.entity_instance):
+        if is_entity(b):
+            return False
+        b = b[0]
+    if isinstance(a, (list, tuple, set)) and isinstance(b, (list, tuple, set)):
+        return aggregate_eq(a, b, value_eq)
+    return a == b
+
+def identity_eq(a, b):
+    if is_indeterminate(a) or is_indeterminate(b):
+        return INDETERMINATE
+    if is_entity(a) or is_entity(b):
+        return is_entity(a) and is_entity(b) and (a.identity() == b.identity())
+    if isinstance(a, ifcopenshell.entity_instance):
+        a = a[0]
+    if isinstance(b, ifcopenshell.entity_instance):
+        b = b[0]
+    if isinstance(a, (list, tuple, set)) and isinstance(b, (list, tuple, set)):
+        return aggregate_eq(a, b, identity_eq)
+    return a == b
+
 def express_len(v):
     if isinstance(v, ifcopenshell.entity_instance) and (not is_entity(v)):
         v = v[0]
@@ -4604,7 +4668,7 @@ class IfcCompoundPlaneAngleMeasure_MicrosecondsInRange:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(self) == 3 or abs(express_getitem(self, 4 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) < 1000000) is not False
+        assert (value_eq(sizeof(self), 3) or abs(express_getitem(self, 4 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) < 1000000) is not False
 
 class IfcCompoundPlaneAngleMeasure_ConsistentSign:
     SCOPE = 'type'
@@ -4613,7 +4677,7 @@ class IfcCompoundPlaneAngleMeasure_ConsistentSign:
 
     @staticmethod
     def __call__(self):
-        assert (express_getitem(self, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0 and express_getitem(self, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0 and (express_getitem(self, 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0) and (sizeof(self) == 3 or express_getitem(self, 4 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0) or (express_getitem(self, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0 and express_getitem(self, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0 and (express_getitem(self, 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0) and (sizeof(self) == 3 or express_getitem(self, 4 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0))) is not False
+        assert (express_getitem(self, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0 and express_getitem(self, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0 and (express_getitem(self, 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0) and (value_eq(sizeof(self), 3) or express_getitem(self, 4 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0) or (express_getitem(self, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0 and express_getitem(self, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0 and (express_getitem(self, 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0) and (value_eq(sizeof(self), 3) or express_getitem(self, 4 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) <= 0))) is not False
 
 class IfcDayInMonthNumber_ValidRange:
     SCOPE = 'type'
@@ -4794,7 +4858,7 @@ class IfcActorRole_WR1:
     @staticmethod
     def __call__(self):
         role = express_getattr(self, 'Role', INDETERMINATE)
-        assert (role != express_getattr(IfcRoleEnum, 'USERDEFINED', INDETERMINATE) or (role == express_getattr(IfcRoleEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'UserDefinedRole', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(role, express_getattr(IfcRoleEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(role, express_getattr(IfcRoleEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'UserDefinedRole', INDETERMINATE)))) is not False
 
 class IfcActuator_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4804,7 +4868,7 @@ class IfcActuator_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcActuator_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -4814,7 +4878,7 @@ class IfcActuator_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcactuatortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcactuatortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcActuatorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4824,7 +4888,7 @@ class IfcActuatorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcActuatorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcAddress_WR1:
     SCOPE = 'entity'
@@ -4834,7 +4898,7 @@ class IfcAddress_WR1:
     @staticmethod
     def __call__(self):
         purpose = express_getattr(self, 'Purpose', INDETERMINATE)
-        assert (not exists(purpose) or (purpose != express_getattr(IfcAddressTypeEnum, 'USERDEFINED', INDETERMINATE) or (purpose == express_getattr(IfcAddressTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'UserDefinedPurpose', INDETERMINATE))))) is not False
+        assert (not exists(purpose) or (express_not(value_eq(purpose, express_getattr(IfcAddressTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(purpose, express_getattr(IfcAddressTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'UserDefinedPurpose', INDETERMINATE))))) is not False
 
 class IfcAdvancedBrep_HasAdvancedFaces:
     SCOPE = 'entity'
@@ -4843,7 +4907,7 @@ class IfcAdvancedBrep_HasAdvancedFaces:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([afs for afs in express_getattr(express_getattr(self, 'Outer', INDETERMINATE), 'CfsFaces', INDETERMINATE) if not 'ifc4x2.ifcadvancedface' in typeof(afs)]) == 0) is not False
+        assert value_eq(sizeof([afs for afs in express_getattr(express_getattr(self, 'Outer', INDETERMINATE), 'CfsFaces', INDETERMINATE) if not 'ifc4x2.ifcadvancedface' in typeof(afs)]), 0) is not False
 
 class IfcAdvancedBrepWithVoids_VoidsHaveAdvancedFaces:
     SCOPE = 'entity'
@@ -4853,7 +4917,7 @@ class IfcAdvancedBrepWithVoids_VoidsHaveAdvancedFaces:
     @staticmethod
     def __call__(self):
         voids = express_getattr(self, 'Voids', INDETERMINATE)
-        assert (sizeof([vsh for vsh in voids if sizeof([afs for afs in express_getattr(vsh, 'CfsFaces', INDETERMINATE) if not 'ifc4x2.ifcadvancedface' in typeof(afs)]) == 0]) == 0) is not False
+        assert value_eq(sizeof([vsh for vsh in voids if value_eq(sizeof([afs for afs in express_getattr(vsh, 'CfsFaces', INDETERMINATE) if not 'ifc4x2.ifcadvancedface' in typeof(afs)]), 0)]), 0) is not False
 
 class IfcAdvancedFace_ApplicableSurface:
     SCOPE = 'entity'
@@ -4862,7 +4926,7 @@ class IfcAdvancedFace_ApplicableSurface:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(['ifc4x2.ifcelementarysurface', 'ifc4x2.ifcsweptsurface', 'ifc4x2.ifcbsplinesurface'] * typeof(express_getattr(self, 'FaceSurface', INDETERMINATE))) == 1) is not False
+        assert value_eq(sizeof(['ifc4x2.ifcelementarysurface', 'ifc4x2.ifcsweptsurface', 'ifc4x2.ifcbsplinesurface'] * typeof(express_getattr(self, 'FaceSurface', INDETERMINATE))), 1) is not False
 
 class IfcAdvancedFace_RequiresEdgeCurve:
     SCOPE = 'entity'
@@ -4871,7 +4935,7 @@ class IfcAdvancedFace_RequiresEdgeCurve:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([elpfbnds for elpfbnds in [bnds for bnds in express_getattr(self, 'Bounds', INDETERMINATE) if 'ifc4x2.ifcedgeloop' in typeof(express_getattr(bnds, 'Bound', INDETERMINATE))] if not sizeof([oe for oe in express_getattr(express_getattr(elpfbnds, 'Bound', INDETERMINATE), 'EdgeList', INDETERMINATE) if not 'ifc4x2.ifcedgecurve' in typeof(express_getattr(oe, 'EdgeElement', INDETERMINATE))]) == 0]) == 0) is not False
+        assert value_eq(sizeof([elpfbnds for elpfbnds in [bnds for bnds in express_getattr(self, 'Bounds', INDETERMINATE) if 'ifc4x2.ifcedgeloop' in typeof(express_getattr(bnds, 'Bound', INDETERMINATE))] if not value_eq(sizeof([oe for oe in express_getattr(express_getattr(elpfbnds, 'Bound', INDETERMINATE), 'EdgeList', INDETERMINATE) if not 'ifc4x2.ifcedgecurve' in typeof(express_getattr(oe, 'EdgeElement', INDETERMINATE))]), 0)]), 0) is not False
 
 class IfcAdvancedFace_ApplicableEdgeCurves:
     SCOPE = 'entity'
@@ -4880,7 +4944,7 @@ class IfcAdvancedFace_ApplicableEdgeCurves:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([elpfbnds for elpfbnds in [bnds for bnds in express_getattr(self, 'Bounds', INDETERMINATE) if 'ifc4x2.ifcedgeloop' in typeof(express_getattr(bnds, 'Bound', INDETERMINATE))] if not sizeof([oe for oe in express_getattr(express_getattr(elpfbnds, 'Bound', INDETERMINATE), 'EdgeList', INDETERMINATE) if not sizeof(['ifc4x2.ifcline', 'ifc4x2.ifcconic', 'ifc4x2.ifcpolyline', 'ifc4x2.ifcbsplinecurve'] * typeof(express_getattr(express_getattr(oe, 'EdgeElement', INDETERMINATE), 'EdgeGeometry', INDETERMINATE))) == 1]) == 0]) == 0) is not False
+        assert value_eq(sizeof([elpfbnds for elpfbnds in [bnds for bnds in express_getattr(self, 'Bounds', INDETERMINATE) if 'ifc4x2.ifcedgeloop' in typeof(express_getattr(bnds, 'Bound', INDETERMINATE))] if not value_eq(sizeof([oe for oe in express_getattr(express_getattr(elpfbnds, 'Bound', INDETERMINATE), 'EdgeList', INDETERMINATE) if not value_eq(sizeof(['ifc4x2.ifcline', 'ifc4x2.ifcconic', 'ifc4x2.ifcpolyline', 'ifc4x2.ifcbsplinecurve'] * typeof(express_getattr(express_getattr(oe, 'EdgeElement', INDETERMINATE), 'EdgeGeometry', INDETERMINATE))), 1)]), 0)]), 0) is not False
 
 class IfcAirTerminal_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4890,7 +4954,7 @@ class IfcAirTerminal_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcAirTerminal_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -4900,7 +4964,7 @@ class IfcAirTerminal_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcairterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcairterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcAirTerminalBox_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4910,7 +4974,7 @@ class IfcAirTerminalBox_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcAirTerminalBox_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -4920,7 +4984,7 @@ class IfcAirTerminalBox_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcairterminalboxtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcairterminalboxtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcAirTerminalBoxType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4930,7 +4994,7 @@ class IfcAirTerminalBoxType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAirTerminalBoxTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcAirTerminalType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4940,7 +5004,7 @@ class IfcAirTerminalType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAirTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcAirToAirHeatRecovery_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4950,7 +5014,7 @@ class IfcAirToAirHeatRecovery_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcAirToAirHeatRecovery_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -4960,7 +5024,7 @@ class IfcAirToAirHeatRecovery_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcairtoairheatrecoverytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcairtoairheatrecoverytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcAirToAirHeatRecoveryType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4970,7 +5034,7 @@ class IfcAirToAirHeatRecoveryType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAirToAirHeatRecoveryTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcAlarm_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -4980,7 +5044,7 @@ class IfcAlarm_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcAlarm_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -4990,7 +5054,7 @@ class IfcAlarm_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcalarmtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcalarmtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcAlarmType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5000,7 +5064,7 @@ class IfcAlarmType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAlarmTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcApproval_HasIdentifierOrName:
     SCOPE = 'entity'
@@ -5021,7 +5085,7 @@ class IfcArbitraryClosedProfileDef_WR1:
     @staticmethod
     def __call__(self):
         outercurve = express_getattr(self, 'OuterCurve', INDETERMINATE)
-        assert (express_getattr(outercurve, 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(outercurve, 'Dim', INDETERMINATE), 2) is not False
 
 class IfcArbitraryClosedProfileDef_WR2:
     SCOPE = 'entity'
@@ -5050,7 +5114,7 @@ class IfcArbitraryOpenProfileDef_WR11:
 
     @staticmethod
     def __call__(self):
-        assert ('ifc4x2.ifccenterlineprofiledef' in typeof(self) or express_getattr(self, 'ProfileType', INDETERMINATE) == express_getattr(IfcProfileTypeEnum, 'CURVE', INDETERMINATE)) is not False
+        assert ('ifc4x2.ifccenterlineprofiledef' in typeof(self) or value_eq(express_getattr(self, 'ProfileType', INDETERMINATE), express_getattr(IfcProfileTypeEnum, 'CURVE', INDETERMINATE))) is not False
 
 class IfcArbitraryOpenProfileDef_WR12:
     SCOPE = 'entity'
@@ -5060,7 +5124,7 @@ class IfcArbitraryOpenProfileDef_WR12:
     @staticmethod
     def __call__(self):
         curve = express_getattr(self, 'Curve', INDETERMINATE)
-        assert (express_getattr(curve, 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(curve, 'Dim', INDETERMINATE), 2) is not False
 
 class IfcArbitraryProfileDefWithVoids_WR1:
     SCOPE = 'entity'
@@ -5069,7 +5133,7 @@ class IfcArbitraryProfileDefWithVoids_WR1:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(self, 'ProfileType', INDETERMINATE) == area) is not False
+        assert value_eq(express_getattr(self, 'ProfileType', INDETERMINATE), area) is not False
 
 class IfcArbitraryProfileDefWithVoids_WR2:
     SCOPE = 'entity'
@@ -5079,7 +5143,7 @@ class IfcArbitraryProfileDefWithVoids_WR2:
     @staticmethod
     def __call__(self):
         innercurves = express_getattr(self, 'InnerCurves', INDETERMINATE)
-        assert (sizeof([temp for temp in innercurves if express_getattr(temp, 'Dim', INDETERMINATE) != 2]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in innercurves if express_not(value_eq(express_getattr(temp, 'Dim', INDETERMINATE), 2))]), 0) is not False
 
 class IfcArbitraryProfileDefWithVoids_WR3:
     SCOPE = 'entity'
@@ -5089,7 +5153,7 @@ class IfcArbitraryProfileDefWithVoids_WR3:
     @staticmethod
     def __call__(self):
         innercurves = express_getattr(self, 'InnerCurves', INDETERMINATE)
-        assert (sizeof([temp for temp in innercurves if 'ifc4x2.ifcline' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in innercurves if 'ifc4x2.ifcline' in typeof(temp)]), 0) is not False
 
 class IfcAsymmetricIShapeProfileDef_ValidFlangeThickness:
     SCOPE = 'entity'
@@ -5147,7 +5211,7 @@ class IfcAudioVisualAppliance_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcAudioVisualAppliance_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5157,7 +5221,7 @@ class IfcAudioVisualAppliance_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcaudiovisualappliancetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcaudiovisualappliancetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcAudioVisualApplianceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5167,7 +5231,7 @@ class IfcAudioVisualApplianceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcAudioVisualApplianceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcAxis1Placement_AxisIs3D:
     SCOPE = 'entity'
@@ -5177,7 +5241,7 @@ class IfcAxis1Placement_AxisIs3D:
     @staticmethod
     def __call__(self):
         axis = express_getattr(self, 'Axis', INDETERMINATE)
-        assert (not exists(axis) or express_getattr(axis, 'Dim', INDETERMINATE) == 3) is not False
+        assert (not exists(axis) or value_eq(express_getattr(axis, 'Dim', INDETERMINATE), 3)) is not False
 
 class IfcAxis1Placement_LocationIs3D:
     SCOPE = 'entity'
@@ -5186,7 +5250,7 @@ class IfcAxis1Placement_LocationIs3D:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(express_getattr(self, 'Location', INDETERMINATE), 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(express_getattr(self, 'Location', INDETERMINATE), 'Dim', INDETERMINATE), 3) is not False
 
 def calc_IfcAxis1Placement_Z(self):
     axis = express_getattr(self, 'Axis', INDETERMINATE)
@@ -5200,7 +5264,7 @@ class IfcAxis2Placement2D_RefDirIs2D:
     @staticmethod
     def __call__(self):
         refdirection = express_getattr(self, 'RefDirection', INDETERMINATE)
-        assert (not exists(refdirection) or express_getattr(refdirection, 'Dim', INDETERMINATE) == 2) is not False
+        assert (not exists(refdirection) or value_eq(express_getattr(refdirection, 'Dim', INDETERMINATE), 2)) is not False
 
 class IfcAxis2Placement2D_LocationIs2D:
     SCOPE = 'entity'
@@ -5209,7 +5273,7 @@ class IfcAxis2Placement2D_LocationIs2D:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(express_getattr(self, 'Location', INDETERMINATE), 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(express_getattr(self, 'Location', INDETERMINATE), 'Dim', INDETERMINATE), 2) is not False
 
 def calc_IfcAxis2Placement2D_P(self):
     refdirection = express_getattr(self, 'RefDirection', INDETERMINATE)
@@ -5222,7 +5286,7 @@ class IfcAxis2Placement3D_LocationIs3D:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(express_getattr(self, 'Location', INDETERMINATE), 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(express_getattr(self, 'Location', INDETERMINATE), 'Dim', INDETERMINATE), 3) is not False
 
 class IfcAxis2Placement3D_AxisIs3D:
     SCOPE = 'entity'
@@ -5232,7 +5296,7 @@ class IfcAxis2Placement3D_AxisIs3D:
     @staticmethod
     def __call__(self):
         axis = express_getattr(self, 'Axis', INDETERMINATE)
-        assert (not exists(axis) or express_getattr(axis, 'Dim', INDETERMINATE) == 3) is not False
+        assert (not exists(axis) or value_eq(express_getattr(axis, 'Dim', INDETERMINATE), 3)) is not False
 
 class IfcAxis2Placement3D_RefDirIs3D:
     SCOPE = 'entity'
@@ -5242,7 +5306,7 @@ class IfcAxis2Placement3D_RefDirIs3D:
     @staticmethod
     def __call__(self):
         refdirection = express_getattr(self, 'RefDirection', INDETERMINATE)
-        assert (not exists(refdirection) or express_getattr(refdirection, 'Dim', INDETERMINATE) == 3) is not False
+        assert (not exists(refdirection) or value_eq(express_getattr(refdirection, 'Dim', INDETERMINATE), 3)) is not False
 
 class IfcAxis2Placement3D_AxisToRefDirPosition:
     SCOPE = 'entity'
@@ -5279,7 +5343,7 @@ class IfcBSplineCurve_SameDim:
     @staticmethod
     def __call__(self):
         controlpointslist = express_getattr(self, 'ControlPointsList', INDETERMINATE)
-        assert (sizeof([temp for temp in controlpointslist if express_getattr(temp, 'Dim', INDETERMINATE) != express_getattr(express_getitem(controlpointslist, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in controlpointslist if express_not(value_eq(express_getattr(temp, 'Dim', INDETERMINATE), express_getattr(express_getitem(controlpointslist, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)))]), 0) is not False
 
 def calc_IfcBSplineCurve_UpperIndexOnControlPoints(self):
     controlpointslist = express_getattr(self, 'ControlPointsList', INDETERMINATE)
@@ -5313,7 +5377,7 @@ class IfcBSplineCurveWithKnots_CorrespondingKnotLists:
     def __call__(self):
         knotmultiplicities = express_getattr(self, 'KnotMultiplicities', INDETERMINATE)
         upperindexonknots = express_getattr(self, 'UpperIndexOnKnots', INDETERMINATE)
-        assert (sizeof(knotmultiplicities) == upperindexonknots) is not False
+        assert value_eq(sizeof(knotmultiplicities), upperindexonknots) is not False
 
 def calc_IfcBSplineCurveWithKnots_UpperIndexOnKnots(self):
     knots = express_getattr(self, 'Knots', INDETERMINATE)
@@ -5366,7 +5430,7 @@ class IfcBSplineSurfaceWithKnots_CorrespondingULists:
     def __call__(self):
         umultiplicities = express_getattr(self, 'UMultiplicities', INDETERMINATE)
         knotuupper = express_getattr(self, 'KnotUUpper', INDETERMINATE)
-        assert (sizeof(umultiplicities) == knotuupper) is not False
+        assert value_eq(sizeof(umultiplicities), knotuupper) is not False
 
 class IfcBSplineSurfaceWithKnots_CorrespondingVLists:
     SCOPE = 'entity'
@@ -5377,7 +5441,7 @@ class IfcBSplineSurfaceWithKnots_CorrespondingVLists:
     def __call__(self):
         vmultiplicities = express_getattr(self, 'VMultiplicities', INDETERMINATE)
         knotvupper = express_getattr(self, 'KnotVUpper', INDETERMINATE)
-        assert (sizeof(vmultiplicities) == knotvupper) is not False
+        assert value_eq(sizeof(vmultiplicities), knotvupper) is not False
 
 def calc_IfcBSplineSurfaceWithKnots_KnotVUpper(self):
     vknots = express_getattr(self, 'VKnots', INDETERMINATE)
@@ -5395,7 +5459,7 @@ class IfcBeam_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcBeam_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5405,7 +5469,7 @@ class IfcBeam_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcbeamtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcbeamtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcBeamStandardCase_HasMaterialProfileSetUsage:
     SCOPE = 'entity'
@@ -5414,7 +5478,7 @@ class IfcBeamStandardCase_HasMaterialProfileSetUsage:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmaterialprofilesetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]) == 1) is not False
+        assert value_eq(sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmaterialprofilesetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]), 1) is not False
 
 class IfcBeamType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5424,7 +5488,7 @@ class IfcBeamType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBeamTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcBearing_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5434,7 +5498,7 @@ class IfcBearing_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcBearing_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5444,7 +5508,7 @@ class IfcBearing_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcbearingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcbearingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcBearingType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5454,7 +5518,7 @@ class IfcBearingType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBearingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcBlobTexture_SupportedRasterFormat:
     SCOPE = 'entity'
@@ -5473,7 +5537,7 @@ class IfcBlobTexture_RasterCodeByteStream:
     @staticmethod
     def __call__(self):
         rastercode = express_getattr(self, 'RasterCode', INDETERMINATE)
-        assert (blength(rastercode) % 8 == 0) is not False
+        assert value_eq(blength(rastercode) % 8, 0) is not False
 
 class IfcBoiler_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5483,7 +5547,7 @@ class IfcBoiler_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcBoiler_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5493,7 +5557,7 @@ class IfcBoiler_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcboilertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcboilertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcBoilerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5503,7 +5567,7 @@ class IfcBoilerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBoilerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcBooleanClippingResult_FirstOperandType:
     SCOPE = 'entity'
@@ -5533,7 +5597,7 @@ class IfcBooleanClippingResult_OperatorType:
     @staticmethod
     def __call__(self):
         operator = express_getattr(self, 'Operator', INDETERMINATE)
-        assert (operator == difference) is not False
+        assert value_eq(operator, difference) is not False
 
 class IfcBooleanResult_SameDim:
     SCOPE = 'entity'
@@ -5544,7 +5608,7 @@ class IfcBooleanResult_SameDim:
     def __call__(self):
         firstoperand = express_getattr(self, 'FirstOperand', INDETERMINATE)
         secondoperand = express_getattr(self, 'SecondOperand', INDETERMINATE)
-        assert (express_getattr(firstoperand, 'Dim', INDETERMINATE) == express_getattr(secondoperand, 'Dim', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(firstoperand, 'Dim', INDETERMINATE), express_getattr(secondoperand, 'Dim', INDETERMINATE)) is not False
 
 class IfcBooleanResult_FirstOperandClosed:
     SCOPE = 'entity'
@@ -5608,7 +5672,7 @@ class IfcBuildingElementPart_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcBuildingElementPart_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5618,7 +5682,7 @@ class IfcBuildingElementPart_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcbuildingelementparttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcbuildingelementparttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcBuildingElementPartType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5628,7 +5692,7 @@ class IfcBuildingElementPartType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBuildingElementPartTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcBuildingElementProxy_HasObjectName:
     SCOPE = 'entity'
@@ -5647,7 +5711,7 @@ class IfcBuildingElementProxy_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcBuildingElementProxy_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5657,7 +5721,7 @@ class IfcBuildingElementProxy_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcbuildingelementproxytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcbuildingelementproxytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcBuildingElementProxyType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5667,7 +5731,7 @@ class IfcBuildingElementProxyType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBuildingElementProxyTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcBurner_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5677,7 +5741,7 @@ class IfcBurner_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcBurner_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5687,7 +5751,7 @@ class IfcBurner_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcburnertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcburnertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcBurnerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5697,7 +5761,7 @@ class IfcBurnerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcBurnerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCShapeProfileDef_ValidGirth:
     SCOPE = 'entity'
@@ -5743,7 +5807,7 @@ class IfcCableCarrierFitting_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCableCarrierFitting_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5753,7 +5817,7 @@ class IfcCableCarrierFitting_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccablecarrierfittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccablecarrierfittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCableCarrierFittingType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5763,7 +5827,7 @@ class IfcCableCarrierFittingType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableCarrierFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCableCarrierSegment_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5773,7 +5837,7 @@ class IfcCableCarrierSegment_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCableCarrierSegment_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5783,7 +5847,7 @@ class IfcCableCarrierSegment_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccablecarriersegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccablecarriersegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCableCarrierSegmentType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5793,7 +5857,7 @@ class IfcCableCarrierSegmentType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableCarrierSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCableFitting_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5803,7 +5867,7 @@ class IfcCableFitting_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCableFitting_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5813,7 +5877,7 @@ class IfcCableFitting_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccablefittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccablefittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCableFittingType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5823,7 +5887,7 @@ class IfcCableFittingType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCableSegment_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5833,7 +5897,7 @@ class IfcCableSegment_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCableSegment_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5843,7 +5907,7 @@ class IfcCableSegment_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccablesegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccablesegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCableSegmentType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5853,7 +5917,7 @@ class IfcCableSegmentType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCableSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCaissonFoundation_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5863,7 +5927,7 @@ class IfcCaissonFoundation_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCaissonFoundation_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -5873,7 +5937,7 @@ class IfcCaissonFoundation_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccaissonfoundationtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccaissonfoundationtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCaissonFoundationType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -5883,7 +5947,7 @@ class IfcCaissonFoundationType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCaissonFoundationTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCartesianPoint_CP2Dor3D:
     SCOPE = 'entity'
@@ -5927,7 +5991,7 @@ class IfcCartesianTransformationOperator2D_DimEqual2:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(self, 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(self, 'Dim', INDETERMINATE), 2) is not False
 
 class IfcCartesianTransformationOperator2D_Axis1Is2D:
     SCOPE = 'entity'
@@ -5936,7 +6000,7 @@ class IfcCartesianTransformationOperator2D_Axis1Is2D:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Axis1', INDETERMINATE)) or express_getattr(express_getattr(self, 'Axis1', INDETERMINATE), 'Dim', INDETERMINATE) == 2) is not False
+        assert (not exists(express_getattr(self, 'Axis1', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Axis1', INDETERMINATE), 'Dim', INDETERMINATE), 2)) is not False
 
 class IfcCartesianTransformationOperator2D_Axis2Is2D:
     SCOPE = 'entity'
@@ -5945,7 +6009,7 @@ class IfcCartesianTransformationOperator2D_Axis2Is2D:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Axis2', INDETERMINATE)) or express_getattr(express_getattr(self, 'Axis2', INDETERMINATE), 'Dim', INDETERMINATE) == 2) is not False
+        assert (not exists(express_getattr(self, 'Axis2', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Axis2', INDETERMINATE), 'Dim', INDETERMINATE), 2)) is not False
 
 def calc_IfcCartesianTransformationOperator2D_U(self):
     return IfcBaseAxis(2, express_getattr(self, 'Axis1', INDETERMINATE), express_getattr(self, 'Axis2', INDETERMINATE), None)
@@ -5971,7 +6035,7 @@ class IfcCartesianTransformationOperator3D_DimIs3D:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(self, 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(self, 'Dim', INDETERMINATE), 3) is not False
 
 class IfcCartesianTransformationOperator3D_Axis1Is3D:
     SCOPE = 'entity'
@@ -5980,7 +6044,7 @@ class IfcCartesianTransformationOperator3D_Axis1Is3D:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Axis1', INDETERMINATE)) or express_getattr(express_getattr(self, 'Axis1', INDETERMINATE), 'Dim', INDETERMINATE) == 3) is not False
+        assert (not exists(express_getattr(self, 'Axis1', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Axis1', INDETERMINATE), 'Dim', INDETERMINATE), 3)) is not False
 
 class IfcCartesianTransformationOperator3D_Axis2Is3D:
     SCOPE = 'entity'
@@ -5989,7 +6053,7 @@ class IfcCartesianTransformationOperator3D_Axis2Is3D:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Axis2', INDETERMINATE)) or express_getattr(express_getattr(self, 'Axis2', INDETERMINATE), 'Dim', INDETERMINATE) == 3) is not False
+        assert (not exists(express_getattr(self, 'Axis2', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Axis2', INDETERMINATE), 'Dim', INDETERMINATE), 3)) is not False
 
 class IfcCartesianTransformationOperator3D_Axis3Is3D:
     SCOPE = 'entity'
@@ -5999,7 +6063,7 @@ class IfcCartesianTransformationOperator3D_Axis3Is3D:
     @staticmethod
     def __call__(self):
         axis3 = express_getattr(self, 'Axis3', INDETERMINATE)
-        assert (not exists(axis3) or express_getattr(axis3, 'Dim', INDETERMINATE) == 3) is not False
+        assert (not exists(axis3) or value_eq(express_getattr(axis3, 'Dim', INDETERMINATE), 3)) is not False
 
 def calc_IfcCartesianTransformationOperator3D_U(self):
     axis3 = express_getattr(self, 'Axis3', INDETERMINATE)
@@ -6041,7 +6105,7 @@ class IfcChiller_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcChiller_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6051,7 +6115,7 @@ class IfcChiller_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcchillertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcchillertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcChillerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6061,7 +6125,7 @@ class IfcChillerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcChillerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcChimney_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6071,7 +6135,7 @@ class IfcChimney_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcChimney_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6081,7 +6145,7 @@ class IfcChimney_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcchimneytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcchimneytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcChimneyType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6091,7 +6155,7 @@ class IfcChimneyType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcChimneyTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCircleHollowProfileDef_WR1:
     SCOPE = 'entity'
@@ -6111,7 +6175,7 @@ class IfcCoil_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCoil_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6121,7 +6185,7 @@ class IfcCoil_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccoiltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccoiltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCoilType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6131,7 +6195,7 @@ class IfcCoilType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCoilTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcColumn_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6141,7 +6205,7 @@ class IfcColumn_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcColumn_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6151,7 +6215,7 @@ class IfcColumn_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccolumntype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccolumntype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcColumnStandardCase_HasMaterialProfileSetUsage:
     SCOPE = 'entity'
@@ -6160,7 +6224,7 @@ class IfcColumnStandardCase_HasMaterialProfileSetUsage:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmaterialprofilesetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]) == 1) is not False
+        assert value_eq(sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmaterialprofilesetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]), 1) is not False
 
 class IfcColumnType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6170,7 +6234,7 @@ class IfcColumnType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcColumnTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCommunicationsAppliance_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6180,7 +6244,7 @@ class IfcCommunicationsAppliance_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCommunicationsAppliance_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6190,7 +6254,7 @@ class IfcCommunicationsAppliance_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccommunicationsappliancetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccommunicationsappliancetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCommunicationsApplianceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6200,7 +6264,7 @@ class IfcCommunicationsApplianceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCommunicationsApplianceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcComplexProperty_WR21:
     SCOPE = 'entity'
@@ -6210,7 +6274,7 @@ class IfcComplexProperty_WR21:
     @staticmethod
     def __call__(self):
         hasproperties = express_getattr(self, 'HasProperties', INDETERMINATE)
-        assert (sizeof([temp for temp in hasproperties if self == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in hasproperties if identity_eq(self, temp)]), 0) is not False
 
 class IfcComplexProperty_WR22:
     SCOPE = 'entity'
@@ -6240,7 +6304,7 @@ class IfcComplexPropertyTemplate_NoSelfReference:
     @staticmethod
     def __call__(self):
         haspropertytemplates = express_getattr(self, 'HasPropertyTemplates', INDETERMINATE)
-        assert (sizeof([temp for temp in haspropertytemplates if self == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in haspropertytemplates if identity_eq(self, temp)]), 0) is not False
 
 class IfcCompositeCurve_CurveContinuous:
     SCOPE = 'entity'
@@ -6251,7 +6315,7 @@ class IfcCompositeCurve_CurveContinuous:
     def __call__(self):
         segments = express_getattr(self, 'Segments', INDETERMINATE)
         closedcurve = express_getattr(self, 'ClosedCurve', INDETERMINATE)
-        assert (not closedcurve and sizeof([temp for temp in segments if express_getattr(temp, 'Transition', INDETERMINATE) == discontinuous]) == 1 or (closedcurve and sizeof([temp for temp in segments if express_getattr(temp, 'Transition', INDETERMINATE) == discontinuous]) == 0)) is not False
+        assert (not closedcurve and value_eq(sizeof([temp for temp in segments if value_eq(express_getattr(temp, 'Transition', INDETERMINATE), discontinuous)]), 1) or (closedcurve and value_eq(sizeof([temp for temp in segments if value_eq(express_getattr(temp, 'Transition', INDETERMINATE), discontinuous)]), 0))) is not False
 
 class IfcCompositeCurve_SameDim:
     SCOPE = 'entity'
@@ -6261,7 +6325,7 @@ class IfcCompositeCurve_SameDim:
     @staticmethod
     def __call__(self):
         segments = express_getattr(self, 'Segments', INDETERMINATE)
-        assert (sizeof([temp for temp in segments if express_getattr(temp, 'Dim', INDETERMINATE) != express_getattr(express_getitem(segments, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in segments if express_not(value_eq(express_getattr(temp, 'Dim', INDETERMINATE), express_getattr(express_getitem(segments, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)))]), 0) is not False
 
 def calc_IfcCompositeCurve_NSegments(self):
     segments = express_getattr(self, 'Segments', INDETERMINATE)
@@ -6270,7 +6334,7 @@ def calc_IfcCompositeCurve_NSegments(self):
 def calc_IfcCompositeCurve_ClosedCurve(self):
     segments = express_getattr(self, 'Segments', INDETERMINATE)
     nsegments = express_getattr(self, 'NSegments', INDETERMINATE)
-    return express_getattr(express_getitem(segments, nsegments - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Transition', INDETERMINATE) != discontinuous
+    return express_not(value_eq(express_getattr(express_getitem(segments, nsegments - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Transition', INDETERMINATE), discontinuous))
 
 class IfcCompositeCurveOnSurface_SameSurface:
     SCOPE = 'entity'
@@ -6307,7 +6371,7 @@ class IfcCompositeProfileDef_InvariantProfileType:
     @staticmethod
     def __call__(self):
         profiles = express_getattr(self, 'Profiles', INDETERMINATE)
-        assert (sizeof([temp for temp in profiles if express_getattr(temp, 'ProfileType', INDETERMINATE) != express_getattr(express_getitem(profiles, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'ProfileType', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in profiles if express_not(value_eq(express_getattr(temp, 'ProfileType', INDETERMINATE), express_getattr(express_getitem(profiles, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'ProfileType', INDETERMINATE)))]), 0) is not False
 
 class IfcCompositeProfileDef_NoRecursion:
     SCOPE = 'entity'
@@ -6317,7 +6381,7 @@ class IfcCompositeProfileDef_NoRecursion:
     @staticmethod
     def __call__(self):
         profiles = express_getattr(self, 'Profiles', INDETERMINATE)
-        assert (sizeof([temp for temp in profiles if 'ifc4x2.ifccompositeprofiledef' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in profiles if 'ifc4x2.ifccompositeprofiledef' in typeof(temp)]), 0) is not False
 
 class IfcCompressor_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6327,7 +6391,7 @@ class IfcCompressor_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCompressor_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6337,7 +6401,7 @@ class IfcCompressor_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccompressortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccompressortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCompressorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6347,7 +6411,7 @@ class IfcCompressorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCompressorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCondenser_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6357,7 +6421,7 @@ class IfcCondenser_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCondenser_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6367,7 +6431,7 @@ class IfcCondenser_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccondensertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccondensertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCondenserType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6377,7 +6441,7 @@ class IfcCondenserType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCondenserTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcConstraint_WR11:
     SCOPE = 'entity'
@@ -6387,7 +6451,7 @@ class IfcConstraint_WR11:
     @staticmethod
     def __call__(self):
         constraintgrade = express_getattr(self, 'ConstraintGrade', INDETERMINATE)
-        assert (constraintgrade != express_getattr(IfcConstraintEnum, 'USERDEFINED', INDETERMINATE) or (constraintgrade == express_getattr(IfcConstraintEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'UserDefinedGrade', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(constraintgrade, express_getattr(IfcConstraintEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(constraintgrade, express_getattr(IfcConstraintEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'UserDefinedGrade', INDETERMINATE)))) is not False
 
 class IfcConstructionEquipmentResource_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6397,7 +6461,7 @@ class IfcConstructionEquipmentResource_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcConstructionEquipmentResourceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6407,7 +6471,7 @@ class IfcConstructionEquipmentResourceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcConstructionEquipmentResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
 
 class IfcConstructionMaterialResource_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6417,7 +6481,7 @@ class IfcConstructionMaterialResource_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcConstructionMaterialResourceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6427,7 +6491,7 @@ class IfcConstructionMaterialResourceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcConstructionMaterialResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
 
 class IfcConstructionProductResource_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6437,7 +6501,7 @@ class IfcConstructionProductResource_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcConstructionProductResourceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6447,7 +6511,7 @@ class IfcConstructionProductResourceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcConstructionProductResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
 
 class IfcController_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6457,7 +6521,7 @@ class IfcController_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcController_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6467,7 +6531,7 @@ class IfcController_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccontrollertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccontrollertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcControllerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6477,7 +6541,7 @@ class IfcControllerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcControllerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCooledBeam_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6487,7 +6551,7 @@ class IfcCooledBeam_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCooledBeam_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6497,7 +6561,7 @@ class IfcCooledBeam_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccooledbeamtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccooledbeamtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCooledBeamType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6507,7 +6571,7 @@ class IfcCooledBeamType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCooledBeamTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCoolingTower_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6517,7 +6581,7 @@ class IfcCoolingTower_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCoolingTower_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6527,7 +6591,7 @@ class IfcCoolingTower_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccoolingtowertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccoolingtowertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCoolingTowerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6537,7 +6601,7 @@ class IfcCoolingTowerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCoolingTowerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCovering_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6547,7 +6611,7 @@ class IfcCovering_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCovering_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6557,7 +6621,7 @@ class IfcCovering_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccoveringtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccoveringtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCoveringType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6567,7 +6631,7 @@ class IfcCoveringType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCoveringTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcCrewResource_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6577,7 +6641,7 @@ class IfcCrewResource_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCrewResourceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6587,7 +6651,7 @@ class IfcCrewResourceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCrewResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
 
 def calc_IfcCsgPrimitive3D_Dim(self):
     return 3
@@ -6600,7 +6664,7 @@ class IfcCurtainWall_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcCurtainWall_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6610,7 +6674,7 @@ class IfcCurtainWall_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifccurtainwalltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifccurtainwalltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcCurtainWallType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6620,7 +6684,7 @@ class IfcCurtainWallType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcCurtainWallTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 def calc_IfcCurve_Dim(self):
     return IfcCurveDim(self)
@@ -6633,7 +6697,7 @@ class IfcCurveStyle_MeasureOfWidth:
     @staticmethod
     def __call__(self):
         curvewidth = express_getattr(self, 'CurveWidth', INDETERMINATE)
-        assert (not exists(curvewidth) or 'ifc4x2.ifcpositivelengthmeasure' in typeof(curvewidth) or ('ifc4x2.ifcdescriptivemeasure' in typeof(curvewidth) and curvewidth == 'by layer')) is not False
+        assert (not exists(curvewidth) or 'ifc4x2.ifcpositivelengthmeasure' in typeof(curvewidth) or ('ifc4x2.ifcdescriptivemeasure' in typeof(curvewidth) and value_eq(curvewidth, 'by layer'))) is not False
 
 class IfcCurveStyle_IdentifiableCurveStyle:
     SCOPE = 'entity'
@@ -6665,7 +6729,7 @@ class IfcDamper_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcDamper_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6675,7 +6739,7 @@ class IfcDamper_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcdampertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcdampertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDamperType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6685,7 +6749,7 @@ class IfcDamperType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDamperTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcDeepFoundation_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6695,7 +6759,7 @@ class IfcDeepFoundation_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcdeepfoundationtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcdeepfoundationtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDerivedProfileDef_InvariantProfileType:
     SCOPE = 'entity'
@@ -6705,7 +6769,7 @@ class IfcDerivedProfileDef_InvariantProfileType:
     @staticmethod
     def __call__(self):
         parentprofile = express_getattr(self, 'ParentProfile', INDETERMINATE)
-        assert (express_getattr(self, 'ProfileType', INDETERMINATE) == express_getattr(parentprofile, 'ProfileType', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(self, 'ProfileType', INDETERMINATE), express_getattr(parentprofile, 'ProfileType', INDETERMINATE)) is not False
 
 class IfcDerivedUnit_WR1:
     SCOPE = 'entity'
@@ -6715,7 +6779,7 @@ class IfcDerivedUnit_WR1:
     @staticmethod
     def __call__(self):
         elements = express_getattr(self, 'Elements', INDETERMINATE)
-        assert (sizeof(elements) > 1 or (sizeof(elements) == 1 and express_getattr(express_getitem(elements, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Exponent', INDETERMINATE) != 1)) is not False
+        assert (sizeof(elements) > 1 or (value_eq(sizeof(elements), 1) and express_not(value_eq(express_getattr(express_getitem(elements, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Exponent', INDETERMINATE), 1)))) is not False
 
 class IfcDerivedUnit_WR2:
     SCOPE = 'entity'
@@ -6725,7 +6789,7 @@ class IfcDerivedUnit_WR2:
     @staticmethod
     def __call__(self):
         unittype = express_getattr(self, 'UnitType', INDETERMINATE)
-        assert (unittype != express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE) or (unittype == express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'UserDefinedType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(unittype, express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(unittype, express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'UserDefinedType', INDETERMINATE)))) is not False
 
 def calc_IfcDerivedUnit_Dimensions(self):
     elements = express_getattr(self, 'Elements', INDETERMINATE)
@@ -6739,7 +6803,7 @@ class IfcDirection_MagnitudeGreaterZero:
     @staticmethod
     def __call__(self):
         directionratios = express_getattr(self, 'DirectionRatios', INDETERMINATE)
-        assert (sizeof([tmp for tmp in directionratios if tmp != 0.0]) > 0) is not False
+        assert (sizeof([tmp for tmp in directionratios if express_not(value_eq(tmp, 0.0))]) > 0) is not False
 
 def calc_IfcDirection_Dim(self):
     directionratios = express_getattr(self, 'DirectionRatios', INDETERMINATE)
@@ -6753,7 +6817,7 @@ class IfcDiscreteAccessory_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcDiscreteAccessory_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6763,7 +6827,7 @@ class IfcDiscreteAccessory_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcdiscreteaccessorytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcdiscreteaccessorytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDiscreteAccessoryType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6773,7 +6837,7 @@ class IfcDiscreteAccessoryType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDiscreteAccessoryTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcDistributionChamberElement_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6783,7 +6847,7 @@ class IfcDistributionChamberElement_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcDistributionChamberElement_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6793,7 +6857,7 @@ class IfcDistributionChamberElement_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcdistributionchamberelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcdistributionchamberelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDistributionChamberElementType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6803,7 +6867,7 @@ class IfcDistributionChamberElementType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDistributionChamberElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcDocumentReference_WR1:
     SCOPE = 'entity'
@@ -6824,7 +6888,7 @@ class IfcDoor_CorrectStyleAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcdoortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcdoortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDoorLiningProperties_WR31:
     SCOPE = 'entity'
@@ -6896,7 +6960,7 @@ class IfcDoorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcDoorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDoorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcDoorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDoorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcDraughtingPreDefinedColour_PreDefinedColourNames:
     SCOPE = 'entity'
@@ -6924,7 +6988,7 @@ class IfcDuctFitting_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcDuctFitting_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6934,7 +6998,7 @@ class IfcDuctFitting_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcductfittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcductfittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDuctFittingType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6944,7 +7008,7 @@ class IfcDuctFittingType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDuctFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcDuctSegment_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6954,7 +7018,7 @@ class IfcDuctSegment_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcDuctSegment_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6964,7 +7028,7 @@ class IfcDuctSegment_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcductsegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcductsegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDuctSegmentType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6974,7 +7038,7 @@ class IfcDuctSegmentType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDuctSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcDuctSilencer_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -6984,7 +7048,7 @@ class IfcDuctSilencer_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcDuctSilencer_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -6994,7 +7058,7 @@ class IfcDuctSilencer_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcductsilencertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcductsilencertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcDuctSilencerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7004,7 +7068,7 @@ class IfcDuctSilencerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcDuctSilencerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcEdgeLoop_IsClosed:
     SCOPE = 'entity'
@@ -7015,7 +7079,7 @@ class IfcEdgeLoop_IsClosed:
     def __call__(self):
         edgelist = express_getattr(self, 'EdgeList', INDETERMINATE)
         ne = express_getattr(self, 'Ne', INDETERMINATE)
-        assert (express_getattr(express_getitem(edgelist, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeStart', INDETERMINATE) == express_getattr(express_getitem(edgelist, ne - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeEnd', INDETERMINATE)) is not False
+        assert identity_eq(express_getattr(express_getitem(edgelist, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeStart', INDETERMINATE), express_getattr(express_getitem(edgelist, ne - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeEnd', INDETERMINATE)) is not False
 
 class IfcEdgeLoop_IsContinuous:
     SCOPE = 'entity'
@@ -7038,7 +7102,7 @@ class IfcElectricAppliance_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcElectricAppliance_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7048,7 +7112,7 @@ class IfcElectricAppliance_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcelectricappliancetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcelectricappliancetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcElectricApplianceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7058,7 +7122,7 @@ class IfcElectricApplianceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricApplianceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcElectricDistributionBoard_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7068,7 +7132,7 @@ class IfcElectricDistributionBoard_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcElectricDistributionBoard_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7078,7 +7142,7 @@ class IfcElectricDistributionBoard_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcelectricdistributionboardtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcelectricdistributionboardtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcElectricDistributionBoardType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7088,7 +7152,7 @@ class IfcElectricDistributionBoardType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricDistributionBoardTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcElectricFlowStorageDevice_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7098,7 +7162,7 @@ class IfcElectricFlowStorageDevice_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcElectricFlowStorageDevice_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7108,7 +7172,7 @@ class IfcElectricFlowStorageDevice_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcelectricflowstoragedevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcelectricflowstoragedevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcElectricFlowStorageDeviceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7118,7 +7182,7 @@ class IfcElectricFlowStorageDeviceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricFlowStorageDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcElectricGenerator_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7128,7 +7192,7 @@ class IfcElectricGenerator_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcElectricGenerator_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7138,7 +7202,7 @@ class IfcElectricGenerator_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcelectricgeneratortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcelectricgeneratortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcElectricGeneratorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7148,7 +7212,7 @@ class IfcElectricGeneratorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricGeneratorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcElectricMotor_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7158,7 +7222,7 @@ class IfcElectricMotor_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcElectricMotor_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7168,7 +7232,7 @@ class IfcElectricMotor_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcelectricmotortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcelectricmotortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcElectricMotorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7178,7 +7242,7 @@ class IfcElectricMotorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricMotorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcElectricTimeControl_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7188,7 +7252,7 @@ class IfcElectricTimeControl_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcElectricTimeControl_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7198,7 +7262,7 @@ class IfcElectricTimeControl_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcelectrictimecontroltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcelectrictimecontroltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcElectricTimeControlType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7208,7 +7272,7 @@ class IfcElectricTimeControlType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElectricTimeControlTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcElementAssembly_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7218,7 +7282,7 @@ class IfcElementAssembly_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcElementAssembly_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7228,7 +7292,7 @@ class IfcElementAssembly_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcelementassemblytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcelementassemblytype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcElementAssemblyType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7238,7 +7302,7 @@ class IfcElementAssemblyType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcElementAssemblyTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcElementQuantity_UniqueQuantityNames:
     SCOPE = 'entity'
@@ -7258,7 +7322,7 @@ class IfcEngine_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcEngine_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7268,7 +7332,7 @@ class IfcEngine_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcenginetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcenginetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcEngineType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7278,7 +7342,7 @@ class IfcEngineType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEngineTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcEvaporativeCooler_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7288,7 +7352,7 @@ class IfcEvaporativeCooler_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcEvaporativeCooler_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7298,7 +7362,7 @@ class IfcEvaporativeCooler_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcevaporativecoolertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcevaporativecoolertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcEvaporativeCoolerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7308,7 +7372,7 @@ class IfcEvaporativeCoolerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEvaporativeCoolerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcEvaporator_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7318,7 +7382,7 @@ class IfcEvaporator_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcEvaporator_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7328,7 +7392,7 @@ class IfcEvaporator_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcevaporatortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcevaporatortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcEvaporatorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7338,7 +7402,7 @@ class IfcEvaporatorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEvaporatorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcEvent_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7348,7 +7412,7 @@ class IfcEvent_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcEvent_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7359,7 +7423,7 @@ class IfcEvent_CorrectTypeAssigned:
     def __call__(self):
         eventtriggertype = express_getattr(self, 'EventTriggerType', INDETERMINATE)
         userdefinedeventtriggertype = express_getattr(self, 'UserDefinedEventTriggerType', INDETERMINATE)
-        assert (not exists(eventtriggertype) or eventtriggertype != express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE) or (eventtriggertype == express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(userdefinedeventtriggertype))) is not False
+        assert (not exists(eventtriggertype) or express_not(value_eq(eventtriggertype, express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(eventtriggertype, express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(userdefinedeventtriggertype))) is not False
 
 class IfcEventType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7369,7 +7433,7 @@ class IfcEventType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ProcessType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcEventTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ProcessType', INDETERMINATE)))) is not False
 
 class IfcEventType_CorrectEventTriggerType:
     SCOPE = 'entity'
@@ -7380,7 +7444,7 @@ class IfcEventType_CorrectEventTriggerType:
     def __call__(self):
         eventtriggertype = express_getattr(self, 'EventTriggerType', INDETERMINATE)
         userdefinedeventtriggertype = express_getattr(self, 'UserDefinedEventTriggerType', INDETERMINATE)
-        assert (eventtriggertype != express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE) or (eventtriggertype == express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(userdefinedeventtriggertype))) is not False
+        assert (express_not(value_eq(eventtriggertype, express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(eventtriggertype, express_getattr(IfcEventTriggerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(userdefinedeventtriggertype))) is not False
 
 class IfcExternalReference_WR1:
     SCOPE = 'entity'
@@ -7401,7 +7465,7 @@ class IfcExtrudedAreaSolid_ValidExtrusionDirection:
 
     @staticmethod
     def __call__(self):
-        assert (IfcDotProduct(IfcDirection(DirectionRatios=[0.0, 0.0, 1.0]), express_getattr(self, 'ExtrudedDirection', INDETERMINATE)) != 0.0) is not False
+        assert express_not(value_eq(IfcDotProduct(IfcDirection(DirectionRatios=[0.0, 0.0, 1.0]), express_getattr(self, 'ExtrudedDirection', INDETERMINATE)), 0.0)) is not False
 
 class IfcExtrudedAreaSolidTapered_CorrectProfileAssignment:
     SCOPE = 'entity'
@@ -7433,7 +7497,7 @@ class IfcFan_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFan_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7443,7 +7507,7 @@ class IfcFan_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcfantype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcfantype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFanType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7453,7 +7517,7 @@ class IfcFanType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFanTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcFastener_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7463,7 +7527,7 @@ class IfcFastener_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFastener_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7473,7 +7537,7 @@ class IfcFastener_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcfastenertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcfastenertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFastenerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7483,7 +7547,7 @@ class IfcFastenerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFastenerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcFeatureElementSubtraction_HasNoSubtraction:
     SCOPE = 'entity'
@@ -7492,7 +7556,7 @@ class IfcFeatureElementSubtraction_HasNoSubtraction:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(express_getattr(self, 'HasOpenings', INDETERMINATE)) == 0) is not False
+        assert value_eq(sizeof(express_getattr(self, 'HasOpenings', INDETERMINATE)), 0) is not False
 
 class IfcFeatureElementSubtraction_IsNotFilling:
     SCOPE = 'entity'
@@ -7501,7 +7565,7 @@ class IfcFeatureElementSubtraction_IsNotFilling:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(express_getattr(self, 'FillsVoids', INDETERMINATE)) == 0) is not False
+        assert value_eq(sizeof(express_getattr(self, 'FillsVoids', INDETERMINATE)), 0) is not False
 
 class IfcFillAreaStyle_MaxOneColour:
     SCOPE = 'entity'
@@ -7538,7 +7602,7 @@ class IfcFillAreaStyleHatching_PatternStart2D:
     @staticmethod
     def __call__(self):
         patternstart = express_getattr(self, 'PatternStart', INDETERMINATE)
-        assert (not exists(patternstart) or express_getattr(patternstart, 'Dim', INDETERMINATE) == 2) is not False
+        assert (not exists(patternstart) or value_eq(express_getattr(patternstart, 'Dim', INDETERMINATE), 2)) is not False
 
 class IfcFillAreaStyleHatching_RefHatchLine2D:
     SCOPE = 'entity'
@@ -7548,7 +7612,7 @@ class IfcFillAreaStyleHatching_RefHatchLine2D:
     @staticmethod
     def __call__(self):
         pointofreferencehatchline = express_getattr(self, 'PointOfReferenceHatchLine', INDETERMINATE)
-        assert (not exists(pointofreferencehatchline) or express_getattr(pointofreferencehatchline, 'Dim', INDETERMINATE) == 2) is not False
+        assert (not exists(pointofreferencehatchline) or value_eq(express_getattr(pointofreferencehatchline, 'Dim', INDETERMINATE), 2)) is not False
 
 class IfcFilter_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7558,7 +7622,7 @@ class IfcFilter_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFilter_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7568,7 +7632,7 @@ class IfcFilter_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcfiltertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcfiltertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFilterType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7578,7 +7642,7 @@ class IfcFilterType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFilterTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcFireSuppressionTerminal_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7588,7 +7652,7 @@ class IfcFireSuppressionTerminal_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFireSuppressionTerminal_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7598,7 +7662,7 @@ class IfcFireSuppressionTerminal_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcfiresuppressionterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcfiresuppressionterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFireSuppressionTerminalType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7608,7 +7672,7 @@ class IfcFireSuppressionTerminalType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFireSuppressionTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcFixedReferenceSweptAreaSolid_DirectrixBounded:
     SCOPE = 'entity'
@@ -7620,7 +7684,7 @@ class IfcFixedReferenceSweptAreaSolid_DirectrixBounded:
         directrix = express_getattr(self, 'Directrix', INDETERMINATE)
         startparam = express_getattr(self, 'StartParam', INDETERMINATE)
         endparam = express_getattr(self, 'EndParam', INDETERMINATE)
-        assert (exists(startparam) and exists(endparam) or sizeof(['ifc4x2.ifcconic', 'ifc4x2.ifcboundedcurve'] * typeof(directrix)) == 1) is not False
+        assert (exists(startparam) and exists(endparam) or value_eq(sizeof(['ifc4x2.ifcconic', 'ifc4x2.ifcboundedcurve'] * typeof(directrix)), 1)) is not False
 
 class IfcFlowInstrument_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7630,7 +7694,7 @@ class IfcFlowInstrument_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFlowInstrument_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7640,7 +7704,7 @@ class IfcFlowInstrument_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcflowinstrumenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcflowinstrumenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFlowInstrumentType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7650,7 +7714,7 @@ class IfcFlowInstrumentType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFlowInstrumentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcFlowMeter_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7660,7 +7724,7 @@ class IfcFlowMeter_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFlowMeter_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7670,7 +7734,7 @@ class IfcFlowMeter_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcflowmetertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcflowmetertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFlowMeterType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7680,7 +7744,7 @@ class IfcFlowMeterType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFlowMeterTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcFooting_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7690,7 +7754,7 @@ class IfcFooting_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFooting_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7700,7 +7764,7 @@ class IfcFooting_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcfootingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcfootingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFootingType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7710,7 +7774,7 @@ class IfcFootingType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFootingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcFurniture_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7720,7 +7784,7 @@ class IfcFurniture_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcFurniture_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7730,7 +7794,7 @@ class IfcFurniture_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcfurnituretype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcfurnituretype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcFurnitureType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7740,7 +7804,7 @@ class IfcFurnitureType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcFurnitureTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcGeographicElement_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7750,7 +7814,7 @@ class IfcGeographicElement_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcGeographicElement_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7760,7 +7824,7 @@ class IfcGeographicElement_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcgeographicelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcgeographicelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcGeographicElementType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7770,7 +7834,7 @@ class IfcGeographicElementType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcGeographicElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcGeometricCurveSet_NoSurfaces:
     SCOPE = 'entity'
@@ -7779,7 +7843,7 @@ class IfcGeometricCurveSet_NoSurfaces:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in express_getattr(self, 'Elements', INDETERMINATE) if 'ifc4x2.ifcsurface' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'Elements', INDETERMINATE) if 'ifc4x2.ifcsurface' in typeof(temp)]), 0) is not False
 
 class IfcGeometricRepresentationContext_North2D:
     SCOPE = 'entity'
@@ -7789,7 +7853,7 @@ class IfcGeometricRepresentationContext_North2D:
     @staticmethod
     def __call__(self):
         truenorth = express_getattr(self, 'TrueNorth', INDETERMINATE)
-        assert (not exists(truenorth) or hiindex(express_getattr(truenorth, 'DirectionRatios', INDETERMINATE)) == 2) is not False
+        assert (not exists(truenorth) or value_eq(hiindex(express_getattr(truenorth, 'DirectionRatios', INDETERMINATE)), 2)) is not False
 
 class IfcGeometricRepresentationSubContext_ParentNoSub:
     SCOPE = 'entity'
@@ -7810,7 +7874,7 @@ class IfcGeometricRepresentationSubContext_UserTargetProvided:
     def __call__(self):
         targetview = express_getattr(self, 'TargetView', INDETERMINATE)
         userdefinedtargetview = express_getattr(self, 'UserDefinedTargetView', INDETERMINATE)
-        assert (targetview != express_getattr(IfcGeometricProjectionEnum, 'USERDEFINED', INDETERMINATE) or (targetview == express_getattr(IfcGeometricProjectionEnum, 'USERDEFINED', INDETERMINATE) and exists(userdefinedtargetview))) is not False
+        assert (express_not(value_eq(targetview, express_getattr(IfcGeometricProjectionEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(targetview, express_getattr(IfcGeometricProjectionEnum, 'USERDEFINED', INDETERMINATE)) and exists(userdefinedtargetview))) is not False
 
 class IfcGeometricRepresentationSubContext_NoCoordOperation:
     SCOPE = 'entity'
@@ -7819,7 +7883,7 @@ class IfcGeometricRepresentationSubContext_NoCoordOperation:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(express_getattr(self, 'HasCoordinateOperation', INDETERMINATE)) == 0) is not False
+        assert value_eq(sizeof(express_getattr(self, 'HasCoordinateOperation', INDETERMINATE)), 0) is not False
 
 def calc_IfcGeometricRepresentationSubContext_WorldCoordinateSystem(self):
     parentcontext = express_getattr(self, 'ParentContext', INDETERMINATE)
@@ -7845,7 +7909,7 @@ class IfcGeometricSet_ConsistentDim:
     @staticmethod
     def __call__(self):
         elements = express_getattr(self, 'Elements', INDETERMINATE)
-        assert (sizeof([temp for temp in elements if express_getattr(temp, 'Dim', INDETERMINATE) != express_getattr(express_getitem(elements, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in elements if express_not(value_eq(express_getattr(temp, 'Dim', INDETERMINATE), express_getattr(express_getitem(elements, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)))]), 0) is not False
 
 def calc_IfcGeometricSet_Dim(self):
     elements = express_getattr(self, 'Elements', INDETERMINATE)
@@ -7859,7 +7923,7 @@ class IfcGridAxis_WR1:
     @staticmethod
     def __call__(self):
         axiscurve = express_getattr(self, 'AxisCurve', INDETERMINATE)
-        assert (express_getattr(axiscurve, 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(axiscurve, 'Dim', INDETERMINATE), 2) is not False
 
 class IfcGridAxis_WR2:
     SCOPE = 'entity'
@@ -7871,7 +7935,7 @@ class IfcGridAxis_WR2:
         partofw = express_getattr(self, 'PartOfW', INDETERMINATE)
         partofv = express_getattr(self, 'PartOfV', INDETERMINATE)
         partofu = express_getattr(self, 'PartOfU', INDETERMINATE)
-        assert (sizeof(partofu) == 1) ^ (sizeof(partofv) == 1) ^ (sizeof(partofw) == 1) is not False
+        assert value_eq(sizeof(partofu), 1) ^ value_eq(sizeof(partofv), 1) ^ value_eq(sizeof(partofw), 1) is not False
 
 def calc_IfcHalfSpaceSolid_Dim(self):
     return 3
@@ -7884,7 +7948,7 @@ class IfcHeatExchanger_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcHeatExchanger_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7894,7 +7958,7 @@ class IfcHeatExchanger_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcheatexchangertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcheatexchangertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcHeatExchangerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7904,7 +7968,7 @@ class IfcHeatExchangerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcHeatExchangerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcHumidifier_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7914,7 +7978,7 @@ class IfcHumidifier_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcHumidifier_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -7924,7 +7988,7 @@ class IfcHumidifier_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifchumidifiertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifchumidifiertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcHumidifierType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7934,7 +7998,7 @@ class IfcHumidifierType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcHumidifierTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcIShapeProfileDef_ValidFlangeThickness:
     SCOPE = 'entity'
@@ -7980,7 +8044,7 @@ class IfcIndexedPolyCurve_Consecutive:
     @staticmethod
     def __call__(self):
         segments = express_getattr(self, 'Segments', INDETERMINATE)
-        assert (sizeof(segments) == 0 or IfcConsecutiveSegments(segments)) is not False
+        assert (value_eq(sizeof(segments), 0) or IfcConsecutiveSegments(segments)) is not False
 
 class IfcInterceptor_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -7990,7 +8054,7 @@ class IfcInterceptor_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcInterceptor_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8000,7 +8064,7 @@ class IfcInterceptor_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcinterceptortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcinterceptortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcInterceptorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8010,7 +8074,7 @@ class IfcInterceptorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcInterceptorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcIntersectionCurve_TwoPCurves:
     SCOPE = 'entity'
@@ -8019,7 +8083,7 @@ class IfcIntersectionCurve_TwoPCurves:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(express_getattr(self, 'AssociatedGeometry', INDETERMINATE)) == 2) is not False
+        assert value_eq(sizeof(express_getattr(self, 'AssociatedGeometry', INDETERMINATE)), 2) is not False
 
 class IfcIntersectionCurve_DistinctSurfaces:
     SCOPE = 'entity'
@@ -8028,7 +8092,7 @@ class IfcIntersectionCurve_DistinctSurfaces:
 
     @staticmethod
     def __call__(self):
-        assert (IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) != IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))) is not False
+        assert express_not(value_eq(IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)))) is not False
 
 class IfcJunctionBox_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8038,7 +8102,7 @@ class IfcJunctionBox_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcJunctionBox_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8048,7 +8112,7 @@ class IfcJunctionBox_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcjunctionboxtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcjunctionboxtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcJunctionBoxType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8058,7 +8122,7 @@ class IfcJunctionBoxType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcJunctionBoxTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcLShapeProfileDef_ValidThickness:
     SCOPE = 'entity'
@@ -8080,7 +8144,7 @@ class IfcLaborResource_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcLaborResourceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8090,7 +8154,7 @@ class IfcLaborResourceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcLaborResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
 
 class IfcLamp_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8100,7 +8164,7 @@ class IfcLamp_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcLamp_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8110,7 +8174,7 @@ class IfcLamp_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifclamptype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifclamptype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcLampType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8120,7 +8184,7 @@ class IfcLampType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcLampTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcLightFixture_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8130,7 +8194,7 @@ class IfcLightFixture_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcLightFixture_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8140,7 +8204,7 @@ class IfcLightFixture_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifclightfixturetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifclightfixturetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcLightFixtureType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8150,7 +8214,7 @@ class IfcLightFixtureType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcLightFixtureTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcLine_SameDim:
     SCOPE = 'entity'
@@ -8161,7 +8225,7 @@ class IfcLine_SameDim:
     def __call__(self):
         pnt = express_getattr(self, 'Pnt', INDETERMINATE)
         dir = express_getattr(self, 'Dir', INDETERMINATE)
-        assert (express_getattr(dir, 'Dim', INDETERMINATE) == express_getattr(pnt, 'Dim', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(dir, 'Dim', INDETERMINATE), express_getattr(pnt, 'Dim', INDETERMINATE)) is not False
 
 class IfcLocalPlacement_WR21:
     SCOPE = 'entity'
@@ -8182,7 +8246,7 @@ class IfcMaterialDefinitionRepresentation_OnlyStyledRepresentations:
     @staticmethod
     def __call__(self):
         representations = express_getattr(self, 'Representations', INDETERMINATE)
-        assert (sizeof([temp for temp in representations if not 'ifc4x2.ifcstyledrepresentation' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in representations if not 'ifc4x2.ifcstyledrepresentation' in typeof(temp)]), 0) is not False
 
 class IfcMaterialLayer_NormalizedPriority:
     SCOPE = 'entity'
@@ -8215,7 +8279,7 @@ class IfcMechanicalFastener_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcMechanicalFastener_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8225,7 +8289,7 @@ class IfcMechanicalFastener_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcmechanicalfastenertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcmechanicalfastenertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcMechanicalFastenerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8235,7 +8299,7 @@ class IfcMechanicalFastenerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMechanicalFastenerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcMedicalDevice_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8245,7 +8309,7 @@ class IfcMedicalDevice_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcMedicalDevice_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8255,7 +8319,7 @@ class IfcMedicalDevice_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcmedicaldevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcmedicaldevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcMedicalDeviceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8265,7 +8329,7 @@ class IfcMedicalDeviceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMedicalDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcMember_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8275,7 +8339,7 @@ class IfcMember_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcMember_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8285,7 +8349,7 @@ class IfcMember_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcmembertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcmembertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcMemberStandardCase_HasMaterialProfileSetUsage:
     SCOPE = 'entity'
@@ -8294,7 +8358,7 @@ class IfcMemberStandardCase_HasMaterialProfileSetUsage:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmaterialprofilesetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]) == 1) is not False
+        assert value_eq(sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmaterialprofilesetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]), 1) is not False
 
 class IfcMemberType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8304,7 +8368,7 @@ class IfcMemberType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMemberTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 def calc_IfcMirroredProfileDef_Operator(self):
     return IfcCartesianTransformationOperator2D(Axis1=IfcDirection(DirectionRatios=[-1.0, 0.0]), Axis2=IfcDirection(DirectionRatios=[0.0, 1.0]), LocalOrigin=IfcCartesianPoint(Coordinates=[0.0, 0.0]), Scale=1.0)
@@ -8317,7 +8381,7 @@ class IfcMotorConnection_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcMotorConnection_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8327,7 +8391,7 @@ class IfcMotorConnection_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcmotorconnectiontype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcmotorconnectiontype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcMotorConnectionType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8337,7 +8401,7 @@ class IfcMotorConnectionType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcMotorConnectionTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcNamedUnit_WR1:
     SCOPE = 'entity'
@@ -8356,7 +8420,7 @@ class IfcObject_UniquePropertySetNames:
     @staticmethod
     def __call__(self):
         isdefinedby = express_getattr(self, 'IsDefinedBy', INDETERMINATE)
-        assert (sizeof(isdefinedby) == 0 or IfcUniqueDefinitionNames(isdefinedby)) is not False
+        assert (value_eq(sizeof(isdefinedby), 0) or IfcUniqueDefinitionNames(isdefinedby)) is not False
 
 class IfcObjective_WR21:
     SCOPE = 'entity'
@@ -8366,7 +8430,7 @@ class IfcObjective_WR21:
     @staticmethod
     def __call__(self):
         objectivequalifier = express_getattr(self, 'ObjectiveQualifier', INDETERMINATE)
-        assert (objectivequalifier != express_getattr(IfcObjectiveEnum, 'USERDEFINED', INDETERMINATE) or (objectivequalifier == express_getattr(IfcObjectiveEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'UserDefinedQualifier', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(objectivequalifier, express_getattr(IfcObjectiveEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(objectivequalifier, express_getattr(IfcObjectiveEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'UserDefinedQualifier', INDETERMINATE)))) is not False
 
 class IfcOccupant_WR31:
     SCOPE = 'entity'
@@ -8376,7 +8440,7 @@ class IfcOccupant_WR31:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not predefinedtype == express_getattr(IfcOccupantTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (not value_eq(predefinedtype, express_getattr(IfcOccupantTypeEnum, 'USERDEFINED', INDETERMINATE)) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcOffsetCurve2D_DimIs2D:
     SCOPE = 'entity'
@@ -8386,7 +8450,7 @@ class IfcOffsetCurve2D_DimIs2D:
     @staticmethod
     def __call__(self):
         basiscurve = express_getattr(self, 'BasisCurve', INDETERMINATE)
-        assert (express_getattr(basiscurve, 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(basiscurve, 'Dim', INDETERMINATE), 2) is not False
 
 class IfcOffsetCurve3D_DimIs2D:
     SCOPE = 'entity'
@@ -8396,7 +8460,7 @@ class IfcOffsetCurve3D_DimIs2D:
     @staticmethod
     def __call__(self):
         basiscurve = express_getattr(self, 'BasisCurve', INDETERMINATE)
-        assert (express_getattr(basiscurve, 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(basiscurve, 'Dim', INDETERMINATE), 3) is not False
 
 class IfcOrientedEdge_EdgeElementNotOriented:
     SCOPE = 'entity'
@@ -8426,7 +8490,7 @@ class IfcOutlet_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcOutlet_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8436,7 +8500,7 @@ class IfcOutlet_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcoutlettype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcoutlettype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcOutletType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8446,7 +8510,7 @@ class IfcOutletType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcOutletTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcOwnerHistory_CorrectChangeAction:
     SCOPE = 'entity'
@@ -8457,7 +8521,7 @@ class IfcOwnerHistory_CorrectChangeAction:
     def __call__(self):
         changeaction = express_getattr(self, 'ChangeAction', INDETERMINATE)
         lastmodifieddate = express_getattr(self, 'LastModifiedDate', INDETERMINATE)
-        assert (exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (changeaction == express_getattr(IfcChangeActionEnum, 'NOTDEFINED', INDETERMINATE) or changeaction == express_getattr(IfcChangeActionEnum, 'NOCHANGE', INDETERMINATE)))) is not False
+        assert (exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (value_eq(changeaction, express_getattr(IfcChangeActionEnum, 'NOTDEFINED', INDETERMINATE)) or value_eq(changeaction, express_getattr(IfcChangeActionEnum, 'NOCHANGE', INDETERMINATE))))) is not False
 
 class IfcPath_IsContinuous:
     SCOPE = 'entity'
@@ -8476,7 +8540,7 @@ class IfcPcurve_DimIs2D:
     @staticmethod
     def __call__(self):
         referencecurve = express_getattr(self, 'ReferenceCurve', INDETERMINATE)
-        assert (express_getattr(referencecurve, 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(referencecurve, 'Dim', INDETERMINATE), 2) is not False
 
 class IfcPerson_IdentifiablePerson:
     SCOPE = 'entity'
@@ -8510,7 +8574,7 @@ class IfcPhysicalComplexQuantity_NoSelfReference:
     @staticmethod
     def __call__(self):
         hasquantities = express_getattr(self, 'HasQuantities', INDETERMINATE)
-        assert (sizeof([temp for temp in hasquantities if self == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in hasquantities if identity_eq(self, temp)]), 0) is not False
 
 class IfcPhysicalComplexQuantity_UniqueQuantityNames:
     SCOPE = 'entity'
@@ -8530,7 +8594,7 @@ class IfcPile_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcPile_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8540,7 +8604,7 @@ class IfcPile_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcpiletype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcpiletype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcPileType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8550,7 +8614,7 @@ class IfcPileType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPileTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcPipeFitting_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8560,7 +8624,7 @@ class IfcPipeFitting_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcPipeFitting_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8570,7 +8634,7 @@ class IfcPipeFitting_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcpipefittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcpipefittingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcPipeFittingType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8580,7 +8644,7 @@ class IfcPipeFittingType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPipeFittingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcPipeSegment_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8590,7 +8654,7 @@ class IfcPipeSegment_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcPipeSegment_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8600,7 +8664,7 @@ class IfcPipeSegment_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcpipesegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcpipesegmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcPipeSegmentType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8610,7 +8674,7 @@ class IfcPipeSegmentType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPipeSegmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcPixelTexture_MinPixelInS:
     SCOPE = 'entity'
@@ -8652,7 +8716,7 @@ class IfcPixelTexture_SizeOfPixelList:
         width = express_getattr(self, 'Width', INDETERMINATE)
         height = express_getattr(self, 'Height', INDETERMINATE)
         pixel = express_getattr(self, 'Pixel', INDETERMINATE)
-        assert (sizeof(pixel) == width * height) is not False
+        assert value_eq(sizeof(pixel), width * height) is not False
 
 class IfcPixelTexture_PixelAsByteAndSameLength:
     SCOPE = 'entity'
@@ -8662,7 +8726,7 @@ class IfcPixelTexture_PixelAsByteAndSameLength:
     @staticmethod
     def __call__(self):
         pixel = express_getattr(self, 'Pixel', INDETERMINATE)
-        assert (sizeof([temp for temp in pixel if blength(temp) % 8 == 0 and blength(temp) == blength(express_getitem(pixel, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))]) == sizeof(pixel)) is not False
+        assert value_eq(sizeof([temp for temp in pixel if value_eq(blength(temp) % 8, 0) and value_eq(blength(temp), blength(express_getitem(pixel, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)))]), sizeof(pixel)) is not False
 
 def calc_IfcPlacement_Dim(self):
     location = express_getattr(self, 'Location', INDETERMINATE)
@@ -8676,7 +8740,7 @@ class IfcPlate_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcPlate_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -8686,7 +8750,7 @@ class IfcPlate_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcplatetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcplatetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcPlateStandardCase_HasMaterialLayerSetUsage:
     SCOPE = 'entity'
@@ -8695,7 +8759,7 @@ class IfcPlateStandardCase_HasMaterialLayerSetUsage:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmateriallayersetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]) == 1) is not False
+        assert value_eq(sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmateriallayersetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]), 1) is not False
 
 class IfcPlateType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8705,7 +8769,7 @@ class IfcPlateType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPlateTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 def calc_IfcPointOnCurve_Dim(self):
     basiscurve = express_getattr(self, 'BasisCurve', INDETERMINATE)
@@ -8723,7 +8787,7 @@ class IfcPolyLoop_AllPointsSameDim:
     @staticmethod
     def __call__(self):
         polygon = express_getattr(self, 'Polygon', INDETERMINATE)
-        assert (sizeof([temp for temp in polygon if express_getattr(temp, 'Dim', INDETERMINATE) != express_getattr(express_getitem(polygon, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in polygon if express_not(value_eq(express_getattr(temp, 'Dim', INDETERMINATE), express_getattr(express_getitem(polygon, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)))]), 0) is not False
 
 class IfcPolygonalBoundedHalfSpace_BoundaryDim:
     SCOPE = 'entity'
@@ -8733,7 +8797,7 @@ class IfcPolygonalBoundedHalfSpace_BoundaryDim:
     @staticmethod
     def __call__(self):
         polygonalboundary = express_getattr(self, 'PolygonalBoundary', INDETERMINATE)
-        assert (express_getattr(polygonalboundary, 'Dim', INDETERMINATE) == 2) is not False
+        assert value_eq(express_getattr(polygonalboundary, 'Dim', INDETERMINATE), 2) is not False
 
 class IfcPolygonalBoundedHalfSpace_BoundaryType:
     SCOPE = 'entity'
@@ -8743,7 +8807,7 @@ class IfcPolygonalBoundedHalfSpace_BoundaryType:
     @staticmethod
     def __call__(self):
         polygonalboundary = express_getattr(self, 'PolygonalBoundary', INDETERMINATE)
-        assert (sizeof(typeof(polygonalboundary) * ['ifc4x2.ifcpolyline', 'ifc4x2.ifccompositecurve']) == 1) is not False
+        assert value_eq(sizeof(typeof(polygonalboundary) * ['ifc4x2.ifcpolyline', 'ifc4x2.ifccompositecurve']), 1) is not False
 
 class IfcPolyline_SameDim:
     SCOPE = 'entity'
@@ -8753,7 +8817,7 @@ class IfcPolyline_SameDim:
     @staticmethod
     def __call__(self):
         points = express_getattr(self, 'Points', INDETERMINATE)
-        assert (sizeof([temp for temp in points if express_getattr(temp, 'Dim', INDETERMINATE) != express_getattr(express_getitem(points, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in points if express_not(value_eq(express_getattr(temp, 'Dim', INDETERMINATE), express_getattr(express_getitem(points, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Dim', INDETERMINATE)))]), 0) is not False
 
 class IfcPositioningElement_HasPlacement:
     SCOPE = 'entity'
@@ -8788,7 +8852,7 @@ class IfcPresentationLayerAssignment_ApplicableItems:
     @staticmethod
     def __call__(self):
         assigneditems = express_getattr(self, 'AssignedItems', INDETERMINATE)
-        assert (sizeof([temp for temp in assigneditems if sizeof(typeof(temp) * ['ifc4x2.ifcshaperepresentation', 'ifc4x2.ifcgeometricrepresentationitem', 'ifc4x2.ifcmappeditem']) == 1]) == sizeof(assigneditems)) is not False
+        assert value_eq(sizeof([temp for temp in assigneditems if value_eq(sizeof(typeof(temp) * ['ifc4x2.ifcshaperepresentation', 'ifc4x2.ifcgeometricrepresentationitem', 'ifc4x2.ifcmappeditem']), 1)]), sizeof(assigneditems)) is not False
 
 class IfcPresentationLayerWithStyle_ApplicableOnlyToItems:
     SCOPE = 'entity'
@@ -8798,7 +8862,7 @@ class IfcPresentationLayerWithStyle_ApplicableOnlyToItems:
     @staticmethod
     def __call__(self):
         assigneditems = express_getattr(self, 'AssignedItems', INDETERMINATE)
-        assert (sizeof([temp for temp in assigneditems if sizeof(typeof(temp) * ['ifc4x2.ifcgeometricrepresentationitem', 'ifc4x2.ifcmappeditem']) >= 1]) == sizeof(assigneditems)) is not False
+        assert value_eq(sizeof([temp for temp in assigneditems if sizeof(typeof(temp) * ['ifc4x2.ifcgeometricrepresentationitem', 'ifc4x2.ifcmappeditem']) >= 1]), sizeof(assigneditems)) is not False
 
 class IfcProcedure_HasName:
     SCOPE = 'entity'
@@ -8817,7 +8881,7 @@ class IfcProcedure_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcProcedureType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -8827,7 +8891,7 @@ class IfcProcedureType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ProcessType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcProcedureTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ProcessType', INDETERMINATE)))) is not False
 
 class IfcProduct_PlacementForShapeRepresentation:
     SCOPE = 'entity'
@@ -8838,7 +8902,7 @@ class IfcProduct_PlacementForShapeRepresentation:
     def __call__(self):
         objectplacement = express_getattr(self, 'ObjectPlacement', INDETERMINATE)
         representation = express_getattr(self, 'Representation', INDETERMINATE)
-        assert (exists(representation) and exists(objectplacement) or (exists(representation) and sizeof([temp for temp in express_getattr(representation, 'Representations', INDETERMINATE) if 'ifc4x2.ifcshaperepresentation' in typeof(temp)]) == 0) or (not exists(representation))) is not False
+        assert (exists(representation) and exists(objectplacement) or (exists(representation) and value_eq(sizeof([temp for temp in express_getattr(representation, 'Representations', INDETERMINATE) if 'ifc4x2.ifcshaperepresentation' in typeof(temp)]), 0)) or (not exists(representation))) is not False
 
 class IfcProductDefinitionShape_OnlyShapeModel:
     SCOPE = 'entity'
@@ -8848,7 +8912,7 @@ class IfcProductDefinitionShape_OnlyShapeModel:
     @staticmethod
     def __call__(self):
         representations = express_getattr(self, 'Representations', INDETERMINATE)
-        assert (sizeof([temp for temp in representations if not 'ifc4x2.ifcshapemodel' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in representations if not 'ifc4x2.ifcshapemodel' in typeof(temp)]), 0) is not False
 
 class IfcProject_HasName:
     SCOPE = 'entity'
@@ -8866,7 +8930,7 @@ class IfcProject_CorrectContext:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'RepresentationContexts', INDETERMINATE)) or sizeof([temp for temp in express_getattr(self, 'RepresentationContexts', INDETERMINATE) if 'ifc4x2.ifcgeometricrepresentationsubcontext' in typeof(temp)]) == 0) is not False
+        assert (not exists(express_getattr(self, 'RepresentationContexts', INDETERMINATE)) or value_eq(sizeof([temp for temp in express_getattr(self, 'RepresentationContexts', INDETERMINATE) if 'ifc4x2.ifcgeometricrepresentationsubcontext' in typeof(temp)]), 0)) is not False
 
 class IfcProject_NoDecomposition:
     SCOPE = 'entity'
@@ -8875,7 +8939,7 @@ class IfcProject_NoDecomposition:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(express_getattr(self, 'Decomposes', INDETERMINATE)) == 0) is not False
+        assert value_eq(sizeof(express_getattr(self, 'Decomposes', INDETERMINATE)), 0) is not False
 
 class IfcProjectedCRS_IsLengthUnit:
     SCOPE = 'entity'
@@ -8885,7 +8949,7 @@ class IfcProjectedCRS_IsLengthUnit:
     @staticmethod
     def __call__(self):
         mapunit = express_getattr(self, 'MapUnit', INDETERMINATE)
-        assert (not exists(mapunit) or express_getattr(mapunit, 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'LENGTHUNIT', INDETERMINATE)) is not False
+        assert (not exists(mapunit) or value_eq(express_getattr(mapunit, 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'LENGTHUNIT', INDETERMINATE))) is not False
 
 class IfcPropertyBoundedValue_SameUnitUpperLower:
     SCOPE = 'entity'
@@ -8896,7 +8960,7 @@ class IfcPropertyBoundedValue_SameUnitUpperLower:
     def __call__(self):
         upperboundvalue = express_getattr(self, 'UpperBoundValue', INDETERMINATE)
         lowerboundvalue = express_getattr(self, 'LowerBoundValue', INDETERMINATE)
-        assert (not exists(upperboundvalue) or not exists(lowerboundvalue) or typeof(upperboundvalue) == typeof(lowerboundvalue)) is not False
+        assert (not exists(upperboundvalue) or not exists(lowerboundvalue) or value_eq(typeof(upperboundvalue), typeof(lowerboundvalue))) is not False
 
 class IfcPropertyBoundedValue_SameUnitUpperSet:
     SCOPE = 'entity'
@@ -8907,7 +8971,7 @@ class IfcPropertyBoundedValue_SameUnitUpperSet:
     def __call__(self):
         upperboundvalue = express_getattr(self, 'UpperBoundValue', INDETERMINATE)
         setpointvalue = express_getattr(self, 'SetPointValue', INDETERMINATE)
-        assert (not exists(upperboundvalue) or not exists(setpointvalue) or typeof(upperboundvalue) == typeof(setpointvalue)) is not False
+        assert (not exists(upperboundvalue) or not exists(setpointvalue) or value_eq(typeof(upperboundvalue), typeof(setpointvalue))) is not False
 
 class IfcPropertyBoundedValue_SameUnitLowerSet:
     SCOPE = 'entity'
@@ -8918,7 +8982,7 @@ class IfcPropertyBoundedValue_SameUnitLowerSet:
     def __call__(self):
         lowerboundvalue = express_getattr(self, 'LowerBoundValue', INDETERMINATE)
         setpointvalue = express_getattr(self, 'SetPointValue', INDETERMINATE)
-        assert (not exists(lowerboundvalue) or not exists(setpointvalue) or typeof(lowerboundvalue) == typeof(setpointvalue)) is not False
+        assert (not exists(lowerboundvalue) or not exists(setpointvalue) or value_eq(typeof(lowerboundvalue), typeof(setpointvalue))) is not False
 
 class IfcPropertyDependencyRelationship_NoSelfReference:
     SCOPE = 'entity'
@@ -8929,7 +8993,7 @@ class IfcPropertyDependencyRelationship_NoSelfReference:
     def __call__(self):
         dependingproperty = express_getattr(self, 'DependingProperty', INDETERMINATE)
         dependantproperty = express_getattr(self, 'DependantProperty', INDETERMINATE)
-        assert (dependingproperty != dependantproperty) is not False
+        assert express_not(identity_eq(dependingproperty, dependantproperty)) is not False
 
 class IfcPropertyEnumeratedValue_WR21:
     SCOPE = 'entity'
@@ -8940,7 +9004,7 @@ class IfcPropertyEnumeratedValue_WR21:
     def __call__(self):
         enumerationvalues = express_getattr(self, 'EnumerationValues', INDETERMINATE)
         enumerationreference = express_getattr(self, 'EnumerationReference', INDETERMINATE)
-        assert (not exists(enumerationreference) or not exists(enumerationvalues) or sizeof([temp for temp in enumerationvalues if temp in express_getattr(enumerationreference, 'EnumerationValues', INDETERMINATE)]) == sizeof(enumerationvalues)) is not False
+        assert (not exists(enumerationreference) or not exists(enumerationvalues) or value_eq(sizeof([temp for temp in enumerationvalues if temp in express_getattr(enumerationreference, 'EnumerationValues', INDETERMINATE)]), sizeof(enumerationvalues))) is not False
 
 class IfcPropertyEnumeration_WR01:
     SCOPE = 'entity'
@@ -8949,7 +9013,7 @@ class IfcPropertyEnumeration_WR01:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in express_getattr(self, 'EnumerationValues', INDETERMINATE) if not typeof(express_getitem(express_getattr(self, 'EnumerationValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) == typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'EnumerationValues', INDETERMINATE) if not value_eq(typeof(express_getitem(express_getattr(self, 'EnumerationValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), typeof(temp))]), 0) is not False
 
 class IfcPropertyListValue_WR31:
     SCOPE = 'entity'
@@ -8958,7 +9022,7 @@ class IfcPropertyListValue_WR31:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in express_getattr(self, 'ListValues', INDETERMINATE) if not typeof(express_getitem(express_getattr(self, 'ListValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) == typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'ListValues', INDETERMINATE) if not value_eq(typeof(express_getitem(express_getattr(self, 'ListValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), typeof(temp))]), 0) is not False
 
 class IfcPropertySet_ExistsName:
     SCOPE = 'entity'
@@ -9007,7 +9071,7 @@ class IfcPropertyTableValue_WR21:
     def __call__(self):
         definingvalues = express_getattr(self, 'DefiningValues', INDETERMINATE)
         definedvalues = express_getattr(self, 'DefinedValues', INDETERMINATE)
-        assert (not exists(definingvalues) and (not exists(definedvalues)) or sizeof(definingvalues) == sizeof(definedvalues)) is not False
+        assert (not exists(definingvalues) and (not exists(definedvalues)) or value_eq(sizeof(definingvalues), sizeof(definedvalues))) is not False
 
 class IfcPropertyTableValue_WR22:
     SCOPE = 'entity'
@@ -9017,7 +9081,7 @@ class IfcPropertyTableValue_WR22:
     @staticmethod
     def __call__(self):
         definingvalues = express_getattr(self, 'DefiningValues', INDETERMINATE)
-        assert (not exists(definingvalues) or sizeof([temp for temp in express_getattr(self, 'DefiningValues', INDETERMINATE) if typeof(temp) != typeof(express_getitem(express_getattr(self, 'DefiningValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))]) == 0) is not False
+        assert (not exists(definingvalues) or value_eq(sizeof([temp for temp in express_getattr(self, 'DefiningValues', INDETERMINATE) if express_not(value_eq(typeof(temp), typeof(express_getitem(express_getattr(self, 'DefiningValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))))]), 0)) is not False
 
 class IfcPropertyTableValue_WR23:
     SCOPE = 'entity'
@@ -9027,7 +9091,7 @@ class IfcPropertyTableValue_WR23:
     @staticmethod
     def __call__(self):
         definedvalues = express_getattr(self, 'DefinedValues', INDETERMINATE)
-        assert (not exists(definedvalues) or sizeof([temp for temp in express_getattr(self, 'DefinedValues', INDETERMINATE) if typeof(temp) != typeof(express_getitem(express_getattr(self, 'DefinedValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))]) == 0) is not False
+        assert (not exists(definedvalues) or value_eq(sizeof([temp for temp in express_getattr(self, 'DefinedValues', INDETERMINATE) if express_not(value_eq(typeof(temp), typeof(express_getitem(express_getattr(self, 'DefinedValues', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))))]), 0)) is not False
 
 class IfcProtectiveDevice_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9037,7 +9101,7 @@ class IfcProtectiveDevice_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcProtectiveDevice_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9047,7 +9111,7 @@ class IfcProtectiveDevice_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcprotectivedevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcprotectivedevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcProtectiveDeviceTrippingUnit_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9057,7 +9121,7 @@ class IfcProtectiveDeviceTrippingUnit_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcProtectiveDeviceTrippingUnit_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9067,7 +9131,7 @@ class IfcProtectiveDeviceTrippingUnit_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcprotectivedevicetrippingunittype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcprotectivedevicetrippingunittype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcProtectiveDeviceTrippingUnitType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9077,7 +9141,7 @@ class IfcProtectiveDeviceTrippingUnitType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTrippingUnitTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcProtectiveDeviceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9087,7 +9151,7 @@ class IfcProtectiveDeviceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcProtectiveDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcProxy_WR1:
     SCOPE = 'entity'
@@ -9106,7 +9170,7 @@ class IfcPump_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcPump_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9116,7 +9180,7 @@ class IfcPump_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcpumptype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcpumptype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcPumpType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9126,7 +9190,7 @@ class IfcPumpType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcPumpTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcQuantityArea_WR21:
     SCOPE = 'entity'
@@ -9135,7 +9199,7 @@ class IfcQuantityArea_WR21:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'AREAUNIT', INDETERMINATE)) is not False
+        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'AREAUNIT', INDETERMINATE))) is not False
 
 class IfcQuantityArea_WR22:
     SCOPE = 'entity'
@@ -9164,7 +9228,7 @@ class IfcQuantityLength_WR21:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'LENGTHUNIT', INDETERMINATE)) is not False
+        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'LENGTHUNIT', INDETERMINATE))) is not False
 
 class IfcQuantityLength_WR22:
     SCOPE = 'entity'
@@ -9183,7 +9247,7 @@ class IfcQuantityTime_WR21:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'TIMEUNIT', INDETERMINATE)) is not False
+        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'TIMEUNIT', INDETERMINATE))) is not False
 
 class IfcQuantityTime_WR22:
     SCOPE = 'entity'
@@ -9202,7 +9266,7 @@ class IfcQuantityVolume_WR21:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'VOLUMEUNIT', INDETERMINATE)) is not False
+        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'VOLUMEUNIT', INDETERMINATE))) is not False
 
 class IfcQuantityVolume_WR22:
     SCOPE = 'entity'
@@ -9221,7 +9285,7 @@ class IfcQuantityWeight_WR21:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'MASSUNIT', INDETERMINATE)) is not False
+        assert (not exists(express_getattr(self, 'Unit', INDETERMINATE)) or value_eq(express_getattr(express_getattr(self, 'Unit', INDETERMINATE), 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'MASSUNIT', INDETERMINATE))) is not False
 
 class IfcQuantityWeight_WR22:
     SCOPE = 'entity'
@@ -9241,7 +9305,7 @@ class IfcRailing_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcRailing_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9251,7 +9315,7 @@ class IfcRailing_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcrailingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcrailingtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcRailingType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9261,7 +9325,7 @@ class IfcRailingType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRailingTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcRamp_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9271,7 +9335,7 @@ class IfcRamp_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcRamp_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9281,7 +9345,7 @@ class IfcRamp_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcramptype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcramptype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcRampFlight_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9291,7 +9355,7 @@ class IfcRampFlight_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcRampFlight_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9301,7 +9365,7 @@ class IfcRampFlight_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcrampflighttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcrampflighttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcRampFlightType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9311,7 +9375,7 @@ class IfcRampFlightType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRampFlightTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcRampType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9321,7 +9385,7 @@ class IfcRampType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRampTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcRationalBSplineCurveWithKnots_SameNumOfWeightsAndPoints:
     SCOPE = 'entity'
@@ -9331,7 +9395,7 @@ class IfcRationalBSplineCurveWithKnots_SameNumOfWeightsAndPoints:
     @staticmethod
     def __call__(self):
         weightsdata = express_getattr(self, 'WeightsData', INDETERMINATE)
-        assert (sizeof(weightsdata) == sizeof(express_getattr(self, 'ControlPointsList', INDETERMINATE))) is not False
+        assert value_eq(sizeof(weightsdata), sizeof(express_getattr(self, 'ControlPointsList', INDETERMINATE))) is not False
 
 class IfcRationalBSplineCurveWithKnots_WeightsGreaterZero:
     SCOPE = 'entity'
@@ -9354,7 +9418,7 @@ class IfcRationalBSplineSurfaceWithKnots_CorrespondingWeightsDataLists:
     @staticmethod
     def __call__(self):
         weightsdata = express_getattr(self, 'WeightsData', INDETERMINATE)
-        assert (sizeof(weightsdata) == sizeof(express_getattr(self, 'ControlPointsList', INDETERMINATE)) and sizeof(express_getitem(weightsdata, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) == sizeof(express_getitem(express_getattr(self, 'ControlPointsList', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))) is not False
+        assert (value_eq(sizeof(weightsdata), sizeof(express_getattr(self, 'ControlPointsList', INDETERMINATE))) and value_eq(sizeof(express_getitem(weightsdata, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), sizeof(express_getitem(express_getattr(self, 'ControlPointsList', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)))) is not False
 
 class IfcRationalBSplineSurfaceWithKnots_WeightValuesGreaterZero:
     SCOPE = 'entity'
@@ -9411,7 +9475,7 @@ class IfcRectangularTrimmedSurface_U1AndU2Different:
     def __call__(self):
         u1 = express_getattr(self, 'U1', INDETERMINATE)
         u2 = express_getattr(self, 'U2', INDETERMINATE)
-        assert (u1 != u2) is not False
+        assert express_not(value_eq(u1, u2)) is not False
 
 class IfcRectangularTrimmedSurface_V1AndV2Different:
     SCOPE = 'entity'
@@ -9422,7 +9486,7 @@ class IfcRectangularTrimmedSurface_V1AndV2Different:
     def __call__(self):
         v1 = express_getattr(self, 'V1', INDETERMINATE)
         v2 = express_getattr(self, 'V2', INDETERMINATE)
-        assert (v1 != v2) is not False
+        assert express_not(value_eq(v1, v2)) is not False
 
 class IfcRectangularTrimmedSurface_UsenseCompatible:
     SCOPE = 'entity'
@@ -9435,7 +9499,7 @@ class IfcRectangularTrimmedSurface_UsenseCompatible:
         u1 = express_getattr(self, 'U1', INDETERMINATE)
         u2 = express_getattr(self, 'U2', INDETERMINATE)
         usense = express_getattr(self, 'Usense', INDETERMINATE)
-        assert ('ifc4x2.ifcelementarysurface' in typeof(basissurface) and (not 'ifc4x2.ifcplane' in typeof(basissurface)) or 'ifc4x2.ifcsurfaceofrevolution' in typeof(basissurface) or usense == (u2 > u1)) is not False
+        assert ('ifc4x2.ifcelementarysurface' in typeof(basissurface) and (not 'ifc4x2.ifcplane' in typeof(basissurface)) or 'ifc4x2.ifcsurfaceofrevolution' in typeof(basissurface) or value_eq(usense, u2 > u1)) is not False
 
 class IfcRectangularTrimmedSurface_VsenseCompatible:
     SCOPE = 'entity'
@@ -9447,7 +9511,7 @@ class IfcRectangularTrimmedSurface_VsenseCompatible:
         v1 = express_getattr(self, 'V1', INDETERMINATE)
         v2 = express_getattr(self, 'V2', INDETERMINATE)
         vsense = express_getattr(self, 'Vsense', INDETERMINATE)
-        assert (vsense == (v2 > v1)) is not False
+        assert value_eq(vsense, v2 > v1) is not False
 
 class IfcReinforcingBar_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9457,7 +9521,7 @@ class IfcReinforcingBar_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcReinforcingBar_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9467,7 +9531,7 @@ class IfcReinforcingBar_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcreinforcingbartype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcreinforcingbartype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcReinforcingBarType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9477,7 +9541,7 @@ class IfcReinforcingBarType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcReinforcingBarTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcReinforcingBarType_BendingShapeCodeProvided:
     SCOPE = 'entity'
@@ -9498,7 +9562,7 @@ class IfcReinforcingMesh_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcReinforcingMesh_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9508,7 +9572,7 @@ class IfcReinforcingMesh_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcreinforcingmeshtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcreinforcingmeshtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcReinforcingMeshType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9518,7 +9582,7 @@ class IfcReinforcingMeshType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcReinforcingMeshTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcReinforcingMeshType_BendingShapeCodeProvided:
     SCOPE = 'entity'
@@ -9540,7 +9604,7 @@ class IfcRelAggregates_NoSelfReference:
     def __call__(self):
         relatingobject = express_getattr(self, 'RelatingObject', INDETERMINATE)
         relatedobjects = express_getattr(self, 'RelatedObjects', INDETERMINATE)
-        assert (sizeof([temp for temp in relatedobjects if relatingobject == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in relatedobjects if identity_eq(relatingobject, temp)]), 0) is not False
 
 class IfcRelAssigns_WR1:
     SCOPE = 'entity'
@@ -9561,7 +9625,7 @@ class IfcRelAssignsToActor_NoSelfReference:
     @staticmethod
     def __call__(self):
         relatingactor = express_getattr(self, 'RelatingActor', INDETERMINATE)
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if relatingactor == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if identity_eq(relatingactor, temp)]), 0) is not False
 
 class IfcRelAssignsToControl_NoSelfReference:
     SCOPE = 'entity'
@@ -9571,7 +9635,7 @@ class IfcRelAssignsToControl_NoSelfReference:
     @staticmethod
     def __call__(self):
         relatingcontrol = express_getattr(self, 'RelatingControl', INDETERMINATE)
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if relatingcontrol == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if identity_eq(relatingcontrol, temp)]), 0) is not False
 
 class IfcRelAssignsToGroup_NoSelfReference:
     SCOPE = 'entity'
@@ -9581,7 +9645,7 @@ class IfcRelAssignsToGroup_NoSelfReference:
     @staticmethod
     def __call__(self):
         relatinggroup = express_getattr(self, 'RelatingGroup', INDETERMINATE)
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if relatinggroup == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if identity_eq(relatinggroup, temp)]), 0) is not False
 
 class IfcRelAssignsToProcess_NoSelfReference:
     SCOPE = 'entity'
@@ -9591,7 +9655,7 @@ class IfcRelAssignsToProcess_NoSelfReference:
     @staticmethod
     def __call__(self):
         relatingprocess = express_getattr(self, 'RelatingProcess', INDETERMINATE)
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if relatingprocess == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if identity_eq(relatingprocess, temp)]), 0) is not False
 
 class IfcRelAssignsToProduct_NoSelfReference:
     SCOPE = 'entity'
@@ -9601,7 +9665,7 @@ class IfcRelAssignsToProduct_NoSelfReference:
     @staticmethod
     def __call__(self):
         relatingproduct = express_getattr(self, 'RelatingProduct', INDETERMINATE)
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if relatingproduct == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if identity_eq(relatingproduct, temp)]), 0) is not False
 
 class IfcRelAssignsToResource_NoSelfReference:
     SCOPE = 'entity'
@@ -9611,7 +9675,7 @@ class IfcRelAssignsToResource_NoSelfReference:
     @staticmethod
     def __call__(self):
         relatingresource = express_getattr(self, 'RelatingResource', INDETERMINATE)
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if relatingresource == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if identity_eq(relatingresource, temp)]), 0) is not False
 
 class IfcRelAssociatesMaterial_NoVoidElement:
     SCOPE = 'entity'
@@ -9620,7 +9684,7 @@ class IfcRelAssociatesMaterial_NoVoidElement:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if 'ifc4x2.ifcfeatureelementsubtraction' in typeof(temp) or 'ifc4x2.ifcvirtualelement' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if 'ifc4x2.ifcfeatureelementsubtraction' in typeof(temp) or 'ifc4x2.ifcvirtualelement' in typeof(temp)]), 0) is not False
 
 class IfcRelAssociatesMaterial_AllowedElements:
     SCOPE = 'entity'
@@ -9629,7 +9693,7 @@ class IfcRelAssociatesMaterial_AllowedElements:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if sizeof(typeof(temp) * ['ifc4x2.ifcelement', 'ifc4x2.ifcelementtype', 'ifc4x2.ifcwindowstyle', 'ifc4x2.ifcdoorstyle', 'ifc4x2.ifcstructuralmember', 'ifc4x2.ifcport']) == 0]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'RelatedObjects', INDETERMINATE) if value_eq(sizeof(typeof(temp) * ['ifc4x2.ifcelement', 'ifc4x2.ifcelementtype', 'ifc4x2.ifcwindowstyle', 'ifc4x2.ifcdoorstyle', 'ifc4x2.ifcstructuralmember', 'ifc4x2.ifcport']), 0)]), 0) is not False
 
 class IfcRelConnectsElements_NoSelfReference:
     SCOPE = 'entity'
@@ -9640,7 +9704,7 @@ class IfcRelConnectsElements_NoSelfReference:
     def __call__(self):
         relatingelement = express_getattr(self, 'RelatingElement', INDETERMINATE)
         relatedelement = express_getattr(self, 'RelatedElement', INDETERMINATE)
-        assert (relatingelement != relatedelement) is not False
+        assert express_not(identity_eq(relatingelement, relatedelement)) is not False
 
 class IfcRelConnectsPathElements_NormalizedRelatingPriorities:
     SCOPE = 'entity'
@@ -9650,7 +9714,7 @@ class IfcRelConnectsPathElements_NormalizedRelatingPriorities:
     @staticmethod
     def __call__(self):
         relatingpriorities = express_getattr(self, 'RelatingPriorities', INDETERMINATE)
-        assert (sizeof(relatingpriorities) == 0 or sizeof([temp for temp in relatingpriorities if 0 <= temp <= 100]) == sizeof(relatingpriorities)) is not False
+        assert (value_eq(sizeof(relatingpriorities), 0) or value_eq(sizeof([temp for temp in relatingpriorities if 0 <= temp <= 100]), sizeof(relatingpriorities))) is not False
 
 class IfcRelConnectsPathElements_NormalizedRelatedPriorities:
     SCOPE = 'entity'
@@ -9660,7 +9724,7 @@ class IfcRelConnectsPathElements_NormalizedRelatedPriorities:
     @staticmethod
     def __call__(self):
         relatedpriorities = express_getattr(self, 'RelatedPriorities', INDETERMINATE)
-        assert (sizeof(relatedpriorities) == 0 or sizeof([temp for temp in relatedpriorities if 0 <= temp <= 100]) == sizeof(relatedpriorities)) is not False
+        assert (value_eq(sizeof(relatedpriorities), 0) or value_eq(sizeof([temp for temp in relatedpriorities if 0 <= temp <= 100]), sizeof(relatedpriorities))) is not False
 
 class IfcRelConnectsPorts_NoSelfReference:
     SCOPE = 'entity'
@@ -9671,7 +9735,7 @@ class IfcRelConnectsPorts_NoSelfReference:
     def __call__(self):
         relatingport = express_getattr(self, 'RelatingPort', INDETERMINATE)
         relatedport = express_getattr(self, 'RelatedPort', INDETERMINATE)
-        assert (relatingport != relatedport) is not False
+        assert express_not(identity_eq(relatingport, relatedport)) is not False
 
 class IfcRelContainedInSpatialStructure_WR31:
     SCOPE = 'entity'
@@ -9681,7 +9745,7 @@ class IfcRelContainedInSpatialStructure_WR31:
     @staticmethod
     def __call__(self):
         relatedelements = express_getattr(self, 'RelatedElements', INDETERMINATE)
-        assert (sizeof([temp for temp in relatedelements if 'ifc4x2.ifcspatialstructureelement' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in relatedelements if 'ifc4x2.ifcspatialstructureelement' in typeof(temp)]), 0) is not False
 
 class IfcRelDeclares_NoSelfReference:
     SCOPE = 'entity'
@@ -9692,7 +9756,7 @@ class IfcRelDeclares_NoSelfReference:
     def __call__(self):
         relatingcontext = express_getattr(self, 'RelatingContext', INDETERMINATE)
         relateddefinitions = express_getattr(self, 'RelatedDefinitions', INDETERMINATE)
-        assert (sizeof([temp for temp in relateddefinitions if relatingcontext == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in relateddefinitions if identity_eq(relatingcontext, temp)]), 0) is not False
 
 class IfcRelDefinesByProperties_NoRelatedTypeObject:
     SCOPE = 'entity'
@@ -9701,7 +9765,7 @@ class IfcRelDefinesByProperties_NoRelatedTypeObject:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([types for types in express_getattr(self, 'RelatedObjects', INDETERMINATE) if 'ifc4x2.ifctypeobject' in typeof(types)]) == 0) is not False
+        assert value_eq(sizeof([types for types in express_getattr(self, 'RelatedObjects', INDETERMINATE) if 'ifc4x2.ifctypeobject' in typeof(types)]), 0) is not False
 
 class IfcRelInterferesElements_NoSelfReference:
     SCOPE = 'entity'
@@ -9712,7 +9776,7 @@ class IfcRelInterferesElements_NoSelfReference:
     def __call__(self):
         relatingelement = express_getattr(self, 'RelatingElement', INDETERMINATE)
         relatedelement = express_getattr(self, 'RelatedElement', INDETERMINATE)
-        assert (relatingelement != relatedelement) is not False
+        assert express_not(identity_eq(relatingelement, relatedelement)) is not False
 
 class IfcRelNests_NoSelfReference:
     SCOPE = 'entity'
@@ -9723,7 +9787,7 @@ class IfcRelNests_NoSelfReference:
     def __call__(self):
         relatingobject = express_getattr(self, 'RelatingObject', INDETERMINATE)
         relatedobjects = express_getattr(self, 'RelatedObjects', INDETERMINATE)
-        assert (sizeof([temp for temp in relatedobjects if relatingobject == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in relatedobjects if identity_eq(relatingobject, temp)]), 0) is not False
 
 class IfcRelPositions_NoSelfReference:
     SCOPE = 'entity'
@@ -9734,7 +9798,7 @@ class IfcRelPositions_NoSelfReference:
     def __call__(self):
         relatingpositioningelement = express_getattr(self, 'RelatingPositioningElement', INDETERMINATE)
         relatedproducts = express_getattr(self, 'RelatedProducts', INDETERMINATE)
-        assert (sizeof([temp for temp in relatedproducts if relatingpositioningelement == temp]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in relatedproducts if identity_eq(relatingpositioningelement, temp)]), 0) is not False
 
 class IfcRelReferencedInSpatialStructure_AllowedRelatedElements:
     SCOPE = 'entity'
@@ -9744,7 +9808,7 @@ class IfcRelReferencedInSpatialStructure_AllowedRelatedElements:
     @staticmethod
     def __call__(self):
         relatedelements = express_getattr(self, 'RelatedElements', INDETERMINATE)
-        assert (sizeof([temp for temp in relatedelements if 'ifc4x2.ifcspatialstructureelement' in typeof(temp) and (not 'ifc4x2.ifcspace' in typeof(temp))]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in relatedelements if 'ifc4x2.ifcspatialstructureelement' in typeof(temp) and (not 'ifc4x2.ifcspace' in typeof(temp))]), 0) is not False
 
 class IfcRelSequence_AvoidInconsistentSequence:
     SCOPE = 'entity'
@@ -9755,7 +9819,7 @@ class IfcRelSequence_AvoidInconsistentSequence:
     def __call__(self):
         relatingprocess = express_getattr(self, 'RelatingProcess', INDETERMINATE)
         relatedprocess = express_getattr(self, 'RelatedProcess', INDETERMINATE)
-        assert (relatingprocess != relatedprocess) is not False
+        assert express_not(identity_eq(relatingprocess, relatedprocess)) is not False
 
 class IfcRelSequence_CorrectSequenceType:
     SCOPE = 'entity'
@@ -9766,7 +9830,7 @@ class IfcRelSequence_CorrectSequenceType:
     def __call__(self):
         sequencetype = express_getattr(self, 'SequenceType', INDETERMINATE)
         userdefinedsequencetype = express_getattr(self, 'UserDefinedSequenceType', INDETERMINATE)
-        assert (sequencetype != express_getattr(IfcSequenceEnum, 'USERDEFINED', INDETERMINATE) or (sequencetype == express_getattr(IfcSequenceEnum, 'USERDEFINED', INDETERMINATE) and exists(userdefinedsequencetype))) is not False
+        assert (express_not(value_eq(sequencetype, express_getattr(IfcSequenceEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(sequencetype, express_getattr(IfcSequenceEnum, 'USERDEFINED', INDETERMINATE)) and exists(userdefinedsequencetype))) is not False
 
 class IfcRelSpaceBoundary_CorrectPhysOrVirt:
     SCOPE = 'entity'
@@ -9777,7 +9841,7 @@ class IfcRelSpaceBoundary_CorrectPhysOrVirt:
     def __call__(self):
         relatedbuildingelement = express_getattr(self, 'RelatedBuildingElement', INDETERMINATE)
         physicalorvirtualboundary = express_getattr(self, 'PhysicalOrVirtualBoundary', INDETERMINATE)
-        assert (physicalorvirtualboundary == express_getattr(IfcPhysicalOrVirtualEnum, 'Physical', INDETERMINATE) and (not 'ifc4x2.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == express_getattr(IfcPhysicalOrVirtualEnum, 'Virtual', INDETERMINATE) and ('ifc4x2.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4x2.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == express_getattr(IfcPhysicalOrVirtualEnum, 'NotDefined', INDETERMINATE)) is not False
+        assert (value_eq(physicalorvirtualboundary, express_getattr(IfcPhysicalOrVirtualEnum, 'Physical', INDETERMINATE)) and (not 'ifc4x2.ifcvirtualelement' in typeof(relatedbuildingelement)) or (value_eq(physicalorvirtualboundary, express_getattr(IfcPhysicalOrVirtualEnum, 'Virtual', INDETERMINATE)) and ('ifc4x2.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4x2.ifcopeningelement' in typeof(relatedbuildingelement))) or value_eq(physicalorvirtualboundary, express_getattr(IfcPhysicalOrVirtualEnum, 'NotDefined', INDETERMINATE))) is not False
 
 class IfcReparametrisedCompositeCurveSegment_PositiveLengthParameter:
     SCOPE = 'entity'
@@ -9807,7 +9871,7 @@ class IfcRevolvedAreaSolid_AxisStartInXY:
     @staticmethod
     def __call__(self):
         axis = express_getattr(self, 'Axis', INDETERMINATE)
-        assert (express_getitem(express_getattr(express_getattr(axis, 'Location', INDETERMINATE), 'Coordinates', INDETERMINATE), 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) == 0.0) is not False
+        assert value_eq(express_getitem(express_getattr(express_getattr(axis, 'Location', INDETERMINATE), 'Coordinates', INDETERMINATE), 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 0.0) is not False
 
 class IfcRevolvedAreaSolid_AxisDirectionInXY:
     SCOPE = 'entity'
@@ -9817,7 +9881,7 @@ class IfcRevolvedAreaSolid_AxisDirectionInXY:
     @staticmethod
     def __call__(self):
         axis = express_getattr(self, 'Axis', INDETERMINATE)
-        assert (express_getitem(express_getattr(express_getattr(axis, 'Z', INDETERMINATE), 'DirectionRatios', INDETERMINATE), 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) == 0.0) is not False
+        assert value_eq(express_getitem(express_getattr(express_getattr(axis, 'Z', INDETERMINATE), 'DirectionRatios', INDETERMINATE), 3 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 0.0) is not False
 
 def calc_IfcRevolvedAreaSolid_AxisLine(self):
     axis = express_getattr(self, 'Axis', INDETERMINATE)
@@ -9840,7 +9904,7 @@ class IfcRoof_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcRoof_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9850,7 +9914,7 @@ class IfcRoof_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcrooftype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcrooftype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcRoofType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9860,7 +9924,7 @@ class IfcRoofType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcRoofTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcRoundedRectangleProfileDef_ValidRadius:
     SCOPE = 'entity'
@@ -9883,7 +9947,7 @@ class IfcSanitaryTerminal_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSanitaryTerminal_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -9893,7 +9957,7 @@ class IfcSanitaryTerminal_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcsanitaryterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcsanitaryterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSanitaryTerminalType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -9903,7 +9967,7 @@ class IfcSanitaryTerminalType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSanitaryTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcSeamCurve_TwoPCurves:
     SCOPE = 'entity'
@@ -9912,7 +9976,7 @@ class IfcSeamCurve_TwoPCurves:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(express_getattr(self, 'AssociatedGeometry', INDETERMINATE)) == 2) is not False
+        assert value_eq(sizeof(express_getattr(self, 'AssociatedGeometry', INDETERMINATE)), 2) is not False
 
 class IfcSeamCurve_SameSurface:
     SCOPE = 'entity'
@@ -9921,7 +9985,7 @@ class IfcSeamCurve_SameSurface:
 
     @staticmethod
     def __call__(self):
-        assert (IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) == IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))) is not False
+        assert value_eq(IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), IfcAssociatedSurface(express_getitem(express_getattr(self, 'AssociatedGeometry', INDETERMINATE), 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))) is not False
 
 class IfcSectionedSolid_DirectrixIs3D:
     SCOPE = 'entity'
@@ -9931,7 +9995,7 @@ class IfcSectionedSolid_DirectrixIs3D:
     @staticmethod
     def __call__(self):
         directrix = express_getattr(self, 'Directrix', INDETERMINATE)
-        assert (express_getattr(directrix, 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(directrix, 'Dim', INDETERMINATE), 3) is not False
 
 class IfcSectionedSolid_ConsistentProfileTypes:
     SCOPE = 'entity'
@@ -9941,7 +10005,7 @@ class IfcSectionedSolid_ConsistentProfileTypes:
     @staticmethod
     def __call__(self):
         crosssections = express_getattr(self, 'CrossSections', INDETERMINATE)
-        assert (sizeof([temp for temp in crosssections if express_getattr(express_getitem(crosssections, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'ProfileType', INDETERMINATE) != express_getattr(temp, 'ProfileType', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in crosssections if express_not(value_eq(express_getattr(express_getitem(crosssections, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'ProfileType', INDETERMINATE), express_getattr(temp, 'ProfileType', INDETERMINATE)))]), 0) is not False
 
 class IfcSectionedSolid_SectionsSameType:
     SCOPE = 'entity'
@@ -9951,7 +10015,7 @@ class IfcSectionedSolid_SectionsSameType:
     @staticmethod
     def __call__(self):
         crosssections = express_getattr(self, 'CrossSections', INDETERMINATE)
-        assert (sizeof([temp for temp in crosssections if typeof(express_getitem(crosssections, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) != typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in crosssections if express_not(identity_eq(typeof(express_getitem(crosssections, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), typeof(temp)))]), 0) is not False
 
 class IfcSectionedSolidHorizontal_CorrespondingSectionPositions:
     SCOPE = 'entity'
@@ -9962,7 +10026,7 @@ class IfcSectionedSolidHorizontal_CorrespondingSectionPositions:
     def __call__(self):
         crosssections = express_getattr(self, 'CrossSections', INDETERMINATE)
         crosssectionpositions = express_getattr(self, 'CrossSectionPositions', INDETERMINATE)
-        assert (sizeof(crosssections) == sizeof(crosssectionpositions)) is not False
+        assert value_eq(sizeof(crosssections), sizeof(crosssectionpositions)) is not False
 
 class IfcSectionedSolidHorizontal_NoLongitudinalOffsets:
     SCOPE = 'entity'
@@ -9972,7 +10036,7 @@ class IfcSectionedSolidHorizontal_NoLongitudinalOffsets:
     @staticmethod
     def __call__(self):
         crosssectionpositions = express_getattr(self, 'CrossSectionPositions', INDETERMINATE)
-        assert (sizeof([temp for temp in crosssectionpositions if exists(express_getattr(temp, 'OffsetLongitudinal', INDETERMINATE))]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in crosssectionpositions if exists(express_getattr(temp, 'OffsetLongitudinal', INDETERMINATE))]), 0) is not False
 
 class IfcSectionedSpine_CorrespondingSectionPositions:
     SCOPE = 'entity'
@@ -9983,7 +10047,7 @@ class IfcSectionedSpine_CorrespondingSectionPositions:
     def __call__(self):
         crosssections = express_getattr(self, 'CrossSections', INDETERMINATE)
         crosssectionpositions = express_getattr(self, 'CrossSectionPositions', INDETERMINATE)
-        assert (sizeof(crosssections) == sizeof(crosssectionpositions)) is not False
+        assert value_eq(sizeof(crosssections), sizeof(crosssectionpositions)) is not False
 
 class IfcSectionedSpine_ConsistentProfileTypes:
     SCOPE = 'entity'
@@ -9993,7 +10057,7 @@ class IfcSectionedSpine_ConsistentProfileTypes:
     @staticmethod
     def __call__(self):
         crosssections = express_getattr(self, 'CrossSections', INDETERMINATE)
-        assert (sizeof([temp for temp in crosssections if express_getattr(express_getitem(crosssections, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'ProfileType', INDETERMINATE) != express_getattr(temp, 'ProfileType', INDETERMINATE)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in crosssections if express_not(value_eq(express_getattr(express_getitem(crosssections, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'ProfileType', INDETERMINATE), express_getattr(temp, 'ProfileType', INDETERMINATE)))]), 0) is not False
 
 class IfcSectionedSpine_SpineCurveDim:
     SCOPE = 'entity'
@@ -10003,7 +10067,7 @@ class IfcSectionedSpine_SpineCurveDim:
     @staticmethod
     def __call__(self):
         spinecurve = express_getattr(self, 'SpineCurve', INDETERMINATE)
-        assert (express_getattr(spinecurve, 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(spinecurve, 'Dim', INDETERMINATE), 3) is not False
 
 def calc_IfcSectionedSpine_Dim(self):
     return 3
@@ -10016,7 +10080,7 @@ class IfcSensor_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSensor_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10026,7 +10090,7 @@ class IfcSensor_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcsensortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcsensortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSensorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10036,7 +10100,7 @@ class IfcSensorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSensorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcShadingDevice_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10046,7 +10110,7 @@ class IfcShadingDevice_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcShadingDevice_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10056,7 +10120,7 @@ class IfcShadingDevice_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcshadingdevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcshadingdevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcShadingDeviceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10066,7 +10130,7 @@ class IfcShadingDeviceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcShadingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcShapeModel_WR11:
     SCOPE = 'entity'
@@ -10076,7 +10140,7 @@ class IfcShapeModel_WR11:
     @staticmethod
     def __call__(self):
         ofshapeaspect = express_getattr(self, 'OfShapeAspect', INDETERMINATE)
-        assert (sizeof(express_getattr(self, 'OfProductRepresentation', INDETERMINATE)) == 1) ^ (sizeof(express_getattr(self, 'RepresentationMap', INDETERMINATE)) == 1) ^ (sizeof(ofshapeaspect) == 1) is not False
+        assert value_eq(sizeof(express_getattr(self, 'OfProductRepresentation', INDETERMINATE)), 1) ^ value_eq(sizeof(express_getattr(self, 'RepresentationMap', INDETERMINATE)), 1) ^ value_eq(sizeof(ofshapeaspect), 1) is not False
 
 class IfcShapeRepresentation_CorrectContext:
     SCOPE = 'entity'
@@ -10095,7 +10159,7 @@ class IfcShapeRepresentation_NoTopologicalItem:
     @staticmethod
     def __call__(self):
         items = express_getattr(self, 'Items', INDETERMINATE)
-        assert (sizeof([temp for temp in items if 'ifc4x2.ifctopologicalrepresentationitem' in typeof(temp) and (not sizeof(['ifc4x2.ifcvertexpoint', 'ifc4x2.ifcedgecurve', 'ifc4x2.ifcfacesurface'] * typeof(temp)) == 1)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in items if 'ifc4x2.ifctopologicalrepresentationitem' in typeof(temp) and (not value_eq(sizeof(['ifc4x2.ifcvertexpoint', 'ifc4x2.ifcedgecurve', 'ifc4x2.ifcfacesurface'] * typeof(temp)), 1))]), 0) is not False
 
 class IfcShapeRepresentation_HasRepresentationType:
     SCOPE = 'entity'
@@ -10135,7 +10199,7 @@ class IfcSlab_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSlab_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10145,7 +10209,7 @@ class IfcSlab_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcslabtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcslabtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSlabElementedCase_HasDecomposition:
     SCOPE = 'entity'
@@ -10163,7 +10227,7 @@ class IfcSlabStandardCase_HasMaterialLayerSetusage:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmateriallayersetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]) == 1) is not False
+        assert value_eq(sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmateriallayersetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]), 1) is not False
 
 class IfcSlabType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10173,7 +10237,7 @@ class IfcSlabType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSlabTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcSolarDevice_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10183,7 +10247,7 @@ class IfcSolarDevice_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSolarDevice_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10193,7 +10257,7 @@ class IfcSolarDevice_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcsolardevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcsolardevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSolarDeviceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10203,7 +10267,7 @@ class IfcSolarDeviceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSolarDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 def calc_IfcSolidModel_Dim(self):
     return 3
@@ -10216,7 +10280,7 @@ class IfcSpace_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSpace_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10226,7 +10290,7 @@ class IfcSpace_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcspacetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcspacetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSpaceHeater_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10236,7 +10300,7 @@ class IfcSpaceHeater_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSpaceHeater_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10246,7 +10310,7 @@ class IfcSpaceHeater_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcspaceheatertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcspaceheatertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSpaceHeaterType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10256,7 +10320,7 @@ class IfcSpaceHeaterType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSpaceHeaterTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcSpaceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10266,7 +10330,7 @@ class IfcSpaceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSpaceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcSpatialStructureElement_WR41:
     SCOPE = 'entity'
@@ -10275,7 +10339,7 @@ class IfcSpatialStructureElement_WR41:
 
     @staticmethod
     def __call__(self):
-        assert (hiindex(express_getattr(self, 'Decomposes', INDETERMINATE)) == 1 and 'ifc4x2.ifcrelaggregates' in typeof(express_getitem(express_getattr(self, 'Decomposes', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) and ('ifc4x2.ifcproject' in typeof(express_getattr(express_getitem(express_getattr(self, 'Decomposes', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingObject', INDETERMINATE)) or 'ifc4x2.ifcspatialstructureelement' in typeof(express_getattr(express_getitem(express_getattr(self, 'Decomposes', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingObject', INDETERMINATE)))) is not False
+        assert (value_eq(hiindex(express_getattr(self, 'Decomposes', INDETERMINATE)), 1) and 'ifc4x2.ifcrelaggregates' in typeof(express_getitem(express_getattr(self, 'Decomposes', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) and ('ifc4x2.ifcproject' in typeof(express_getattr(express_getitem(express_getattr(self, 'Decomposes', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingObject', INDETERMINATE)) or 'ifc4x2.ifcspatialstructureelement' in typeof(express_getattr(express_getitem(express_getattr(self, 'Decomposes', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingObject', INDETERMINATE)))) is not False
 
 class IfcSpatialZone_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10285,7 +10349,7 @@ class IfcSpatialZone_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSpatialZone_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10295,7 +10359,7 @@ class IfcSpatialZone_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcspatialzonetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcspatialzonetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSpatialZoneType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10305,7 +10369,7 @@ class IfcSpatialZoneType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSpatialZoneTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcStackTerminal_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10315,7 +10379,7 @@ class IfcStackTerminal_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcStackTerminal_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10325,7 +10389,7 @@ class IfcStackTerminal_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcstackterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcstackterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcStackTerminalType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10335,7 +10399,7 @@ class IfcStackTerminalType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcStackTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcStair_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10345,7 +10409,7 @@ class IfcStair_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcStair_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10355,7 +10419,7 @@ class IfcStair_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcstairtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcstairtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcStairFlight_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10365,7 +10429,7 @@ class IfcStairFlight_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcStairFlight_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10375,7 +10439,7 @@ class IfcStairFlight_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcstairflighttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcstairflighttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcStairFlightType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10385,7 +10449,7 @@ class IfcStairFlightType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcStairFlightTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcStairType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10395,7 +10459,7 @@ class IfcStairType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcStairTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcStructuralAnalysisModel_HasObjectType:
     SCOPE = 'entity'
@@ -10405,7 +10469,7 @@ class IfcStructuralAnalysisModel_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcAnalysisModelTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcAnalysisModelTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralCurveAction_ProjectedIsGlobal:
     SCOPE = 'entity'
@@ -10415,7 +10479,7 @@ class IfcStructuralCurveAction_ProjectedIsGlobal:
     @staticmethod
     def __call__(self):
         projectedortrue = express_getattr(self, 'ProjectedOrTrue', INDETERMINATE)
-        assert (not exists(projectedortrue) or (projectedortrue != projected_length or express_getattr(self, 'GlobalOrLocal', INDETERMINATE) == global_coords)) is not False
+        assert (not exists(projectedortrue) or (express_not(value_eq(projectedortrue, projected_length)) or value_eq(express_getattr(self, 'GlobalOrLocal', INDETERMINATE), global_coords))) is not False
 
 class IfcStructuralCurveAction_HasObjectType:
     SCOPE = 'entity'
@@ -10425,7 +10489,7 @@ class IfcStructuralCurveAction_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralCurveActivityTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStructuralCurveActivityTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralCurveAction_SuitablePredefinedType:
     SCOPE = 'entity'
@@ -10435,7 +10499,7 @@ class IfcStructuralCurveAction_SuitablePredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralCurveActivityTypeEnum, 'EQUIDISTANT', INDETERMINATE)) is not False
+        assert express_not(value_eq(predefinedtype, express_getattr(IfcStructuralCurveActivityTypeEnum, 'EQUIDISTANT', INDETERMINATE))) is not False
 
 class IfcStructuralCurveMember_HasObjectType:
     SCOPE = 'entity'
@@ -10445,7 +10509,7 @@ class IfcStructuralCurveMember_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralCurveMemberTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStructuralCurveMemberTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralCurveReaction_HasObjectType:
     SCOPE = 'entity'
@@ -10455,7 +10519,7 @@ class IfcStructuralCurveReaction_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralCurveActivityTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStructuralCurveActivityTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralCurveReaction_SuitablePredefinedType:
     SCOPE = 'entity'
@@ -10465,7 +10529,7 @@ class IfcStructuralCurveReaction_SuitablePredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralCurveActivityTypeEnum, 'SINUS', INDETERMINATE) and predefinedtype != express_getattr(IfcStructuralCurveActivityTypeEnum, 'PARABOLA', INDETERMINATE)) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStructuralCurveActivityTypeEnum, 'SINUS', INDETERMINATE))) and express_not(value_eq(predefinedtype, express_getattr(IfcStructuralCurveActivityTypeEnum, 'PARABOLA', INDETERMINATE)))) is not False
 
 class IfcStructuralLinearAction_SuitableLoadType:
     SCOPE = 'entity'
@@ -10474,7 +10538,7 @@ class IfcStructuralLinearAction_SuitableLoadType:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(['ifc4x2.ifcstructuralloadlinearforce', 'ifc4x2.ifcstructuralloadtemperature'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))) == 1) is not False
+        assert value_eq(sizeof(['ifc4x2.ifcstructuralloadlinearforce', 'ifc4x2.ifcstructuralloadtemperature'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))), 1) is not False
 
 class IfcStructuralLinearAction_ConstPredefinedType:
     SCOPE = 'entity'
@@ -10483,7 +10547,7 @@ class IfcStructuralLinearAction_ConstPredefinedType:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(self, 'PredefinedType', INDETERMINATE) == express_getattr(IfcStructuralCurveActivityTypeEnum, 'CONST', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(self, 'PredefinedType', INDETERMINATE), express_getattr(IfcStructuralCurveActivityTypeEnum, 'CONST', INDETERMINATE)) is not False
 
 class IfcStructuralLoadCase_IsLoadCasePredefinedType:
     SCOPE = 'entity'
@@ -10492,7 +10556,7 @@ class IfcStructuralLoadCase_IsLoadCasePredefinedType:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(self, 'PredefinedType', INDETERMINATE) == express_getattr(IfcLoadGroupTypeEnum, 'LOAD_CASE', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(self, 'PredefinedType', INDETERMINATE), express_getattr(IfcLoadGroupTypeEnum, 'LOAD_CASE', INDETERMINATE)) is not False
 
 class IfcStructuralLoadConfiguration_ValidListSize:
     SCOPE = 'entity'
@@ -10503,7 +10567,7 @@ class IfcStructuralLoadConfiguration_ValidListSize:
     def __call__(self):
         values = express_getattr(self, 'Values', INDETERMINATE)
         locations = express_getattr(self, 'Locations', INDETERMINATE)
-        assert (not exists(locations) or sizeof(locations) == sizeof(values)) is not False
+        assert (not exists(locations) or value_eq(sizeof(locations), sizeof(values))) is not False
 
 class IfcStructuralLoadGroup_HasObjectType:
     SCOPE = 'entity'
@@ -10515,7 +10579,7 @@ class IfcStructuralLoadGroup_HasObjectType:
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
         actiontype = express_getattr(self, 'ActionType', INDETERMINATE)
         actionsource = express_getattr(self, 'ActionSource', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcLoadGroupTypeEnum, 'USERDEFINED', INDETERMINATE) and actiontype != express_getattr(IfcActionTypeEnum, 'USERDEFINED', INDETERMINATE) and (actionsource != express_getattr(IfcActionSourceTypeEnum, 'USERDEFINED', INDETERMINATE)) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcLoadGroupTypeEnum, 'USERDEFINED', INDETERMINATE))) and express_not(value_eq(actiontype, express_getattr(IfcActionTypeEnum, 'USERDEFINED', INDETERMINATE))) and express_not(value_eq(actionsource, express_getattr(IfcActionSourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralPlanarAction_SuitableLoadType:
     SCOPE = 'entity'
@@ -10524,7 +10588,7 @@ class IfcStructuralPlanarAction_SuitableLoadType:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(['ifc4x2.ifcstructuralloadplanarforce', 'ifc4x2.ifcstructuralloadtemperature'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))) == 1) is not False
+        assert value_eq(sizeof(['ifc4x2.ifcstructuralloadplanarforce', 'ifc4x2.ifcstructuralloadtemperature'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))), 1) is not False
 
 class IfcStructuralPlanarAction_ConstPredefinedType:
     SCOPE = 'entity'
@@ -10533,7 +10597,7 @@ class IfcStructuralPlanarAction_ConstPredefinedType:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(self, 'PredefinedType', INDETERMINATE) == express_getattr(IfcStructuralSurfaceActivityTypeEnum, 'CONST', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(self, 'PredefinedType', INDETERMINATE), express_getattr(IfcStructuralSurfaceActivityTypeEnum, 'CONST', INDETERMINATE)) is not False
 
 class IfcStructuralPointAction_SuitableLoadType:
     SCOPE = 'entity'
@@ -10542,7 +10606,7 @@ class IfcStructuralPointAction_SuitableLoadType:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(['ifc4x2.ifcstructuralloadsingleforce', 'ifc4x2.ifcstructuralloadsingledisplacement'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))) == 1) is not False
+        assert value_eq(sizeof(['ifc4x2.ifcstructuralloadsingleforce', 'ifc4x2.ifcstructuralloadsingledisplacement'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))), 1) is not False
 
 class IfcStructuralPointReaction_SuitableLoadType:
     SCOPE = 'entity'
@@ -10551,7 +10615,7 @@ class IfcStructuralPointReaction_SuitableLoadType:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(['ifc4x2.ifcstructuralloadsingleforce', 'ifc4x2.ifcstructuralloadsingledisplacement'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))) == 1) is not False
+        assert value_eq(sizeof(['ifc4x2.ifcstructuralloadsingleforce', 'ifc4x2.ifcstructuralloadsingledisplacement'] * typeof(express_getattr(self, 'AppliedLoad', INDETERMINATE))), 1) is not False
 
 class IfcStructuralResultGroup_HasObjectType:
     SCOPE = 'entity'
@@ -10561,7 +10625,7 @@ class IfcStructuralResultGroup_HasObjectType:
     @staticmethod
     def __call__(self):
         theorytype = express_getattr(self, 'TheoryType', INDETERMINATE)
-        assert (theorytype != express_getattr(IfcAnalysisTheoryTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(theorytype, express_getattr(IfcAnalysisTheoryTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralSurfaceAction_ProjectedIsGlobal:
     SCOPE = 'entity'
@@ -10571,7 +10635,7 @@ class IfcStructuralSurfaceAction_ProjectedIsGlobal:
     @staticmethod
     def __call__(self):
         projectedortrue = express_getattr(self, 'ProjectedOrTrue', INDETERMINATE)
-        assert (not exists(projectedortrue) or (projectedortrue != projected_length or express_getattr(self, 'GlobalOrLocal', INDETERMINATE) == global_coords)) is not False
+        assert (not exists(projectedortrue) or (express_not(value_eq(projectedortrue, projected_length)) or value_eq(express_getattr(self, 'GlobalOrLocal', INDETERMINATE), global_coords))) is not False
 
 class IfcStructuralSurfaceAction_HasObjectType:
     SCOPE = 'entity'
@@ -10581,7 +10645,7 @@ class IfcStructuralSurfaceAction_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralSurfaceActivityTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStructuralSurfaceActivityTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralSurfaceMember_HasObjectType:
     SCOPE = 'entity'
@@ -10591,7 +10655,7 @@ class IfcStructuralSurfaceMember_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralSurfaceMemberTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStructuralSurfaceMemberTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStructuralSurfaceReaction_HasPredefinedType:
     SCOPE = 'entity'
@@ -10601,7 +10665,7 @@ class IfcStructuralSurfaceReaction_HasPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcStructuralSurfaceActivityTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcStructuralSurfaceActivityTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcStyledItem_ApplicableItem:
     SCOPE = 'entity'
@@ -10620,7 +10684,7 @@ class IfcStyledRepresentation_OnlyStyledItems:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in express_getattr(self, 'Items', INDETERMINATE) if not 'ifc4x2.ifcstyleditem' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'Items', INDETERMINATE) if not 'ifc4x2.ifcstyleditem' in typeof(temp)]), 0) is not False
 
 class IfcSubContractResource_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10630,7 +10694,7 @@ class IfcSubContractResource_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSubContractResourceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10640,7 +10704,7 @@ class IfcSubContractResourceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSubContractResourceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ResourceType', INDETERMINATE)))) is not False
 
 def calc_IfcSurface_Dim(self):
     return 3
@@ -10653,7 +10717,7 @@ class IfcSurfaceCurve_CurveIs3D:
     @staticmethod
     def __call__(self):
         curve3d = express_getattr(self, 'Curve3D', INDETERMINATE)
-        assert (express_getattr(curve3d, 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(curve3d, 'Dim', INDETERMINATE), 3) is not False
 
 class IfcSurfaceCurve_CurveIsNotPcurve:
     SCOPE = 'entity'
@@ -10678,7 +10742,7 @@ class IfcSurfaceCurveSweptAreaSolid_DirectrixBounded:
         directrix = express_getattr(self, 'Directrix', INDETERMINATE)
         startparam = express_getattr(self, 'StartParam', INDETERMINATE)
         endparam = express_getattr(self, 'EndParam', INDETERMINATE)
-        assert (exists(startparam) and exists(endparam) or sizeof(['ifc4x2.ifcconic', 'ifc4x2.ifcboundedcurve'] * typeof(directrix)) == 1) is not False
+        assert (exists(startparam) and exists(endparam) or value_eq(sizeof(['ifc4x2.ifcconic', 'ifc4x2.ifcboundedcurve'] * typeof(directrix)), 1)) is not False
 
 class IfcSurfaceFeature_HasObjectType:
     SCOPE = 'entity'
@@ -10688,7 +10752,7 @@ class IfcSurfaceFeature_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSurfaceFeatureTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSurfaceFeatureTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcSurfaceOfLinearExtrusion_DepthGreaterZero:
     SCOPE = 'entity'
@@ -10729,7 +10793,7 @@ class IfcSurfaceReinforcementArea_NonnegativeArea1:
     @staticmethod
     def __call__(self):
         surfacereinforcement1 = express_getattr(self, 'SurfaceReinforcement1', INDETERMINATE)
-        assert (not exists(surfacereinforcement1) or (express_getitem(surfacereinforcement1, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and express_getitem(surfacereinforcement1, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and (sizeof(surfacereinforcement1) == 1 or express_getitem(surfacereinforcement1, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0))) is not False
+        assert (not exists(surfacereinforcement1) or (express_getitem(surfacereinforcement1, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and express_getitem(surfacereinforcement1, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and (value_eq(sizeof(surfacereinforcement1), 1) or express_getitem(surfacereinforcement1, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0))) is not False
 
 class IfcSurfaceReinforcementArea_NonnegativeArea2:
     SCOPE = 'entity'
@@ -10739,7 +10803,7 @@ class IfcSurfaceReinforcementArea_NonnegativeArea2:
     @staticmethod
     def __call__(self):
         surfacereinforcement2 = express_getattr(self, 'SurfaceReinforcement2', INDETERMINATE)
-        assert (not exists(surfacereinforcement2) or (express_getitem(surfacereinforcement2, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and express_getitem(surfacereinforcement2, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and (sizeof(surfacereinforcement2) == 1 or express_getitem(surfacereinforcement2, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0))) is not False
+        assert (not exists(surfacereinforcement2) or (express_getitem(surfacereinforcement2, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and express_getitem(surfacereinforcement2, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0 and (value_eq(sizeof(surfacereinforcement2), 1) or express_getitem(surfacereinforcement2, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) >= 0.0))) is not False
 
 class IfcSurfaceReinforcementArea_NonnegativeArea3:
     SCOPE = 'entity'
@@ -10804,7 +10868,7 @@ class IfcSweptAreaSolid_SweptAreaType:
     @staticmethod
     def __call__(self):
         sweptarea = express_getattr(self, 'SweptArea', INDETERMINATE)
-        assert (express_getattr(sweptarea, 'ProfileType', INDETERMINATE) == express_getattr(IfcProfileTypeEnum, 'Area', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(sweptarea, 'ProfileType', INDETERMINATE), express_getattr(IfcProfileTypeEnum, 'Area', INDETERMINATE)) is not False
 
 class IfcSweptDiskSolid_DirectrixDim:
     SCOPE = 'entity'
@@ -10814,7 +10878,7 @@ class IfcSweptDiskSolid_DirectrixDim:
     @staticmethod
     def __call__(self):
         directrix = express_getattr(self, 'Directrix', INDETERMINATE)
-        assert (express_getattr(directrix, 'Dim', INDETERMINATE) == 3) is not False
+        assert value_eq(express_getattr(directrix, 'Dim', INDETERMINATE), 3) is not False
 
 class IfcSweptDiskSolid_InnerRadiusSize:
     SCOPE = 'entity'
@@ -10837,7 +10901,7 @@ class IfcSweptDiskSolid_DirectrixBounded:
         directrix = express_getattr(self, 'Directrix', INDETERMINATE)
         startparam = express_getattr(self, 'StartParam', INDETERMINATE)
         endparam = express_getattr(self, 'EndParam', INDETERMINATE)
-        assert (exists(startparam) and exists(endparam) or sizeof(['ifc4x2.ifcconic', 'ifc4x2.ifcboundedcurve'] * typeof(directrix)) == 1) is not False
+        assert (exists(startparam) and exists(endparam) or value_eq(sizeof(['ifc4x2.ifcconic', 'ifc4x2.ifcboundedcurve'] * typeof(directrix)), 1)) is not False
 
 class IfcSweptDiskSolidPolygonal_CorrectRadii:
     SCOPE = 'entity'
@@ -10866,7 +10930,7 @@ class IfcSweptSurface_SweptCurveType:
     @staticmethod
     def __call__(self):
         sweptcurve = express_getattr(self, 'SweptCurve', INDETERMINATE)
-        assert (express_getattr(sweptcurve, 'ProfileType', INDETERMINATE) == express_getattr(IfcProfileTypeEnum, 'Curve', INDETERMINATE)) is not False
+        assert value_eq(express_getattr(sweptcurve, 'ProfileType', INDETERMINATE), express_getattr(IfcProfileTypeEnum, 'Curve', INDETERMINATE)) is not False
 
 class IfcSwitchingDevice_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10876,7 +10940,7 @@ class IfcSwitchingDevice_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSwitchingDevice_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10886,7 +10950,7 @@ class IfcSwitchingDevice_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcswitchingdevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcswitchingdevicetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSwitchingDeviceType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10896,7 +10960,7 @@ class IfcSwitchingDeviceType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSwitchingDeviceTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcSystemFurnitureElement_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10906,7 +10970,7 @@ class IfcSystemFurnitureElement_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcSystemFurnitureElement_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -10916,7 +10980,7 @@ class IfcSystemFurnitureElement_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcsystemfurnitureelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcsystemfurnitureelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcSystemFurnitureElementType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -10926,7 +10990,7 @@ class IfcSystemFurnitureElementType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcSystemFurnitureElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcTShapeProfileDef_ValidFlangeThickness:
     SCOPE = 'entity'
@@ -10958,7 +11022,7 @@ class IfcTable_WR1:
     @staticmethod
     def __call__(self):
         rows = express_getattr(self, 'Rows', INDETERMINATE)
-        assert (sizeof([temp for temp in rows if hiindex(express_getattr(temp, 'RowCells', INDETERMINATE)) != hiindex(express_getattr(express_getitem(rows, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RowCells', INDETERMINATE))]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in rows if express_not(value_eq(hiindex(express_getattr(temp, 'RowCells', INDETERMINATE)), hiindex(express_getattr(express_getitem(rows, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RowCells', INDETERMINATE))))]), 0) is not False
 
 class IfcTable_WR2:
     SCOPE = 'entity'
@@ -10990,7 +11054,7 @@ class IfcTank_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTank_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11000,7 +11064,7 @@ class IfcTank_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifctanktype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifctanktype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcTankType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11010,7 +11074,7 @@ class IfcTankType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTankTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcTask_HasName:
     SCOPE = 'entity'
@@ -11029,7 +11093,7 @@ class IfcTask_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTaskType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11039,7 +11103,7 @@ class IfcTaskType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ProcessType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTaskTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ProcessType', INDETERMINATE)))) is not False
 
 class IfcTelecomAddress_MinimumDataProvided:
     SCOPE = 'entity'
@@ -11064,7 +11128,7 @@ class IfcTendon_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTendon_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11074,7 +11138,7 @@ class IfcTendon_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifctendontype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifctendontype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcTendonAnchor_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11084,7 +11148,7 @@ class IfcTendonAnchor_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTendonAnchor_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11094,7 +11158,7 @@ class IfcTendonAnchor_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifctendonanchortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifctendonanchortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcTendonAnchorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11104,7 +11168,7 @@ class IfcTendonAnchorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTendonAnchorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcTendonConduit_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11114,7 +11178,7 @@ class IfcTendonConduit_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTendonConduit_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11124,7 +11188,7 @@ class IfcTendonConduit_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifctendonconduittype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifctendonconduittype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcTendonConduitType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11134,7 +11198,7 @@ class IfcTendonConduitType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTendonConduitTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcTendonType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11144,7 +11208,7 @@ class IfcTendonType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTendonTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 def calc_IfcTessellatedFaceSet_Dim(self):
     return 3
@@ -11175,7 +11239,7 @@ class IfcTopologyRepresentation_WR21:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in express_getattr(self, 'Items', INDETERMINATE) if not 'ifc4x2.ifctopologicalrepresentationitem' in typeof(temp)]) == 0) is not False
+        assert value_eq(sizeof([temp for temp in express_getattr(self, 'Items', INDETERMINATE) if not 'ifc4x2.ifctopologicalrepresentationitem' in typeof(temp)]), 0) is not False
 
 class IfcTopologyRepresentation_WR22:
     SCOPE = 'entity'
@@ -11214,7 +11278,7 @@ class IfcTransformer_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTransformer_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11224,7 +11288,7 @@ class IfcTransformer_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifctranformertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifctranformertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcTransformerType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11234,7 +11298,7 @@ class IfcTransformerType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTransformerTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcTransportElement_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11244,7 +11308,7 @@ class IfcTransportElement_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTransportElement_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11254,7 +11318,7 @@ class IfcTransportElement_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifctransportelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifctransportelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcTransportElementType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11264,7 +11328,7 @@ class IfcTransportElementType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTransportElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 def calc_IfcTriangulatedFaceSet_NumberOfTriangles(self):
     coordindex = express_getattr(self, 'CoordIndex', INDETERMINATE)
@@ -11277,7 +11341,7 @@ class IfcTriangulatedIrregularNetwork_NotClosed:
 
     @staticmethod
     def __call__(self):
-        assert (express_getattr(self, 'Closed', INDETERMINATE) == False) is not False
+        assert value_eq(express_getattr(self, 'Closed', INDETERMINATE), False) is not False
 
 class IfcTrimmedCurve_Trim1ValuesConsistent:
     SCOPE = 'entity'
@@ -11287,7 +11351,7 @@ class IfcTrimmedCurve_Trim1ValuesConsistent:
     @staticmethod
     def __call__(self):
         trim1 = express_getattr(self, 'Trim1', INDETERMINATE)
-        assert (hiindex(trim1) == 1 or typeof(express_getitem(trim1, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) != typeof(express_getitem(trim1, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))) is not False
+        assert (value_eq(hiindex(trim1), 1) or express_not(value_eq(typeof(express_getitem(trim1, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), typeof(express_getitem(trim1, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))))) is not False
 
 class IfcTrimmedCurve_Trim2ValuesConsistent:
     SCOPE = 'entity'
@@ -11297,7 +11361,7 @@ class IfcTrimmedCurve_Trim2ValuesConsistent:
     @staticmethod
     def __call__(self):
         trim2 = express_getattr(self, 'Trim2', INDETERMINATE)
-        assert (hiindex(trim2) == 1 or typeof(express_getitem(trim2, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) != typeof(express_getitem(trim2, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))) is not False
+        assert (value_eq(hiindex(trim2), 1) or express_not(value_eq(typeof(express_getitem(trim2, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)), typeof(express_getitem(trim2, 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))))) is not False
 
 class IfcTrimmedCurve_NoTrimOfBoundedCurves:
     SCOPE = 'entity'
@@ -11317,7 +11381,7 @@ class IfcTubeBundle_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcTubeBundle_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11327,7 +11391,7 @@ class IfcTubeBundle_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifctubebundletype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifctubebundletype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcTubeBundleType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11337,7 +11401,7 @@ class IfcTubeBundleType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcTubeBundleTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcTypeObject_NameRequired:
     SCOPE = 'entity'
@@ -11365,7 +11429,7 @@ class IfcTypeProduct_ApplicableOccurrence:
 
     @staticmethod
     def __call__(self):
-        assert (not exists(lambda: express_getitem(express_getattr(self, 'Types', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) or sizeof([temp for temp in express_getattr(express_getitem(express_getattr(self, 'Types', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatedObjects', INDETERMINATE) if not 'ifc4x2.ifcproduct' in typeof(temp)]) == 0) is not False
+        assert (not exists(lambda: express_getitem(express_getattr(self, 'Types', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) or value_eq(sizeof([temp for temp in express_getattr(express_getitem(express_getattr(self, 'Types', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatedObjects', INDETERMINATE) if not 'ifc4x2.ifcproduct' in typeof(temp)]), 0)) is not False
 
 class IfcUShapeProfileDef_ValidFlangeThickness:
     SCOPE = 'entity'
@@ -11407,7 +11471,7 @@ class IfcUnitaryControlElement_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcUnitaryControlElement_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11417,7 +11481,7 @@ class IfcUnitaryControlElement_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcunitarycontrolelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcunitarycontrolelementtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcUnitaryControlElementType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11427,7 +11491,7 @@ class IfcUnitaryControlElementType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcUnitaryControlElementTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcUnitaryEquipment_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11437,7 +11501,7 @@ class IfcUnitaryEquipment_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcUnitaryEquipment_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11447,7 +11511,7 @@ class IfcUnitaryEquipment_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcunitaryequipmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcunitaryequipmenttype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcUnitaryEquipmentType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11457,7 +11521,7 @@ class IfcUnitaryEquipmentType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcUnitaryEquipmentTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcValve_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11467,7 +11531,7 @@ class IfcValve_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcValve_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11477,7 +11541,7 @@ class IfcValve_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcvalvetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcvalvetype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcValveType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11487,7 +11551,7 @@ class IfcValveType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcValveTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcVector_MagGreaterOrEqualZero:
     SCOPE = 'entity'
@@ -11511,7 +11575,7 @@ class IfcVibrationDamper_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcVibrationDamper_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11521,7 +11585,7 @@ class IfcVibrationDamper_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcvibrationdampertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcvibrationdampertype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcVibrationDamperType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11531,7 +11595,7 @@ class IfcVibrationDamperType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcVibrationDamperTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcVibrationIsolator_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11541,7 +11605,7 @@ class IfcVibrationIsolator_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcVibrationIsolator_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11551,7 +11615,7 @@ class IfcVibrationIsolator_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcvibrationisolatortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcvibrationisolatortype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcVibrationIsolatorType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11561,7 +11625,7 @@ class IfcVibrationIsolatorType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcVibrationIsolatorTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcVoidingFeature_HasObjectType:
     SCOPE = 'entity'
@@ -11571,7 +11635,7 @@ class IfcVoidingFeature_HasObjectType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcVoidingFeatureTypeEnum, 'USERDEFINED', INDETERMINATE) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcVoidingFeatureTypeEnum, 'USERDEFINED', INDETERMINATE))) or exists(express_getattr(self, 'ObjectType', INDETERMINATE))) is not False
 
 class IfcWall_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11581,7 +11645,7 @@ class IfcWall_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcWall_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11591,7 +11655,7 @@ class IfcWall_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcwalltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcwalltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcWallElementedCase_HasDecomposition:
     SCOPE = 'entity'
@@ -11609,7 +11673,7 @@ class IfcWallStandardCase_HasMaterialLayerSetUsage:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmateriallayersetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]) == 1) is not False
+        assert value_eq(sizeof([temp for temp in usedin(self, 'ifc4x2.ifcrelassociates.relatedobjects') if 'ifc4x2.ifcrelassociatesmaterial' in typeof(temp) and 'ifc4x2.ifcmateriallayersetusage' in typeof(express_getattr(temp, 'RelatingMaterial', INDETERMINATE))]), 1) is not False
 
 class IfcWallType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11619,7 +11683,7 @@ class IfcWallType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWallTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcWasteTerminal_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11629,7 +11693,7 @@ class IfcWasteTerminal_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcWasteTerminal_CorrectTypeAssigned:
     SCOPE = 'entity'
@@ -11639,7 +11703,7 @@ class IfcWasteTerminal_CorrectTypeAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcwasteterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcwasteterminaltype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcWasteTerminalType_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11649,7 +11713,7 @@ class IfcWasteTerminalType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWasteTerminalTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcWindow_CorrectStyleAssigned:
     SCOPE = 'entity'
@@ -11659,7 +11723,7 @@ class IfcWindow_CorrectStyleAssigned:
     @staticmethod
     def __call__(self):
         istypedby = express_getattr(self, 'IsTypedBy', INDETERMINATE)
-        assert (sizeof(istypedby) == 0 or 'ifc4x2.ifcwindowtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
+        assert (value_eq(sizeof(istypedby), 0) or 'ifc4x2.ifcwindowtype' in typeof(express_getattr(express_getitem(express_getattr(self, 'IsTypedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingType', INDETERMINATE))) is not False
 
 class IfcWindowLiningProperties_WR31:
     SCOPE = 'entity'
@@ -11720,7 +11784,7 @@ class IfcWindowType_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (predefinedtype != express_getattr(IfcWindowTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWindowTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
+        assert (express_not(value_eq(predefinedtype, express_getattr(IfcWindowTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWindowTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ElementType', INDETERMINATE)))) is not False
 
 class IfcWorkCalendar_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11730,7 +11794,7 @@ class IfcWorkCalendar_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcWorkCalendarTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWorkCalendarTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcWorkCalendarTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWorkCalendarTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcWorkPlan_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11740,7 +11804,7 @@ class IfcWorkPlan_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcWorkPlanTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWorkPlanTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcWorkPlanTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWorkPlanTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcWorkSchedule_CorrectPredefinedType:
     SCOPE = 'entity'
@@ -11750,7 +11814,7 @@ class IfcWorkSchedule_CorrectPredefinedType:
     @staticmethod
     def __call__(self):
         predefinedtype = express_getattr(self, 'PredefinedType', INDETERMINATE)
-        assert (not exists(predefinedtype) or predefinedtype != express_getattr(IfcWorkScheduleTypeEnum, 'USERDEFINED', INDETERMINATE) or (predefinedtype == express_getattr(IfcWorkScheduleTypeEnum, 'USERDEFINED', INDETERMINATE) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
+        assert (not exists(predefinedtype) or express_not(value_eq(predefinedtype, express_getattr(IfcWorkScheduleTypeEnum, 'USERDEFINED', INDETERMINATE))) or (value_eq(predefinedtype, express_getattr(IfcWorkScheduleTypeEnum, 'USERDEFINED', INDETERMINATE)) and exists(express_getattr(self, 'ObjectType', INDETERMINATE)))) is not False
 
 class IfcZShapeProfileDef_ValidFlangeThickness:
     SCOPE = 'entity'
@@ -11770,7 +11834,7 @@ class IfcZone_WR1:
 
     @staticmethod
     def __call__(self):
-        assert (sizeof(express_getattr(self, 'IsGroupedBy', INDETERMINATE)) == 0 or sizeof([temp for temp in express_getattr(express_getitem(express_getattr(self, 'IsGroupedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatedObjects', INDETERMINATE) if not ('ifc4x2.ifczone' in typeof(temp) or 'ifc4x2.ifcspace' in typeof(temp) or 'ifc4x2.ifcspatialzone' in typeof(temp))]) == 0) is not False
+        assert (value_eq(sizeof(express_getattr(self, 'IsGroupedBy', INDETERMINATE)), 0) or value_eq(sizeof([temp for temp in express_getattr(express_getitem(express_getattr(self, 'IsGroupedBy', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatedObjects', INDETERMINATE) if not ('ifc4x2.ifczone' in typeof(temp) or 'ifc4x2.ifcspace' in typeof(temp) or 'ifc4x2.ifcspatialzone' in typeof(temp))]), 0)) is not False
 
 class IfcRepresentationContextSameWCS:
     SCOPE = 'file'
@@ -11781,11 +11845,11 @@ class IfcRepresentationContextSameWCS:
         isdifferent = False
         if sizeof(IfcGeometricRepresentationContext) > 1:
             for i in range(2, hiindex(IfcGeometricRepresentationContext) + 1):
-                if express_getattr(express_getitem(IfcGeometricRepresentationContext, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'WorldCoordinateSystem', INDETERMINATE) != express_getattr(express_getitem(IfcGeometricRepresentationContext, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'WorldCoordinateSystem', INDETERMINATE):
+                if express_not(identity_eq(express_getattr(express_getitem(IfcGeometricRepresentationContext, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'WorldCoordinateSystem', INDETERMINATE), express_getattr(express_getitem(IfcGeometricRepresentationContext, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'WorldCoordinateSystem', INDETERMINATE))):
                     isdifferent = not IfcSameValidPrecision(express_getattr(express_getitem(IfcGeometricRepresentationContext, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Precision', INDETERMINATE), express_getattr(express_getitem(IfcGeometricRepresentationContext, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Precision', INDETERMINATE)) or not IfcSameAxis2Placement(express_getattr(express_getitem(IfcGeometricRepresentationContext, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'WorldCoordinateSystem', INDETERMINATE), express_getattr(express_getitem(IfcGeometricRepresentationContext, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'WorldCoordinateSystem', INDETERMINATE), express_getattr(express_getitem(IfcGeometricRepresentationContext, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Precision', INDETERMINATE))
-                    if isdifferent == True:
+                    if value_eq(isdifferent, True):
                         break
-        assert (isdifferent == False) is not False
+        assert value_eq(isdifferent, False) is not False
 
 class IfcSingleProjectInstance:
     SCOPE = 'file'
@@ -11800,7 +11864,7 @@ def IfcAssociatedSurface(arg):
     return surf
 
 def IfcBaseAxis(dim, axis1, axis2, axis3):
-    if dim == 3:
+    if value_eq(dim, 3):
         d1 = nvl(IfcNormalise(axis3), IfcDirection(DirectionRatios=[0.0, 0.0, 1.0]))
         d2 = IfcFirstProjAxis(d1, axis1)
         u = [d2, IfcSecondProjAxis(d1, d2, axis2), d1]
@@ -11839,7 +11903,7 @@ def IfcBuildAxes(axis, refdirection):
 def IfcConsecutiveSegments(segments):
     result = True
     for i in range(1, hiindex(segments) - 1 + 1):
-        if express_getitem(express_getitem(segments, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), hiindex(segments[i - EXPRESS_ONE_BASED_INDEXING]) - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE) != express_getitem(express_getitem(segments, i + 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE):
+        if express_not(value_eq(express_getitem(express_getitem(segments, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), hiindex(segments[i - EXPRESS_ONE_BASED_INDEXING]) - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), express_getitem(express_getitem(segments, i + 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE))):
             result = False
             break
     return result
@@ -11849,7 +11913,7 @@ def IfcConstraintsParamBSpline(degree, upknots, upcp, knotmult, knots):
     sum = express_getitem(knotmult, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)
     for i in range(2, upknots + 1):
         sum = sum + express_getitem(knotmult, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)
-    if degree < 1 or upknots < 2 or upcp < degree or (sum != degree + upcp + 2):
+    if degree < 1 or upknots < 2 or upcp < degree or express_not(value_eq(sum, degree + upcp + 2)):
         result = False
         return result
     k = express_getitem(knotmult, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)
@@ -11864,7 +11928,7 @@ def IfcConstraintsParamBSpline(degree, upknots, upcp, knotmult, knots):
         if i < upknots and k > degree:
             result = False
             return result
-        if i == upknots and k > degree + 1:
+        if value_eq(i, upknots) and k > degree + 1:
             result = False
             return result
     return result
@@ -11881,147 +11945,147 @@ def IfcConvertDirectionInto2D(direction):
 
 def IfcCorrectDimensions(m, dim):
     if m == lengthunit:
-        if dim == IfcDimensionalExponents(1, 0, 0, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(1, 0, 0, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == massunit:
-        if dim == IfcDimensionalExponents(0, 1, 0, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 1, 0, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == timeunit:
-        if dim == IfcDimensionalExponents(0, 0, 1, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 1, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == electriccurrentunit:
-        if dim == IfcDimensionalExponents(0, 0, 0, 1, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 0, 1, 0, 0, 0)):
             return True
         else:
             return False
     elif m == thermodynamictemperatureunit:
-        if dim == IfcDimensionalExponents(0, 0, 0, 0, 1, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 0, 0, 1, 0, 0)):
             return True
         else:
             return False
     elif m == amountofsubstanceunit:
-        if dim == IfcDimensionalExponents(0, 0, 0, 0, 0, 1, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 0, 0, 0, 1, 0)):
             return True
         else:
             return False
     elif m == luminousintensityunit:
-        if dim == IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 1):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 1)):
             return True
         else:
             return False
     elif m == planeangleunit:
-        if dim == IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == solidangleunit:
-        if dim == IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == areaunit:
-        if dim == IfcDimensionalExponents(2, 0, 0, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 0, 0, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == volumeunit:
-        if dim == IfcDimensionalExponents(3, 0, 0, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(3, 0, 0, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == absorbeddoseunit:
-        if dim == IfcDimensionalExponents(2, 0, -2, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 0, -2, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == radioactivityunit:
-        if dim == IfcDimensionalExponents(0, 0, -1, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, -1, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == electriccapacitanceunit:
-        if dim == IfcDimensionalExponents(-2, -1, 4, 2, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(-2, -1, 4, 2, 0, 0, 0)):
             return True
         else:
             return False
     elif m == doseequivalentunit:
-        if dim == IfcDimensionalExponents(2, 0, -2, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 0, -2, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == electricchargeunit:
-        if dim == IfcDimensionalExponents(0, 0, 1, 1, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 1, 1, 0, 0, 0)):
             return True
         else:
             return False
     elif m == electricconductanceunit:
-        if dim == IfcDimensionalExponents(-2, -1, 3, 2, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(-2, -1, 3, 2, 0, 0, 0)):
             return True
         else:
             return False
     elif m == electricvoltageunit:
-        if dim == IfcDimensionalExponents(2, 1, -3, -1, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 1, -3, -1, 0, 0, 0)):
             return True
         else:
             return False
     elif m == electricresistanceunit:
-        if dim == IfcDimensionalExponents(2, 1, -3, -2, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 1, -3, -2, 0, 0, 0)):
             return True
         else:
             return False
     elif m == energyunit:
-        if dim == IfcDimensionalExponents(2, 1, -2, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 1, -2, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == forceunit:
-        if dim == IfcDimensionalExponents(1, 1, -2, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(1, 1, -2, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == frequencyunit:
-        if dim == IfcDimensionalExponents(0, 0, -1, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, -1, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == inductanceunit:
-        if dim == IfcDimensionalExponents(2, 1, -2, -2, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 1, -2, -2, 0, 0, 0)):
             return True
         else:
             return False
     elif m == illuminanceunit:
-        if dim == IfcDimensionalExponents(-2, 0, 0, 0, 0, 0, 1):
+        if value_eq(dim, IfcDimensionalExponents(-2, 0, 0, 0, 0, 0, 1)):
             return True
         else:
             return False
     elif m == luminousfluxunit:
-        if dim == IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 1):
+        if value_eq(dim, IfcDimensionalExponents(0, 0, 0, 0, 0, 0, 1)):
             return True
         else:
             return False
     elif m == magneticfluxunit:
-        if dim == IfcDimensionalExponents(2, 1, -2, -1, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 1, -2, -1, 0, 0, 0)):
             return True
         else:
             return False
     elif m == magneticfluxdensityunit:
-        if dim == IfcDimensionalExponents(0, 1, -2, -1, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(0, 1, -2, -1, 0, 0, 0)):
             return True
         else:
             return False
     elif m == powerunit:
-        if dim == IfcDimensionalExponents(2, 1, -3, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(2, 1, -3, 0, 0, 0, 0)):
             return True
         else:
             return False
     elif m == pressureunit:
-        if dim == IfcDimensionalExponents(-1, 1, -2, 0, 0, 0, 0):
+        if value_eq(dim, IfcDimensionalExponents(-1, 1, -2, 0, 0, 0, 0)):
             return True
         else:
             return False
@@ -12039,7 +12103,7 @@ def IfcCorrectFillAreaStyle(styles):
     colour = sizeof([style for style in styles if 'ifc4x2.ifccolour' in typeof(style)])
     if external > 1:
         return False
-    if external == 1 and (hatching > 0 or tiles > 0 or colour > 0):
+    if value_eq(external, 1) and (hatching > 0 or tiles > 0 or colour > 0):
         return False
     if colour > 1:
         return False
@@ -12055,7 +12119,7 @@ def IfcCorrectLocalPlacement(axisplacement, relplacement):
             if 'ifc4x2.ifcaxis2placement2d' in typeof(axisplacement):
                 return True
             if 'ifc4x2.ifcaxis2placement3d' in typeof(axisplacement):
-                if express_getattr(express_getattr(relplacement, 'RelativePlacement', INDETERMINATE), 'Dim', INDETERMINATE) == 3:
+                if value_eq(express_getattr(express_getattr(relplacement, 'RelativePlacement', INDETERMINATE), 'Dim', INDETERMINATE), 3):
                     return True
                 else:
                     return False
@@ -12070,25 +12134,25 @@ def IfcCorrectObjectAssignment(constraint, objects):
         return True
     elif constraint == express_getattr(IfcObjectTypeEnum, 'PRODUCT', INDETERMINATE):
         count = sizeof([temp for temp in objects if not 'ifc4x2.ifcproduct' in typeof(temp)])
-        return count == 0
+        return value_eq(count, 0)
     elif constraint == express_getattr(IfcObjectTypeEnum, 'PROCESS', INDETERMINATE):
         count = sizeof([temp for temp in objects if not 'ifc4x2.ifcprocess' in typeof(temp)])
-        return count == 0
+        return value_eq(count, 0)
     elif constraint == express_getattr(IfcObjectTypeEnum, 'CONTROL', INDETERMINATE):
         count = sizeof([temp for temp in objects if not 'ifc4x2.ifccontrol' in typeof(temp)])
-        return count == 0
+        return value_eq(count, 0)
     elif constraint == express_getattr(IfcObjectTypeEnum, 'RESOURCE', INDETERMINATE):
         count = sizeof([temp for temp in objects if not 'ifc4x2.ifcresource' in typeof(temp)])
-        return count == 0
+        return value_eq(count, 0)
     elif constraint == express_getattr(IfcObjectTypeEnum, 'ACTOR', INDETERMINATE):
         count = sizeof([temp for temp in objects if not 'ifc4x2.ifcactor' in typeof(temp)])
-        return count == 0
+        return value_eq(count, 0)
     elif constraint == express_getattr(IfcObjectTypeEnum, 'GROUP', INDETERMINATE):
         count = sizeof([temp for temp in objects if not 'ifc4x2.ifcgroup' in typeof(temp)])
-        return count == 0
+        return value_eq(count, 0)
     elif constraint == express_getattr(IfcObjectTypeEnum, 'PROJECT', INDETERMINATE):
         count = sizeof([temp for temp in objects if not 'ifc4x2.ifcproject' in typeof(temp)])
-        return count == 0
+        return value_eq(count, 0)
     else:
         return None
 
@@ -12098,18 +12162,18 @@ def IfcCorrectUnitAssignment(units):
     monetaryunitnumber = 0
     namedunitnames = express_set([])
     derivedunitnames = express_set([])
-    namedunitnumber = sizeof([temp for temp in units if 'ifc4x2.ifcnamedunit' in typeof(temp) and (not express_getattr(temp, 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'USERDEFINED', INDETERMINATE))])
-    derivedunitnumber = sizeof([temp for temp in units if 'ifc4x2.ifcderivedunit' in typeof(temp) and (not express_getattr(temp, 'UnitType', INDETERMINATE) == express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE))])
+    namedunitnumber = sizeof([temp for temp in units if 'ifc4x2.ifcnamedunit' in typeof(temp) and (not value_eq(express_getattr(temp, 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'USERDEFINED', INDETERMINATE)))])
+    derivedunitnumber = sizeof([temp for temp in units if 'ifc4x2.ifcderivedunit' in typeof(temp) and (not value_eq(express_getattr(temp, 'UnitType', INDETERMINATE), express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE)))])
     monetaryunitnumber = sizeof([temp for temp in units if 'ifc4x2.ifcmonetaryunit' in typeof(temp)])
     for i in range(1, sizeof(units) + 1):
-        if 'ifc4x2.ifcnamedunit' in typeof(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) and (not express_getattr(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'UnitType', INDETERMINATE) == express_getattr(IfcUnitEnum, 'USERDEFINED', INDETERMINATE)):
+        if 'ifc4x2.ifcnamedunit' in typeof(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) and (not value_eq(express_getattr(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'UnitType', INDETERMINATE), express_getattr(IfcUnitEnum, 'USERDEFINED', INDETERMINATE))):
             namedunitnames = namedunitnames + express_getattr(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'UnitType', INDETERMINATE)
-        if 'ifc4x2.ifcderivedunit' in typeof(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) and (not express_getattr(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'UnitType', INDETERMINATE) == express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE)):
+        if 'ifc4x2.ifcderivedunit' in typeof(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)) and (not value_eq(express_getattr(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'UnitType', INDETERMINATE), express_getattr(IfcDerivedUnitEnum, 'USERDEFINED', INDETERMINATE))):
             derivedunitnames = derivedunitnames + express_getattr(express_getitem(units, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'UnitType', INDETERMINATE)
-    return sizeof(namedunitnames) == namedunitnumber and sizeof(derivedunitnames) == derivedunitnumber and (monetaryunitnumber <= 1)
+    return value_eq(sizeof(namedunitnames), namedunitnumber) and value_eq(sizeof(derivedunitnames), derivedunitnumber) and (monetaryunitnumber <= 1)
 
 def IfcCrossProduct(arg1, arg2):
-    if (not exists(arg1) or express_getattr(arg1, 'Dim', INDETERMINATE) == 2) or (not exists(arg2) or express_getattr(arg2, 'Dim', INDETERMINATE) == 2):
+    if (not exists(arg1) or value_eq(express_getattr(arg1, 'Dim', INDETERMINATE), 2)) or (not exists(arg2) or value_eq(express_getattr(arg2, 'Dim', INDETERMINATE), 2)):
         return None
     else:
         v1 = express_getattr(IfcNormalise(arg1), 'DirectionRatios', INDETERMINATE)
@@ -12240,7 +12304,7 @@ def IfcDimensionsForSiUnit(n):
 def IfcDotProduct(arg1, arg2):
     if not exists(arg1) or not exists(arg2):
         scalar = None
-    elif express_getattr(arg1, 'Dim', INDETERMINATE) != express_getattr(arg2, 'Dim', INDETERMINATE):
+    elif express_not(value_eq(express_getattr(arg1, 'Dim', INDETERMINATE), express_getattr(arg2, 'Dim', INDETERMINATE))):
         scalar = None
     else:
         vec1 = IfcNormalise(arg1)
@@ -12257,14 +12321,14 @@ def IfcFirstProjAxis(zaxis, arg):
     else:
         z = IfcNormalise(zaxis)
         if not exists(arg):
-            if express_getattr(z, 'DirectionRatios', INDETERMINATE) != [1.0, 0.0, 0.0]:
+            if express_not(value_eq(express_getattr(z, 'DirectionRatios', INDETERMINATE), [1.0, 0.0, 0.0])):
                 v = IfcDirection(DirectionRatios=[1.0, 0.0, 0.0])
             else:
                 v = IfcDirection(DirectionRatios=[0.0, 1.0, 0.0])
         else:
-            if express_getattr(arg, 'Dim', INDETERMINATE) != 3:
+            if express_not(value_eq(express_getattr(arg, 'Dim', INDETERMINATE), 3)):
                 return None
-            if express_getattr(IfcCrossProduct(arg, z), 'Magnitude', INDETERMINATE) == 0.0:
+            if value_eq(express_getattr(IfcCrossProduct(arg, z), 'Magnitude', INDETERMINATE), 0.0):
                 return None
             else:
                 v = IfcNormalise(arg)
@@ -12291,7 +12355,7 @@ def IfcGetBasisSurface(c):
 
 def IfcListToArray(lis, low, u):
     n = sizeof(lis)
-    if n != u - low + 1:
+    if express_not(value_eq(n, u - low + 1)):
         return None
     else:
         res = [express_getitem(lis, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)] * n
@@ -12305,17 +12369,17 @@ def IfcLoopHeadToTail(aloop):
     p = True
     n = sizeof(express_getattr(aloop, 'EdgeList', INDETERMINATE))
     for i in range(2, n + 1):
-        p = p and express_getattr(express_getitem(express_getattr(aloop, 'EdgeList', INDETERMINATE), i - 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeEnd', INDETERMINATE) == express_getattr(express_getitem(express_getattr(aloop, 'EdgeList', INDETERMINATE), i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeStart', INDETERMINATE)
+        p = p and identity_eq(express_getattr(express_getitem(express_getattr(aloop, 'EdgeList', INDETERMINATE), i - 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeEnd', INDETERMINATE), express_getattr(express_getitem(express_getattr(aloop, 'EdgeList', INDETERMINATE), i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeStart', INDETERMINATE))
     return p
 
 def IfcMakeArrayOfArray(lis, low1, u1, low2, u2):
-    if u1 - low1 + 1 != sizeof(lis):
+    if express_not(value_eq(u1 - low1 + 1, sizeof(lis))):
         return None
-    if u2 - low2 + 1 != sizeof(express_getitem(lis, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)):
+    if express_not(value_eq(u2 - low2 + 1, sizeof(express_getitem(lis, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)))):
         return None
     res = [IfcListToArray(express_getitem(lis, 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), low2, u2)] * u1 - low1 + 1
     for i in range(2, hiindex(lis) + 1):
-        if u2 - low2 + 1 != sizeof(express_getitem(lis, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)):
+        if express_not(value_eq(u2 - low2 + 1, sizeof(express_getitem(lis, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)))):
             return None
         temp = list(res)
         temp[low1 + i - 1 - EXPRESS_ONE_BASED_INDEXING] = IfcListToArray(express_getitem(lis, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), low2, u2)
@@ -12341,7 +12405,7 @@ def IfcNormalise(arg):
             v.DirectionRatios = express_getattr(express_getattr(arg, 'Orientation', INDETERMINATE), 'DirectionRatios', INDETERMINATE)
             vec.Magnitude = express_getattr(arg, 'Magnitude', INDETERMINATE)
             vec.Orientation = v
-            if express_getattr(arg, 'Magnitude', INDETERMINATE) == 0.0:
+            if value_eq(express_getattr(arg, 'Magnitude', INDETERMINATE), 0.0):
                 return None
             else:
                 vec.Magnitude = 1.0
@@ -12367,7 +12431,7 @@ def IfcNormalise(arg):
     return result
 
 def IfcOrthogonalComplement(vec):
-    if not exists(vec) or express_getattr(vec, 'Dim', INDETERMINATE) != 2:
+    if not exists(vec) or express_not(value_eq(express_getattr(vec, 'Dim', INDETERMINATE), 2)):
         return None
     else:
         result = IfcDirection(DirectionRatios=[-express_getitem(express_getattr(vec, 'DirectionRatios', INDETERMINATE), 2 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), express_getitem(express_getattr(vec, 'DirectionRatios', INDETERMINATE), 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE)])
@@ -12378,7 +12442,7 @@ def IfcPathHeadToTail(apath):
     p = unknown
     n = sizeof(express_getattr(apath, 'EdgeList', INDETERMINATE))
     for i in range(2, n + 1):
-        p = p and express_getattr(express_getitem(express_getattr(apath, 'EdgeList', INDETERMINATE), i - 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeEnd', INDETERMINATE) == express_getattr(express_getitem(express_getattr(apath, 'EdgeList', INDETERMINATE), i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeStart', INDETERMINATE)
+        p = p and identity_eq(express_getattr(express_getitem(express_getattr(apath, 'EdgeList', INDETERMINATE), i - 1 - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeEnd', INDETERMINATE), express_getattr(express_getitem(express_getattr(apath, 'EdgeList', INDETERMINATE), i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'EdgeStart', INDETERMINATE))
     return p
 
 def IfcPointListDim(pointlist):
@@ -12470,15 +12534,15 @@ def IfcShapeRepresentationTypes(reptype, items):
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'curve':
         count = sizeof([temp for temp in items if 'ifc4x2.ifccurve' in typeof(temp)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'curve2d':
-        count = sizeof([temp for temp in items if 'ifc4x2.ifccurve' in typeof(temp) and express_getattr(temp, 'Dim', INDETERMINATE) == 2])
+        count = sizeof([temp for temp in items if 'ifc4x2.ifccurve' in typeof(temp) and value_eq(express_getattr(temp, 'Dim', INDETERMINATE), 2)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'curve3d':
-        count = sizeof([temp for temp in items if 'ifc4x2.ifccurve' in typeof(temp) and express_getattr(temp, 'Dim', INDETERMINATE) == 3])
+        count = sizeof([temp for temp in items if 'ifc4x2.ifccurve' in typeof(temp) and value_eq(express_getattr(temp, 'Dim', INDETERMINATE), 3)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'surface':
         count = sizeof([temp for temp in items if 'ifc4x2.ifcsurface' in typeof(temp)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'surface2d':
-        count = sizeof([temp for temp in items if 'ifc4x2.ifcsurface' in typeof(temp) and express_getattr(temp, 'Dim', INDETERMINATE) == 2])
+        count = sizeof([temp for temp in items if 'ifc4x2.ifcsurface' in typeof(temp) and value_eq(express_getattr(temp, 'Dim', INDETERMINATE), 2)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'surface3d':
-        count = sizeof([temp for temp in items if 'ifc4x2.ifcsurface' in typeof(temp) and express_getattr(temp, 'Dim', INDETERMINATE) == 3])
+        count = sizeof([temp for temp in items if 'ifc4x2.ifcsurface' in typeof(temp) and value_eq(express_getattr(temp, 'Dim', INDETERMINATE), 3)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'fillarea':
         count = sizeof([temp for temp in items if 'ifc4x2.ifcannotationfillarea' in typeof(temp)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'text':
@@ -12486,7 +12550,7 @@ def IfcShapeRepresentationTypes(reptype, items):
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'advancedsurface':
         count = sizeof([temp for temp in items if 'ifc4x2.ifcbsplinesurface' in typeof(temp)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'annotation2d':
-        count = sizeof([temp for temp in items if sizeof(typeof(temp) * ['ifc4x2.ifcpoint', 'ifc4x2.ifccurve', 'ifc4x2.ifcgeometriccurveset', 'ifc4x2.ifcannotationfillarea', 'ifc4x2.ifctextliteral']) == 1])
+        count = sizeof([temp for temp in items if value_eq(sizeof(typeof(temp) * ['ifc4x2.ifcpoint', 'ifc4x2.ifccurve', 'ifc4x2.ifcgeometriccurveset', 'ifc4x2.ifcannotationfillarea', 'ifc4x2.ifctextliteral']), 1)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'geometricset':
         count = sizeof([temp for temp in items if 'ifc4x2.ifcgeometricset' in typeof(temp) or 'ifc4x2.ifcpoint' in typeof(temp) or 'ifc4x2.ifccurve' in typeof(temp) or ('ifc4x2.ifcsurface' in typeof(temp))])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'geometriccurveset':
@@ -12504,7 +12568,7 @@ def IfcShapeRepresentationTypes(reptype, items):
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'solidmodel':
         count = sizeof([temp for temp in items if 'ifc4x2.ifcsolidmodel' in typeof(temp)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'sweptsolid':
-        count = sizeof([temp for temp in items if sizeof(['ifc4x2.ifcextrudedareasolid', 'ifc4x2.ifcrevolvedareasolid'] * typeof(temp)) >= 1 and sizeof(['ifc4x2.ifcextrudedareasolidtapered', 'ifc4x2.ifcrevolvedareasolidtapered'] * typeof(temp)) == 0])
+        count = sizeof([temp for temp in items if sizeof(['ifc4x2.ifcextrudedareasolid', 'ifc4x2.ifcrevolvedareasolid'] * typeof(temp)) >= 1 and value_eq(sizeof(['ifc4x2.ifcextrudedareasolidtapered', 'ifc4x2.ifcrevolvedareasolidtapered'] * typeof(temp)), 0)])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'advancedsweptsolid':
         count = sizeof([temp for temp in items if sizeof(['ifc4x2.ifcsweptareasolid', 'ifc4x2.ifcsweptdisksolid'] * typeof(temp)) >= 1])
     elif express_getattr(reptype, 'lower', INDETERMINATE)() == 'csg':
@@ -12527,7 +12591,7 @@ def IfcShapeRepresentationTypes(reptype, items):
         count = sizeof([temp for temp in items if 'ifc4x2.ifcmappeditem' in typeof(temp)])
     else:
         return None
-    return count == sizeof(items)
+    return value_eq(count, sizeof(items))
 
 def IfcSurfaceWeightsPositive(b):
     result = True
@@ -12543,11 +12607,11 @@ def IfcTaperedSweptAreaProfiles(startarea, endarea):
     result = False
     if 'ifc4x2.ifcparameterizedprofiledef' in typeof(startarea):
         if 'ifc4x2.ifcderivedprofiledef' in typeof(endarea):
-            result = startarea == express_getattr(endarea, 'ParentProfile', INDETERMINATE)
+            result = identity_eq(startarea, express_getattr(endarea, 'ParentProfile', INDETERMINATE))
         else:
-            result = typeof(startarea) == typeof(endarea)
+            result = value_eq(typeof(startarea), typeof(endarea))
     elif 'ifc4x2.ifcderivedprofiledef' in typeof(endarea):
-        result = startarea == express_getattr(endarea, 'ParentProfile', INDETERMINATE)
+        result = identity_eq(startarea, express_getattr(endarea, 'ParentProfile', INDETERMINATE))
     else:
         result = False
     return result
@@ -12568,11 +12632,11 @@ def IfcTopologyRepresentationTypes(reptype, items):
         return True
     else:
         return None
-    return count == sizeof(items)
+    return value_eq(count, sizeof(items))
 
 def IfcUniqueDefinitionNames(relations):
     properties = express_set([])
-    if sizeof(relations) == 0:
+    if value_eq(sizeof(relations), 0):
         return True
     for i in range(1, hiindex(relations) + 1):
         definition = express_getattr(express_getitem(relations, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'RelatingPropertyDefinition', INDETERMINATE)
@@ -12589,7 +12653,7 @@ def IfcUniquePropertyName(properties):
     names = express_set([])
     for i in range(1, hiindex(properties) + 1):
         names = names + express_getattr(express_getitem(properties, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Name', INDETERMINATE)
-    return sizeof(names) == sizeof(properties)
+    return value_eq(sizeof(names), sizeof(properties))
 
 def IfcUniquePropertySetNames(properties):
     names = express_set([])
@@ -12599,22 +12663,22 @@ def IfcUniquePropertySetNames(properties):
             names = names + express_getattr(express_getitem(properties, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Name', INDETERMINATE)
         else:
             unnamed = unnamed + 1
-    return sizeof(names) + unnamed == sizeof(properties)
+    return value_eq(sizeof(names) + unnamed, sizeof(properties))
 
 def IfcUniquePropertyTemplateNames(properties):
     names = express_set([])
     for i in range(1, hiindex(properties) + 1):
         names = names + express_getattr(express_getitem(properties, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Name', INDETERMINATE)
-    return sizeof(names) == sizeof(properties)
+    return value_eq(sizeof(names), sizeof(properties))
 
 def IfcUniqueQuantityNames(properties):
     names = express_set([])
     for i in range(1, hiindex(properties) + 1):
         names = names + express_getattr(express_getitem(properties, i - EXPRESS_ONE_BASED_INDEXING, INDETERMINATE), 'Name', INDETERMINATE)
-    return sizeof(names) == sizeof(properties)
+    return value_eq(sizeof(names), sizeof(properties))
 
 def IfcVectorDifference(arg1, arg2):
-    if (not exists(arg1) or not exists(arg2)) or express_getattr(arg1, 'Dim', INDETERMINATE) != express_getattr(arg2, 'Dim', INDETERMINATE):
+    if (not exists(arg1) or not exists(arg2)) or express_not(value_eq(express_getattr(arg1, 'Dim', INDETERMINATE), express_getattr(arg2, 'Dim', INDETERMINATE))):
         return None
     else:
         if 'ifc4x2.ifcvector' in typeof(arg1):
@@ -12646,7 +12710,7 @@ def IfcVectorDifference(arg1, arg2):
     return result
 
 def IfcVectorSum(arg1, arg2):
-    if (not exists(arg1) or not exists(arg2)) or express_getattr(arg1, 'Dim', INDETERMINATE) != express_getattr(arg2, 'Dim', INDETERMINATE):
+    if (not exists(arg1) or not exists(arg2)) or express_not(value_eq(express_getattr(arg1, 'Dim', INDETERMINATE), express_getattr(arg2, 'Dim', INDETERMINATE))):
         return None
     else:
         if 'ifc4x2.ifcvector' in typeof(arg1):

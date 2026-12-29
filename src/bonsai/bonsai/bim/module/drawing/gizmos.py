@@ -2046,9 +2046,8 @@ class TexturedQuadGizmoMixin(StaticTrisGizmoMixin):
 
     def setup(self) -> None:
         super().setup()
-        from bonsai.bim.module.drawing import (
-            gizmo_textures,  # ty: ignore[import-not-found]
-        )
+        # TODO: `gizmo_textures` is missing? dead code?
+        from bonsai.bim.module.drawing import gizmo_textures  # ty: ignore[missing-module-member]
 
         self._quad_batch = batch_for_shader(
             gizmo_textures.get_shader(),
@@ -2057,9 +2056,8 @@ class TexturedQuadGizmoMixin(StaticTrisGizmoMixin):
         )
 
     def draw(self, context: bpy.types.Context) -> None:
-        from bonsai.bim.module.drawing import (
-            gizmo_textures,  # ty: ignore[import-not-found]
-        )
+        # TODO: `gizmo_textures` is missing? dead code?
+        from bonsai.bim.module.drawing import gizmo_textures  # ty: ignore[missing-module-member]
 
         texture = gizmo_textures.get_icon_texture(self.icon_name)
         if texture is None:

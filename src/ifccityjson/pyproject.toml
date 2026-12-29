@@ -17,6 +17,8 @@ keywords = ["IFC", "CityJSON", "BIM"]
 classifiers = [
     "Programming Language :: Python :: 3",
 ]
+# cjio 0.10 is breaking existing API and provide no alternative, so avoid it.
+# See https://github.com/cityjson/cjio/issues/229
 dependencies = [
     "ifcopenshell",
     "cjio >=0.8, <0.10"

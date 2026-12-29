@@ -1835,8 +1835,7 @@ class Spatial(bonsai.core.tool.Spatial):
         elif props.element_mode == "CLASSIFICATION":
             if active_element.type == "OCCURRENCE":
                 return {ifc_file.by_id(active_element.ifc_definition_id)}
-
-            if active_element.type == "CLASSIFICATION":
+            elif active_element.type == "CLASSIFICATION":
                 identification = active_element.identification
                 if props.should_include_children:
                     elements = ifcopenshell.util.element.get_decomposition(container, is_recursive=is_recursive)
@@ -1856,3 +1855,6 @@ class Spatial(bonsai.core.tool.Spatial):
                     return False
 
                 return filter(filter_element, elements)
+            else:
+                # Other type don't occur for `CLASSIFICATION`.
+                assert False, active_element.type

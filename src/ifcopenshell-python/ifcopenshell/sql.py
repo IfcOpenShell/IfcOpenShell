@@ -510,6 +510,7 @@ class sqlite_entity:
     def __hash__(self) -> int:
         if self.sqlite_wrapper.id:
             return hash((self.sqlite_wrapper.id, self.sqlite_wrapper.file.filepath))
+        raise NotImplementedError
 
     def get_info(
         self, include_identifier=True, recursive=False, return_type=dict, ignore=(), scalar_only=False

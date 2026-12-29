@@ -27,12 +27,15 @@ def _get_curve_segment_count(segment: entity_instance) -> int:
     returns the number of IfcCurveSegment that an IfcAlignmentSegment maps to.
     generally this is a 1 to 1 mapping, with helmert curve being the exception
     """
-    if segment.DesignParameters.is_a("IfcAlignmentHorizontalSegment"):
-        return 2 if segment.DesignParameters.PredefinedType == "HELMERTCURVE" else 1
-    elif segment.DesignParameters.is_a("IfcAlignmentVerticalSegment"):
+    design_parameters = segment.DesignParameters
+    if design_parameters.is_a("IfcAlignmentHorizontalSegment"):
+        return 2 if design_parameters.PredefinedType == "HELMERTCURVE" else 1
+    elif design_parameters.is_a("IfcAlignmentVerticalSegment"):
         return 1
-    elif segment.DesignParameters.is_a("IfcAlignmentCantSegment"):
-        return 2 if segment.DesignParameters.PredefinedType == "HELMERTCURVE" else 1
+    elif design_parameters.is_a("IfcAlignmentCantSegment"):
+        return 2 if design_parameters.PredefinedType == "HELMERTCURVE" else 1
+    else:
+        assert False, design_parameters
 
 
 def get_mapped_segments(layout_segment: entity_instance) -> Sequence[entity_instance]:

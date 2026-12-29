@@ -450,6 +450,7 @@ class Helper:
                         ok = 1
                         del edges[i]
             return polyLine
+        assert False
 
     def get_edges_in_v_indices(self, obj: bpy.types.Object, indices: list[int]) -> list[bpy.types.MeshEdge]:
         return [e for e in obj.data.edges if (e.vertices[0] in indices and e.vertices[1] in indices)]

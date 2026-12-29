@@ -135,7 +135,7 @@ def serialise_cost_value(cost_value: ifcopenshell.entity_instance) -> str:
     return result
 
 
-def get_assigned_rate_cost_item(cost_item: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
+def get_assigned_rate_cost_item(cost_item: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
     # same as in tool. Maybe just create one?
     for assignment in cost_item.HasAssignments:
         if assignment.RelatingControl.is_a() == "IfcCostItem":
@@ -330,7 +330,7 @@ def get_product_quantity_names(elements: list[ifcopenshell.entity_instance]) -> 
     return [n for n in names if n != "id"]
 
 
-def get_cost_schedule(cost_item: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
+def get_cost_schedule(cost_item: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
     """Returns the cost schedule of a cost item."""
     for rel in cost_item.HasAssignments or []:
         if rel.is_a("IfcRelAssignsToControl") and rel.RelatingControl.is_a("IfcCostSchedule"):

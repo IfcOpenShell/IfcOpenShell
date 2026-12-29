@@ -96,7 +96,7 @@ class Ifc(bonsai.core.tool.Ifc):
         return IfcStore.path
 
     @classmethod
-    def get_schema(cls) -> ifcopenshell.util.schema.IFC_SCHEMA:
+    def get_schema(cls) -> ifcopenshell.util.schema.IFC_SCHEMA:  # ty: ignore[invalid-implicit-return]
         if ifc_file := IfcStore.get_file():
             return ifc_file.schema
 

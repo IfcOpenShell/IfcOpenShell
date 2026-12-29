@@ -930,7 +930,9 @@ class Cost(bonsai.core.tool.Cost):
         return bool(cost_items)
 
     @classmethod
-    def get_assigned_rate_cost_item(cls, cost_item: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
+    def get_assigned_rate_cost_item(
+        cls, cost_item: ifcopenshell.entity_instance
+    ) -> ifcopenshell.entity_instance | None:
         for assignment in cost_item.HasAssignments:
             if assignment.RelatingControl.is_a() == "IfcCostItem":
                 return assignment.RelatingControl

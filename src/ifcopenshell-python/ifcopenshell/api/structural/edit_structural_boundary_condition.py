@@ -40,7 +40,8 @@ def edit_structural_boundary_condition(
 
     :param condition: The IfcBoundaryCondition entity you want to edit
     :param attributes: a dictionary of attribute names and values.
-        Each value is represented by a dictionary.
+        Each value is represented by a dictionary. In IFC2X3, where each
+        stiffness is a plain number, the value is written as it is.
     :return: None
     """
     for name, data in attributes.items():
@@ -48,6 +49,15 @@ def edit_structural_boundary_condition(
             value = data["value"]
         elif data["type"] == "IfcBoolean":
             value = file.createIfcBoolean(data["value"])
+        elif not _is_select(condition, name):
+            # IFC2X3 gives each stiffness as a plain number, not a choice of a boolean or a measure.
+            value = data["value"]
         else:
             value = file.create_entity(data["type"], data["value"])
         setattr(condition, name, value)
+
+
+def _is_select(condition: ifcopenshell.entity_instance, name: str) -> bool:
+    attribute = next(a for a in condition.declaration.all_attributes() if a.name() == name)
+    named = attribute.type_of_attribute().as_named_type()
+    return bool(named and named.declared_type().as_select_type())
