@@ -1215,7 +1215,11 @@ class MEPAddBend(bpy.types.Operator, tool.Ifc.Operator):
                 )
                 return error_msg
 
-        if error_msg := rotation_difference_check():
+        profile = tool.Model.get_flow_segment_profile(start_element)
+        is_round = bool(profile) and profile.is_a("IfcCircleProfileDef")
+
+        # Round profiles have no orientation, so how the segments are rolled around their axes is irrelevant.
+        if not is_round and (error_msg := rotation_difference_check()):
             self.report({"ERROR"}, error_msg)
             return {"CANCELLED"}
 
@@ -1234,7 +1238,6 @@ class MEPAddBend(bpy.types.Operator, tool.Ifc.Operator):
             )
             return {"CANCELLED"}
 
-        profile = tool.Model.get_flow_segment_profile(start_element)
         if not profile.is_a("IfcRectangleProfileDef") and not profile.is_a("IfcCircleProfileDef"):
             self.report(
                 {"ERROR"},
@@ -1252,6 +1255,15 @@ class MEPAddBend(bpy.types.Operator, tool.Ifc.Operator):
 
         # setup start / end points
         start_object_rotation = start_object.matrix_world.to_quaternion().to_matrix()
+        if is_round:
+            # Roll the reference frame into the plane of the bend, so that round segments that are
+            # sloped or skewed relative to each other still only bend along a single lateral axis.
+            z_axis = start_object_rotation.col[2].copy()
+            end_z_axis = tool.Cad.get_basis_vector(end_object, 2)
+            x_axis = end_z_axis - z_axis * end_z_axis.dot(z_axis)
+            if not tool.Cad.is_x(x_axis.length, 0):
+                x_axis.normalize()
+                start_object_rotation = Matrix((x_axis, z_axis.cross(x_axis), z_axis)).transposed()
         start_segment_data = MEPGenerator.get_segment_data(start_element)
         end_segment_data = MEPGenerator.get_segment_data(end_element)
         # use id() to match by the exact vector objects and not by their values
@@ -1521,15 +1533,15 @@ class MEPAddBend(bpy.types.Operator, tool.Ifc.Operator):
 
         # adjust fitting object rotation and location
         # required since we'll base our `fitting_obj_dir` on this
-        fitting_obj.matrix_world = start_object.matrix_world
+        fitting_obj.matrix_world = Matrix.LocRotScale(start_object.location, start_object_rotation, None)
         context.view_layer.update()
 
         # depending on bend direction we may need to rotate it to match
         # we just calculate the matrix basises - it's simpler than describing all possible conditions
         def get_fitting_matrix():
             matrix = Matrix.Identity(3)
-            start_object_z_basis = tool.Cad.get_basis_vector(start_object, 2)
-            start_object_lateral_basis = tool.Cad.get_basis_vector(start_object, lateral_axis)
+            start_object_z_basis = start_object_rotation.col[2]
+            start_object_lateral_basis = start_object_rotation.col[lateral_axis]
 
             def axis_direction(current_axis_sign, type_axis_sign):
                 return -1 if current_axis_sign != type_axis_sign else 1
@@ -1580,11 +1592,7 @@ class MEPAddBend(bpy.types.Operator, tool.Ifc.Operator):
             # asymmetric IfcRectangleProfileDef ducts land with XDim / YDim
             # on the same axes the segment's profile actually uses
             # (parallel transport then preserves that alignment around the arc).
-            start_rotation = start_object.matrix_world.to_3x3()
-            initial_basis = (
-                (start_rotation @ Vector((1.0, 0.0, 0.0))),
-                (start_rotation @ Vector((0.0, 1.0, 0.0))),
-            )
+            initial_basis = (start_object_rotation.col[0].copy(), start_object_rotation.col[1].copy())
             self._tessellate_bend_fitting(
                 fitting_obj, bend_type, _bend_centerline_arc, profile, si_conversion, initial_basis
             )
