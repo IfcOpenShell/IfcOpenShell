@@ -887,3 +887,12 @@ class TestPickingSeveralPointForces(TestPickingLineAndAreaLoads):
         (case,) = tool.Ifc.get().by_type("IfcStructuralLoadCase")
         texts = sorted(c.kwargs["text"] for c in layout.operator.mock_calls if "text" in c.kwargs)
         assert texts == [f"Snow ({case.Name})", f"Wind ({case.Name})"]
+
+    def test_a_choice_opens_the_dialog_rather_than_running_without_it(self):
+        point = self.make_item("IfcStructuralPointConnection")
+        self.apply(z=-5.0)
+        self.apply(x=3.0)
+        # What Blender sets for a menu opened by an operator: its buttons would write zeros over the load.
+        layout = MagicMock(operator_context="EXEC_REGION_WIN")
+        draw_load_choices(layout, self.activities(point))
+        assert layout.operator_context == "INVOKE_DEFAULT"
