@@ -21,6 +21,7 @@ import numpy as np
 
 import ifcopenshell.geom
 from ifcopenshell import entity_instance, ifcopenshell_wrapper
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
 def get_curve_segment_transition_code(
@@ -52,12 +53,12 @@ def get_curve_segment_transition_code(
         raise TypeError("Both segments must belong to the same curve")
 
     settings = ifcopenshell.geom.settings()
-    settings.set("COMPUTE_CURVATURE", True)
+    settings.set("compute-curvature", True)
 
     segment_fn = ifcopenshell_wrapper.map_shape(settings, segment)
     segment_evaluator = ifcopenshell_wrapper.function_item_evaluator(settings, segment_fn)
     e = segment_evaluator.evaluate(segment_fn.end())
-    end = np.array(e)
+    end: MatrixArray = np.array(e)
 
     # must add the new segment to the container before mapping it, otherwise the segment doesn't
     # have enough context to know if it is for horizontal, vertical, cant
@@ -65,7 +66,7 @@ def get_curve_segment_transition_code(
     next_segment_fn = ifcopenshell_wrapper.map_shape(settings, next_segment)
     next_segment_evaluator = ifcopenshell_wrapper.function_item_evaluator(settings, next_segment_fn)
     s = next_segment_evaluator.evaluate(next_segment_fn.start())
-    start = np.array(s)
+    start: MatrixArray = np.array(s)
 
     same_position = True if np.allclose(end[:3, 3], start[:3, 3], atol=position_tolerance) else False
     same_gradient = True if np.allclose(end[:3, 0], start[:3, 0]) else False

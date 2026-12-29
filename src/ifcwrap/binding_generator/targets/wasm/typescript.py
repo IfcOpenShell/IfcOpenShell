@@ -35,7 +35,7 @@ def _render_error_declaration(name: str, entries: tuple[ErrorCatalogEntryIR, ...
 def _interface_name(name: str) -> str:
     base = name.removeprefix("ifcopenshell_").removesuffix("_t")
     parts = re.split(r"[_\s]+", base)
-    return "IfcOpenshell" + "".join(part.capitalize() for part in parts if part)
+    return "IfcOpenShell" + "".join(part.capitalize() for part in parts if part)
 
 
 def _ts_type_from_c_type(c_type: str, metadata: BindingABI) -> str:
@@ -83,7 +83,7 @@ def _ts_type_from_c_type(c_type: str, metadata: BindingABI) -> str:
     )
     if sequence is not None:
         return _sequence_ts_type(sequence, metadata)
-    return "IfcOpenshellRawValue"
+    return "IfcOpenShellRawValue"
 
 
 def _sequence_ts_type(struct: CTypeIR, metadata: BindingABI) -> str:
@@ -95,7 +95,7 @@ def _sequence_ts_type(struct: CTypeIR, metadata: BindingABI) -> str:
                 if struct.element_type is not None
                 and struct.element_type.removeprefix("const ").removesuffix("*").strip() == handle.c_type
             ),
-            "IfcOpenshellRawValue",
+            "IfcOpenShellRawValue",
         )
         return f"{item}[]"
 
@@ -108,7 +108,7 @@ def _sequence_ts_type(struct: CTypeIR, metadata: BindingABI) -> str:
             ),
             None,
         )
-        return f"{_interface_name(item.c_type)}[]" if item is not None else "IfcOpenshellRawValue[]"
+        return f"{_interface_name(item.c_type)}[]" if item is not None else "IfcOpenShellRawValue[]"
 
     elem = (struct.element_type or "").removeprefix("const ").removesuffix("*").strip()
     scalar = {
@@ -130,7 +130,7 @@ def _sequence_ts_type(struct: CTypeIR, metadata: BindingABI) -> str:
         "result_record_sequence",
     }:
         return f"{_sequence_ts_type(nested, metadata)}[]"
-    return "IfcOpenshellRawValue[]"
+    return "IfcOpenShellRawValue[]"
 
 
 def _native_typed_array(element_type: str) -> str:
@@ -180,14 +180,14 @@ def _ts_type(type_spec: TypeSpec, metadata: BindingABI) -> str:
             else _type_name(metadata.handles[type_spec.handle].c_type)
         )
         if metadata.handles[type_spec.handle].c_type == "ifcopenshell_parse_instance_list_t":
-            result = "IfcOpenshellInstance[]"
+            result = "IfcOpenShellInstance[]"
     elif type_spec.kind == "struct" and type_spec.struct is not None:
         struct = metadata.value_types[type_spec.struct]
         result = _interface_name(struct.c_type)
     elif type_spec.kind == "variant":
         result = " | ".join(_ts_type(alt, metadata).removesuffix(" | null") for alt in type_spec.variants)
     else:
-        result = "IfcOpenshellRawValue"
+        result = "IfcOpenShellRawValue"
     if type_spec.nullable and result != "void":
         return f"{result} | null"
     return result
@@ -288,8 +288,8 @@ def _render_function_signature(name: str, function: CFunctionIR, metadata: Bindi
         generic_params = f"{params}, " if params else ""
         signature = (
             f"    {name}({params}): {_native_typed_array(buffer_element)};\n"
-            f"    {name}<T extends IfcOpenshellNumericTypedArray>({generic_params}arrayType: "
-            "IfcOpenshellNumericArrayConstructor<T>): T;"
+            f"    {name}<T extends IfcOpenShellNumericTypedArray>({generic_params}arrayType: "
+            "IfcOpenShellNumericArrayConstructor<T>): T;"
         )
     else:
         signature = f"    {name}({params}): {_ts_type(function.returns, metadata)};"
@@ -332,7 +332,7 @@ def _render_doc_comment(doc: str, indent: str) -> str:
 
 
 def _module_interface_name(module_name: str) -> str:
-    return "IfcOpenshell" + "".join(part.capitalize() for part in module_name.split("_") if part) + "Module"
+    return "IfcOpenShell" + "".join(part.capitalize() for part in module_name.split("_") if part) + "Module"
 
 
 def _collect_module_members(metadata: BindingABI) -> dict[str, list[str]]:
@@ -390,10 +390,10 @@ def _render_module_interface(metadata: BindingABI, module_members: dict[str, lis
         [
             "    loadPlugin(kind: 'schema' | 'kernel' | 'mapping' | 'tree' | 'document' | 'geometry_serializer', id: string): Promise<void>;",
             "    loadedPlugins(): string[];",
-            "    setInstanceFactory(factory: (handle: IfcOpenshellInstance) => IfcOpenshellInstance): void;",
+            "    setInstanceFactory(factory: (handle: IfcOpenShellInstance) => IfcOpenShellInstance): void;",
         ]
     )
-    return "  export interface IfcOpenshellModule {\n" + "\n".join(members) + "\n  }"
+    return "  export interface IfcOpenShellModule {\n" + "\n".join(members) + "\n  }"
 
 
 def render_typescript_declarations(metadata: BindingABI, handles: dict[str, CTypeIR] | None = None) -> str:
@@ -408,7 +408,7 @@ def render_typescript_declarations(metadata: BindingABI, handles: dict[str, CTyp
         "",
         '/// <reference lib="esnext.disposable" />',
         "declare module 'ifcopenshell-api' {",
-        "  export type IfcOpenshellRawValue = null | boolean | number | bigint | string | object | IfcOpenshellRawValue[];",
+        "  export type IfcOpenShellRawValue = null | boolean | number | bigint | string | object | IfcOpenShellRawValue[];",
         *_render_error_declaration("IfcOpenShellErrorKind", metadata.error_catalog.kinds),
         "  export type IfcOpenShellErrorKind = typeof IfcOpenShellErrorKind[keyof typeof IfcOpenShellErrorKind];",
         *_render_error_declaration("IfcOpenShellErrorCode", metadata.error_catalog.codes),
@@ -422,8 +422,8 @@ def render_typescript_declarations(metadata: BindingABI, handles: dict[str, CTyp
         "  }",
         "  export function abortError(message?: string, cause?: unknown): IfcOpenShellError;",
         "  export function isIfcOpenShellAbortError(error: unknown): error is IfcOpenShellError;",
-        "  export type IfcOpenshellNumericTypedArray = Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array;",
-        "  export interface IfcOpenshellNumericArrayConstructor<T extends IfcOpenshellNumericTypedArray> {",
+        "  export type IfcOpenShellNumericTypedArray = Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array;",
+        "  export interface IfcOpenShellNumericArrayConstructor<T extends IfcOpenShellNumericTypedArray> {",
         "    readonly BYTES_PER_ELEMENT: number;",
         "    new (arrayLike: ArrayLike<number>): T;",
         "  }",
@@ -435,7 +435,7 @@ def render_typescript_declarations(metadata: BindingABI, handles: dict[str, CTyp
         sections.extend([semantic_aliases, ""])
     if "instance" in metadata.handles:
         sections.append(
-            "  export type AttributeValueType<T = IfcOpenshellInstance> = null | boolean | number | bigint | string | T | AttributeValueType<T>[];"
+            "  export type AttributeValueType<T = IfcOpenShellInstance> = null | boolean | number | bigint | string | T | AttributeValueType<T>[];"
         )
     if handle_classes:
         sections.extend([handle_classes, ""])
@@ -445,8 +445,8 @@ def render_typescript_declarations(metadata: BindingABI, handles: dict[str, CTyp
         [
             module_interface,
             "",
-            "  export function createIfcOpenshellModule(",
-            "    initModule: (options?: Record<string, IfcOpenshellRawValue>) => Promise<object>,",
+            "  export function createIfcOpenShellModule(",
+            "    initModule: (options?: Record<string, IfcOpenShellRawValue>) => Promise<object>,",
             "    wasmUrl?: string,",
             "    options?: {",
             "      pluginBaseUrl?: string;",
@@ -456,7 +456,7 @@ def render_typescript_declarations(metadata: BindingABI, handles: dict[str, CTyp
             "        plugin: { kind: string; id: string; entry: { wasm: string; depends?: string[] } },",
             "      ) => Promise<Uint8Array | ArrayBuffer | ArrayBufferView> | Uint8Array | ArrayBuffer | ArrayBufferView;",
             "    },",
-            "  ): Promise<IfcOpenshellModule>;",
+            "  ): Promise<IfcOpenShellModule>;",
             "}",
             "",
         ]

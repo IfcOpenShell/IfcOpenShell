@@ -16,8 +16,9 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
+import datetime
 import math
-from typing import Union
+from typing import Optional, Union
 
 import ifcopenshell.api.sequence
 import ifcopenshell.util.date
@@ -96,7 +97,7 @@ class Usecase:
             self.set_task_duration(duration)
 
     def calculate_seconds_per_workday(self) -> float:
-        def get_work_schedule(task):
+        def get_work_schedule(task: ifcopenshell.entity_instance) -> Optional[ifcopenshell.entity_instance]:
             for rel in task.HasAssignments or []:
                 if rel.is_a("IfcRelAssignsToControl") and rel.RelatingControl.is_a("IfcWorkSchedule"):
                     return rel.RelatingControl
@@ -114,7 +115,9 @@ class Usecase:
             or "WorkDayDuration" not in psets["Pset_WorkControlCommon"]
         ):
             return default_seconds_per_workday
-        work_day_duration = ifcopenshell.util.date.ifc2datetime(psets["Pset_WorkControlCommon"]["WorkDayDuration"])
+        work_day_duration: datetime.timedelta = ifcopenshell.util.date.ifc2datetime(
+            psets["Pset_WorkControlCommon"]["WorkDayDuration"]
+        )
         return work_day_duration.seconds
 
     def calculate_max_resource_usage_duration(self) -> float:
@@ -128,13 +131,13 @@ class Usecase:
         return max_duration
 
     def calculate_duration_in_days(self, resource: ifcopenshell.entity_instance) -> Union[float, None]:
-        def is_hourly_work(schedule_work):
+        def is_hourly_work(schedule_work: str) -> bool:
             return "T" in schedule_work
 
         if not resource.Usage or not resource.Usage.ScheduleWork:
             return
         schedule_usage = resource.Usage.ScheduleUsage or 1
-        schedule_duration = ifcopenshell.util.date.ifc2datetime(resource.Usage.ScheduleWork)
+        schedule_duration: datetime.timedelta = ifcopenshell.util.date.ifc2datetime(resource.Usage.ScheduleWork)
         if is_hourly_work(resource.Usage.ScheduleWork):
             schedule_seconds = (schedule_duration.days * 24 * 60 * 60) + schedule_duration.seconds
         else:

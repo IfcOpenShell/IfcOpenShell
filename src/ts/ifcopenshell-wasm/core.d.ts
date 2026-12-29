@@ -3,7 +3,7 @@
 import type { CoreWasmAssets, PluginManifest } from './index.js';
 
 export const initModule: CoreWasmAssets['initModule'];
-export const createIfcOpenshellModule: CoreWasmAssets['createIfcOpenshellModule'];
+export const createIfcOpenShellModule: CoreWasmAssets['createIfcOpenShellModule'];
 export const wasmUrl: string;
 export const pluginBaseUrl: string;
 export const pluginLoader: CoreWasmAssets['pluginLoader'];

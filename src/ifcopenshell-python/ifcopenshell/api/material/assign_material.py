@@ -16,7 +16,6 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
-from collections import defaultdict
 from typing import assert_never
 
 import ifcopenshell
@@ -201,10 +200,8 @@ class Usecase:
                     f"{material_set_class} cannot be assiged as a IfcMaterialLayerSetUsage."
                 )
 
-            layer_types_to_products: defaultdict[
-                tuple[ifcopenshell.entity_instance, str], list[ifcopenshell.entity_instance]
-            ]
-            layer_types_to_products = defaultdict(list)
+            layer_types_to_products: dict[tuple[ifcopenshell.entity_instance, str], list[ifcopenshell.entity_instance]]
+            layer_types_to_products = {}
             types_to_material_sets: dict[ifcopenshell.entity_instance | None, ifcopenshell.entity_instance]
             types_to_material_sets = {}
 
@@ -228,7 +225,7 @@ class Usecase:
 
                 layer_set_direction = "AXIS3" if product.is_a() in AXIS3_CLASSES else "AXIS2"
                 material_layer_type = (material_set, layer_set_direction)
-                layer_types_to_products[material_layer_type].append(product)
+                layer_types_to_products.setdefault(material_layer_type, []).append(product)
 
             rels = [
                 self.create_layer_set_usage(material_set, layer_set_direction, products)
@@ -250,7 +247,7 @@ class Usecase:
                 )
 
             material_sets_to_products: dict[ifcopenshell.entity_instance, list[ifcopenshell.entity_instance]]
-            material_sets_to_products = defaultdict(list)
+            material_sets_to_products = {}
             types_to_material_sets: dict[ifcopenshell.entity_instance | None, ifcopenshell.entity_instance]
             types_to_material_sets = {}
 
@@ -272,7 +269,7 @@ class Usecase:
                         else:
                             material_set = self.file.create_entity("IfcMaterialProfileSet")
 
-                material_sets_to_products[material_set].append(product)
+                material_sets_to_products.setdefault(material_set, []).append(product)
 
             rels: list[ifcopenshell.entity_instance] = []
             for material_set, products in material_sets_to_products.items():

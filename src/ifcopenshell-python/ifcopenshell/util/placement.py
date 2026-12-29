@@ -26,8 +26,8 @@ import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.unit
 
-MatrixType = npt.NDArray[np.float64]
-"""`npt.NDArray[np.float64]`"""
+MatrixType = np.ndarray[tuple[int, int], np.dtype[np.float64]]
+"""A 4x4 (or 3x3) matrix: `np.ndarray[tuple[int, int], np.dtype[np.float64]]`."""
 
 
 def a2p(o: Iterable[float], z: Iterable[float], x: Iterable[float]) -> MatrixType:
@@ -41,8 +41,8 @@ def a2p(o: Iterable[float], z: Iterable[float], x: Iterable[float]) -> MatrixTyp
     :param x: The +X vector / axis of the matrix
     :return: A 4x4 numpy matrix
     """
-    x = x / np.linalg.norm(x)
-    z = z / np.linalg.norm(z)
+    x = np.asarray(x) / np.linalg.norm(x)
+    z = np.asarray(z) / np.linalg.norm(z)
     y = np.cross(z, x)
     y = y / np.linalg.norm(y)
     x = np.cross(y, z)  # Project X onto the plane normal to Z, as IfcBuildAxes does
@@ -83,7 +83,7 @@ def get_placement(
     """
     if placement is None:
         return np.eye(4)
-    mat4 = np.array(ifcopenshell.geom.map_shape(ifcopenshell.geom.settings(), placement).components)
+    mat4: MatrixType = np.array(ifcopenshell.geom.map_shape(ifcopenshell.geom.settings(), placement).components)
     if not should_return_si:
         # map_shape does not respect the "convert-back-units" setting, so we need to apply the unit scale ourselves
         factor = ifcopenshell.util.unit.calculate_unit_scale(placement.file)
@@ -93,13 +93,20 @@ def get_placement(
 
 def _operator_placement(inst: ifcopenshell.entity_instance, should_return_si: bool) -> MatrixType:
     origin = np.zeros(3)
-    origin[: len(inst.LocalOrigin.Coordinates)] = inst.LocalOrigin.Coordinates
+    coordinates: tuple[float, ...] = inst.LocalOrigin.Coordinates
+    origin[: len(coordinates)] = coordinates
     if should_return_si:
         origin *= ifcopenshell.util.unit.calculate_unit_scale(inst.file)
     axes = np.eye(3)
-    for axis, direction in zip(axes, (inst.Axis1, inst.Axis2, getattr(inst, "Axis3", None))):
+    directions: tuple[Optional[ifcopenshell.entity_instance], ...] = (
+        inst.Axis1,
+        inst.Axis2,
+        getattr(inst, "Axis3", None),
+    )
+    for axis, direction in zip(axes, directions):
         if direction:
-            axis[: len(direction.DirectionRatios)] = direction.DirectionRatios
+            ratios: tuple[float, ...] = direction.DirectionRatios
+            axis[: len(ratios)] = ratios
     matrix = a2p(origin, axes[2], axes[0])
     # Mirror when the supplied Axis2 opposes the right-handed Y axis
     if matrix[:3, 1].dot(axes[1]) < 0.0:
@@ -143,7 +150,7 @@ def get_storey_elevation(storey: ifcopenshell.entity_instance) -> float:
     return getattr(storey, "Elevation", 0.0) or 0.0
 
 
-def get_grid_axis_coordinates(axis: ifcopenshell.entity_instance) -> npt.NDArray[np.float64]:
+def get_grid_axis_coordinates(axis: ifcopenshell.entity_instance) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
     """Get the points a grid axis runs through, in world coordinates
 
     A grid axis curve is defined in the object coordinate system of the IfcGrid
@@ -178,13 +185,12 @@ def get_grid_axis_coordinates(axis: ifcopenshell.entity_instance) -> npt.NDArray
     if not grids:
         raise ValueError(f"IfcGridAxis #{axis.id()} {axis.AxisTag!r} belongs to no IfcGrid")
 
-    W = ifcopenshell.ifcopenshell_wrapper
     settings = ifcopenshell.geom.settings()
 
-    def sample(item):
-        if isinstance(item, W.loop):
-            points = []
-            tolerance = settings.get("precision")
+    def sample(item: ifcopenshell.ifcopenshell_wrapper.item) -> list[npt.NDArray[np.float64]]:
+        if isinstance(item, ifcopenshell.ifcopenshell_wrapper.loop):
+            points: list[npt.NDArray[np.float64]] = []
+            tolerance: float = settings.get("precision")
             for edge in item.children:
                 segment = sample(edge)
                 if points and np.linalg.norm(np.array(points[-1]) - segment[0]) < tolerance:
@@ -193,9 +199,9 @@ def get_grid_axis_coordinates(axis: ifcopenshell.entity_instance) -> npt.NDArray
             if item.closed and len(points) > 1 and np.linalg.norm(np.array(points[0]) - points[-1]) > tolerance:
                 points.append(points[0])
             return points
-        if isinstance(item, W.trimmed_curve):
+        if isinstance(item, ifcopenshell.ifcopenshell_wrapper.trimmed_curve):
             end = 1.0
-        elif isinstance(item, (W.circle, W.ellipse)):
+        elif isinstance(item, (ifcopenshell.ifcopenshell_wrapper.circle, ifcopenshell.ifcopenshell_wrapper.ellipse)):
             end = 2 * np.pi
         else:
             raise ValueError(f"IfcGridAxis #{axis.id()} {axis.AxisTag!r} has an unbounded {curve.is_a()} as AxisCurve")
@@ -206,8 +212,8 @@ def get_grid_axis_coordinates(axis: ifcopenshell.entity_instance) -> npt.NDArray
         item = ifcopenshell.geom.map_shape(settings, curve)
         if item is None:
             raise ValueError(f"IfcGridAxis #{axis.id()} {axis.AxisTag!r} has an AxisCurve that can not be interpreted")
-        if isinstance(item, W.function_item):
-            evaluator = W.function_item_evaluator(settings, item)
+        if isinstance(item, ifcopenshell.ifcopenshell_wrapper.function_item):
+            evaluator = ifcopenshell.ifcopenshell_wrapper.function_item_evaluator(settings, item)
             points = [np.array(evaluator.evaluate(u))[:3, 3] for u in evaluator.evaluation_points()]
         else:
             points = sample(item)

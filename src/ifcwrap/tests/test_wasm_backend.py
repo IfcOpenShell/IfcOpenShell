@@ -68,7 +68,7 @@ def test_wasm_glue_wraps_handles() -> None:
 
     assert "ifcopenshell_parse_open" in javascript
     assert "ifcopenshell_file_destroy" in javascript
-    assert "class IfcOpenshellFile" in javascript
+    assert "class IfcOpenShellFile" in javascript
     assert "UTF8ToString" in javascript
     assert (
         "await module.loadDynamicLibrary(path, { loadAsync: true, global: true, allowUndefined: true });" in javascript
@@ -81,7 +81,7 @@ def test_wasm_glue_wraps_handles() -> None:
 def test_typescript_declares_low_level_contract() -> None:
     _, declarations = render_wasm_bindings(make_metadata())
 
-    assert "export class IfcOpenshellFile" in declarations
+    assert "export class IfcOpenShellFile" in declarations
     assert "open(path: string, streaming: boolean)" in declarations
     assert "CANCELLED: 4" in declarations
 
@@ -112,18 +112,18 @@ def test_gc_handles_and_instance_arrays(tmp_path: Path) -> None:
         functions[function.c_name] = function
     metadata = replace(metadata, handles=handles, functions=functions)
     _, declarations = render_wasm_bindings(metadata)
-    assert "get(): IfcOpenshellInstance;" in declarations
-    instance_decl = declarations.split("export class IfcOpenshellInstance {")[1].split("\n  }")[0]
+    assert "get(): IfcOpenShellInstance;" in declarations
+    instance_decl = declarations.split("export class IfcOpenShellInstance {")[1].split("\n  }")[0]
     assert "dispose" not in instance_decl
-    assert "export class IfcOpenshellGeomIterator" in declarations
+    assert "export class IfcOpenShellGeomIterator" in declarations
     (tmp_path / "api.mjs").write_text(
         _render_handle_classes(metadata)
         + """
 function invoke_ifcopenshell_parse_instance_list_size(module, self) { return 2; }
 function invoke_ifcopenshell_parse_instance_list_get(module, self) {
-    return new IfcOpenshellInstance(++module.next, true, module);
+    return new IfcOpenShellInstance(++module.next, true, module);
 }
-export const wrapList = _wrapIfcOpenshellParseInstanceList;
+export const wrapList = _wrapIfcOpenShellParseInstanceList;
 """
     )
     (tmp_path / "test.mjs").write_text("""
@@ -151,13 +151,13 @@ for (const item of items) {
     assert.equal(item[Symbol.dispose], undefined);
     assert(registry.entries.has(item));
 }
-const transferred = new api.IfcOpenshellInstance(items[0]);
+const transferred = new api.IfcOpenShellInstance(items[0]);
 assert.equal(items[0].ptr, 0);
 assert(!registry.entries.has(items[0]));
 assert(registry.entries.has(transferred));
 registry.callback(registry.entries.get(transferred));
 assert.deepEqual(destroyed.at(-1), ['instance', 101]);
-const iterator = new api.IfcOpenshellGeomIterator(43, true, module);
+const iterator = new api.IfcOpenShellGeomIterator(43, true, module);
 iterator[Symbol.dispose]();
 iterator.dispose();
 assert(!registry.entries.has(iterator));
@@ -197,7 +197,7 @@ def test_handle_subclass_ownership(tmp_path: Path) -> None:
     if node is None:
         pytest.skip("Node is required to execute generated JavaScript")
     javascript, declarations = render_wasm_bindings(make_metadata())
-    assert "protected constructor(source: IfcOpenshellFile);" in declarations
+    assert "protected constructor(source: IfcOpenShellFile);" in declarations
     assert "[Symbol.dispose](): void;" in declarations
     (tmp_path / "api.mjs").write_text(javascript)
     (tmp_path / "test.mjs").write_text("""
@@ -210,15 +210,15 @@ globalThis.FinalizationRegistry = class {
     register(target, held, token) { this.entries.set(token, held); }
     unregister(token) { return this.entries.delete(token); }
 };
-const { IfcOpenshellFile } = await import('./api.mjs');
-class File extends IfcOpenshellFile { constructor(source) { super(source); } }
+const { IfcOpenShellFile } = await import('./api.mjs');
+class File extends IfcOpenShellFile { constructor(source) { super(source); } }
 const destroyed = [];
 const module = { _ifcopenshell_file_destroy: ptr => destroyed.push(ptr) };
-const source = new IfcOpenshellFile(42, true, module);
+const source = new IfcOpenShellFile(42, true, module);
 assert.throws(() => source[Symbol.for('ifcopenshell.wasm.handle.transfer.v1')]('wrong_type'), /incompatible/);
 assert.equal(source.ptr, 42);
 const first = new File(source);
-assert(first instanceof IfcOpenshellFile);
+assert(first instanceof IfcOpenShellFile);
 assert.equal(source.ptr, 0);
 assert.equal(first.ptr, 42);
 source.destroy();
@@ -237,18 +237,18 @@ await second[Symbol.asyncDispose]();
 assert.equal(second.ptr, 0);
 assert.equal(registry.entries.size, 0);
 assert.deepEqual(destroyed, [42]);
-const borrowed = new File(new IfcOpenshellFile(43, false, module));
+const borrowed = new File(new IfcOpenShellFile(43, false, module));
 assert.equal(registry.entries.size, 0);
 borrowed.destroy();
 assert.equal(borrowed.ptr, 0);
 assert.deepEqual(destroyed, [42]);
-const abandoned = new File(new IfcOpenshellFile(44, true, module));
+const abandoned = new File(new IfcOpenShellFile(44, true, module));
 registry.callback(registry.entries.get(abandoned));
 assert.deepEqual(destroyed, [42, 44]);
 assert.doesNotThrow(() => registry.callback({ module: {
     _ifcopenshell_file_destroy() { throw new Error('runtime gone'); }
 }, ptr: 45, destroy: '_ifcopenshell_file_destroy' }));
-const failing = new File(new IfcOpenshellFile(46, true, {
+const failing = new File(new IfcOpenShellFile(46, true, {
     _ifcopenshell_file_destroy() { throw new Error('explicit failure'); }
 }));
 assert.throws(() => failing.destroy(), /explicit failure/);
@@ -256,7 +256,7 @@ assert.equal(failing.ptr, 0);
 assert.equal(registry.entries.has(failing), false);
 // A separately loaded API module has different class identities/private brands.
 const ownRegistry = registry;
-const { IfcOpenshellFile: OtherFile } = await import('./api.mjs?another-copy');
+const { IfcOpenShellFile: OtherFile } = await import('./api.mjs?another-copy');
 class OtherSubclass extends OtherFile { constructor(source) { super(source); } }
 const other = new OtherSubclass(new OtherFile(47, true, module));
 const otherRegistry = registry;
@@ -265,7 +265,7 @@ const adopted = new File(other);
 assert.equal(other.ptr, 0);
 assert.equal(otherRegistry.entries.size, 0);
 assert.equal(ownRegistry.entries.has(adopted), true);
-assert(adopted instanceof IfcOpenshellFile);
+assert(adopted instanceof IfcOpenShellFile);
 adopted.destroy();
 assert.deepEqual(destroyed, [42, 44, 47]);
 """)
@@ -289,8 +289,8 @@ def test_attribute_values_are_converted_in_the_native_binding(tmp_path: Path) ->
     javascript, declarations = render_wasm_bindings(replace(metadata, handles=handles))
     assert "module.attributeValueToJs(ptr," in javascript
     assert "setAttributeValueFromJs(this.#ptr, index, value," in javascript
-    assert "class IfcOpenshellParseAttributeValue" not in javascript
-    assert "class IfcOpenshellParseAttributeValue" not in declarations
+    assert "class IfcOpenShellParseAttributeValue" not in javascript
+    assert "class IfcOpenShellParseAttributeValue" not in declarations
     assert "export type AttributeValueType" in declarations
     node = shutil.which("node")
     if node:

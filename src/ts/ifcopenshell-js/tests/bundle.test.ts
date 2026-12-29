@@ -29,6 +29,13 @@ describeOrSkip('bundled apps', () => {
     ]);
   });
 
+  it('ship no other plugin when they use ifcopenshell/api and ifcopenshell/util', async () => {
+    expect(await bundledWasm('api.js')).toEqual([
+      'ifcopenshell_parse_schema_ifc4.wasm',
+      'ifcopenshell_wasm.wasm',
+    ]);
+  });
+
   it('ship every packaged plugin with the zero-config ifcopenshell entry', async () => {
     expect((await bundledWasm('default.js')).length).toBeGreaterThan(20);
   });

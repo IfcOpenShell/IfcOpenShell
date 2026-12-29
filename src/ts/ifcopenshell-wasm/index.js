@@ -80,7 +80,7 @@ export async function resolveWasmAssets(root = WASM_ROOT) {
     })(),
     manifest,
     apiModuleUrl,
-    createIfcOpenshellModule: apiModule.createIfcOpenshellModule,
+    createIfcOpenShellModule: apiModule.createIfcOpenShellModule,
     pluginLoader: createNodePluginLoader(),
   };
 }

@@ -26,9 +26,10 @@ import ifcopenshell.api.alignment
 import ifcopenshell.geom
 from ifcopenshell import entity_instance, ifcopenshell_wrapper
 from ifcopenshell.api.alignment._map_alignment_segment import _map_alignment_segment
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
-def _get_segment_endpoint(file: ifcopenshell.file, segment: entity_instance) -> Union[np.array, None]:
+def _get_segment_endpoint(file: ifcopenshell.file, segment: entity_instance) -> Union[MatrixArray, None]:
     """
     Computes the 4x4 matrix for a segment end point. The segment can be an IfcAlignmentSegment
     or IfcCurveSegment

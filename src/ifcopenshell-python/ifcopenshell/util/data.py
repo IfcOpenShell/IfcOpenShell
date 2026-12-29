@@ -57,7 +57,7 @@ class Clipping:
         elif isinstance(raw_data, dict):
             if "matrix" in raw_data:
                 raw_data = raw_data.copy()
-                matrix = np.array(raw_data["matrix"])[:3]
+                matrix: np.ndarray[tuple[int, int], np.dtype[np.float64]] = np.array(raw_data["matrix"])[:3]
                 raw_data["normal"] = matrix[:, 2].tolist()
                 raw_data["location"] = matrix[:, 3].tolist()
                 del raw_data["matrix"]

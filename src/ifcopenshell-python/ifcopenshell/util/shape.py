@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from math import cos, radians
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
@@ -40,8 +41,16 @@ if TYPE_CHECKING:
     VECTOR_3D = tuple[float, float, float]
 
 # Used only for typing, but reused by `shape.py` users.
-MatrixType = npt.NDArray[np.float64]
-"""`npt.NDArray[np.float64]`"""
+MatrixType = np.ndarray[tuple[int, int], np.dtype[np.float64]]
+"""A 4x4 matrix."""
+VectorArray = np.ndarray[tuple[int], np.dtype[np.float64]]
+"""One point or vector, such as a centroid."""
+CoordinatesArray = np.ndarray[tuple[int, int], np.dtype[np.float64]]
+"""Rows of coordinates: vertices (n x 3, or n x 2 when 2D), normals or colours (n x 4)."""
+IndicesArray = np.ndarray[tuple[int, int], np.dtype[np.int32]]
+"""Rows of vertex indices: edges (n x 2) or triangles (n x 3)."""
+IdsArray = np.ndarray[tuple[int], np.dtype[np.int32]]
+"""One id per face or edge."""
 
 tol = 1e-6
 
@@ -77,7 +86,7 @@ def get_volume(geometry: W.triangulation) -> float:
     """
 
     # https://stackoverflow.com/questions/1406029/how-to-calculate-the-volume-of-a-3d-mesh-object-the-surface-of-which-is-made-up
-    def signed_triangle_volume(p1, p2, p3):
+    def signed_triangle_volume(p1: Sequence[float], p2: Sequence[float], p3: Sequence[float]) -> float:
         v321 = p3[0] * p2[1] * p1[2]
         v231 = p2[0] * p3[1] * p1[2]
         v312 = p3[0] * p1[1] * p2[2]
@@ -160,35 +169,36 @@ def get_shape_matrix(shape: ShapeElementType) -> MatrixType:
     :param shape: Shape output calculated by IfcOpenShell
     :return: A 4x4 numpy array representing the transformation matrix
     """
-    return np.frombuffer(shape.transformation_buffer, "d").reshape((4, 4), order="F")
+    # The buffer is column-major: reshape the rows, then transpose them into columns.
+    return np.frombuffer(shape.transformation_buffer, "d").reshape((4, 4)).T
 
 
-def get_bbox_centroid(geometry: W.triangulation) -> tuple[float, float, float]:
+def get_bbox_centroid(geometry: W.triangulation) -> VectorArray:
     """Calculates the bounding box centroid of the geometry
 
     The centroid is in local coordinates relative to the object's placement.
 
     :param geometry: Geometry output calculated by IfcOpenShell
-    :return: A tuple representing the XYZ centroid
+    :return: An array of the XYZ centroid
     """
     vertices_array = get_vertices(geometry)
     return (np.min(vertices_array, axis=0) + np.max(vertices_array, axis=0)) / 2
 
 
-def get_vert_centroid(geometry: W.triangulation) -> tuple[float, float, float]:
+def get_vert_centroid(geometry: W.triangulation) -> VectorArray:
     """Calculates the average vertex centroid of the geometry
 
     The centroid is in local coordinates relative to the object's placement.
 
     :param geometry: Geometry output calculated by IfcOpenShell
-    :return: A tuple representing the XYZ centroid
+    :return: An array of the XYZ centroid
     """
     return np.mean(get_vertices(geometry), axis=0)
 
 
 def get_element_bbox_centroid(
     element: ifcopenshell.entity_instance, geometry: W.triangulation, is_si: bool = True
-) -> npt.NDArray[np.float64]:
+) -> VectorArray:
     """Calculates the element's bounding box centroid
 
     The centroid is in global coordinates. Note that if you have the shape, it
@@ -208,7 +218,7 @@ def get_element_bbox_centroid(
     return (mat @ np.array([*centroid, 1.0]))[0:3]
 
 
-def get_shape_bbox_centroid(shape: ShapeElementType, geometry: W.triangulation) -> npt.NDArray[np.float64]:
+def get_shape_bbox_centroid(shape: ShapeElementType, geometry: W.triangulation) -> VectorArray:
     """Calculates the shape's bounding box centroid
 
     The centroid is in global coordinates. Note that if you do not have the
@@ -222,7 +232,7 @@ def get_shape_bbox_centroid(shape: ShapeElementType, geometry: W.triangulation) 
     return (get_shape_matrix(shape) @ np.array([*centroid, 1.0]))[0:3]
 
 
-def get_vertices(geometry: W.triangulation, is_2d: bool = False) -> npt.NDArray[np.float64]:
+def get_vertices(geometry: W.triangulation, is_2d: bool = False) -> CoordinatesArray:
     """Get all the vertices as a numpy array
 
     Vertices are in local coordinates.
@@ -237,7 +247,7 @@ def get_vertices(geometry: W.triangulation, is_2d: bool = False) -> npt.NDArray[
     return np.frombuffer(geometry.verts_buffer, "d").reshape(-1, 3)
 
 
-def get_edges(geometry: W.triangulation) -> npt.NDArray[np.int32]:
+def get_edges(geometry: W.triangulation) -> IndicesArray:
     """Get all the edges as a numpy array
 
     Results are a nested numpy array e.g. [[e1v1, e1v2], [e2v1, e2v2], ...]
@@ -253,7 +263,7 @@ def get_edges(geometry: W.triangulation) -> npt.NDArray[np.int32]:
     return np.frombuffer(geometry.edges_buffer, dtype="i").reshape(-1, 2)
 
 
-def get_faces(geometry: W.triangulation) -> npt.NDArray[np.int32]:
+def get_faces(geometry: W.triangulation) -> IndicesArray:
     """Get all the faces as a numpy array
 
     Faces are always triangulated. If the shape is a BRep and you want to get
@@ -268,7 +278,7 @@ def get_faces(geometry: W.triangulation) -> npt.NDArray[np.int32]:
     return np.frombuffer(geometry.faces_buffer, dtype="i").reshape(-1, 3)
 
 
-def get_material_colors(geometry: W.triangulation) -> npt.NDArray[np.float64]:
+def get_material_colors(geometry: W.triangulation) -> CoordinatesArray:
     """Get material colors as a numpy array.
 
     :return: A numpy array listing RGBA color for each shape's material.
@@ -279,7 +289,7 @@ def get_material_colors(geometry: W.triangulation) -> npt.NDArray[np.float64]:
     return np.frombuffer(geometry.colors_buffer, dtype="d").reshape(-1, 4)
 
 
-def get_normals(geometry: W.triangulation) -> npt.NDArray[np.float64]:
+def get_normals(geometry: W.triangulation) -> CoordinatesArray:
     """Get vertex normals as a numpy array.
 
     See geometry settings documentation for settings that affect normals.
@@ -295,7 +305,7 @@ def get_shape_material_styles(geometry: W.triangulation) -> tuple[W.style, ...]:
     return geometry.materials
 
 
-def get_faces_material_style_ids(geometry: W.triangulation) -> npt.NDArray[np.int32]:
+def get_faces_material_style_ids(geometry: W.triangulation) -> IdsArray:
     """Get material styles ids for the geometry faces.
 
     Return a list of corresponding indices of styles from get_shape_material_styles for each face.
@@ -304,12 +314,12 @@ def get_faces_material_style_ids(geometry: W.triangulation) -> npt.NDArray[np.in
     return np.frombuffer(geometry.material_ids_buffer, dtype="i")
 
 
-def get_faces_representation_item_ids(geometry: W.triangulation) -> npt.NDArray[np.int32]:
+def get_faces_representation_item_ids(geometry: W.triangulation) -> IdsArray:
     """Get representation item ids for the geometry faces."""
     return np.frombuffer(geometry.item_ids_buffer, dtype="i")
 
 
-def get_edges_representation_item_ids(geometry: W.triangulation) -> npt.NDArray[np.int32]:
+def get_edges_representation_item_ids(geometry: W.triangulation) -> IdsArray:
     """Get representation item ids for the geometry edges.
 
     Can be useful for geometry without faces and in general is more universal
@@ -318,7 +328,7 @@ def get_edges_representation_item_ids(geometry: W.triangulation) -> npt.NDArray[
     return np.frombuffer(geometry.edges_item_ids_buffer, dtype="i")
 
 
-def get_shape_vertices(shape: ShapeElementType, geometry: W.triangulation) -> npt.NDArray[np.float64]:
+def get_shape_vertices(shape: ShapeElementType, geometry: W.triangulation) -> CoordinatesArray:
     """Get the shape's vertices as a numpy array
 
     Vertices are in global coordinates. If you do not have the shape, you can
@@ -338,7 +348,7 @@ def get_shape_vertices(shape: ShapeElementType, geometry: W.triangulation) -> np
 
 def get_element_vertices(
     element: ifcopenshell.entity_instance, geometry: W.triangulation, is_si: bool = True
-) -> npt.NDArray[np.float64]:
+) -> CoordinatesArray:
     """Get the element's vertices as a numpy array
 
     Vertices are in global coordinates. Note that if you have the shape, it is
@@ -438,7 +448,7 @@ def get_element_top_elevation(
     return max([v[2] for v in get_element_vertices(element, geometry, is_si)])
 
 
-def get_bbox(vertices: npt.NDArray[np.float64]) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+def get_bbox(vertices: CoordinatesArray) -> tuple[VectorArray, VectorArray]:
     """Gets the bounding box of vertices
 
     :param vertices: An iterable of vertices
@@ -450,7 +460,7 @@ def get_bbox(vertices: npt.NDArray[np.float64]) -> tuple[npt.NDArray[np.float64]
     return (np.min(vertices, axis=0), np.max(vertices, axis=0))
 
 
-def get_area_vf(vertices: npt.NDArray[np.float64], faces: npt.NDArray[np.int32]) -> float:
+def get_area_vf(vertices: CoordinatesArray, faces: IndicesArray) -> float:
     """Calculates the surface area given a list of vertices and triangulated faces
 
     :param vertices: A list of 3D vertices, such as returned from get_vertices.
@@ -521,13 +531,13 @@ def get_side_area(
 
     # Normalize the normal vectors
     triangle_normals = triangle_normals / np.linalg.norm(triangle_normals, axis=1)[:, np.newaxis]
-    direction = np.array(direction) / np.linalg.norm(direction)
+    unit_direction: VectorArray = np.array(direction) / np.linalg.norm(direction)
 
     # Find the faces with a normal vector pointing in the desired +Y normal direction
     # normal_tol < 0 is pointing away, = 0 is perpendicular, and > 0 is pointing towards.
     normal_tol = 0.01  # For angle 90 it's close to perpendicular, but with a fuzz for numerical tolerance
     acceptable_dot = cos(radians(angle)) + normal_tol
-    dot_products = np.dot(triangle_normals, direction)
+    dot_products = np.dot(triangle_normals, unit_direction)
     filtered_face_indices = np.where(dot_products > acceptable_dot)[0]
     filtered_faces = faces[filtered_face_indices]
     return get_area_vf(vertices, filtered_faces)
@@ -585,19 +595,19 @@ def get_footprint_area(
 
     # Normalize the normal vectors
     triangle_normals = triangle_normals / np.linalg.norm(triangle_normals, axis=1)[:, np.newaxis]
-    direction = np.array(direction) / np.linalg.norm(direction)
+    unit_direction: VectorArray = np.array(direction) / np.linalg.norm(direction)
 
     # Find the faces with a normal vector pointing in the desired direction using dot product
     # normal_tol < 0 is pointing away, = 0 is perpendicular, and > 0 is pointing towards.
     normal_tol = 0.01  # Close to perpendicular, but with a fuzz for numerical tolerance
-    dot_products = np.dot(triangle_normals, direction)
+    dot_products = np.dot(triangle_normals, unit_direction)
     filtered_face_indices = np.where(dot_products > normal_tol)[0]
     filtered_faces = faces[filtered_face_indices]
 
     # Flatten vertices along the direction
     vertices = vertices.copy()  # Buffers are read-only.
     for idx in range(len(vertices)):
-        vertices[idx] = vertices[idx] - np.dot(vertices[idx], direction) * direction
+        vertices[idx] = vertices[idx] - np.dot(vertices[idx], unit_direction) * unit_direction
 
     # Now flatten 3D vertices into 2D polygons which can be unioned to find a footprint.
 
@@ -763,8 +773,8 @@ def get_total_edge_length(geometry: W.triangulation) -> float:
     :return: The total length of all edges in the geometry.
     """
     vertices = get_vertices(geometry)
-    vertices = vertices[get_edges(geometry)]
-    return np.linalg.norm(vertices[:, 1] - vertices[:, 0], axis=1).sum().item()
+    edges = vertices[get_edges(geometry)]  # The two vertices of each edge.
+    return np.linalg.norm(edges[:, 1] - edges[:, 0], axis=1).sum().item()
 
 
 def _extend_line(start: np.ndarray, end: np.ndarray, distance: float) -> tuple[np.ndarray, np.ndarray]:
@@ -784,8 +794,8 @@ def _extend_line(start: np.ndarray, end: np.ndarray, distance: float) -> tuple[n
 
 
 def bisect_mesh_plane_vf(
-    verts: npt.NDArray[np.float64],
-    faces: npt.NDArray[np.int32],
+    verts: CoordinatesArray,
+    faces: IndicesArray,
     plane_z: float,
     *,
     precision: int = 3,
@@ -811,14 +821,20 @@ def bisect_mesh_plane_vf(
     d0 = v0[:, 2] - plane_z
     d1 = v1[:, 2] - plane_z
     d2 = v2[:, 2] - plane_z
-    straddle = ~((np.minimum(np.minimum(d0, d1), d2) > 0) | (np.maximum(np.maximum(d0, d1), d2) < 0))
+    outside: npt.NDArray[np.bool_] = (np.minimum(np.minimum(d0, d1), d2) > 0) | (np.maximum(np.maximum(d0, d1), d2) < 0)
+    straddle = ~outside
     if not np.any(straddle):
         return []
     idx = np.where(straddle)[0]
     d0s, d1s, d2s = d0[idx], d1[idx], d2[idx]
     v0s, v1s, v2s = v0[idx], v1[idx], v2[idx]
 
-    def _edge_intersections(va, vb, da, db):
+    def _edge_intersections(
+        va: CoordinatesArray,
+        vb: CoordinatesArray,
+        da: VectorArray,
+        db: VectorArray,
+    ) -> tuple[CoordinatesArray, np.ndarray[tuple[int], np.dtype[np.bool_]]]:
         mask = da * db < 0
         diff = da - db
         diff = np.where(diff == 0, 1.0, diff)
@@ -846,9 +862,9 @@ def bisect_mesh_plane_vf(
 
 
 def dissolve_faces(
-    verts: npt.NDArray[np.float64],
-    faces: npt.NDArray[np.int32],
-    edges: npt.NDArray[np.int32],
+    verts: CoordinatesArray,
+    faces: IndicesArray,
+    edges: IndicesArray,
     merge_coplanar: bool = False,
     angle_tolerance: float = 0.017453292519943295,
 ) -> list[list[int]]:
@@ -901,13 +917,13 @@ def dissolve_faces(
 
     parent = list(range(len(faces)))
 
-    def find(x):
+    def find(x: int) -> int:
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
 
-    def union(x, y):
+    def union(x: int, y: int) -> None:
         px, py = find(x), find(y)
         if px != py:
             parent[px] = py
@@ -977,12 +993,12 @@ def dissolve_faces(
 
 def _merge_coplanar_ngons(
     ngons: dict[int, list[int]],
-    faces: npt.NDArray[np.int32],
-    verts: npt.NDArray[np.float64],
+    faces: IndicesArray,
+    verts: CoordinatesArray,
     tri_edges: list,
     parent: list[int],
-    find,
-    union,
+    find: Callable[[int], int],
+    union: Callable[[int, int], None],
     angle_tolerance: float,
 ) -> None:
     """Merge adjacent ngons whose face normals are parallel within tolerance.

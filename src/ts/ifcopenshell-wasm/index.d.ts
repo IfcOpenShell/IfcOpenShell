@@ -20,7 +20,7 @@ export type PluginLoader = (
   plugin: { kind: string; id: string; entry: PluginEntry },
 ) => Promise<Uint8Array | ArrayBuffer | ArrayBufferView> | Uint8Array | ArrayBuffer | ArrayBufferView;
 
-export type IfcOpenshellApiFactory = (
+export type IfcOpenShellApiFactory = (
   initModule: EmscriptenModuleFactory,
   wasmUrl?: string,
   opts?: {
@@ -38,11 +38,11 @@ export type EmscriptenOption =
 
 export interface CoreWasmAssets {
   initModule: (options?: Record<string, EmscriptenOption>) => Promise<object>;
-  createIfcOpenshellModule: (
+  createIfcOpenShellModule: (
     initModule: CoreWasmAssets['initModule'],
     wasmUrl?: string,
-    opts?: Parameters<IfcOpenshellApiFactory>[2],
-  ) => Promise<import('./api.js').IfcOpenshellModule>;
+    opts?: Parameters<IfcOpenShellApiFactory>[2],
+  ) => Promise<import('./api.js').IfcOpenShellModule>;
   wasmUrl: string;
   pluginBaseUrl: string;
   pluginLoader?: PluginLoader;
@@ -54,7 +54,7 @@ export interface ResolvedWasmAssets {
   pluginBaseUrl: string;
   manifest: PluginManifest;
   apiModuleUrl?: string;
-  createIfcOpenshellModule?: IfcOpenshellApiFactory;
+  createIfcOpenShellModule?: IfcOpenShellApiFactory;
   pluginLoader?: PluginLoader;
 }
 

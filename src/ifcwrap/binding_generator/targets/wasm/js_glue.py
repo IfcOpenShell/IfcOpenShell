@@ -360,7 +360,7 @@ def _render_handle_classes(metadata: BindingABI) -> str:
                 f"function _wrap{type_name}(ptr, owned, module) {{\n"
                 "    if (!ptr) return null;\n"
                 "    try {\n"
-                "        return module.attributeValueToJs(ptr, p => _wrapIfcOpenshellInstance(p, true, module));\n"
+                "        return module.attributeValueToJs(ptr, p => _wrapIfcOpenShellInstance(p, true, module));\n"
                 "    } finally {\n"
                 "        if (owned) module._ifcopenshell_parse_attribute_value_destroy(ptr);\n"
                 "    }\n"
@@ -387,7 +387,7 @@ def _render_handle_classes(metadata: BindingABI) -> str:
                 "        if (!this.#ptr) throw new IfcOpenShellError('Handle has been disposed or transferred');\n"
                 "        if (!Number.isInteger(index) || index < 0 || index > 0xffffffff) throw new RangeError('Invalid attribute index');\n"
                 "        return this.#module.setAttributeValueFromJs(this.#ptr, index, value, item => {\n"
-                "            if (!(item instanceof IfcOpenshellInstance) || !item.ptr || item.#module !== this.#module)\n"
+                "            if (!(item instanceof IfcOpenShellInstance) || !item.ptr || item.#module !== this.#module)\n"
                 "                throw new TypeError('Expected a live entity_instance from this runtime');\n"
                 "            return item.ptr;\n"
                 "        });\n"
@@ -691,7 +691,7 @@ def _render_module_factory(metadata: BindingABI) -> str:
         members.append(f"        {module_name}: Object.freeze({{\n" + "\n".join(nested_members) + "\n        }),")
     joined = "\n".join(members)
     return (
-        "export async function createIfcOpenshellModule(initModule, wasmUrl, options = {}) {\n"
+        "export async function createIfcOpenShellModule(initModule, wasmUrl, options = {}) {\n"
         "    const module = await initModule({\n"
         "        locateFile(path) {\n"
         "            if (path.endsWith('.wasm') && wasmUrl) return wasmUrl;\n"

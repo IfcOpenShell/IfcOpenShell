@@ -39,6 +39,7 @@ import ifcopenshell.api.unit
 import ifcopenshell.geom
 import test.bootstrap
 from ifcopenshell import ifcopenshell_wrapper
+from ifcopenshell.util.shape_builder import MatrixArray
 
 A = ifcopenshell.api.alignment
 LENGTH = 100.0
@@ -113,7 +114,7 @@ def build(kind, start, end):
     return f
 
 
-def frames(f, distances):
+def frames(f: ifcopenshell.file, distances: list[float]) -> list[MatrixArray]:
     s = ifcopenshell.geom.settings()
     fn = ifcopenshell_wrapper.map_shape(s, f.by_type("IfcSegmentedReferenceCurve")[0])
     evaluator = ifcopenshell_wrapper.function_item_evaluator(s, fn)
@@ -125,7 +126,7 @@ def lean(left, right):
     return math.asin((right - left) / RAIL_HEAD_DISTANCE)
 
 
-def roll(frame):
+def roll(frame: MatrixArray) -> float:
     """The lean of the track's up axis towards the left of the alignment, as a sine: its component on the
     horizontal to the left, in the section normal to the track"""
     ref_dir, axis = frame[:3, 0], frame[:3, 2]
@@ -168,7 +169,7 @@ def test_constant_cant(kind, rails):
         assert roll(frame) == pytest.approx((right - left) / RAIL_HEAD_DISTANCE, abs=TOLERANCE)
 
 
-def cross_slope_angle(frame):
+def cross_slope_angle(frame: MatrixArray) -> float:
     """The angle of the track's up axis from the left of the alignment (+Y), 90 degrees when level"""
     axis = frame[:3, 2]
     return math.degrees(math.atan2(axis[2], axis[1]))

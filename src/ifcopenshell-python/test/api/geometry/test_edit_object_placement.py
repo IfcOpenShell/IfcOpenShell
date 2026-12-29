@@ -593,7 +593,7 @@ class TestEditObjectPlacement(test.bootstrap.IFC4):
             self.file.by_id(previous_placement_id)
 
     def test_changing_placements_without_affecting_children_doesnt_affect_subchildren(self):
-        def np_matrix_translation(translation):
+        def np_matrix_translation(translation) -> numpy.ndarray:
             (m := numpy.eye(4))[:3, 3] = translation
             return m
 
