@@ -1162,7 +1162,7 @@ class DrawPolylineProfile(bpy.types.Operator, SlopedPolylineOperator, tool.Ifc.O
     @staticmethod
     def is_slight_turn(profile1: dict[str, Any], profile2: dict[str, Any]) -> bool:
         directions = [profile["coords"][1] - profile["coords"][0] for profile in (profile1, profile2)]
-        return 0.001 < degrees(directions[0].angle(directions[1])) < MIN_MITRE_ANGLE
+        return degrees(directions[0].angle(directions[1])) < MIN_MITRE_ANGLE
 
     def create_profiles_from_polyline(self, context: bpy.types.Context) -> Union[set[str], None]:
         if not self.relating_type:

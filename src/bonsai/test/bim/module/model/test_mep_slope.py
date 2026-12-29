@@ -104,6 +104,11 @@ class TestDrawSlopedSegments(MEPNetwork):
         assert self._axis(second) == [(5, 0, 2.95), (10, 0, 2.85)]
         assert self._assert_connected(first, second) == 2
 
+    def test_continuing_straight_on_at_the_same_slope(self):
+        self._create_type()
+        first, second = self._draw((0, 0, 3), (5, 0, 2.95), (10, 0, 2.9))
+        assert self._assert_connected(first, second) == 2
+
 
 class TestBendBetweenSlopedSegments(MEPNetwork):
     def test_round_segments_that_turn_in_plan(self):
