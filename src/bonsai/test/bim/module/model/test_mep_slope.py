@@ -119,6 +119,12 @@ class TestBendBetweenSlopedSegments(MEPNetwork):
         assert self._assert_connected(bend) == 2
         assert (self._slope(first), self._slope(second)) == (-1, -1)
 
+    @pytest.mark.parametrize("is_round", (True, False))
+    def test_mitred_segments(self, is_round):
+        self._create_type(is_round=is_round)
+        first, second = self._draw((0, 0, 3), (4, 0, 3), (4, 4, 3))
+        assert self._assert_connected(self._bend(first, second)) == 2
+
 
 class TestEditMEPSlope(MEPNetwork):
     def test_a_single_segment_keeps_its_anchor_and_its_plan_length(self):

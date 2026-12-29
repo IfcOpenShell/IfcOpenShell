@@ -1350,6 +1350,9 @@ class MEPAddBend(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, error_msg)
             return {"CANCELLED"}
         non_lateral_axis = 0 if lateral_axis == 1 else 1
+        # Segments that overlap, e.g. because they were mitred, may start on the other side of the axis than the
+        # side they turn to.
+        bend_vector[lateral_axis] = (to_start_object_space @ end_segment_dir)[lateral_axis]
 
         def get_bend_rotation():
             O = V(0, 0, 0)
