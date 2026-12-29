@@ -345,6 +345,8 @@ class StructuralAnalysisModelsData:
             "buildings": cls.buildings(),
             "served_buildings": cls.served_buildings(),
             "unserved_buildings": cls.unserved_buildings(),
+            "model_groups": cls.model_groups(),
+            "groups_not_in_model": cls.groups_not_in_model(),
         }
         cls.is_loaded = True
 
@@ -368,6 +370,25 @@ class StructuralAnalysisModelsData:
         for model in tool.Ifc.get().by_type("IfcStructuralAnalysisModel"):
             served = {b for rel in model.ServicesBuildings or () for b in rel.RelatedBuildings}
             results[model.id()] = [(str(b.id()), b.Name or "Unnamed", "") for b in buildings if b not in served]
+        return results
+
+    @classmethod
+    def model_groups(cls) -> dict[int, list[tuple[int, str]]]:
+        """The groups each model groups, such as those giving a mesh size at their items"""
+        results = {}
+        for model in tool.Ifc.get().by_type("IfcStructuralAnalysisModel"):
+            groups = [g for rel in model.IsGroupedBy or () for g in rel.RelatedObjects if g.is_a("IfcGroup")]
+            results[model.id()] = [(g.id(), g.Name or "Unnamed") for g in groups]
+        return results
+
+    @classmethod
+    def groups_not_in_model(cls) -> dict[int, list[tuple[str, str, str]]]:
+        """The plain groups each model does not group yet, as the choices to put in it"""
+        groups = tool.Ifc.get().by_type("IfcGroup", include_subtypes=False)
+        results = {}
+        for model in tool.Ifc.get().by_type("IfcStructuralAnalysisModel"):
+            grouped = {g for rel in model.IsGroupedBy or () for g in rel.RelatedObjects}
+            results[model.id()] = [(str(g.id()), g.Name or "Unnamed", "") for g in groups if g not in grouped]
         return results
 
     @classmethod

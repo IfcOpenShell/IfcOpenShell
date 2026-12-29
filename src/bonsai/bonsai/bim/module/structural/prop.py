@@ -74,6 +74,16 @@ def get_buildings(self: "BIMStructuralProperties", context: bpy.types.Context) -
     return StructuralAnalysisModelsData.data["unserved_buildings"].get(model_id, [])
 
 
+def get_groups(self: "BIMStructuralProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
+    if not StructuralAnalysisModelsData.is_loaded:
+        StructuralAnalysisModelsData.load()
+    index = self.active_structural_analysis_model_index
+    if not 0 <= index < len(self.structural_analysis_models):
+        return []
+    model_id = self.structural_analysis_models[index].ifc_definition_id
+    return StructuralAnalysisModelsData.data["groups_not_in_model"].get(model_id, [])
+
+
 STRUCTURAL_ITEM_CLASSES = (
     ("IfcStructuralCurveMember", "Curve Member", "A beam, column or brace, drawn as an edge"),
     ("IfcStructuralSurfaceMember", "Surface Member", "A slab, wall or shell, drawn as a face"),
@@ -255,6 +265,7 @@ class BIMStructuralProperties(PropertyGroup):
         description="The predefined type of the structural item the Structural Tool adds",
     )
     building: EnumProperty(items=get_buildings, name="Building")
+    group: EnumProperty(items=get_groups, name="Group")
     load_case_attributes: CollectionProperty(name="Load Case Attributes", type=Attribute)
     load_case_has_self_weight: BoolProperty(name="Include Self-Weight", default=False)
     load_case_self_weight: FloatVectorProperty(
@@ -424,6 +435,7 @@ class BIMStructuralProperties(PropertyGroup):
         active_structural_analysis_model_id: int
         current_structural_analysis_model_id: int
         building: str
+        group: str
         load_case_attributes: bpy.types.bpy_prop_collection_idprop[Attribute]
         load_case_has_self_weight: bool
         load_case_self_weight: tuple[float, float, float]
