@@ -284,6 +284,25 @@ class BIMModelProperties(PropertyGroup):
     updating: bpy.props.BoolProperty(default=False)
     getter_enum = {"ifc_class": get_ifc_class, "relating_type": get_relating_type_id}
     extrusion_depth: bpy.props.FloatProperty(name="Extrusion Depth", min=0.001, default=42.0, subtype="DISTANCE")
+    mep_slope_mode: bpy.props.EnumProperty(
+        name="Slope Mode",
+        description="How the elevation of new pipe and duct segments is set while drawing",
+        items=(
+            ("FREE", "Free 3D", "Every point keeps its own elevation"),
+            ("DOWN", "Slope Down", "Segments fall in the drawing direction"),
+            ("UP", "Slope Up", "Segments rise in the drawing direction"),
+            ("FLAT", "Flat", "Segments stay at the elevation of the first point"),
+        ),
+        default="FREE",
+    )
+    mep_slope: bpy.props.FloatProperty(
+        name="Slope (%)",
+        description="Rise or fall per horizontal distance, as a percentage. A ratio of 1:100 is 1%",
+        default=1.0,
+        min=0.0,
+        soft_max=10.0,
+        precision=2,
+    )
     cardinal_point: bpy.props.EnumProperty(
         items=(
             # TODO: complain to buildingSMART
@@ -407,6 +426,8 @@ class BIMModelProperties(PropertyGroup):
         icon_id: int
         updating: bool
         extrusion_depth: float
+        mep_slope_mode: Literal["FREE", "DOWN", "UP", "FLAT"]
+        mep_slope: float
         cardinal_point: Literal[
             "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"
         ]

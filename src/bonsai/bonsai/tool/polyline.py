@@ -18,7 +18,7 @@
 
 import math
 from dataclasses import dataclass, field
-from math import radians
+from math import radians, sqrt, tan
 from typing import Literal, Optional, Union
 
 import bpy
@@ -41,6 +41,8 @@ class Polyline(bonsai.core.tool.Polyline):
         _Y: str = ""
         _Z: str = ""
         _AREA: str = "0"
+        _SLOPE: str = "0"  # Signed percentage. Negative slopes down in the drawing direction.
+        _DROP: str = "0"  # Difference in elevation from the first polyline point.
         input_options: list[str] = field(default_factory=list)
 
         def set_value(self, attribute_name, value):
@@ -66,6 +68,8 @@ class Polyline(bonsai.core.tool.Polyline):
             if attribute_name == "A":
                 value = float(self.get_text_value(attribute_name))
                 return f"{value:.2f}°"
+            if attribute_name == "SLOPE":
+                return "Vertical" if value in (math.inf, -math.inf) else f"{value:.2f}%"
             if attribute_name == "AREA":
                 return Polyline.format_input_ui_units(value, True)
             else:
@@ -82,6 +86,8 @@ class Polyline(bonsai.core.tool.Polyline):
         axis_method: Literal["X", "Y", "Z", None] = None
         plane_method: Literal["XY", "XZ", "YZ", None] = None
         plane_origin: Vector = Vector((0.0, 0.0, 0.0))
+        slope: Optional[float] = None
+        """Rise over horizontal run that new points must follow, or None to leave Z free."""
         instructions: str = """TAB: Cycle Input
         M: Modify Snap Point
         C: Close
@@ -100,6 +106,32 @@ class Polyline(bonsai.core.tool.Polyline):
     @classmethod
     def create_tool_state(cls) -> ToolState:
         return cls.ToolState()
+
+    @classmethod
+    def get_sloped_point(cls, point: Vector, last_point: Vector, slope: float) -> Vector:
+        """Move ``point`` vertically so that it is at ``slope`` from ``last_point``."""
+        run = (point - last_point).to_2d().length
+        return Vector((point.x, point.y, last_point.z + run * slope))
+
+    @classmethod
+    def calculate_slope(cls, input_ui: PolylineUI) -> None:
+        """Update the slope of the current leg and the drop accumulated since the first point."""
+        polyline_data = tool.Model.get_polyline_props().insertion_polyline
+        polyline_points = polyline_data[0].polyline_points if polyline_data else []
+        if not polyline_points:
+            input_ui.set_value("SLOPE", 0)
+            input_ui.set_value("DROP", 0)
+            return
+        first_point, last_point = polyline_points[0], polyline_points[-1]
+        x, y, z = (input_ui.get_number_value(axis) for axis in "XYZ")
+        rise = z - last_point.z
+        run = Vector((x - last_point.x, y - last_point.y)).length
+        if run > 1e-5:
+            slope = rise / run * 100
+        else:
+            slope = math.copysign(math.inf, rise) if abs(rise) > 1e-5 else 0
+        input_ui.set_value("SLOPE", slope)
+        input_ui.set_value("DROP", z - first_point.z)
 
     @classmethod
     def calculate_distance_and_angle(
@@ -165,6 +197,14 @@ class Polyline(bonsai.core.tool.Polyline):
             world_second_to_last_point = Vector((last_point.x, last_point.y + 1000000000, last_point.z))
         world_second_to_last_point = tool.Polyline.use_transform_orientations(world_second_to_last_point)
 
+        angle_vector = mouse_vector
+        if tool_state.slope is not None and last_point_data:
+            mouse_vector = cls.get_sloped_point(mouse_vector, last_point, tool_state.slope)
+            # Sloped runs are laid out in plan, so a 90 degree turn stays 90 degrees whatever the slope.
+            angle_vector = Vector((mouse_vector.x, mouse_vector.y, last_point.z))
+            second_to_last_point = cls.get_plan_reference(second_to_last_point, last_point)
+            world_second_to_last_point.z = last_point.z
+
         distance = (mouse_vector - last_point).length
         if distance < 0:
             return
@@ -172,14 +212,14 @@ class Polyline(bonsai.core.tool.Polyline):
         angle_round_threshold = 1000  # Avoids rounding when distance is too big
         if distance > 0:
             angle = tool.Cad.angle_3_vectors(
-                second_to_last_point, last_point, mouse_vector, new_angle=None, degrees=True
+                second_to_last_point, last_point, angle_vector, new_angle=None, degrees=True
             )
 
             # Round angle to the nearest 0.05
             angle = round(angle / 0.05) * 0.05 if distance < angle_round_threshold else angle
 
             orientation_angle = tool.Cad.angle_3_vectors(
-                world_second_to_last_point, last_point, mouse_vector, new_angle=None, degrees=True
+                world_second_to_last_point, last_point, angle_vector, new_angle=None, degrees=True
             )
 
             # Round angle to the nearest 0.05
@@ -204,6 +244,16 @@ class Polyline(bonsai.core.tool.Polyline):
             input_ui.set_value("A", angle)
             input_ui.set_value("WORLD_ANGLE", orientation_angle)
             return
+
+    @classmethod
+    def get_plan_reference(cls, second_to_last_point: Vector, last_point: Vector) -> Vector:
+        """Project the point that angles are measured from to the elevation of ``last_point``.
+
+        A vertical leg has no direction in plan, so angles are then measured from the X axis."""
+        reference = Vector((second_to_last_point.x, second_to_last_point.y, last_point.z))
+        if (reference - last_point).length < 1e-5:
+            return cls.use_transform_orientations(Vector((last_point.x + 1000000000, last_point.y, last_point.z)))
+        return reference
 
     @classmethod
     def calculate_area(cls, context: bpy.types.Context, input_ui: PolylineUI) -> Union[PolylineUI, None]:
@@ -309,6 +359,11 @@ class Polyline(bonsai.core.tool.Polyline):
 
         distance = input_ui.get_number_value("D")
 
+        slope = tool_state.slope if polyline_points else None
+        if slope is not None:
+            snap_vector.z = last_point.z
+            second_to_last_point = cls.get_plan_reference(second_to_last_point, last_point)
+
         if distance < 0 or distance > 0:
             angle = radians(input_ui.get_number_value("A"))
 
@@ -324,7 +379,12 @@ class Polyline(bonsai.core.tool.Polyline):
                     second_to_last_point, last_point, snap_vector, angle, degrees=True
                 )
 
-            coords = rot_vector * distance + last_point
+            if slope is None:
+                coords = rot_vector * distance + last_point
+            else:
+                # The distance is measured along the slope, like the length of the pipe.
+                coords = rot_vector * (distance / sqrt(1 + slope**2)) + last_point
+                coords = cls.get_sloped_point(coords, last_point, slope)
 
             x = coords[0]
             y = coords[1]
@@ -350,7 +410,11 @@ class Polyline(bonsai.core.tool.Polyline):
         :return: Tuple with a boolean indicating if the input is valid
             and the final string output.
             Distance units converted to meters, angles input/output is in degrees.
+            Slopes may be typed as a percentage, a ratio (1:100) or an angle (1°) and are output as a percentage.
         """
+        if input_type == "SLOPE":
+            slope = cls.parse_slope(input_number)
+            return (False, "0") if slope is None else (True, str(slope))
 
         grammar_imperial = """
         start: (FORMULA dim expr) | dim
@@ -479,6 +543,22 @@ class Polyline(bonsai.core.tool.Polyline):
             return False, "0"
 
     @classmethod
+    def parse_slope(cls, text: str) -> Union[float, None]:
+        """Convert ``1.5``, ``1,5%``, ``1:100`` or ``1°`` to a signed percentage, or None if invalid."""
+        text = text.replace(" ", "").replace(",", ".")
+        try:
+            if ":" in text:
+                rise, run = (float(value) for value in text.split(":"))
+                slope = rise / run * 100
+            elif text.endswith("°"):
+                slope = tan(radians(float(text[:-1]))) * 100
+            else:
+                slope = float(text.removesuffix("%"))
+        except (ValueError, ZeroDivisionError):
+            return None
+        return round(slope, 6) if math.isfinite(slope) else None
+
+    @classmethod
     def format_input_ui_units(cls, value: float, is_area: bool = False) -> str:
         if tool.Ifc.get():
             unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
@@ -538,6 +618,11 @@ class Polyline(bonsai.core.tool.Polyline):
         else:
             polyline_data = polyline_data[0]
         polyline_points = polyline_data.polyline_points
+        if tool_state.slope is not None and polyline_points:
+            last_point = polyline_points[-1]
+            z = cls.get_sloped_point(
+                Vector((x, y, z)), Vector((last_point.x, last_point.y, last_point.z)), tool_state.slope
+            ).z
         if polyline_points:
             # Avoids creating two points at the same location.
             # The only exception is repeating the first point to close a loop (requires >= 3 existing points).

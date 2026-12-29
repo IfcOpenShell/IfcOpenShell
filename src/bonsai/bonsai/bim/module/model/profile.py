@@ -43,7 +43,11 @@ from bonsai.bim.module.model.decorator import (
     ProductDecorator,
     ProfileDecorator,
 )
-from bonsai.bim.module.model.polyline import PolylineOperator
+from bonsai.bim.module.model.polyline import SlopedPolylineOperator
+
+# Mitring segments that are almost in line, e.g. where the slope of a run changes, would extend them way past
+# their joint. Flow segments below this angle in degrees are butted instead.
+MIN_MITRE_ANGLE = 5.0
 
 ProfileFrom2PointsReturn = Union[dict[str, Any], None]
 
@@ -1131,7 +1135,7 @@ class EditExtrusionAxis(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
-class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
+class DrawPolylineProfile(bpy.types.Operator, SlopedPolylineOperator, tool.Ifc.Operator):
     bl_idname = "bim.draw_polyline_profile"
     bl_label = "Draw Polyline Profile"
     bl_options = {"REGISTER", "UNDO"}
@@ -1142,7 +1146,7 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
 
     def __init__(self, *args, **kwargs):
         bpy.types.Operator.__init__(self, *args, **kwargs)
-        PolylineOperator.__init__(self)
+        SlopedPolylineOperator.__init__(self)
         self.input_options = ["D", "A", "X", "Y", "Z"]
         self.input_ui = tool.Polyline.create_input_ui(input_options=self.input_options)
         self.relating_type = None
@@ -1150,6 +1154,15 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
         relating_type_id = props.relating_type_id
         if relating_type_id:
             self.relating_type = tool.Ifc.get().by_id(int(relating_type_id))
+        if self.relating_type and (
+            self.relating_type.is_a("IfcPipeSegmentType") or self.relating_type.is_a("IfcDuctSegmentType")
+        ):
+            self.enable_slope()
+
+    @staticmethod
+    def is_slight_turn(profile1: dict[str, Any], profile2: dict[str, Any]) -> bool:
+        directions = [profile["coords"][1] - profile["coords"][0] for profile in (profile1, profile2)]
+        return 0.001 < degrees(directions[0].angle(directions[1])) < MIN_MITRE_ANGLE
 
     def create_profiles_from_polyline(self, context: bpy.types.Context) -> Union[set[str], None]:
         if not self.relating_type:
@@ -1174,7 +1187,14 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
                 else:
                     connect_IfcFlowSegments = tool.Ifc.get_entity(profiles[0]["obj"]).is_a("IfcFlowSegment")
                     for profile1, profile2 in zip(profiles[:-1], profiles[1:]):
-                        DumbProfileJoiner().join_V(profile2["obj"], profile1["obj"])
+                        if connect_IfcFlowSegments and self.is_slight_turn(profile1, profile2):
+                            # lazy import to avoid circular import errors
+                            from bonsai.bim.module.model.mep import MEPGenerator
+
+                            MEPGenerator().setup_ports(profile1["obj"])
+                            MEPGenerator().setup_ports(profile2["obj"])
+                        else:
+                            DumbProfileJoiner().join_V(profile2["obj"], profile1["obj"])
                         if connect_IfcFlowSegments:
                             bpy.ops.bim.mep_connect_elements(
                                 obj1_guid=tool.Ifc.get_entity(profile1["obj"]).GlobalId,
@@ -1199,9 +1219,14 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
             self.handle_mouse_move(context, event)
             return {"PASS_THROUGH"}
 
-        self.handle_instructions(context)
+        if self.can_slope:
+            self.handle_instructions(context, self.slope_instructions, [self.get_slope_info()])
+        else:
+            self.handle_instructions(context)
 
         self.handle_mouse_move(context, event, should_round=True)
+
+        self.handle_slope_mode(context, event)
 
         self.choose_axis(event, z=True)
 
@@ -1233,6 +1258,8 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
 
     def _invoke(self, context, event):
         super().invoke(context, event)
+        if self.can_slope:
+            self.sync_sloped_point()
         ProductDecorator.install(context)
         self.tool_state.use_default_container = False
         self.tool_state.plane_method = None

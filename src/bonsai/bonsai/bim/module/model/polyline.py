@@ -497,3 +497,115 @@ class PolylineOperator:
 
         tool.Blender.update_viewport()
         context.window_manager.modal_handler_add(self)
+
+
+class SlopedPolylineOperator(PolylineOperator):
+    """Polyline operator that can keep every new leg at a constant slope, e.g. for gravity drainage."""
+
+    slope_instructions = {"Cycle Slope Mode": {"icons": True, "keys": ["EVENT_S"]}}
+
+    def __init__(self):
+        super().__init__()
+        self.can_slope = False
+
+    def enable_slope(self) -> None:
+        self.can_slope = True
+        self.input_options.append("SLOPE")
+        # The drop is only displayed, it cannot be typed.
+        self.input_ui.input_options = [*self.input_options, "DROP"]
+        self.update_slope()
+
+    def update_slope(self) -> None:
+        props = tool.Model.get_model_props()
+        slope = props.mep_slope / 100
+        self.tool_state.slope = {"FREE": None, "FLAT": 0.0, "UP": slope, "DOWN": -slope}[props.mep_slope_mode]
+
+    def set_slope(self, percentage: float) -> None:
+        """Set a signed slope. Negative slopes down in the drawing direction."""
+        props = tool.Model.get_model_props()
+        if percentage:
+            props.mep_slope = abs(percentage)
+            props.mep_slope_mode = "UP" if percentage > 0 else "DOWN"
+        else:
+            props.mep_slope_mode = "FLAT"
+        self.update_slope()
+
+    def refresh_slope(self, context: bpy.types.Context) -> None:
+        tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state)
+        self.sync_sloped_point()
+
+    def sync_sloped_point(self) -> None:
+        """Show the elevation that the slope gives to the mouse point in the viewport."""
+        tool.Polyline.calculate_slope(self.input_ui)
+        if self.tool_state.slope is not None and self.has_polyline_points():
+            tool.Model.get_polyline_props().snap_mouse_point[0].z = self.input_ui.get_number_value("Z")
+
+    def handle_slope_mode(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        if not self.can_slope or self.tool_state.is_input_on or event.value != "PRESS" or event.type != "S":
+            return
+        modes = ("FREE", "DOWN", "UP", "FLAT")
+        props = tool.Model.get_model_props()
+        props.mep_slope_mode = modes[(modes.index(props.mep_slope_mode) + 1) % len(modes)]
+        self.update_slope()
+        self.refresh_slope(context)
+        tool.Blender.update_viewport()
+
+    def get_slope_info(self) -> str:
+        props = tool.Model.get_model_props()
+        name = props.bl_rna.properties["mep_slope_mode"].enum_items[props.mep_slope_mode].name
+        return f"Slope: {name} {props.mep_slope:.2f}%" if self.tool_state.slope else f"Slope: {name}"
+
+    def handle_keyboard_input(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        # Slopes can also be typed as 1,5% or 1:100 or 1°
+        slope_characters = {":", ",", "%", "°"}
+        if self.input_type == "SLOPE":
+            self.number_options |= slope_characters
+        else:
+            self.number_options -= slope_characters
+        super().handle_keyboard_input(context, event)
+
+    def recalculate_inputs(self, context: bpy.types.Context) -> Union[bool, None]:
+        if not self.can_slope:
+            return super().recalculate_inputs(context)
+        if self.input_type == "SLOPE":
+            is_valid = True
+            if self.is_typing:
+                is_valid, percentage = tool.Polyline.validate_input(self.number_output, "SLOPE")
+                if is_valid:
+                    self.set_slope(float(percentage))
+                else:
+                    self.report({"WARNING"}, "The slope typed is not valid. Try -1.5, 1.5% or 1:100.")
+            self.refresh_slope(context)
+            tool.Blender.update_viewport()
+            return is_valid
+        is_z_locked = self.tool_state.slope is not None and self.has_polyline_points()
+        if self.input_type == "Z" and self.is_typing and is_z_locked:
+            self.report({"WARNING"}, "The elevation is set by the slope. Use the Free 3D slope mode to type it.")
+        result = super().recalculate_inputs(context)
+        tool.Polyline.calculate_slope(self.input_ui)
+        return result
+
+    def handle_mouse_move(
+        self, context: bpy.types.Context, event: bpy.types.Event, should_round: bool = False
+    ) -> Union[None, set[Literal["RUNNING_MODAL"]]]:
+        result = super().handle_mouse_move(context, event, should_round)
+        if self.can_slope and not self.tool_state.is_input_on:
+            self.sync_sloped_point()
+        return result
+
+    def handle_inserting_polyline(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        if self.is_closing_off_slope(event):
+            self.report({"WARNING"}, "Cannot close the polyline at this slope. Use the Free 3D slope mode instead.")
+            return
+        super().handle_inserting_polyline(context, event)
+
+    def is_closing_off_slope(self, event: bpy.types.Event) -> bool:
+        """A run cannot return to its first point if the slope has moved it to another elevation."""
+        if self.tool_state.slope is None or event.value != "PRESS" or event.type != "C":
+            return False
+        polyline_data = tool.Model.get_polyline_props().insertion_polyline
+        polyline_points = polyline_data[0].polyline_points if polyline_data else []
+        if len(polyline_points) < 3:
+            return False
+        first, last = (Vector((p.x, p.y, p.z)) for p in (polyline_points[0], polyline_points[-1]))
+        return not tool.Cad.is_x(tool.Polyline.get_sloped_point(first, last, self.tool_state.slope).z - first.z, 0)
