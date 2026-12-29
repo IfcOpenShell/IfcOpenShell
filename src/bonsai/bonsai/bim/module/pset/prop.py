@@ -245,6 +245,8 @@ def get_structural_load_combination_pset_names(
         psets = bonsai.bim.schema.ifc.psetqto.get_applicable(
             "IfcStructuralLoadGroup", "LOAD_COMBINATION", pset_only=True, schema=tool.Ifc.get_schema()
         )
+        # It applies to groups, and so to their subtypes, but is read only from the groups a combination groups.
+        psets = [pset for pset in psets if pset.Name != "BBIM_Imperfection"]
         psetnames[key] = blender_formatted_enum_from_psets(psets)
     return psetnames[key]
 

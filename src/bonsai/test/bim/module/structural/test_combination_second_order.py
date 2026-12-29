@@ -48,6 +48,7 @@ class TestStructuralLoadCombinationPsets(NewFile):
             if item
         ]
         assert "BBIM_SecondOrder" in names
+        assert "BBIM_Imperfection" not in names  # It does nothing there, only on a group the combination groups.
 
         psetqto = bonsai.bim.schema.ifc.psetqto
         on_groups = [p.Name for p in psetqto.get_applicable("IfcGroup", pset_only=True)]
