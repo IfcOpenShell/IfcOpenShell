@@ -91,6 +91,8 @@ def get_unit_symbol_for_measure(measure_class: str) -> str:
 def draw_boundary_condition_editable_ui(
     layout: bpy.types.UILayout, props: Union[BIMStructuralProperties, BIMObjectStructuralProperties]
 ) -> None:
+    if tool.Ifc.get().schema == "IFC2X3":
+        layout.label(text="A stiffness of -1 means rigid", icon="INFO")
     # Reimplement `draw_attributes` as we need to support multiple types for the same attribute.
     for attribute in props.boundary_condition_attributes:
         if attribute.data_type == "string":
@@ -119,6 +121,8 @@ def draw_boundary_condition_read_only_ui(layout: bpy.types.UILayout, boundary_co
             val_row.label(text="Unset (Unknown)")
         elif attribute["is_bool"]:
             val_row.label(text="", icon="CHECKBOX_HLT" if attribute["value"] else "CHECKBOX_DEHLT")
+        elif attribute["value"] == -1 and tool.Ifc.get().schema == "IFC2X3":
+            val_row.label(text="Rigid (-1)")
         else:
             val_row.label(text=str(attribute["value"]))
 
@@ -1034,8 +1038,7 @@ class BIM_PT_boundary_conditions(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not BoundaryConditionsData.is_loaded:
