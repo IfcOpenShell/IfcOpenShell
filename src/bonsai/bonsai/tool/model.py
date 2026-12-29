@@ -477,10 +477,10 @@ class Model(bonsai.core.tool.Model):
         profiles = profile.Profiles if profile.is_a("IfcCompositeProfileDef") else [profile]
         for profile in profiles:
             if profile.is_a("IfcArbitraryClosedProfileDef"):
-                cls.convert_curve_to_mesh(obj, position, profile.OuterCurve, x_angle=x_angle)
+                cls.convert_curve_to_mesh(obj, position, profile.OuterCurve)
                 if profile.is_a("IfcArbitraryProfileDefWithVoids"):
                     for inner_curve in profile.InnerCurves:
-                        cls.convert_curve_to_mesh(obj, position, inner_curve, x_angle=x_angle)
+                        cls.convert_curve_to_mesh(obj, position, inner_curve)
             elif profile.is_a() == "IfcRectangleProfileDef":
                 cls.import_rectangle(obj, position, profile)
             elif profile.is_a() == "IfcAnnotationFillArea":
@@ -490,6 +490,19 @@ class Model(bonsai.core.tool.Model):
 
         if not cls.vertices or not cls.edges:
             return None
+
+        if x_angle:
+            # Show the profile in plan. auto_detect_profiles does the reverse.
+            circle_verts = {i for circle in cls.circles for i in circle}
+            for i, vertex in enumerate(cls.vertices):
+                if i not in circle_verts:
+                    cls.vertices[i] = Vector((vertex[0], vertex[1] * cos(x_angle), vertex[2]))
+            for i1, i2 in cls.circles:
+                # Only move the circle, as it can't be shown as an ellipse.
+                mid_y = (cls.vertices[i1][1] + cls.vertices[i2][1]) / 2
+                offset = Vector((0.0, mid_y * (cos(x_angle) - 1), 0.0))
+                cls.vertices[i1] = cls.vertices[i1] + offset
+                cls.vertices[i2] = cls.vertices[i2] + offset
 
         mesh = bpy.data.meshes.new("Profile")
         mesh.from_pydata(cls.vertices, cls.edges, [])
@@ -603,7 +616,6 @@ class Model(bonsai.core.tool.Model):
         obj: Union[bpy.types.Object, None],  # Unused argument.
         position: Matrix,
         curve: ifcopenshell.entity_instance,
-        x_angle: Optional[float] = None,
     ) -> None:
         offset = len(cls.vertices)
 
@@ -629,8 +641,6 @@ class Model(bonsai.core.tool.Model):
         elif curve.is_a("IfcIndexedPolyCurve"):
             for local_point in curve.Points.CoordList:
                 global_point = position @ Vector(cls.convert_unit_to_si(local_point)).to_3d()
-                if x_angle:
-                    global_point = Vector((global_point[0], global_point[1] * cos(x_angle), global_point[2]))
                 cls.vertices.append(global_point)
             if curve.Segments:
                 for segment in curve.Segments:
@@ -2276,6 +2286,11 @@ class Model(bonsai.core.tool.Model):
             position = Matrix()
         position_i = position.inverted()
 
+        def to_profile(co: Vector) -> Vector:
+            if x_angle:  # The mesh shows the profile in plan, see import_profile.
+                co = Vector((co.x, co.y / cos(x_angle), co.z))
+            return ((position_i @ co) / unit_scale).to_2d()
+
         groups = {"IFCARCINDEX": [], "IFCCIRCLE": []}
         for i, group in enumerate(obj.vertex_groups):
             if "IFCARCINDEX" in group.name:
@@ -2371,9 +2386,8 @@ class Model(bonsai.core.tool.Model):
             if len(loop) == 1 and all([is_in_group(v, "IFCCIRCLE") for v in loop[0].verts]):
                 v1, v2 = loop[0].verts
                 mid = v1.co.lerp(v2.co, 0.5)
-                mid = ((position_i @ mid) / unit_scale).to_2d()
-                v1 = ((position_i @ v1.co) / unit_scale).to_2d()
-                radius = (mid - v1).length
+                radius = (mid - v1.co).length / unit_scale
+                mid = to_profile(mid)
                 curves.append(
                     tmp.createIfcCircle(tmp.createIfcAxis2Placement2D(tmp.createIfcCartesianPoint(list(mid))), radius)
                 )
@@ -2413,7 +2427,7 @@ class Model(bonsai.core.tool.Model):
 
                 if tmp.schema != "IFC2X3" and any([is_in_group(v, "IFCARCINDEX") for v in loop_verts]):
                     # We need to specify segments
-                    coord_list = [list(((position_i @ v.co) / unit_scale).to_2d()) for v in loop_verts]
+                    coord_list = [list(to_profile(v.co)) for v in loop_verts]
                     points = tmp.createIfcCartesianPointList2D(coord_list)
                     i = 0
                     segments = []
@@ -2438,17 +2452,12 @@ class Model(bonsai.core.tool.Model):
                         segments[-1][0] = last_segment_indices
                     curves.append(tmp.createIfcIndexedPolyCurve(points, segments))
                 elif tmp.schema == "IFC2X3":
-                    points = [
-                        tmp.createIfcCartesianPoint(list(((position_i @ v.co) / unit_scale).to_2d()))
-                        for v in loop_verts
-                    ]
+                    points = [tmp.createIfcCartesianPoint(list(to_profile(v.co))) for v in loop_verts]
                     if is_closed:
                         points.append(points[0])
                     curves.append(tmp.createIfcPolyline(points))
                 else:  # Pure straight polyline, no segments required
-                    coord_list = [list(((position_i @ v.co) / unit_scale).to_2d()) for v in loop_verts]
-                    if x_angle:
-                        coord_list = [(c[0], c[1] / cos(x_angle)) for c in coord_list]
+                    coord_list = [list(to_profile(v.co)) for v in loop_verts]
                     if is_closed:
                         coord_list.append(coord_list[0])
                     points = tmp.createIfcCartesianPointList2D(coord_list)
