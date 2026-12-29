@@ -671,6 +671,16 @@ class TestGetLoadUnitSymbol(NewFile):
         assert get_load_unit_symbol("IfcStructuralSurfaceMember") == "kN/m2"
 
 
+class TestForceInputsStartFromZero:
+    # Blender fills a dialog with the last values entered unless its properties are SKIP_SAVE: the next load would
+    # repeat the last one unnoticed. bpy.ops calls in tests store no last values, so the flags are tested.
+    @pytest.mark.parametrize("dialog", ["apply_structural_load", "edit_structural_load_values"])
+    def test_force_inputs_are_not_remembered(self, dialog):
+        properties = getattr(bpy.ops.bim, dialog).get_rna_type().properties
+        names = ("axes", "projected", "x", "y", "z", "moment_x", "moment_y", "moment_z", "load_name")
+        assert [n for n in names if not properties[n].is_skip_save] == []
+
+
 class TestApplyStructuralLoadAxes(NewFile):
     def make_item(self, ifc_class, z_down=False):
         ifc = ifcopenshell.file(schema="IFC4")

@@ -1383,7 +1383,8 @@ def clear_load_preview(context: bpy.types.Context) -> None:
 
 
 class StructuralForceInput:
-    """Force inputs shared by the Apply Load and Edit Load dialogs."""
+    """Force inputs shared by the Apply Load and Edit Load dialogs. Each dialog starts from zero, or from the load
+    being edited, never from the last values entered: those would apply the last load again unnoticed."""
 
     load_category: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     preview_load: bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})
@@ -1400,6 +1401,7 @@ class StructuralForceInput:
             ),
         ],
         update=update_force_inputs,
+        options={"SKIP_SAVE"},
     )
     projected: bpy.props.BoolProperty(
         name="Per Projected Length",
@@ -1407,14 +1409,15 @@ class StructuralForceInput:
         "rafter or a pitched roof is given per horizontal length or plan area, instead of per true length or area "
         "of the member. Global axes only",
         update=update_force_inputs,
+        options={"SKIP_SAVE"},
     )
-    x: bpy.props.FloatProperty(name="X", update=update_force_inputs)
-    y: bpy.props.FloatProperty(name="Y", update=update_force_inputs)
-    z: bpy.props.FloatProperty(name="Z", update=update_force_inputs)
-    moment_x: bpy.props.FloatProperty(name="Moment X", update=update_force_inputs)
-    moment_y: bpy.props.FloatProperty(name="Moment Y", update=update_force_inputs)
-    moment_z: bpy.props.FloatProperty(name="Moment Z", update=update_force_inputs)
-    load_name: bpy.props.StringProperty(name="Load Name")
+    x: bpy.props.FloatProperty(name="X", update=update_force_inputs, options={"SKIP_SAVE"})
+    y: bpy.props.FloatProperty(name="Y", update=update_force_inputs, options={"SKIP_SAVE"})
+    z: bpy.props.FloatProperty(name="Z", update=update_force_inputs, options={"SKIP_SAVE"})
+    moment_x: bpy.props.FloatProperty(name="Moment X", update=update_force_inputs, options={"SKIP_SAVE"})
+    moment_y: bpy.props.FloatProperty(name="Moment Y", update=update_force_inputs, options={"SKIP_SAVE"})
+    moment_z: bpy.props.FloatProperty(name="Moment Z", update=update_force_inputs, options={"SKIP_SAVE"})
+    load_name: bpy.props.StringProperty(name="Load Name", options={"SKIP_SAVE"})
 
     def get_components(self) -> tuple[float, float, float]:
         return get_force_components(self)
