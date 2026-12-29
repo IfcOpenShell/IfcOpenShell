@@ -685,8 +685,7 @@ class BIM_PT_structural_load_cases(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not StructuralLoadCasesData.is_loaded:
@@ -823,8 +822,7 @@ class BIM_PT_structural_load_combinations(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not StructuralLoadCombinationsData.is_loaded:
@@ -926,8 +924,7 @@ class BIM_PT_show_structural_activities(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         self.props = tool.Structural.get_structural_props()
@@ -964,8 +961,7 @@ class BIM_PT_structural_loads(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not StructuralLoadsData.is_loaded:
