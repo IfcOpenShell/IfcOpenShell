@@ -30,6 +30,7 @@ from bonsai.bim.module.system.data import (
     ActiveObjectZonesData,
     ObjectSystemData,
     PortData,
+    SlopeData,
     SystemData,
     ZonesData,
 )
@@ -258,6 +259,41 @@ class BIM_PT_ports(Panel):
                 blank8 = cols[8].column(align=True)
                 blank8.scale_x = 0.1
                 blank8.label(text="", icon="BLANK1")
+
+
+class BIM_PT_mep_slope(Panel):
+    bl_label = "Slope"
+    bl_idname = "BIM_PT_mep_slope"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "object"
+    bl_order = 1
+    bl_parent_id = "BIM_PT_tab_services"
+
+    @classmethod
+    def poll(cls, context):
+        if not (obj := context.active_object) or not (element := tool.Ifc.get_entity(obj)):
+            return False
+        return tool.System.has_editable_slope(element)
+
+    def draw(self, context):
+        if not SlopeData.is_loaded:
+            SlopeData.load()
+
+        assert self.layout
+        row = self.layout.row(align=True)
+        row.label(text="Slope")
+        row.label(text=SlopeData.data["slope"])
+        row.operator("bim.edit_mep_slope", icon="GREASEPENCIL", text="")
+        for label, key in (
+            ("Start Elevation", "start_elevation"),
+            ("End Elevation", "end_elevation"),
+            ("Rise", "rise"),
+        ):
+            row = self.layout.row(align=True)
+            row.label(text=label)
+            row.label(text=SlopeData.data[key])
 
 
 class BIM_PT_port(Panel):

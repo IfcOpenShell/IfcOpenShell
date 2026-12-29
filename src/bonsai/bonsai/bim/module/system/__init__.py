@@ -58,6 +58,7 @@ classes = (
     ui.BIM_PT_zones,
     ui.BIM_PT_active_object_zones,
     ui.BIM_PT_ports,
+    ui.BIM_PT_mep_slope,
     ui.BIM_PT_port,
     ui.BIM_PT_flow_controls,
     ui.BIM_UL_systems,
