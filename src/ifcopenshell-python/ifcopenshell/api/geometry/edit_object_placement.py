@@ -17,22 +17,21 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import numpy as np
-import numpy.typing as npt
 
 import ifcopenshell.api.owner
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
-from ifcopenshell.util.shape_builder import ShapeBuilder
+from ifcopenshell.util.placement import MatrixType
+from ifcopenshell.util.shape_builder import ShapeBuilder, VectorArray
 
-NPArrayOfFloats = npt.NDArray[np.float64]
-ChildPlacement = tuple[ifcopenshell.entity_instance, NPArrayOfFloats]
+ChildPlacement = tuple[ifcopenshell.entity_instance, MatrixType]
 
 
 def edit_object_placement(
     file: ifcopenshell.file,
     product: ifcopenshell.entity_instance,
-    matrix: NPArrayOfFloats | None = None,
+    matrix: MatrixType | None = None,
     is_si: bool = True,
     should_transform_children: bool = False,
 ) -> ifcopenshell.entity_instance:
@@ -71,7 +70,7 @@ class Usecase:
     def execute(
         self,
         product: ifcopenshell.entity_instance,
-        matrix: NPArrayOfFloats,
+        matrix: MatrixType,
         is_si: bool,
         should_transform_children: bool,
     ) -> ifcopenshell.entity_instance | None:
@@ -115,7 +114,7 @@ class Usecase:
 
         return new_placement
 
-    def convert_matrix_to_si(self, matrix: NPArrayOfFloats) -> None:
+    def convert_matrix_to_si(self, matrix: MatrixType) -> None:
         matrix[:3, 3] *= self.unit_scale
 
     def get_placement_rel_to(self, product: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
@@ -170,7 +169,7 @@ class Usecase:
 
     def get_relative_placement(
         self,
-        matrix: NPArrayOfFloats,
+        matrix: MatrixType,
         placement_rel_to: ifcopenshell.entity_instance | None,
     ) -> ifcopenshell.entity_instance:
         if placement_rel_to:
@@ -188,8 +187,8 @@ class Usecase:
             relative_placement_matrix[:, 0][0:3],
         )
 
-    def convert_si_to_unit(self, co: NPArrayOfFloats) -> NPArrayOfFloats:
+    def convert_si_to_unit(self, co: VectorArray) -> VectorArray:
         return co / self.unit_scale
 
-    def convert_unit_to_si(self, co: NPArrayOfFloats) -> NPArrayOfFloats:
+    def convert_unit_to_si(self, co: VectorArray) -> VectorArray:
         return co * self.unit_scale

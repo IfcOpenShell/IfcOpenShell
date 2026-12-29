@@ -17,6 +17,8 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 
+import datetime
+
 import ifcopenshell.api
 import ifcopenshell.util.constraint
 import ifcopenshell.util.date
@@ -44,11 +46,11 @@ def calculate_resource_usage(file: ifcopenshell.file, resource: ifcopenshell.ent
     else:
         hours_per_day = 24
 
-    task_duration = ifcopenshell.util.date.ifc2datetime(task.TaskTime.ScheduleDuration)
+    task_duration: datetime.timedelta = ifcopenshell.util.date.ifc2datetime(task.TaskTime.ScheduleDuration)
     seconds = task_duration.days * hours_per_day * 60 * 60
     seconds += task_duration.seconds
 
-    person_hours = ifcopenshell.util.date.ifc2datetime(resource.Usage.ScheduleWork)
+    person_hours: datetime.timedelta = ifcopenshell.util.date.ifc2datetime(resource.Usage.ScheduleWork)
 
     required_resources = person_hours.total_seconds() / seconds
     resource.Usage.ScheduleUsage = float(required_resources)

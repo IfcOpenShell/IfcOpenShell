@@ -400,7 +400,7 @@ def get_prioritised_contexts(ifc_file: ifcopenshell.file) -> list[ifcopenshell.e
         "NOTDEFINED",
     ]
 
-    def sort_context(context):
+    def sort_context(context: ifcopenshell.entity_instance) -> tuple[float, ...]:
         priority = []
 
         if context.ContextType in type_priority:
@@ -482,7 +482,9 @@ def get_material_style(
                             return style
 
 
-def get_reference_line(wall: ifcopenshell.entity_instance, fallback_length: float = 1.0) -> list[npt.NDArray]:
+def get_reference_line(
+    wall: ifcopenshell.entity_instance, fallback_length: float = 1.0
+) -> list[np.ndarray[tuple[int], np.dtype[np.float64]]]:
     """Fetch the reference axis that goes in the +X direction
 
     A base line will then be offset from this reference line based on the
@@ -498,6 +500,7 @@ def get_reference_line(wall: ifcopenshell.entity_instance, fallback_length: floa
     """
     if axis := ifcopenshell.util.representation.get_representation(wall, "Plan", "Axis", "GRAPH_VIEW"):
         for item in ifcopenshell.util.representation.resolve_representation(axis).Items:
+            points: Sequence[Sequence[float]]
             if item.is_a("IfcPolyline"):
                 points = [p[0] for p in item.Points]
             elif item.is_a("IfcIndexedPolyCurve"):

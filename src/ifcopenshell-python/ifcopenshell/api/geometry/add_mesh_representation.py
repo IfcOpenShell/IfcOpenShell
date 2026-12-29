@@ -19,7 +19,6 @@
 from typing import Optional, TypeVar
 
 import numpy as np
-import numpy.typing as npt
 
 import ifcopenshell.util.unit
 from ifcopenshell.util.shape_builder import SequenceOfVectors, ShapeBuilder, VectorType
@@ -87,13 +86,13 @@ def add_mesh_representation(
 class Usecase:
     file: ifcopenshell.file
 
-    vertices: npt.NDArray[np.float64]
-    """In project units."""
+    vertices: np.ndarray[tuple[int, int, int], np.dtype[np.float64]]
+    """In project units: the vertices of each mesh."""
 
     def execute(
         self,
         context: ifcopenshell.entity_instance,
-        vertices: npt.NDArray[np.float64],
+        vertices: np.ndarray[tuple[int, int, int], np.dtype[np.float64]],
         faces: list[list[list[int]]],
         force_faceted_brep: bool,
     ) -> ifcopenshell.entity_instance:

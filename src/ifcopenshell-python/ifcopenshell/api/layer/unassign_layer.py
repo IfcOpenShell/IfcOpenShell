@@ -64,10 +64,10 @@ def unassign_layer(
     items_set = set(items)
     if not items_set.issubset(assigned_items):
         return
-    assigned_items = list(assigned_items - items_set)
+    remaining_items = list(assigned_items - items_set)
 
     # keep IFC valid in case if there are no items left
-    if assigned_items:
-        layer.AssignedItems = assigned_items
+    if remaining_items:
+        layer.AssignedItems = remaining_items
     else:
         file.remove(layer)

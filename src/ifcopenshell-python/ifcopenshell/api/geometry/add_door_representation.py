@@ -27,7 +27,7 @@ import numpy as np
 import ifcopenshell.api.geometry
 import ifcopenshell.util.unit
 from ifcopenshell.api.geometry.add_window_representation import create_ifc_window
-from ifcopenshell.util.shape_builder import ShapeBuilder, V
+from ifcopenshell.util.shape_builder import MatrixArray, ShapeBuilder, V, VectorArray
 from ifcopenshell.util.unit import mm_to_m as mm
 
 DOOR_TYPE = Literal[
@@ -45,7 +45,7 @@ SUPPORTED_DOOR_TYPES = get_args(DOOR_TYPE)
 
 
 def create_ifc_door_lining(
-    builder: ShapeBuilder, size: np.ndarray, thickness: list[float] | float, position: np.ndarray | None = None
+    builder: ShapeBuilder, size: VectorArray, thickness: list[float] | float, position: VectorArray | None = None
 ) -> ifcopenshell.entity_instance:
     """`thickness` of the profile is defined as list in the following order: `(SIDE, TOP)`
 
@@ -58,7 +58,7 @@ def create_ifc_door_lining(
 
     th_side, th_up = thickness
 
-    points = V(
+    points: MatrixArray = V(
         [
             (0.0, 0.0, 0.0),
             (0.0, 0.0, size[np_Z]),
@@ -82,7 +82,7 @@ def create_ifc_door_lining(
 
 
 def create_ifc_box(
-    builder: ShapeBuilder, size: np.ndarray, position: np.ndarray | None = None
+    builder: ShapeBuilder, size: VectorArray, position: VectorArray | None = None
 ) -> ifcopenshell.entity_instance:
     np_Z, np_XY = 2, slice(2)
     rect = builder.rectangle(size[np_XY])
@@ -436,8 +436,8 @@ class Usecase:
 
             # TODO: make second swing lines dashed
             def create_ifc_door_panel_2d(
-                panel_size: np.ndarray,
-                panel_position: np.ndarray,
+                panel_size: VectorArray,
+                panel_position: VectorArray,
                 door_swing_type: Literal["LEFT", "RIGHT"],
                 sliding: bool = False,
             ) -> list[ifcopenshell.entity_instance]:
@@ -479,7 +479,7 @@ class Usecase:
                 return door_items
 
             def create_ifc_door_sliding_panel_2d(
-                panel_size: np.ndarray, panel_position: np.ndarray, door_swing_type: Literal["LEFT", "RIGHT"]
+                panel_size: VectorArray, panel_position: VectorArray, door_swing_type: Literal["LEFT", "RIGHT"]
             ) -> list[ifcopenshell.entity_instance]:
                 door = builder.rectangle(panel_size, position=panel_position - (panel_size[np_X] * 0.5, 0))
 
@@ -557,7 +557,7 @@ class Usecase:
             casing_items.append(inner_casing)
 
         def create_ifc_door_panel(
-            panel_size: np.ndarray, panel_position: np.ndarray, door_swing_type: Literal["LEFT", "RIGHT"]
+            panel_size: VectorArray, panel_position: VectorArray, door_swing_type: Literal["LEFT", "RIGHT"]
         ) -> list[ifcopenshell.entity_instance]:
             door_items: list[ifcopenshell.entity_instance] = []
             # add door panel
@@ -674,7 +674,7 @@ class Usecase:
     @overload
     def convert_si_to_unit(self, value: float) -> float: ...
     @overload
-    def convert_si_to_unit(self, value: np.ndarray) -> np.ndarray: ...
+    def convert_si_to_unit(self, value: VectorArray) -> VectorArray: ...
     def convert_si_to_unit(self, value: float | np.ndarray) -> float | np.ndarray:
         si_conversion = 1 / self.unit_scale
         return value * si_conversion

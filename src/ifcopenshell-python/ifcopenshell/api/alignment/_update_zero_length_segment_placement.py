@@ -18,15 +18,14 @@
 
 import math
 
-import numpy as np
-
 import ifcopenshell
 import ifcopenshell.api.alignment
 import ifcopenshell.util.unit
 from ifcopenshell import entity_instance
+from ifcopenshell.util.shape_builder import MatrixArray
 
 
-def _cant_cross_slope(placement: np.array) -> tuple[float, float]:
+def _cant_cross_slope(placement: MatrixArray) -> tuple[float, float]:
     """The cosine and sine of the cross slope angle of a cant frame: the angle of its Axis from the horizontal
     to the left (0, 1, 0), in the section normal to its RefDirection (cos θ, 0, sin θ)."""
     Rdx, Rdz = float(placement[0, 0]), float(placement[2, 0])
@@ -37,7 +36,7 @@ def _cant_cross_slope(placement: np.array) -> tuple[float, float]:
 
 
 def _update_zero_length_segment_placement(
-    file: ifcopenshell.file, zero_length_segment: entity_instance, placement: np.array
+    file: ifcopenshell.file, zero_length_segment: entity_instance, placement: MatrixArray
 ) -> None:
     """
     Updates the placement of a zero length segment (i.e. a segment with identical start and end point) based on a 4x4 placement matrix.

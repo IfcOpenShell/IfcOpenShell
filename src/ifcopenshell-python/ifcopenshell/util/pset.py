@@ -142,7 +142,7 @@ class PsetQto:
                 continue
             # Uncomment if usage found
             # applicable_perf_history = match.group(2) or match.group(4)
-            matched_type = match.group(3)
+            matched_type: Optional[str] = match.group(3)
             if matched_type and not predefined_type:
                 continue
             # Case insensitive to handle things like material categories

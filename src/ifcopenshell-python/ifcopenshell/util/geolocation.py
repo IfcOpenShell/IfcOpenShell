@@ -17,7 +17,6 @@
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, NamedTuple, Optional, Union
 
 import numpy as np
@@ -67,28 +66,17 @@ def dd2dms(dd: float, use_us: bool = False) -> Union[tuple[int, int, int, int], 
         3 values: integer number of degrees, integer number of minutes, and a float number for seconds
     :note: the tuple follows the format of IfcCompoundPlaneAngleMeasure. Namely all of its components are either positive or negative.
     """
-    dd_decimal = Decimal(str(dd))
-
-    degrees = int(dd_decimal)
-    degrees_decimal = Decimal(degrees)
-
-    fractional_part = dd_decimal - degrees_decimal
-
-    minutes_decimal = fractional_part * Decimal(60)
-    minutes = int(minutes_decimal)
-    minutes_decimal_int = Decimal(minutes)
-
-    seconds_decimal = (minutes_decimal - minutes_decimal_int) * Decimal(60)
-
+    # Whole nanoseconds of arc: integer steps give the exact minutes and seconds that steps on floats can miss
+    # (0.35 * 60 is 20.999...). The angle fits in a float without loss (180 degrees is 6.5e14 ns).
+    sign = -1 if dd < 0 else 1
+    nanoseconds = round(abs(dd) * 3_600_000_000_000)
+    degrees, nanoseconds = divmod(nanoseconds, 3_600_000_000_000)
+    minutes, nanoseconds = divmod(nanoseconds, 60_000_000_000)
     if use_us:
-        seconds = int(seconds_decimal)
-        seconds_decimal_int = Decimal(seconds)
-        microseconds_decimal = (seconds_decimal - seconds_decimal_int) * Decimal(1000000)
-        microseconds = int(microseconds_decimal.quantize(Decimal(1), rounding=ROUND_HALF_UP))
-        return (degrees, minutes, seconds, microseconds)
-    else:
-        seconds_float = float(seconds_decimal)
-        return (degrees, minutes, seconds_float)
+        seconds, nanoseconds = divmod(nanoseconds, 1_000_000_000)
+        microseconds = (nanoseconds + 500) // 1000  # Half up, away from zero.
+        return (sign * degrees, sign * minutes, sign * seconds, sign * microseconds)
+    return (sign * degrees, sign * minutes, sign * nanoseconds / 1_000_000_000)
 
 
 def xyz2enh(
@@ -224,21 +212,21 @@ def get_helmert_transformation_parameters(ifc_file: ifcopenshell.file) -> Option
     """
     if ifc_file.schema == "IFC2X3":
         project = ifc_file.by_type("IfcProject")[0]
-        conversion = ifcopenshell.util.element.get_pset(project, "ePSet_MapConversion")
-        if not conversion:
+        pset = ifcopenshell.util.element.get_pset(project, "ePSet_MapConversion")
+        if not pset:
             return
-        e = conversion.get("Eastings", None) or 0
-        n = conversion.get("Northings", None) or 0
-        h = conversion.get("OrthogonalHeight", None) or 0
-        xaa = conversion.get("XAxisAbscissa", None) or 0
-        xao = conversion.get("XAxisOrdinate", None) or 0
-        scale = conversion.get("Scale", None) or 1
+        e = float(pset.get("Eastings", None) or 0)
+        n = float(pset.get("Northings", None) or 0)
+        h = float(pset.get("OrthogonalHeight", None) or 0)
+        xaa = float(pset.get("XAxisAbscissa", None) or 0)
+        xao = float(pset.get("XAxisOrdinate", None) or 0)
+        scale = float(pset.get("Scale", None) or 1)
         factor_x = factor_y = factor_z = 1
     else:
-        conversion = ifc_file.by_type("IfcCoordinateOperation")
-        if not conversion:
+        operations = ifc_file.by_type("IfcCoordinateOperation")
+        if not operations:
             return
-        conversion = conversion[0]
+        conversion = operations[0]
 
         if conversion.is_a("IfcMapConversion"):
             e = conversion.Eastings or 0
