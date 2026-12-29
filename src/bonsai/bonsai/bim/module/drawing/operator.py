@@ -594,14 +594,17 @@ class CreateDrawing(bpy.types.Operator):
 
             assert (space := tool.Blender.get_view3d_space())
             previous_shading = space.shading.type
+            previous_cursor = space.overlay.show_cursor
             previous_format = context.scene.render.image_settings.file_format
             space.shading.type = "RENDERED"
+            space.overlay.show_cursor = False
             context.scene.render.image_settings.file_format = "PNG"
 
             with tool.Blender.bonsai_crash_txt("render.opengl"):
                 bpy.ops.render.opengl(write_still=True)
 
             space.shading.type = previous_shading
+            space.overlay.show_cursor = previous_cursor
             context.scene.render.image_settings.file_format = previous_format
 
             for name, value in previous_visibility.items():
