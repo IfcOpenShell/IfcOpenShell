@@ -237,13 +237,6 @@ def spatial():
 
 
 @pytest.fixture
-def structural():
-    prophet = Prophecy(bonsai.core.tool.Structural)
-    yield prophet
-    prophet.verify()
-
-
-@pytest.fixture
 def style():
     prophet = Prophecy(bonsai.core.tool.Style)
     yield prophet

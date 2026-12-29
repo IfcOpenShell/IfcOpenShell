@@ -125,9 +125,7 @@ class IfcExporter:
             return self.sync_grid_axis_object_placement(obj, element)
         if not hasattr(element, "ObjectPlacement"):
             return
-        bonsai.core.geometry.edit_object_placement(
-            tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural
-        )
+        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
         return element
 
     def sync_grid_axis_object_placement(self, obj: bpy.types.Object, element: ifcopenshell.entity_instance) -> None:

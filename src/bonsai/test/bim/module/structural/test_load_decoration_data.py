@@ -45,7 +45,6 @@ from bonsai.bim.module.structural.load_decoration_data import (
     ShaderInfo,
     box_crosses_segments,
     get_connection_eccentricities,
-    sync_element_connection_eccentricities,
 )
 from bonsai.bim.module.structural.shader import ARROW_HEAD_FLARE
 from test.bim.bootstrap import NewFile, NewIfc
@@ -989,7 +988,7 @@ class TestConnectionEccentricities(NewIfc):
         # Move beam end directly onto the connection vertex
         v1.VertexGeometry.Coordinates = (4.25, 0.0, 0.0)
         reports: list[tuple[set[str], str]] = []
-        sync_element_connection_eccentricities(ifc, member, report=lambda lvl, msg: reports.append((lvl, msg)))
+        tool.Structural.sync_connection_eccentricities(member, report=lambda lvl, msg: reports.append((lvl, msg)))
 
         assert not ifc.by_type("IfcRelConnectsWithEccentricity")
         assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
@@ -1017,31 +1016,39 @@ class TestConnectionEccentricities(NewIfc):
         # Strip the member's representation to trigger a non-coincident ValueError
         member.Representation = None
         reports: list[tuple[set[str], str]] = []
-        sync_element_connection_eccentricities(ifc, member, report=lambda lvl, msg: reports.append((lvl, msg)))
+        tool.Structural.sync_connection_eccentricities(member, report=lambda lvl, msg: reports.append((lvl, msg)))
 
         assert len(ifc.by_type("IfcRelConnectsWithEccentricity")) == 1
         assert len(reports) == 1 and reports[0][0] == {"WARNING"}
 
-    def test_moving_member_or_connection_placement_updates_eccentricity(self):
-        import bonsai.core.geometry as core_geometry
-
+    def test_edit_meshlike_item_updates_member_and_connection_eccentricity(self):
         ifc = tool.Ifc.get()
+        context = ifcopenshell.api.context.add_context(ifc, context_type="Model")
+        ref = ifcopenshell.api.context.add_context(
+            ifc, context_type="Model", context_identifier="Reference", target_view="GRAPH_VIEW", parent=context
+        )
         member = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralCurveMember")
         v0 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)))
-        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.0, 0.0, 0.0)))
+        v1 = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((2.0, 0.0, 0.0)))
         edge = ifc.createIfcEdge(v0, v1)
-        m_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Edge", [edge])
+        m_rep = ifc.createIfcTopologyRepresentation(ref, "Reference", "Edge", [edge])
         member.Representation = ifc.createIfcProductDefinitionShape(None, None, [m_rep])
 
         connection = ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcStructuralPointConnection")
-        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((4.25, 0.0, 0.0)))
-        c_rep = ifc.createIfcTopologyRepresentation(None, "Reference", "Vertex", [cv])
+        cv = ifc.createIfcVertexPoint(ifc.createIfcCartesianPoint((2.3, 0.0, 0.0)))
+        c_rep = ifc.createIfcTopologyRepresentation(ref, "Reference", "Vertex", [cv])
         connection.Representation = ifc.createIfcProductDefinitionShape(None, None, [c_rep])
 
-        mesh = bpy.data.meshes.new("Beam")
-        mesh.from_pydata([(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)], [(0, 1)], [])
-        mobj = bpy.data.objects.new("Beam", mesh)
-        cobj = bpy.data.objects.new("Joint", None)
+        m_mesh = bpy.data.meshes.new("Beam")
+        m_mesh.from_pydata([(0.0, 0.0, 0.0), (2.0, 0.0, 0.0)], [(0, 1)], [])
+        tool.Geometry.link(m_rep, m_mesh)
+        mobj = bpy.data.objects.new("Beam", m_mesh)
+
+        c_mesh = bpy.data.meshes.new("Joint")
+        c_mesh.from_pydata([(2.3, 0.0, 0.0)], [], [])
+        tool.Geometry.link(c_rep, c_mesh)
+        cobj = bpy.data.objects.new("Joint", c_mesh)
+
         bpy.context.scene.collection.objects.link(mobj)
         bpy.context.scene.collection.objects.link(cobj)
         bpy.context.view_layer.update()
@@ -1052,55 +1059,41 @@ class TestConnectionEccentricities(NewIfc):
             ifc, relating_structural_member=member, related_structural_connection=connection
         )
         rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
-        assert round(rel.ConnectionConstraint.EccentricityInX, 4) == -0.25
+        assert round(rel.ConnectionConstraint.EccentricityInX, 4) == -0.3
 
-        # Move the point connection object by +0.5 m in X
-        cobj.location = (0.5, 0.0, 0.0)
-        bpy.context.view_layer.update()
-        reports: list[tuple[set[str], str]] = []
-        core_geometry.edit_object_placement(
-            tool.Ifc,
-            tool.Geometry,
-            tool.Surveyor,
-            obj=cobj,
-            structural=tool.Structural,
-            report=lambda lvl, msg: reports.append((lvl, msg)),
-        )
+        # Edit the member's IfcEdge representation item (shorten from 2.0 m to 1.5 m)
+        edge_mesh = bpy.data.meshes.new("EdgeItem")
+        edge_mesh.from_pydata([(0.0, 0.0, 0.0), (1.5, 0.0, 0.0)], [(0, 1)], [])
+        edge_obj = bpy.data.objects.new("EdgeItem", edge_mesh)
+        bpy.context.scene.collection.objects.link(edge_obj)
+        tool.Ifc.link(edge, edge_mesh)
+        tool.Geometry.get_geometry_props().representation_obj = mobj
+
+        tool.Geometry.edit_meshlike_item(edge_obj)
         updated = ifc.by_type("IfcRelConnectsWithEccentricity")
         assert len(updated) == 1
-        assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -0.75
-        assert reports == []
+        assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -0.8
+        arms = get_connection_eccentricities()
+        assert len(arms) == 1
+        assert tuple(round(float(v), 4) for v in arms[0]["start"]) == (1.5, 0.0, 0.0)
+        assert tuple(round(float(v), 4) for v in arms[0]["end"]) == (2.3, 0.0, 0.0)
 
-        # Move the member object by +0.25 m in X
-        mobj.location = (0.25, 0.0, 0.0)
-        bpy.context.view_layer.update()
-        core_geometry.edit_object_placement(
-            tool.Ifc,
-            tool.Geometry,
-            tool.Surveyor,
-            obj=mobj,
-            structural=tool.Structural,
-            report=lambda lvl, msg: reports.append((lvl, msg)),
-        )
+        # Edit the connection's IfcVertex representation item (move from 2.3 m to 2.6 m)
+        vert_mesh = bpy.data.meshes.new("VertItem")
+        vert_mesh.from_pydata([(2.6, 0.0, 0.0)], [], [])
+        vert_obj = bpy.data.objects.new("VertItem", vert_mesh)
+        bpy.context.scene.collection.objects.link(vert_obj)
+        tool.Ifc.link(cv, vert_mesh)
+        tool.Geometry.get_geometry_props().representation_obj = cobj
+
+        tool.Geometry.edit_meshlike_item(vert_obj)
         updated = ifc.by_type("IfcRelConnectsWithEccentricity")
         assert len(updated) == 1
-        assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -0.5
-        assert reports == []
-
-        # Move the member object onto the connection vertex -> downgrades and reports INFO
-        mobj.location = (0.75, 0.0, 0.0)
-        bpy.context.view_layer.update()
-        core_geometry.edit_object_placement(
-            tool.Ifc,
-            tool.Geometry,
-            tool.Surveyor,
-            obj=mobj,
-            structural=tool.Structural,
-            report=lambda lvl, msg: reports.append((lvl, msg)),
-        )
-        assert not ifc.by_type("IfcRelConnectsWithEccentricity")
-        assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
-        assert len(reports) == 1 and reports[0][0] == {"INFO"}
+        assert round(updated[0].ConnectionConstraint.EccentricityInX, 4) == -1.1
+        arms = get_connection_eccentricities()
+        assert len(arms) == 1
+        assert tuple(round(float(v), 4) for v in arms[0]["start"]) == (1.5, 0.0, 0.0)
+        assert tuple(round(float(v), 4) for v in arms[0]["end"]) == (2.6, 0.0, 0.0)
 
     def test_eccentricity_decorator_rebuilt_only_when_ifc_changes(self):
         with mock.patch.object(decorator_module, "sync_eccentricity_decorator") as sync_mock:

@@ -80,9 +80,7 @@ class EditObjectPlacement(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         objs = [bpy.data.objects.get(self.obj)] if self.obj else context.selected_objects
         for obj in objs:
-            core.edit_object_placement(
-                tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural, report=self.report
-            )
+            core.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
 
 
 class OverrideMeshSeparate(bpy.types.Operator, tool.Ifc.Operator):
@@ -270,9 +268,7 @@ class OverrideOriginSet(bpy.types.Operator, tool.Ifc.Operator):
             if not element:
                 continue
             if tool.Ifc.is_moved(obj):
-                core.edit_object_placement(
-                    tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural, report=self.report
-                )
+                core.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
             representation = tool.Geometry.get_active_representation(obj)
             if not representation:
                 continue
@@ -606,9 +602,7 @@ class UpdateRepresentation(bpy.types.Operator, tool.Ifc.Operator):
             return
 
         if tool.Ifc.is_moved(obj) or tool.Geometry.is_scaled(obj):
-            core.edit_object_placement(
-                tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj, structural=tool.Structural, report=self.report
-            )
+            core.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
 
         old_representation = tool.Geometry.get_active_representation(obj)
         assert old_representation
@@ -2017,7 +2011,7 @@ class OverrideJoin(bpy.types.Operator, tool.Ifc.Operator):
                     selected_obj.select_set(False)
 
             bpy.ops.object.join()
-            new_item = tool.Geometry.edit_meshlike_item(self.target)
+            new_item = tool.Geometry.edit_meshlike_item(self.target, report=self.report)
             for joined_obj in joined_ifc_item_objs:
                 tool.Geometry.delete_ifc_item(joined_obj)
 
@@ -2587,7 +2581,7 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
                 item.is_a("IfcVertex") or item.is_a("IfcEdge") or obj.data.polygons
             ):
                 try:
-                    tool.Geometry.edit_meshlike_item(obj)
+                    tool.Geometry.edit_meshlike_item(obj, report=self.report)
                 except ValueError as e:
                     # A face that is no longer one planar face, for example
                     error = str(e)
@@ -2937,7 +2931,7 @@ class DirectProfileEdit(bpy.types.Operator, tool.Ifc.Operator):
                 if tool.Geometry.is_geometric_data(obj.data) and (
                     item.is_a("IfcVertex") or item.is_a("IfcEdge") or obj.data.polygons
                 ):
-                    tool.Geometry.edit_meshlike_item(obj)
+                    tool.Geometry.edit_meshlike_item(obj, report=self.report)
                 else:
                     tool.Geometry.import_item(obj)
                 tool.Root.reload_item_decorator()

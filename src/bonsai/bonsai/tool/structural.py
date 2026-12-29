@@ -771,9 +771,44 @@ class Structural(bonsai.core.tool.Structural):
     @classmethod
     def sync_connection_eccentricities(
         cls,
-        element: ifcopenshell.entity_instance,
+        element: ifcopenshell.entity_instance | None,
         report: Optional[Callable[[set[str], str], None]] = None,
     ) -> None:
-        from bonsai.bim.module.structural.load_decoration_data import sync_element_connection_eccentricities
+        """Recompute IfcConnectionPointEccentricity on eccentric connections of an edited member or connection.
 
-        sync_element_connection_eccentricities(tool.Ifc.get(), element, report=report)
+        Downgrades to IfcRelConnectsStructuralMember only when the member end now coincides with the connection vertex
+        (ZeroEccentricityError); preserves the relationship and reports a warning on any other geometry error.
+        """
+        ifc_file = tool.Ifc.get()
+        if not ifc_file or not element:
+            return
+        if element.is_a("IfcStructuralCurveMember"):
+            rels = list(getattr(element, "ConnectedBy", None) or ())
+        elif element.is_a("IfcStructuralPointConnection"):
+            rels = list(getattr(element, "ConnectsStructuralMembers", None) or ())
+        else:
+            return
+
+        ecc_rels = [rel for rel in rels if rel.is_a("IfcRelConnectsWithEccentricity")]
+        if not ecc_rels:
+            return
+
+        from ifcopenshell.api.structural.edit_structural_connection_eccentricity import ZeroEccentricityError
+
+        for rel in ecc_rels:
+            rel_id = rel.id()
+            try:
+                ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel)
+            except ZeroEccentricityError:
+                ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel, remove=True)
+                msg = f"Removed eccentricity on connection #{rel_id}: member end now coincides with connection vertex."
+                if report:
+                    report({"INFO"}, msg)
+                else:
+                    print(f"INFO: {msg}")
+            except ValueError as e:
+                msg = f"Could not update eccentricity on connection #{rel_id}: {e}"
+                if report:
+                    report({"WARNING"}, msg)
+                else:
+                    print(f"WARNING: {msg}")
