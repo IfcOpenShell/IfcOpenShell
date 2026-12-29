@@ -2461,7 +2461,15 @@ class DecorationsHandler:
         # decorator did: the view can report a CAMERA perspective while the scene has
         # no active camera assigned - a deleted drawing camera leaves exactly that -
         # and `get_camera_width_mm` reads `camera.data`.
-        if RedlineOverlays.by_drawing and context.scene.camera is not None:
+        #
+        # `should_draw_redlines` hides them without discarding them, so a push that
+        # arrives while they are off is still kept and turning them back on is a
+        # redraw rather than a round trip to whatever pushed them.
+        if (
+            RedlineOverlays.by_drawing
+            and context.scene.camera is not None
+            and tool.Drawing.get_document_props().should_draw_redlines
+        ):
             element = tool.Ifc.get_entity(context.scene.camera)
             overlays = RedlineOverlays.for_drawing(getattr(element, "GlobalId", None))
             if overlays:
