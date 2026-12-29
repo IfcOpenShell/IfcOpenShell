@@ -470,7 +470,10 @@ class Web(bonsai.core.tool.Web):
 
         `setRedlines` is a third kind: markup the tool holds, pushed in to be drawn
         over the drawing it is about. It touches neither the IFC nor the sheet - it
-        only reaches `RedlineDecorator` - and so it leaves no undo step.
+        only reaches `RedlineDecorator` - and so it leaves no undo step. A picture
+        in it arrives as a path rather than as bytes, which this server's binding
+        to 127.0.0.1 makes sound: the tool that pushed it is on this machine, and
+        a photo would be megabytes on a queue meant for small payloads.
 
         All of them answer with `sheet_edit_result`, carrying the request's id. A failure
         is reported rather than raised: the caller is a remote tool and has no

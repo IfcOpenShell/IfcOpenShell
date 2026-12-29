@@ -1658,10 +1658,24 @@ class RedlineOverlays:
     def replace(cls, by_drawing: dict[str, list[dict]]) -> None:
         """Replace the lot. A push is the whole truth, not a delta."""
         cls.by_drawing = by_drawing
+        # A push is the whole truth about the pictures too, so a texture nothing
+        # refers to any more is let go here rather than kept for the session: a
+        # reviewer deleting and repasting images would otherwise accumulate every
+        # one of them in memory until the file was closed.
+        RedlineImages.keep_only(
+            {
+                shape.get("path")
+                for overlays in by_drawing.values()
+                for overlay in overlays
+                for shape in overlay.get("shapes") or []
+                if shape.get("kind") == "image"
+            }
+        )
         tool.Blender.update_all_viewports()
 
     @classmethod
     def clear(cls) -> None:
+        # `replace` lets the pictures go with the overlays that referred to them.
         cls.replace({})
 
     @classmethod
@@ -1669,6 +1683,115 @@ class RedlineOverlays:
         if not global_id:
             return []
         return cls.by_drawing.get(global_id, [])
+
+
+class RedlineImages:
+    """GPU textures for the pictures in a redline, by the path they came from.
+
+    A redline can carry an image - a site photo, a sketch, a screenshot - and
+    what arrives is a path rather than the bytes: the tool that pushed it is on
+    this machine by construction, since Bonsai's web server binds 127.0.0.1, and
+    a photo is megabytes on a queue meant for small payloads.
+
+    **Nothing here is saved with your file.** `bpy.data.images.load` makes an ID
+    that would show in the outliner, so the only reference kept to it is this
+    dictionary - a Python reference is not a Blender user, so its user count
+    stays at zero and Blender drops the datablock on save or reload. That is
+    what keeps the promise that a redline writes nothing into the model. The
+    image has to be kept rather than released, though: the texture is the
+    image's, and releasing the one invalidates the other.
+    """
+
+    #: path -> (texture, the image datablock it belongs to, the file's mtime)
+    by_path: dict[str, tuple[gpu.types.GPUTexture, bpy.types.Image, float]] = {}
+    #: Paths already complained about, so an unreadable file is logged once.
+    unreadable: set[str] = set()
+
+    @classmethod
+    def texture(cls, path: Optional[str]) -> Optional[gpu.types.GPUTexture]:
+        """The texture for a path, loading it once, or None if it cannot be read."""
+        if not path:
+            return None
+
+        # A background Blender has no initialised gpu module, and
+        # `gpu.texture.from_image` crashes outright rather than raising - so this
+        # has to be refused before it is attempted. In a session with a window
+        # the question never arises, since the only caller is a draw handler, but
+        # a script that forces a redraw headless would otherwise take Blender
+        # down with it.
+        if bpy.app.background:
+            cls.warn(path, "a background Blender has no GPU to draw it with")
+            return None
+
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            cls.warn(path, "it is not there")
+            return None
+
+        cached = cls.by_path.get(path)
+        if cached is not None and cached[2] == mtime:
+            return cached[0]
+
+        try:
+            image = bpy.data.images.load(path, check_existing=False)
+        except RuntimeError as error:
+            cls.warn(path, str(error))
+            return None
+        # Zero users, so it is dropped on save rather than written into the file.
+        image.use_fake_user = False
+
+        # `bpy.data.images.load` succeeds on a file it could not decode - it
+        # makes an image of size 0 and logs the reason - and handing that to
+        # `gpu.texture.from_image` crashes Blender outright, not with an
+        # exception this could catch. Found by feeding it a truncated PNG.
+        # Redline images come from outside, so a corrupt one is a case to
+        # expect rather than an accident.
+        if not tuple(image.size) or image.size[0] < 1 or image.size[1] < 1:
+            bpy.data.images.remove(image)
+            cls.warn(path, "it is not an image Blender can read")
+            return None
+
+        try:
+            texture = gpu.texture.from_image(image)
+        except Exception as error:  # no GPU context, or an image it still refuses
+            bpy.data.images.remove(image)
+            cls.warn(path, str(error))
+            return None
+
+        cls.release(path)
+        cls.by_path[path] = (texture, image, mtime)
+        cls.unreadable.discard(path)
+        return texture
+
+    @classmethod
+    def warn(cls, path: str, why: str) -> None:
+        if path not in cls.unreadable:
+            cls.unreadable.add(path)
+            print(f"Bonsai: redline image {path} cannot be drawn: {why}")
+
+    @classmethod
+    def release(cls, path: str) -> None:
+        entry = cls.by_path.pop(path, None)
+        if entry is not None:
+            try:
+                bpy.data.images.remove(entry[1])
+            except (ReferenceError, RuntimeError):
+                pass  # already gone with the file it was loaded from
+
+    @classmethod
+    def keep_only(cls, paths: set) -> None:
+        """Let go of every texture no path in `paths` refers to."""
+        for path in list(cls.by_path):
+            if path not in paths:
+                cls.release(path)
+        cls.unreadable.intersection_update(paths)
+
+    @classmethod
+    def clear(cls) -> None:
+        for path in list(cls.by_path):
+            cls.release(path)
+        cls.unreadable.clear()
 
 
 class RedlineDecorator(BaseDecorator):
@@ -1756,6 +1879,62 @@ class RedlineDecorator(BaseDecorator):
                 color=color,
             )
 
+    def draw_redline_image(self, context: bpy.types.Context, shape: dict, px_per_mm: float) -> None:
+        """Draw a redline's picture as a textured quad over the drawing.
+
+        The four corners arrive in the canvas's own order - top-left, top-right,
+        bottom-right, bottom-left - which is what decides the texture coordinates
+        below. They are *not* derived from a bounding box here: the drawing
+        plane's axes may run either way against the sheet's, so a quad worked out
+        locally would be upside down or mirrored on some drawings and right on
+        others.
+
+        An image whose file cannot be read falls back to the outline of the same
+        quad, because a remark that shows as an empty box is still a remark, and
+        one that shows as nothing is a remark lost.
+        """
+        corners = shape.get("corners") or []
+        if len(corners) != 4:
+            return
+        verts = worldspace_to_winspace([Vector(c) for c in corners], context)
+        pos = [(v.x, v.y, 0.0) for v in verts]
+
+        texture = RedlineImages.texture(shape.get("path"))
+        if texture is None:
+            self.draw_lines(
+                context,
+                None,
+                verts,
+                [(0, 1), (1, 2), (2, 3), (3, 0)],
+                color=self.color_of(shape),
+                line_width=max(px_per_mm * 0.25, 1.0),
+            )
+            return
+
+        alpha = shape.get("alpha")
+        alpha = float(alpha) if isinstance(alpha, (int, float)) else 1.0
+        shader = gpu.shader.from_builtin("IMAGE_COLOR")
+        batch = batch_for_shader(
+            shader,
+            "TRIS",
+            {
+                "pos": pos,
+                # (0, 0) is the bottom-left of a texture, so the first corner -
+                # the picture's top-left - is (0, 1).
+                "texCoord": ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)),
+            },
+            # Two triangles rather than a strip or a fan: a fan is deprecated on
+            # some backends, and a strip would need the corners reordered.
+            indices=[(0, 1, 2), (0, 2, 3)],
+        )
+        gpu.state.blend_set("ALPHA")
+        shader.bind()
+        shader.uniform_sampler("image", texture)
+        # The reviewer's opacity, as a white tint: IMAGE_COLOR multiplies by it.
+        shader.uniform_float("color", (1.0, 1.0, 1.0, alpha))
+        batch.draw(shader)
+        gpu.state.blend_set("NONE")
+
     def decorate_overlays(self, context: bpy.types.Context, overlays: list[dict]) -> None:
         px_per_mm = self.px_per_paper_mm(context)
         for overlay in overlays:
@@ -1765,6 +1944,8 @@ class RedlineDecorator(BaseDecorator):
                     self.draw_redline_polyline(context, shape, px_per_mm)
                 elif kind == "text":
                     self.draw_redline_text(context, shape)
+                elif kind == "image":
+                    self.draw_redline_image(context, shape, px_per_mm)
 
 
 class CutDecorator:
