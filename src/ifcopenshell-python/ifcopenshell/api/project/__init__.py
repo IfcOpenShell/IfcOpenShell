@@ -31,6 +31,7 @@ from .append_asset import append_asset
 from .assign_declaration import assign_declaration
 from .create_file import create_file
 from .unassign_declaration import unassign_declaration
+from .update_asset import update_asset
 
 wrap_usecases(__path__, __name__)
 
@@ -39,4 +40,5 @@ __all__ = [
     "assign_declaration",
     "create_file",
     "unassign_declaration",
+    "update_asset",
 ]
