@@ -48,6 +48,7 @@ class PickStructuralLoads(bpy.types.Operator):
     bl_idname = "bim.pick_structural_loads"
     bl_label = "Pick Structural Loads"
     bl_options = {"INTERNAL"}
+    choices: list[int] = []  # The applied loads to choose from when the mouse button is released.
 
     def modal(self, context, event):
         assert context.screen
@@ -69,11 +70,24 @@ class PickStructuralLoads(bpy.types.Operator):
             if view := self.get_view_under_mouse(context, event):
                 area, region, rv3d = view
                 hovered = LoadsDecorator.hovered
+                if not hovered["activity"]:
+                    # An arrow summing several applied loads: choose which to edit, once the button is released, as
+                    # releasing it over a menu already open would choose for the user.
+                    self.choices = hovered["choices"]
+                    return {"RUNNING_MODAL"}
                 # Dialogs open at the cursor, so move it beside the diagram for the dialog not to cover it.
                 self.move_cursor_beside_loads(context, region, rv3d, hovered)
                 with context.temp_override(window=context.window, area=area, region=region):
                     bpy.ops.bim.edit_structural_load_values("INVOKE_DEFAULT", activity=hovered["activity"])
                 return {"RUNNING_MODAL"}
+        elif event.type == "LEFTMOUSE" and event.value == "RELEASE" and self.choices:
+            choices, self.choices = self.choices, []
+            context.window_manager.popup_menu(
+                lambda menu, _: draw_load_choices(menu.layout, choices),
+                title="Edit Which Load?",
+                icon="FORCE_FORCE",
+            )
+            return {"RUNNING_MODAL"}
         return {"PASS_THROUGH"}
 
     def move_cursor_beside_loads(
@@ -1688,6 +1702,20 @@ def get_edit_load_groups(self, context: bpy.types.Context) -> list[tuple[str, st
 
 def get_combined_load_cases(combination: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
     return list(get_load_combination_factors(combination))
+
+
+def draw_load_choices(layout: bpy.types.UILayout, activities: list[int]) -> None:
+    """A button for each applied load, named by its load and load cases, that edits it"""
+    # A menu opened by an operator runs its buttons without their dialogs, which would write the empty dialog's zeros
+    # over the load.
+    layout.operator_context = "INVOKE_DEFAULT"
+    for activity_id in activities:
+        if not (activity := tool.Ifc.get_entity_by_id(activity_id)):
+            continue  # Removed since the loads were drawn.
+        load = activity.AppliedLoad
+        groups = ", ".join(g.Name or "Unnamed" for g in get_activity_load_groups(activity))
+        text = f"{(load.Name if load else None) or 'Unnamed'}" + (f" ({groups})" if groups else "")
+        layout.operator("bim.edit_structural_load_values", text=text, icon="FORCE_FORCE").activity = activity_id
 
 
 def get_activity_load_groups(activity: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:

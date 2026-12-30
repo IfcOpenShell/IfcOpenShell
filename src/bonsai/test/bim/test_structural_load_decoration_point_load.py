@@ -181,10 +181,13 @@ class TestPointForcesArePickable(NewIfc):
         assert props.force_display == ""
         assert len(self.draw().info) == drawn
 
-    def test_the_components_of_a_resultant_of_several_forces_are_not_pickable(self):
-        self.apply_forces((300.0, 400.0), (-200.0, 0.0))
+    def test_the_arrows_of_several_forces_offer_each_of_them(self):
+        _, activities = self.apply_forces((300.0, 400.0), (-200.0, 0.0))
         tool.Structural.get_structural_props().force_display = "BOTH"
-        assert self.draw().pickables == []
+        pickables = self.draw().pickables
+        assert len(pickables) == 3  # Their summed X and Z components and the resultant.
+        assert all(p["activity"] == 0 for p in pickables)
+        assert all(sorted(p["choices"]) == sorted(a.id() for a in activities) for p in pickables)
 
     def test_a_single_force_is_picked_by_its_components_and_itself(self):
         _, activities = self.apply_forces((300.0, 400.0))
