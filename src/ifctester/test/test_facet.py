@@ -796,6 +796,24 @@ class TestAttribute:
             expected=True,
         )
 
+        ifc = ifcopenshell.file()
+        ifc.createIfcProject()
+        mm = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT", prefix="MILLI")
+        ifcopenshell.api.unit.assign_unit(ifc, units=[mm])
+        door = ifc.createIfcDoor(OverallWidth=800.0)
+        run(
+            "Unit conversions shall take place to IDS-nominated standard units 1/2",
+            facet=Attribute(name="OverallWidth", value="800"),
+            inst=door,
+            expected=False,
+        )
+        run(
+            "Unit conversions shall take place to IDS-nominated standard units 2/2",
+            facet=Attribute(name="OverallWidth", value="0.8"),
+            inst=door,
+            expected=True,
+        )
+
     def test_measure_attribute_converts_project_length_units(self):
         # Millimetre project
         ifc = ifcopenshell.file()
@@ -810,44 +828,23 @@ class TestAttribute:
         assert bool(result) is False
         assert result.reason == {"type": "VALUE", "actual": 0.8}
 
-        run(
-            "Exact match converts millimetre attribute to metres",
-            facet=Attribute(name="OverallWidth", value="0.8"),
-            inst=door,
-            expected=True,
+        assert bool(Attribute(name="OverallWidth", value="0.8")(door)) is True
+        assert (
+            bool(Attribute(name="OverallWidth", value=Restriction(options={"maxInclusive": 0.85}, base="double"))(door))
+            is True
         )
-        run(
-            "Upper bound converts millimetre attribute to metres",
-            facet=Attribute(name="OverallWidth", value=Restriction(options={"maxInclusive": 0.85}, base="double")),
-            inst=door,
-            expected=True,
+        assert bool(Attribute(name="OverallWidth", value="0.8", cardinality="prohibited")(door)) is False
+        assert (
+            bool(Attribute(name="OverallWidth", value=Restriction(options={"enumeration": ["0.8", "0.9"]}))(door))
+            is True
         )
-        run(
-            "Prohibited cardinality converts millimetre attribute to metres",
-            facet=Attribute(name="OverallWidth", value="0.8", cardinality="prohibited"),
-            inst=door,
-            expected=False,
-        )
-        run(
-            "Enumeration restriction matches converted millimetre attribute 1/2",
-            facet=Attribute(name="OverallWidth", value=Restriction(options={"enumeration": ["0.8", "0.9"]})),
-            inst=door,
-            expected=True,
-        )
-        run(
-            "Enumeration restriction matches converted millimetre attribute 2/2",
-            facet=Attribute(name="OverallWidth", value=Restriction(options={"enumeration": ["0.7", "0.9"]})),
-            inst=door,
-            expected=False,
+        assert (
+            bool(Attribute(name="OverallWidth", value=Restriction(options={"enumeration": ["0.7", "0.9"]}))(door))
+            is False
         )
 
         storey = ifc.createIfcBuildingStorey(Elevation=-3000.0)
-        run(
-            "Negative length measure converts millimetre attribute to metres",
-            facet=Attribute(name="Elevation", value="-3.0"),
-            inst=storey,
-            expected=True,
-        )
+        assert bool(Attribute(name="Elevation", value="-3.0")(storey)) is True
 
         # End-to-end IDS validation (applicability + requirement)
         specs = ifctester.ids.Ids(title="Door width unit case")
@@ -868,18 +865,8 @@ class TestAttribute:
         metre = ifcopenshell.api.unit.add_si_unit(ifc_m, unit_type="LENGTHUNIT")
         ifcopenshell.api.unit.assign_unit(ifc_m, units=[metre])
         door_m = ifc_m.createIfcDoor(OverallWidth=0.8)
-        run(
-            "Metre project fails lower bound 0.9 for 0.8m door",
-            facet=Attribute(name="OverallWidth", value=min_width),
-            inst=door_m,
-            expected=False,
-        )
-        run(
-            "Metre project passes exact match 0.8 for 0.8m door",
-            facet=Attribute(name="OverallWidth", value="0.8"),
-            inst=door_m,
-            expected=True,
-        )
+        assert bool(Attribute(name="OverallWidth", value=min_width)(door_m)) is False
+        assert bool(Attribute(name="OverallWidth", value="0.8")(door_m)) is True
 
         # Imperial feet project (3 ft = 0.9144 m)
         ifc_ft = ifcopenshell.file()
@@ -887,23 +874,13 @@ class TestAttribute:
         foot = ifcopenshell.api.unit.add_conversion_based_unit(ifc_ft, name="foot")
         ifcopenshell.api.unit.assign_unit(ifc_ft, units=[foot])
         door_ft = ifc_ft.createIfcDoor(OverallWidth=3.0)
-        run(
-            "Imperial foot project passes >= 0.9 for 3 ft door",
-            facet=Attribute(name="OverallWidth", value=min_width),
-            inst=door_ft,
-            expected=True,
-        )
-        run(
-            "Imperial foot project matches exact SI length",
-            facet=Attribute(name="OverallWidth", value="0.9144"),
-            inst=door_ft,
-            expected=True,
-        )
-        run(
-            "Imperial foot project fails >= 1.0 for 3 ft door",
-            facet=Attribute(name="OverallWidth", value=Restriction(options={"minInclusive": 1.0}, base="double")),
-            inst=door_ft,
-            expected=False,
+        assert bool(Attribute(name="OverallWidth", value=min_width)(door_ft)) is True
+        assert bool(Attribute(name="OverallWidth", value="0.9144")(door_ft)) is True
+        assert (
+            bool(
+                Attribute(name="OverallWidth", value=Restriction(options={"minInclusive": 1.0}, base="double"))(door_ft)
+            )
+            is False
         )
 
         # Imperial inch project (36 in = 0.9144 m)
@@ -912,12 +889,7 @@ class TestAttribute:
         inch = ifcopenshell.api.unit.add_conversion_based_unit(ifc_in, name="inch")
         ifcopenshell.api.unit.assign_unit(ifc_in, units=[inch])
         door_in = ifc_in.createIfcDoor(OverallWidth=36.0)
-        run(
-            "Imperial inch project matches exact SI length",
-            facet=Attribute(name="OverallWidth", value="0.9144"),
-            inst=door_in,
-            expected=True,
-        )
+        assert bool(Attribute(name="OverallWidth", value="0.9144")(door_in)) is True
 
         # Custom/plural conversion-based unit name (e.g. Revit "FEET")
         ifc_custom = ifcopenshell.file()
@@ -932,12 +904,7 @@ class TestAttribute:
         )
         ifcopenshell.api.unit.assign_unit(ifc_custom, units=[custom_feet])
         door_custom = ifc_custom.createIfcDoor(OverallWidth=3.0)
-        run(
-            "Conversion-based unit with non-standard name converts via ConversionFactor",
-            facet=Attribute(name="OverallWidth", value="0.9144"),
-            inst=door_custom,
-            expected=True,
-        )
+        assert bool(Attribute(name="OverallWidth", value="0.9144")(door_custom)) is True
 
     def test_measure_attribute_converts_other_unit_types(self):
         # Area (mm2 -> m2), volume (mm3 -> m3), and angle (degree -> rad)
@@ -956,58 +923,34 @@ class TestAttribute:
         ifcopenshell.api.unit.assign_unit(ifc, units=[mm2, mm3, deg, gram, metre, kn_m])
 
         area_qto = ifc.createIfcQuantityArea(Name="Area", AreaValue=2_000_000.0)
-        run(
-            "Area measure converts mm2 to m2",
-            facet=Attribute(name="AreaValue", value="2.0"),
-            inst=area_qto,
-            expected=True,
-        )
+        assert bool(Attribute(name="AreaValue", value="2.0")(area_qto)) is True
 
         volume_qto = ifc.createIfcQuantityVolume(Name="Volume", VolumeValue=2_000_000_000.0)
-        run(
-            "Volume measure converts mm3 to m3",
-            facet=Attribute(name="VolumeValue", value="2.0"),
-            inst=volume_qto,
-            expected=True,
-        )
+        assert bool(Attribute(name="VolumeValue", value="2.0")(volume_qto)) is True
 
         spot = ifc.createIfcLightSourceSpot(SpreadAngle=90.0)
-        run(
-            "Angle measure converts degrees to radians",
-            facet=Attribute(
-                name="SpreadAngle", value=Restriction(options={"minInclusive": 1.5, "maxInclusive": 1.6}, base="double")
-            ),
-            inst=spot,
-            expected=True,
+        assert (
+            bool(
+                Attribute(
+                    name="SpreadAngle",
+                    value=Restriction(options={"minInclusive": 1.5, "maxInclusive": 1.6}, base="double"),
+                )(spot)
+            )
+            is True
         )
 
         # Mass uses kg (not g) as the IDS standard unit
         weight_qto = ifc.createIfcQuantityWeight(Name="Weight", WeightValue=6000.0)
-        run(
-            "Mass measure converts grams to kilograms",
-            facet=Attribute(name="WeightValue", value="6.0"),
-            inst=weight_qto,
-            expected=True,
-        )
+        assert bool(Attribute(name="WeightValue", value="6.0")(weight_qto)) is True
 
         # Derived unit containing NEWTON (already kg-based, must not divide by 1000)
         load = ifc.createIfcStructuralLoadSingleForce(MomentX=5.0)
-        run(
-            "Derived unit kN*m converts to N*m",
-            facet=Attribute(name="MomentX", value="5000.0"),
-            inst=load,
-            expected=True,
-        )
+        assert bool(Attribute(name="MomentX", value="5000.0")(load)) is True
 
         # Quantity with explicit per-instance Unit overrides project metre unit
         mm = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT", prefix="MILLI")
         length_qto = ifc.createIfcQuantityLength(Name="Width", LengthValue=800.0, Unit=mm)
-        run(
-            "PhysicalSimpleQuantity explicit Unit overrides project unit",
-            facet=Attribute(name="LengthValue", value="0.8"),
-            inst=length_qto,
-            expected=True,
-        )
+        assert bool(Attribute(name="LengthValue", value="0.8")(length_qto)) is True
 
         # Imperial mass unit (pound -> kg: 10 lb = 4.5359237 kg)
         ifc_lb = ifcopenshell.file()
@@ -1015,12 +958,7 @@ class TestAttribute:
         pound = ifcopenshell.api.unit.add_conversion_based_unit(ifc_lb, name="pound")
         ifcopenshell.api.unit.assign_unit(ifc_lb, units=[pound])
         weight_lb = ifc_lb.createIfcQuantityWeight(Name="Weight", WeightValue=10.0)
-        run(
-            "Imperial pound mass converts to kilograms",
-            facet=Attribute(name="WeightValue", value="4.5359237"),
-            inst=weight_lb,
-            expected=True,
-        )
+        assert bool(Attribute(name="WeightValue", value="4.5359237")(weight_lb)) is True
 
         # Imperial volume unit (cubic foot -> m3: 10 ft3 = 0.2831684671168849 m3)
         ifc_ft3 = ifcopenshell.file()
@@ -1028,12 +966,7 @@ class TestAttribute:
         cubic_foot = ifcopenshell.api.unit.add_conversion_based_unit(ifc_ft3, name="cubic foot")
         ifcopenshell.api.unit.assign_unit(ifc_ft3, units=[cubic_foot])
         volume_ft3 = ifc_ft3.createIfcQuantityVolume(Name="Volume", VolumeValue=10.0)
-        run(
-            "Imperial cubic foot volume converts to cubic metres",
-            facet=Attribute(name="VolumeValue", value="0.2831684671168849"),
-            inst=volume_ft3,
-            expected=True,
-        )
+        assert bool(Attribute(name="VolumeValue", value="0.2831684671168849")(volume_ft3)) is True
 
         # Derived unit containing GRAM (g/cm3 -> kg/m3: 2.4 g/cm3 = 2400 kg/m3)
         ifc23 = ifcopenshell.file(schema="IFC2X3")
@@ -1046,12 +979,7 @@ class TestAttribute:
         )
         ifcopenshell.api.unit.assign_unit(ifc23, units=[g_per_cm3])
         mat_props = ifc23.createIfcGeneralMaterialProperties(MassDensity=2.4)
-        run(
-            "Derived unit with GRAM converts g/cm3 to kg/m3",
-            facet=Attribute(name="MassDensity", value="2400.0"),
-            inst=mat_props,
-            expected=True,
-        )
+        assert bool(Attribute(name="MassDensity", value="2400.0")(mat_props)) is True
 
         # Conversion-based force unit defined via a derived unit containing kg
         # (1 kip = 4448.22 kg*m/s2 -> 10 kip = 44482.2 N)
@@ -1077,12 +1005,7 @@ class TestAttribute:
         )
         ifcopenshell.api.unit.assign_unit(ifc_kip, units=[kip])
         kip_load = ifc_kip.createIfcStructuralLoadSingleForce(ForceX=10.0)
-        run(
-            "Conversion-based unit via derived unit with kg does not divide mass twice",
-            facet=Attribute(name="ForceX", value="44482.2"),
-            inst=kip_load,
-            expected=True,
-        )
+        assert bool(Attribute(name="ForceX", value="44482.2")(kip_load)) is True
 
     def test_measure_attribute_map_conversion_uses_map_unit(self):
         # Millimetre project with metre MapUnit: map coordinates must stay in metres
@@ -1096,24 +1019,9 @@ class TestAttribute:
         map_m = ifc.createIfcMapConversion(
             SourceCRS=context, TargetCRS=crs_m, Eastings=333780.0, Northings=6251000.0, OrthogonalHeight=12.5
         )
-        run(
-            "MapConversion Eastings uses metre MapUnit instead of project mm unit",
-            facet=Attribute(name="Eastings", value="333780.0"),
-            inst=map_m,
-            expected=True,
-        )
-        run(
-            "MapConversion Northings uses metre MapUnit instead of project mm unit",
-            facet=Attribute(name="Northings", value="6251000.0"),
-            inst=map_m,
-            expected=True,
-        )
-        run(
-            "MapConversion OrthogonalHeight uses metre MapUnit instead of project mm unit",
-            facet=Attribute(name="OrthogonalHeight", value="12.5"),
-            inst=map_m,
-            expected=True,
-        )
+        assert bool(Attribute(name="Eastings", value="333780.0")(map_m)) is True
+        assert bool(Attribute(name="Northings", value="6251000.0")(map_m)) is True
+        assert bool(Attribute(name="OrthogonalHeight", value="12.5")(map_m)) is True
 
         # Millimetre project with imperial foot MapUnit converts coordinates from feet to metres
         foot = ifcopenshell.api.unit.add_conversion_based_unit(ifc, name="foot")
@@ -1121,36 +1029,16 @@ class TestAttribute:
         map_ft = ifc.createIfcMapConversion(
             SourceCRS=context, TargetCRS=crs_ft, Eastings=1000.0, Northings=2000.0, OrthogonalHeight=10.0
         )
-        run(
-            "MapConversion Eastings converts foot MapUnit to metres",
-            facet=Attribute(name="Eastings", value="304.8"),
-            inst=map_ft,
-            expected=True,
-        )
-        run(
-            "MapConversion Northings converts foot MapUnit to metres",
-            facet=Attribute(name="Northings", value="609.6"),
-            inst=map_ft,
-            expected=True,
-        )
-        run(
-            "MapConversion OrthogonalHeight converts foot MapUnit to metres",
-            facet=Attribute(name="OrthogonalHeight", value="3.048"),
-            inst=map_ft,
-            expected=True,
-        )
+        assert bool(Attribute(name="Eastings", value="304.8")(map_ft)) is True
+        assert bool(Attribute(name="Northings", value="609.6")(map_ft)) is True
+        assert bool(Attribute(name="OrthogonalHeight", value="3.048")(map_ft)) is True
 
         # ProjectedCRS without MapUnit falls back to project length unit (mm -> m)
         crs_no_unit = ifc.createIfcProjectedCRS(Name="EPSG:28356")
         map_no_unit = ifc.createIfcMapConversion(
             SourceCRS=context, TargetCRS=crs_no_unit, Eastings=5000.0, Northings=6000.0, OrthogonalHeight=1000.0
         )
-        run(
-            "MapConversion without MapUnit falls back to project length unit",
-            facet=Attribute(name="Eastings", value="5.0"),
-            inst=map_no_unit,
-            expected=True,
-        )
+        assert bool(Attribute(name="Eastings", value="5.0")(map_no_unit)) is True
 
         # IFC4X3: IfcGeographicCRS has no MapUnit (falls back safely); IfcMapConversionScaled honours MapUnit
         ifc43 = ifcopenshell.file(schema="IFC4X3_ADD2")
@@ -1163,12 +1051,7 @@ class TestAttribute:
         map_geo = ifc43.createIfcMapConversion(
             SourceCRS=ctx43, TargetCRS=geo_crs, Eastings=5000.0, Northings=6000.0, OrthogonalHeight=1000.0
         )
-        run(
-            "MapConversion with IfcGeographicCRS (no MapUnit) falls back safely to project unit",
-            facet=Attribute(name="Eastings", value="5.0"),
-            inst=map_geo,
-            expected=True,
-        )
+        assert bool(Attribute(name="Eastings", value="5.0")(map_geo)) is True
         proj_crs43 = ifc43.createIfcProjectedCRS(Name="EPSG:28356", MapUnit=m43)
         map_scaled = ifc43.createIfcMapConversionScaled(
             SourceCRS=ctx43,
@@ -1180,80 +1063,48 @@ class TestAttribute:
             FactorY=1.0,
             FactorZ=1.0,
         )
-        run(
-            "IfcMapConversionScaled uses TargetCRS.MapUnit",
-            facet=Attribute(name="Eastings", value="333780.0"),
-            inst=map_scaled,
-            expected=True,
-        )
+        assert bool(Attribute(name="Eastings", value="333780.0")(map_scaled)) is True
 
     def test_measure_attribute_unit_conversion_edge_cases(self):
         # File without IfcProject does not crash and compares raw value
         ifc_no_proj = ifcopenshell.file()
         door = ifc_no_proj.createIfcDoor(OverallWidth=0.8)
-        run(
-            "No IfcProject compares raw measure value",
-            facet=Attribute(name="OverallWidth", value="0.8"),
-            inst=door,
-            expected=True,
-        )
+        assert bool(Attribute(name="OverallWidth", value="0.8")(door)) is True
 
         # IfcProject without UnitsInContext does not crash
         ifc_no_units = ifcopenshell.file()
         ifc_no_units.createIfcProject()
         door_no_units = ifc_no_units.createIfcDoor(OverallWidth=0.8)
-        run(
-            "IfcProject without UnitsInContext compares raw measure value",
-            facet=Attribute(name="OverallWidth", value="0.8"),
-            inst=door_no_units,
-            expected=True,
-        )
+        assert bool(Attribute(name="OverallWidth", value="0.8")(door_no_units)) is True
 
         # Non-measure numeric attributes and simple_type attributes are not converted
         ifc_mm = ifcopenshell.file()
         ifc_mm.createIfcProject()
         mm = ifcopenshell.api.unit.add_si_unit(ifc_mm, unit_type="LENGTHUNIT", prefix="MILLI")
         ifcopenshell.api.unit.assign_unit(ifc_mm, units=[mm])
-        run(
-            "Integer attribute is not converted",
-            facet=Attribute(name="NumberOfRisers", value="10"),
-            inst=ifc_mm.createIfcStairFlight(NumberOfRisers=10),
-            expected=True,
+        assert (
+            bool(Attribute(name="NumberOfRisers", value="10")(ifc_mm.createIfcStairFlight(NumberOfRisers=10))) is True
         )
-        run(
-            "Plain IfcReal attribute is not converted",
-            facet=Attribute(name="RefractionIndex", value="1.5"),
-            inst=ifc_mm.createIfcSurfaceStyleRefraction(RefractionIndex=1.5),
-            expected=True,
+        assert (
+            bool(
+                Attribute(name="RefractionIndex", value="1.5")(
+                    ifc_mm.createIfcSurfaceStyleRefraction(RefractionIndex=1.5)
+                )
+            )
+            is True
         )
-        run(
-            "Primitive simple_type attribute does not crash",
-            facet=Attribute(name="Exponent", value="2"),
-            inst=ifc_mm.createIfcDerivedUnitElement(Unit=mm, Exponent=2),
-            expected=True,
+        assert (
+            bool(Attribute(name="Exponent", value="2")(ifc_mm.createIfcDerivedUnitElement(Unit=mm, Exponent=2))) is True
         )
-        run(
-            "Dimensionless IfcRatioMeasure attribute is not converted",
-            facet=Attribute(name="Factor", value="0.5"),
-            inst=ifc_mm.createIfcRelAssignsToGroupByFactor(Factor=0.5),
-            expected=True,
+        assert (
+            bool(Attribute(name="Factor", value="0.5")(ifc_mm.createIfcRelAssignsToGroupByFactor(Factor=0.5))) is True
         )
-        run(
-            "Dimensionless IfcNormalisedRatioMeasure attribute is not converted",
-            facet=Attribute(name="Red", value="0.5"),
-            inst=ifc_mm.createIfcColourRgb(Red=0.5, Green=0.5, Blue=0.5),
-            expected=True,
-        )
+        assert bool(Attribute(name="Red", value="0.5")(ifc_mm.createIfcColourRgb(Red=0.5, Green=0.5, Blue=0.5))) is True
 
         # Restriction attribute name with empty + measure attributes stays aligned
         door_empty_name = ifc_mm.createIfcDoor(Name=None, OverallWidth=800.0)
         name_restriction = Restriction(options={"enumeration": ["Name", "OverallWidth"]})
-        run(
-            "Attribute name restriction keeps names aligned after filtering empty values",
-            facet=Attribute(name=name_restriction, value="0.8"),
-            inst=door_empty_name,
-            expected=True,
-        )
+        assert bool(Attribute(name=name_restriction, value="0.8")(door_empty_name)) is True
 
         # IFC4X3 IfcNumericMeasure is not converted by USERDEFINED project unit,
         # but honours an explicit per-instance Unit on IfcQuantityNumber.
@@ -1263,19 +1114,9 @@ class TestAttribute:
         user_derived = ifc43.createIfcDerivedUnit([ifc43.createIfcDerivedUnitElement(mm43, 1)], "USERDEFINED", "CUSTOM")
         ifcopenshell.api.unit.assign_unit(ifc43, units=[mm43, user_derived])
         num_qto = ifc43.createIfcQuantityNumber(Name="Count", NumberValue=42.0)
-        run(
-            "IfcNumericMeasure is not converted by USERDEFINED project unit",
-            facet=Attribute(name="NumberValue", value="42.0"),
-            inst=num_qto,
-            expected=True,
-        )
+        assert bool(Attribute(name="NumberValue", value="42.0")(num_qto)) is True
         num_qto_with_unit = ifc43.createIfcQuantityNumber(Name="CustomLen", NumberValue=800.0, Unit=mm43)
-        run(
-            "IfcQuantityNumber with explicit Unit converts using that unit",
-            facet=Attribute(name="NumberValue", value="0.8"),
-            inst=num_qto_with_unit,
-            expected=True,
-        )
+        assert bool(Attribute(name="NumberValue", value="0.8")(num_qto_with_unit)) is True
 
 
 class TestClassification:
