@@ -653,6 +653,7 @@ class ItemData:
         cls.data["representation_type"] = cls.representation_type()
         cls.data["representation_usage"] = cls.representation_usage()
         cls.data["profiles_enum"] = cls.profiles_enum()
+        cls.data["revolve_profiles_enum"] = cls.revolve_profiles_enum()
 
     @classmethod
     def representation_identifier(cls):
@@ -691,4 +692,19 @@ class ItemData:
             named_profiles.append((str(profile.id()), profile_name, profile.is_a()))
         named_profiles.sort(key=lambda x: x[1])
         profiles.extend(named_profiles)
+        return profiles
+
+    @classmethod
+    def revolve_profiles_enum(cls) -> list[tuple[str, str, str]]:
+        """Profiles a new revolved item can sweep: a new one, or any named area profile."""
+        profiles = [
+            ("NEW_RECTANGLE", "New Rectangle Profile", "Revolve a new rectangular profile"),
+            ("NEW_CIRCLE", "New Circle Profile", "Revolve a new circular profile"),
+        ]
+        named_profiles = [
+            (str(p.id()), p.ProfileName, p.is_a())
+            for p in tool.Ifc.get().by_type("IfcProfileDef")
+            if p.ProfileName and p.ProfileType == "AREA"
+        ]
+        profiles.extend(sorted(named_profiles, key=lambda x: x[1]))
         return profiles
