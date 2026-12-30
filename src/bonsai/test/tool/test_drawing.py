@@ -34,6 +34,7 @@ import pytest
 from ifcopenshell.util.shape_builder import ShapeBuilder
 from mathutils import Vector
 
+import bonsai.bim.module.drawing.handler
 import bonsai.core.drawing
 import bonsai.core.tool
 import bonsai.tool as tool
@@ -1081,6 +1082,27 @@ class TestDrawingStyles(NewFile):
         self.drawing_styles.clear()
         bpy.ops.bim.reload_drawing_styles()
         assert len(self.drawing_styles) == 3
+
+    def test_activating_a_style_keeps_the_render_size(self):
+        self.setup_project_with_drawing()
+        style = tool.Drawing.get_camera_props(bpy.context.scene.camera).get_active_drawing_style()
+        style.raster_style = style.raster_style.replace("{", '{"scene.render.resolution_x": 1000, ', 1)
+        render = bpy.context.scene.render
+        render.resolution_x, render.resolution_y = 300, 100
+        # This handler would restore the size and hide the bug.
+        handler = bonsai.bim.module.drawing.handler.depsgraph_update_pre_handler
+        bpy.app.handlers.depsgraph_update_pre.remove(handler)
+        try:
+            bpy.ops.bim.activate_drawing_style()
+        finally:
+            bpy.app.handlers.depsgraph_update_pre.append(handler)
+        assert (render.resolution_x, render.resolution_y) == (300, 100)
+
+    def test_saving_a_style_leaves_out_the_render_size(self):
+        self.setup_project_with_drawing()
+        bpy.ops.bim.save_drawing_style(index="0")
+        assert "resolution_x" not in self.drawing_styles[0].raster_style
+        assert "resolution_y" not in self.drawing_styles[0].raster_style
 
 
 class TestAddReferenceImage(NewFile):
