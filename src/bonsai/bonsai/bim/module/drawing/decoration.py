@@ -44,6 +44,7 @@ import bonsai.bim.module.drawing.data as drawing_data
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.bim.module.drawing.svg_annotations as svg_annotations
 import bonsai.bim.module.drawing.svg_browser as svg_browser
+import bonsai.bim.module.drawing.svg_text as svg_text
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 from bonsai.bim.module.drawing.helper import format_distance
@@ -510,6 +511,10 @@ def get_angle_circle(circle_start, circle_angle, counterclockwise, segments=20):
 class BaseDecorator:
     # base name of objects to decorate
     objecttype = "NOTDEFINED"
+    # Of the object being decorated, if its text should look like it does in the SVG.
+    text_style: Optional[svg_text.TextStyle] = None
+    # Slower, so only when the text of the SVG is there to compare it with.
+    should_place_characters = False
 
     def __init__(self):
         self.font_id = 0  # 0 is the default font
@@ -768,13 +773,19 @@ class BaseDecorator:
         prefs = tool.Blender.get_addon_preferences()
         magic_font_scale = prefs.doc.magic_font_scale
         font_size_px = int(magic_font_scale * mm_to_px) * font_size_mm / 2.5
+        if style := self.text_style:
+            font_id = style.font_id
+            font_size_px = mm_to_px * style.size / 1000
         pos = pos - line_no * font_size_px * rotation_matrix[1]
 
+        positions = svg_text.get_positions(font_id, text) if style and self.should_place_characters else None
         blf.size(font_id, font_size_px)
 
         w, h = None, None
         if box_alignment or center or vcenter:
             w, h = blf.dimensions(font_id, text)
+            if positions:
+                w = positions[-1] * font_size_px
 
         if box_alignment:
             assert w is not None and h is not None
@@ -782,10 +793,10 @@ class BaseDecorator:
             if "bottom" in box_alignment:
                 pass
             elif "top" in box_alignment:
-                box_alignment_offset += Vector((0, h))
+                box_alignment_offset += Vector((0, style.top * font_size_px if style else h))
             else:
                 # middle / center
-                box_alignment_offset += Vector((0, h / 2))
+                box_alignment_offset += Vector((0, style.middle * font_size_px if style else h / 2))
 
             if "left" in box_alignment:
                 pass
@@ -818,7 +829,13 @@ class BaseDecorator:
         blf.color(font_id, *color)
         blf.enable(font_id, blf.SHADOW)
         blf.shadow(font_id, 6, 0, 0, 0, 1)
-        blf.draw(font_id, text)
+        if positions:
+            for character, position in zip(text, positions):
+                x, y = pos.xy + Vector((cos, sin)) * position * font_size_px
+                blf.position(font_id, x, y, 0)
+                blf.draw(font_id, character)
+        else:
+            blf.draw(font_id, text)
         blf.disable(font_id, blf.ROTATION)
         blf.disable(font_id, blf.SHADOW)
 
@@ -958,6 +975,8 @@ class BaseDecorator:
 
         line_i = 0
         font_size_mm = text_data["FontSize"] * text_scale
+        style = svg_text.get_text_style(obj, text_data["FontSize"] if props.is_editing else None)
+        self.text_style = style and style._replace(size=style.size * text_scale)
         for literal_data in literals_data:
             box_alignment = literal_data["BoxAlignment"]
             text = literal_data["CurrentValue"]
@@ -1072,7 +1091,8 @@ class DimensionDecorator(BaseDecorator):
         text_prefix = dimension_data["text_prefix"]
         text_suffix = dimension_data["text_suffix"]
         viewportDrawingScale = self.get_viewport_drawing_scale(context)
-        text_offset_value = viewportDrawingScale * 3
+        px_per_mm = viewportDrawingScale * 4
+        text_offset_value = px_per_mm  # The same distances as in svgwriter.py.
 
         for i0, i1 in indices:
             v0 = Vector(vertices[i0])
@@ -1093,6 +1113,8 @@ class DimensionDecorator(BaseDecorator):
                 "text_dir": text_dir,
             }
             base_pos = p0 + text_dir * 0.5
+            if text_dir.length <= 5 * px_per_mm:
+                base_pos = p1 + text_dir.normalized() * 3 * px_per_mm
 
             if not show_description_only:
                 length = (v1 - v0).length
@@ -1573,7 +1595,7 @@ class PlanLevelDecorator(BaseDecorator):
                 description,
                 dimension_data,
                 box_alignment=box_alignment,
-                pos=p0,
+                pos=p0 + Vector((0, 4 * self.get_viewport_drawing_scale(context))),  # 1 mm, as in svgwriter.py.
                 text_dir=text_dir,
                 gap=8,
                 center=False,
@@ -1613,7 +1635,7 @@ class SectionLevelDecorator(BaseDecorator):
             # callout head on first vert
             if edge[0] == 0:
                 side = (edge_dir.yx * Vector((1, -1))).to_3d()
-                text_position = v0 + gap + side * callout_gap
+                text_position = v0 + Vector((0, 14 * viewportDrawingScale, 0))  # 3.5 mm, as in svgwriter.py.
                 text_dir = -edge_dir
                 callout_head = get_callout_head(edge_dir, side, callout_size, callout_gap)
                 start_i = add_verts_sequence([v + v0 for v in callout_head], start_i, **out_kwargs, closed=False)
@@ -2489,6 +2511,12 @@ class DecorationsHandler:
         # The SVG overlay already shows every annotation, so only draw those being worked on.
         only_selected = SvgOverlay.overview and tool.Drawing.get_document_props().should_draw_svg_overlay
         for obj, decorator in object_decorators:
-            if only_selected and not obj.select_get():
-                continue
-            decorator.decorate(context, obj)
+            try:
+                if only_selected and not obj.select_get():
+                    continue
+                decorator.text_style = svg_text.get_text_style(obj)
+                decorator.should_place_characters = bool(only_selected)
+                decorator.decorate(context, obj)
+            except ReferenceError:  # An undo has replaced the objects, so find them again.
+                DecoratorData.is_loaded = False
+                break
