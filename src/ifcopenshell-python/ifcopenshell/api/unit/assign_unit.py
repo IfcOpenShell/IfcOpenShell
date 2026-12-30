@@ -122,16 +122,12 @@ class Usecase:
         self, unit_assignment: ifcopenshell.entity_instance, new_units: list[ifcopenshell.entity_instance]
     ) -> None:
         new_unit_types = [u.UnitType if not u.is_a("IfcMonetaryUnit") else u.is_a() for u in new_units]
-        units = set(
-            [
-                u
-                for u in (unit_assignment.Units or [])
-                if u.is_a() not in new_unit_types and getattr(u, "UnitType", None) not in new_unit_types
-            ]
-        )
-        for unit in new_units:
-            units.add(unit)
-        unit_assignment.Units = list(units)
+        kept_units = [
+            u
+            for u in (unit_assignment.Units or [])
+            if u.is_a() not in new_unit_types and getattr(u, "UnitType", None) not in new_unit_types
+        ]
+        unit_assignment.Units = list(dict.fromkeys(kept_units + list(new_units)))
 
     def create_metric_unit(self, unit_type: str, data: UnitDict) -> ifcopenshell.entity_instance:
         type_prefix = ""
