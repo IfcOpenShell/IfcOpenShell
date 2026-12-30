@@ -311,6 +311,7 @@ class BIM_PT_drawings(Panel):
         row.prop(self.props, "should_draw_svg_overlay")
         if self.props.should_draw_svg_overlay:
             row.prop(self.props, "svg_overlay_opacity", slider=True)
+            self.layout.prop(self.props, "should_use_gpu_linework")
             if SvgOverlay.message:
                 self.layout.label(text=SvgOverlay.message, icon="ERROR")
             if SvgOverlay.notice:

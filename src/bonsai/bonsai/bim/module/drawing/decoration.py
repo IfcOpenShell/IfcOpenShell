@@ -44,6 +44,7 @@ import bonsai.bim.module.drawing.data as drawing_data
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.bim.module.drawing.svg_annotations as svg_annotations
 import bonsai.bim.module.drawing.svg_browser as svg_browser
+import bonsai.bim.module.drawing.svg_gpu_linework as svg_gpu_linework
 import bonsai.bim.module.drawing.svg_text as svg_text
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
@@ -84,6 +85,11 @@ class SvgOverlay:
     edited = set()  # Annotations changed since the last update.
     changed = None  # Time of the last change to anything annotations may depend on.
     refresh_count = 0
+    gpu_linework = None  # Prototype: approximate linework, or None if it has to be prepared again.
+    gpu_styles = None
+    gpu_elements = None
+    gpu_transaction = None  # The last IFC edit that it includes.
+    gpu_source = None  # The drawing with its real linework, for its stylesheet.
     pending = []  # Finished renders waiting for a draw call, where a GPU context is guaranteed.
 
     @classmethod
@@ -104,6 +110,7 @@ class SvgOverlay:
         cls.message = cls.notice = ""
         cls.key = cls.path = cls.modified = cls.page = cls.overview = cls.annotations = cls.changed = None
         cls.edited = set()
+        cls.gpu_linework = cls.gpu_styles = cls.gpu_source = cls.gpu_elements = None
         cls.tiles, cls.views, cls.requested, cls.pending = {}, {}, {}, []
 
     @classmethod
@@ -167,6 +174,7 @@ class SvgOverlay:
                 return cls.set_message("Edge, Chrome or Chromium is needed")
             cls.browser = svg_browser.Browser(executable)
         cls.update_annotations()
+        cls.update_gpu_linework()
         if cls.browser.is_busy or cls.key is None:
             return
         if cls.browser.error:
@@ -204,6 +212,7 @@ class SvgOverlay:
     @classmethod
     def note_undo(cls, *args):
         cls.changed = time.monotonic()
+        cls.gpu_linework = None  # Undo replaces objects.
         if cls.annotations:
             cls.annotations.reset()
 
@@ -220,6 +229,23 @@ class SvgOverlay:
                 cls.edited.add(element.id())
                 if element.ObjectType == "DRAWING" and cls.annotations:
                     cls.annotations.reset()  # Everything is drawn relative to the camera.
+
+    @classmethod
+    def update_gpu_linework(cls):
+        """Have the approximate linework prepared again after an IFC edit that may affect it."""
+        if cls.gpu_linework is None:
+            return
+        file = tool.Ifc.get()
+        edits = []
+        for transaction in reversed(file.history if file else []):
+            if transaction is cls.gpu_transaction:
+                break
+            edits.append(transaction)
+        if edits:
+            cls.gpu_transaction = edits[0]
+            if svg_gpu_linework.affects_linework(file, edits):
+                cls.gpu_linework = None
+                cls.tag_redraw()
 
     @classmethod
     def update_annotations(cls):
@@ -258,6 +284,8 @@ class SvgOverlay:
             cls.modified = modified
             source = Path(cls.path).read_text(encoding="utf-8")
             cls.page = svg_browser.Page(source, Path(cls.path).parent)
+            if source != cls.gpu_source:
+                cls.gpu_linework, cls.gpu_styles, cls.gpu_source = None, None, source
             cls.load_annotations(source)
         except FileNotFoundError:
             cls.set_message("Create Drawing first")
@@ -276,6 +304,14 @@ class SvgOverlay:
         try:
             cls.annotations = svg_annotations.AnnotationLayer(drawing, cls.path, source)
             cls.changed = time.monotonic()  # Catch up with edits made since the drawing was created.
+            if bpy.context.scene.DocProperties.should_use_gpu_linework and cls.annotations.linework is not None:
+                layer = cls.annotations  # Only annotations are left for the browser.
+                layer.head, layer.linework = layer.head[: len(layer.head) - len(layer.linework)], ""
+                # The viewport itself is a live version of the underlay.
+                layer.head = svg_browser.IMAGE.sub(
+                    lambda image: "" if "-underlay.png" in image[0] else image[0], layer.head
+                )
+                cls.page = svg_browser.Page(layer.head + layer.body + svg_annotations.END, Path(cls.path).parent)
         except svg_annotations.Unavailable as reason:
             cls.set_message(str(reason), "notice")
 
@@ -369,29 +405,75 @@ class SvgOverlay:
             gpu.state.blend_set("ALPHA")
             gpu.state.depth_test_set("NONE")
             gpu.state.depth_mask_set(False)
+            uses_gpu = scene.DocProperties.should_use_gpu_linework
+            if uses_gpu:
+                cls.draw_gpu_linework(context, drawing, camera, matrix)
             with gpu.matrix.push_pop():
                 gpu.matrix.multiply_matrix(matrix)
                 opacity = scene.DocProperties.svg_overlay_opacity
                 shows_all = tile and cls.views[context.region.as_pointer()][0][0] == tile[1]
                 for image in (tile,) if shows_all else (cls.overview, tile):
                     if image:
-                        cls.draw_image(image, opacity)
+                        cls.draw_image(image, 1.0 if uses_gpu else opacity, uses_gpu)
         finally:
             gpu.state.blend_set(blend)
             gpu.state.depth_test_set(depth_test)
             gpu.state.depth_mask_set(depth_mask)
 
     @classmethod
-    def draw_image(cls, image, opacity):
+    def draw_gpu_linework(cls, context, drawing, camera, matrix):
+        width, height = cls.page.view_box[2:]
+        # There are no surfaces to see in wireframe, which is what some shading styles use for drawings.
+        is_wireframe = context.space_data.shading.type == "WIREFRAME"
+        has_live_underlay = tool.Drawing.get_camera_props(camera).has_underlay and not is_wireframe
+        if not has_live_underlay:
+            shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+            with gpu.matrix.push_pop():
+                gpu.matrix.multiply_matrix(matrix)
+                corners = ((-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0))
+                shader.uniform_float("color", (1, 1, 1, context.scene.DocProperties.svg_overlay_opacity))
+                batch_for_shader(shader, "TRI_FAN", {"pos": corners}).draw(shader)
+        for _ in range(2):
+            try:
+                if cls.gpu_linework is None:
+                    started = time.perf_counter()
+                    history = tool.Ifc.get().history
+                    cls.gpu_transaction = history[-1] if history else None
+                    # Finding these is by far the slowest, so only do so if there are other elements.
+                    key = (drawing.id(), {e.id() for e in tool.Ifc.get().by_type("IfcElement")})
+                    if cls.gpu_elements is None or cls.gpu_elements[0] != key:
+                        cls.gpu_elements = key, tool.Drawing.get_drawing_elements(drawing)
+                    objects = svg_gpu_linework.get_objects(cls.gpu_elements[1])
+                    if cls.gpu_styles is None:
+                        cls.gpu_styles = svg_gpu_linework.Styles(drawing, objects, camera, cls.gpu_source)
+                    scale = width / 1000 / matrix.to_scale().x
+                    cls.gpu_linework = svg_gpu_linework.Linework(
+                        camera, objects, cls.gpu_styles, scale, (width, height)
+                    )
+                    print(f"GPU linework: prepared in {time.perf_counter() - started:.2f} s")
+                cls.gpu_linework.update()
+                to_clip = context.region_data.perspective_matrix @ camera.matrix_world
+                cls.gpu_linework.draw(to_clip, (context.region.width, context.region.height), has_live_underlay)
+                return
+            except ReferenceError:  # An object was replaced or removed.
+                cls.gpu_linework = None
+            except KeyError:  # A new element, with a style that isn't known yet.
+                cls.gpu_linework = cls.gpu_styles = None
+
+    @classmethod
+    def draw_image(cls, image, opacity, is_see_through=False):
         page, (x, y, w, h), texture = image
         px, py, pw, ph = page.view_box
         x0, x1 = (x - px) / pw - 0.5, (x + w - px) / pw - 0.5
         y0, y1 = 0.5 - (y + h - py) / ph, 0.5 - (y - py) / ph
-        shader = gpu.shader.from_builtin("IMAGE_COLOR")
+        shader = svg_gpu_linework.get_ink_shader() if is_see_through else gpu.shader.from_builtin("IMAGE_COLOR")
         positions = ((x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0))
         batch = batch_for_shader(shader, "TRI_FAN", {"pos": positions, "texCoord": ((0, 0), (1, 0), (1, 1), (0, 1))})
         shader.bind()
-        shader.uniform_float("color", (1, 1, 1, opacity))
+        if is_see_through:
+            shader.uniform_float("toClip", gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix())
+        else:
+            shader.uniform_float("color", (1, 1, 1, opacity))
         shader.uniform_sampler("image", texture)
         batch.draw(shader)
 

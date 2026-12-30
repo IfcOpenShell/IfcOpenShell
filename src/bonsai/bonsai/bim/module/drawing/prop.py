@@ -263,6 +263,11 @@ def update_titleblocks(self, context):
     SheetsData.data["titleblocks"] = SheetsData.titleblocks()
 
 
+def update_should_use_gpu_linework(self, context):
+    decoration.SvgOverlay.gpu_linework = None
+    decoration.SvgOverlay.refresh()
+
+
 def update_should_draw_svg_overlay(self, context: bpy.types.Context) -> None:
     if self.should_draw_svg_overlay:
         decoration.SvgOverlay.install()
@@ -465,6 +470,14 @@ class DocProperties(PropertyGroup):
         options={"SKIP_SAVE"},
         update=update_should_draw_svg_overlay,
     )
+    should_use_gpu_linework: BoolProperty(
+        name="Instant Linework (Prototype)",
+        description="Approximate this drawing's linework on the graphics card, so it follows model changes at once. "
+        "Annotations are still drawn by the browser",
+        default=False,
+        options={"SKIP_SAVE"},
+        update=update_should_use_gpu_linework,
+    )
     svg_overlay_opacity: FloatProperty(
         name="Opacity",
         description="Lower this to see the model through the drawing",
@@ -502,6 +515,7 @@ class DocProperties(PropertyGroup):
         drawing_styles: bpy.types.bpy_prop_collection_idprop[DrawingStyle]
         should_draw_decorations: bool
         should_draw_svg_overlay: bool
+        should_use_gpu_linework: bool
         svg_overlay_opacity: float
 
     def get_active_drawing(self) -> Union[ifcopenshell.entity_instance, None]:
