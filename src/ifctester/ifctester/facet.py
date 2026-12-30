@@ -342,6 +342,7 @@ class Attribute(Facet):
             reason = {"type": "NOVALUE"}
 
         if is_pass:
+            non_empty_names = []
             non_empty_values = []
             for i, value in enumerate(values):
                 is_empty = False
@@ -361,15 +362,18 @@ class Attribute(Facet):
                         if names[i] in inst.get_inverse_attribute_names():
                             is_empty = True
                 if not is_empty:
+                    non_empty_names.append(names[i])
                     non_empty_values.append(value)
             if non_empty_values:
+                names = non_empty_names
                 values = non_empty_values
             else:
                 is_pass = False
                 reason = {"type": "FALSEY", "actual": values if len(values) > 1 else values[0]}
 
         if is_pass and self.value:
-            for value in values:
+            for name, value in zip(names, values):
+                value = self.convert_measure_value(inst, name, value)
                 if isinstance(value, ifcopenshell.entity_instance):
                     is_pass = False
                     reason = {"type": "VALUE", "actual": value}
@@ -398,6 +402,40 @@ class Attribute(Facet):
         if self.cardinality == "prohibited":
             return AttributeResult(not is_pass, {"type": "PROHIBITED"})
         return AttributeResult(is_pass, reason)
+
+    def convert_measure_value(self, inst: ifcopenshell.entity_instance, name: str, value: Any) -> Any:
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return value
+        entity_decl = inst.declaration.as_entity()
+        if not entity_decl:
+            return value
+        attr_type = entity_decl.attribute_by_index(inst.get_argument_index(name)).type_of_attribute()
+        if not isinstance(attr_type, ifcopenshell.ifcopenshell_wrapper.named_type):
+            return value
+        declared_type = attr_type.declared_type()
+        if not isinstance(declared_type, ifcopenshell.ifcopenshell_wrapper.type_declaration):
+            return value
+        data_type = declared_type.name()
+        if not data_type.endswith("Measure"):
+            return value
+        unit = None
+        if inst.is_a("IfcPhysicalSimpleQuantity") and inst.Unit:
+            unit = inst.Unit
+        elif (
+            inst.is_a("IfcMapConversion")
+            and name in ("Eastings", "Northings", "OrthogonalHeight")
+            and inst.TargetCRS
+            and (map_unit := getattr(inst.TargetCRS, "MapUnit", None))
+        ):
+            unit = map_unit
+        elif inst.file and inst.file.by_type("IfcProject"):
+            unit_type = ifcopenshell.util.unit.get_measure_unit_type(data_type)
+            if unit_type and unit_type != "USERDEFINED":
+                unit = ifcopenshell.util.unit.get_project_unit(inst.file, unit_type)
+        if not unit:
+            return value
+        scale = ifcopenshell.util.unit.get_unit_scale(unit, mass_unit="kg")
+        return value * scale if scale != 1.0 else value
 
 
 class Classification(Facet):
