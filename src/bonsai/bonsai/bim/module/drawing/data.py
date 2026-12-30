@@ -30,8 +30,12 @@ from natsort import natsorted
 
 import bonsai.tool as tool
 
+refresh_count = 0  # Lets anything that isn't a panel notice that the IFC may have changed.
+
 
 def refresh():
+    global refresh_count
+    refresh_count += 1
     ProductAssignmentsData.is_loaded = False
     SheetsData.is_loaded = False
     DocumentsData.is_loaded = False

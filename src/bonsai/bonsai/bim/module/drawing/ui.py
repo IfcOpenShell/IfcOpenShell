@@ -33,6 +33,7 @@ from bonsai.bim.module.drawing.data import (
     ProductAssignmentsData,
     SheetsData,
 )
+from bonsai.bim.module.drawing.decoration import SvgOverlay
 
 if TYPE_CHECKING:
     from bonsai.bim.module.drawing.prop import DocProperties, Drawing, Sheet
@@ -305,6 +306,15 @@ class BIM_PT_drawings(Panel):
             row.label(text=f"{DrawingsData.data['total_drawings']} Drawings Found", icon="IMAGE_DATA")
             row.operator("bim.load_drawings", text="", icon="IMPORT")
             return
+
+        row = self.layout.row(align=True)
+        row.prop(self.props, "should_draw_svg_overlay")
+        if self.props.should_draw_svg_overlay:
+            row.prop(self.props, "svg_overlay_opacity", slider=True)
+            if SvgOverlay.message:
+                self.layout.label(text=SvgOverlay.message, icon="ERROR")
+            if SvgOverlay.notice:
+                self.layout.label(text=SvgOverlay.notice, icon="INFO")
 
         row = self.layout.row(align=True)
         row.prop(self.props, "target_view", text="")
