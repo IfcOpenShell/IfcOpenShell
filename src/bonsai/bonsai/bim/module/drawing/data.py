@@ -231,6 +231,10 @@ FONT_SIZES = {
     "title": 7.0,
 }
 
+# Paper millimetres left clear between a dimension's measured point and its extension line,
+# when BBIM_Dimension.ExtensionLineGap is not set.
+DEFAULT_EXTENSION_LINE_GAP = 1.5
+
 
 class DecoratorData:
     # stores 1 type of data per object
@@ -803,6 +807,12 @@ class DecoratorData:
         text_suffix = pset_data.get("TextSuffix", None) or ""
         custom_unit_list = pset_data.get("CustomUnit", None) or ""
         custom_unit = custom_unit_list[0] if custom_unit_list else ""
+        # Lengths are stored in project units and drawn in metres, like the geometry.
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        extension_lines = [length * unit_scale for length in pset_data.get("ExtensionLines", None) or []]
+        extension_line_gap = pset_data.get("ExtensionLineGap", None)
+        if extension_line_gap is None:
+            extension_line_gap = DEFAULT_EXTENSION_LINE_GAP
 
         return {
             "dimension_style": dimension_style,
@@ -812,6 +822,8 @@ class DecoratorData:
             "text_suffix": text_suffix,
             "fill_bg": fill_bg,
             "custom_unit": custom_unit,
+            "extension_lines": extension_lines,
+            "extension_line_gap": extension_line_gap,
         }
 
     @classmethod

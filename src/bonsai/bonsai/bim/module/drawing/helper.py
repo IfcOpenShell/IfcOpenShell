@@ -570,6 +570,36 @@ def clip_segment(bounds, segm):
     return p1c, p2c
 
 
+def is_same_direction(a: Vector, b: Vector, angle_tolerance: float = math.radians(0.1)) -> bool:
+    """Whether two unit direction vectors point the same way, within an angle.
+
+    mathutils vectors are single precision, so two segments of one straight line are
+    a few 1e-8 off parallel; the default tolerance is far above that and far below any
+    corner a drawing would show.
+    """
+    return a.length > 0 and b.length > 0 and a.dot(b) >= math.cos(angle_tolerance)
+
+
+def get_extension_line(vertex: Vector, perpendicular: Vector, length: float, gap: float = 0.0):
+    """The extension line of a dimension vertex
+
+    It runs square to the dimension line, from the point the vertex measures back to
+    the dimension line, and ends on it. A gap is left clear at the measured point.
+
+    :param vertex: the vertex, on the dimension line
+    :param perpendicular: unit vector square to the dimension line, to its left
+    :param length: distance from the dimension line to the measured point, positive
+        along ``perpendicular`` and negative against it, in the units of ``vertex``
+    :param gap: distance left clear at the measured point, in the same units
+    :return: (start, end) of the extension line, ``end`` being the vertex, or None
+        when there is nothing to draw (no length, or no more length than the gap)
+    """
+    if perpendicular.length == 0 or abs(length) <= gap:
+        return None
+    direction = perpendicular.normalized() * math.copysign(1.0, length)
+    return vertex + direction * (abs(length) - gap), vertex.copy()
+
+
 def elevate_segment(bounds, segm):
     """Elevate line xy-perpendicular segment vertically
 
