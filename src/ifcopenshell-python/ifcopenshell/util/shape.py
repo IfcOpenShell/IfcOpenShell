@@ -89,7 +89,12 @@ def get_volume(geometry: W.triangulation) -> float:
     # Can't optimize it using buffers - performance seems to get only worse.
     verts = geometry.verts
     faces = geometry.faces
-    grouped_verts = [[verts[i], verts[i + 1], verts[i + 2]] for i in range(0, len(verts), 3)]
+    if not verts:
+        return 0.0
+    # Measure from the first vertex: the triple products below cancel badly
+    # when the mesh sits far from the origin, e.g. in projected coordinates.
+    ox, oy, oz = verts[0], verts[1], verts[2]
+    grouped_verts = [[verts[i] - ox, verts[i + 1] - oy, verts[i + 2] - oz] for i in range(0, len(verts), 3)]
     volumes = [
         signed_triangle_volume(grouped_verts[faces[i]], grouped_verts[faces[i + 1]], grouped_verts[faces[i + 2]])
         for i in range(0, len(faces), 3)
