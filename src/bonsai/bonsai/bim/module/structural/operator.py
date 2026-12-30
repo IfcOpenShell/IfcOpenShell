@@ -634,6 +634,46 @@ class UnassignGroupFromStructuralAnalysisModel(bpy.types.Operator, tool.Ifc.Oper
         )
 
 
+class AssignGroupToStructuralLoadCombination(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.assign_group_to_structural_load_combination"
+    bl_label = "Add Group to Combination"
+    bl_description = (
+        "Put the chosen group in the load combination, so that its property sets apply there,"
+        " such as an imperfection of the members in it"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+    load_combination: bpy.props.IntProperty()
+
+    def _execute(self, context):
+        props = tool.Structural.get_structural_props()
+        if not props.load_combination_group:
+            self.report({"WARNING"}, "There is no group to add. Add one in the Groups panel first.")
+            return {"CANCELLED"}
+        ifc_file = tool.Ifc.get()
+        core.assign_group_to_load_combination(
+            tool.Ifc,
+            load_combination=ifc_file.by_id(self.load_combination),
+            group=ifc_file.by_id(int(props.load_combination_group)),
+        )
+
+
+class UnassignGroupFromStructuralLoadCombination(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.unassign_group_from_structural_load_combination"
+    bl_label = "Remove Group from Combination"
+    bl_description = "Take the group out of the load combination. The group itself is kept"
+    bl_options = {"REGISTER", "UNDO"}
+    load_combination: bpy.props.IntProperty()
+    group: bpy.props.IntProperty()
+
+    def _execute(self, context):
+        ifc_file = tool.Ifc.get()
+        core.unassign_group_from_load_combination(
+            tool.Ifc,
+            load_combination=ifc_file.by_id(self.load_combination),
+            group=ifc_file.by_id(self.group),
+        )
+
+
 class AssignStructuralBuildingElements(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.assign_structural_building_elements"
     bl_label = "Link Selected Building Elements"
