@@ -331,6 +331,10 @@ class Blender(bonsai.core.tool.Blender):
             props = tool.Structural.get_structural_props()
             assert (active_model := props.active_structural_analysis_model)
             return active_model.ifc_definition_id
+        elif obj_type == "StructuralLoadCombination":
+            props = tool.Structural.get_structural_props()
+            assert props.active_load_combination_id
+            return props.active_load_combination_id
         assert_never(obj_type)
 
     @classmethod

@@ -53,6 +53,7 @@ class Ifc(bonsai.core.tool.Ifc):
         "Group",
         "Zone",
         "StructuralAnalysisModel",
+        "StructuralLoadCombination",
     ]
 
     @classmethod

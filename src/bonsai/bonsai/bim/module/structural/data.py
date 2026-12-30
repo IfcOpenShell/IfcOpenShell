@@ -539,8 +539,13 @@ class StructuralLoadCombinationsData:
 
     @classmethod
     def load(cls):
-        cls.data = {"load_combinations": cls.load_combinations()}
+        cls.data = {"load_combinations": cls.load_combinations(), "groups": cls.groups()}
         cls.is_loaded = True
+
+    @classmethod
+    def groups(cls) -> list[tuple[int, str]]:
+        """The plain groups of the project, which a combination may group, such as those bowing members"""
+        return [(g.id(), g.Name or "Unnamed") for g in tool.Ifc.get().by_type("IfcGroup", include_subtypes=False)]
 
     @classmethod
     def load_combinations(cls) -> list[dict]:
@@ -558,6 +563,10 @@ class StructuralLoadCombinationsData:
                     "purpose": combination.Purpose or "",
                     "total_load_cases": len(load_cases),
                     "model_ids": [m.id() for m in combination.LoadGroupFor],
+                    # Plain groups only: the load cases and the groups giving them factors are load groups.
+                    "group_ids": [
+                        g.id() for rel in combination.IsGroupedBy for g in rel.RelatedObjects if g.is_a() == "IfcGroup"
+                    ],
                 }
             )
         return results
