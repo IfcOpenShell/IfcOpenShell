@@ -193,6 +193,7 @@ class AssignStatus(bpy.types.Operator, tool.Ifc.Operator):
 
         EPSET_NAME = "EPset_Status"
         elements_changed = 0
+        changed_elements: list[ifcopenshell.entity_instance] = []
         ifc_file = tool.Ifc.get()
 
         @cache
@@ -228,6 +229,7 @@ class AssignStatus(bpy.types.Operator, tool.Ifc.Operator):
                 pset = ifcopenshell.api.pset.add_pset(ifc_file, element, pset_name)
                 ifcopenshell.api.pset.edit_pset(ifc_file, pset, properties={"Status": [self.status]})
                 elements_changed += 1
+                changed_elements.append(element)
                 continue
 
             pset_changed = False
@@ -267,6 +269,13 @@ class AssignStatus(bpy.types.Operator, tool.Ifc.Operator):
                 )
                 pset_changed = True
             elements_changed += pset_changed
+            if pset_changed:
+                changed_elements.append(element)
+
+        # A new opening in an existing host may now want a demolition infill, or no longer (#7472).
+        from bonsai.bim.module.void.demolition_infill import sync_auto_infills
+
+        sync_auto_infills(changed_elements)
 
         self.report(
             {"INFO"},

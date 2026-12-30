@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Union
 
 import bpy
 from bpy.types import Panel, UIList
@@ -64,6 +64,12 @@ class BIM_PT_voids(Panel):
             row = self.layout.row()
             op = row.operator("bim.remove_opening", icon="X", text="Remove Opening")
             op.opening_id = VoidsData.data["active_opening"]
+            self.draw_infill_button(
+                self.layout.row(),
+                VoidsData.data["active_opening"],
+                VoidsData.data["active_opening_infill"],
+                text="Demolition Infill",
+            )
 
             if not VoidsData.data["fillings"]:
                 row = self.layout.row()
@@ -92,6 +98,7 @@ class BIM_PT_voids(Panel):
                 else:
                     row = self.layout.row(align=True)
                     row.label(text=opening["Name"], icon=OPENING_ICON)
+                self.draw_infill_button(row, opening["id"], opening["infill"])
                 row.operator("bim.remove_opening", icon="X", text="").opening_id = opening["id"]
 
             if (opening := VoidsData.data["filled_voids"]) is None:
@@ -105,6 +112,17 @@ class BIM_PT_voids(Panel):
                 voided_element = opening["VoidsElements"]
                 if voided_element is not None:
                     self.draw_selectable_element_ui(row, voided_element, "voided", VOIDED_ELEMENT_ICON)
+                    self.draw_infill_button(row, opening["id"], opening["infill"])
+
+    def draw_infill_button(
+        self, layout: bpy.types.UILayout, opening_id: int, infill_id: Union[int, None], text: str = ""
+    ) -> None:
+        """Toggle the opening's demolition infill: the piece of the host it removes (#7472)."""
+        if infill_id:
+            op = layout.operator("bim.remove_demolition_infill", icon="MOD_BUILD", text=text, depress=True)
+        else:
+            op = layout.operator("bim.add_demolition_infill", icon="MOD_BUILD", text=text)
+        op.opening_id = opening_id
 
     def draw_selectable_element_ui(
         self, layout: bpy.types.UILayout, element_data: dict[str, Any], object_hint: str, icon: rna_enums.IconItems
