@@ -971,12 +971,16 @@ class Blender(bonsai.core.tool.Blender):
                 {"type": "LEFTMOUSE", "value": "CLICK_DRAG", "shift": True, "ctrl": True},
                 {"properties": [("mode", "AND")]},
             ),
-            # left-click selection keymap
-            ("view3d.select", {"type": "LEFTMOUSE", "value": "PRESS"}, {"properties": [("deselect_all", True)]}),
+            # left-click selection keymap, through an operator that also selects what a drawing cuts
             (
-                "view3d.select",
+                "bim.select_cut",
+                {"type": "LEFTMOUSE", "value": "PRESS"},
+                {"properties": [("should_select_others", True)]},
+            ),
+            (
+                "bim.select_cut",
                 {"type": "LEFTMOUSE", "value": "PRESS", "shift": True},
-                {"properties": [("toggle", True)]},
+                {"properties": [("should_select_others", True), ("toggle", True)]},
             ),
         )
         return keymap

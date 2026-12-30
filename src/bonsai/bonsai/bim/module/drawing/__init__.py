@@ -22,7 +22,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import decoration, gizmos, handler, operator, prop, svg_selection, ui, workspace
+from . import cut_selection, decoration, gizmos, handler, operator, prop, svg_selection, ui, workspace
 
 classes = (
     operator.ActivateDrawing,
@@ -174,7 +174,10 @@ classes = (
     gizmos.ExtrusionWidget,
     workspace.LaunchAnnotationTypeManager,
     workspace.Hotkey,
+    cut_selection.SelectCut,
 )
+
+addon_keymaps: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 
 def menu_func(self, context):
@@ -200,6 +203,14 @@ def register():
     bpy.types.VIEW3D_MT_image_add.append(ui.add_object_button)
     bpy.types.VIEW3D_MT_object_context_menu.append(menu_func)
 
+    if keyconfig := bpy.context.window_manager.keyconfigs.addon:
+        for name in ("3D View", "3D View Tool: Tweak"):
+            keymap = keyconfig.keymaps.new(name=name, space_type="VIEW_3D")
+            for shift in (False, True):
+                item = keymap.keymap_items.new("bim.select_cut", "LEFTMOUSE", "PRESS", shift=shift)
+                item.properties.toggle = shift
+                addon_keymaps.append((keymap, item))
+
 
 def unregister():
     decoration.SvgOverlay.uninstall()
@@ -216,3 +227,6 @@ def unregister():
     bpy.app.handlers.depsgraph_update_pre.remove(handler.depsgraph_update_pre_handler)
     bpy.types.VIEW3D_MT_image_add.remove(ui.add_object_button)
     bpy.types.VIEW3D_MT_object_context_menu.remove(menu_func)
+    for keymap, item in addon_keymaps:
+        keymap.keymap_items.remove(item)
+    addon_keymaps.clear()
