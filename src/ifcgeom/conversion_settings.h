@@ -122,6 +122,12 @@ namespace ifcopenshell {
 				static constexpr bool defaultvalue = false;
 			};
 
+			struct MaxFacesToReorient : public SettingBase<MaxFacesToReorient, int> {
+				static constexpr const char* const name = "max-faces-to-reorient";
+				static constexpr const char* const description = "Specifies the maximum number of faces of an IfcConnectedFaceSet that reorient-shells will orient in the OpenCASCADE kernel. 0 means unlimited. Face sets with more faces are left as they are in the IFC file, as they are without reorient-shells.";
+				static constexpr int defaultvalue = 0;
+			};
+
 			struct LoftUseRuledSurfaces : public SettingBase<LoftUseRuledSurfaces, bool> {
 				static constexpr const char* const name = "loft-use-ruled-surfaces";
 				static constexpr const char* const description = "Use OpenCascade ruled surfaces between curved sections of interpolated lofts. By default profiles are tessellated using the taxonomy curve sampling settings.";
@@ -962,6 +968,7 @@ using geometry_setting_types = std::tuple<
 			settings_detail::MesherLinearDeflection,
 			settings_detail::MesherAngularDeflection,
 			settings_detail::ReorientShells,
+			settings_detail::MaxFacesToReorient,
 			settings_detail::LoftUseRuledSurfaces,
 			settings_detail::LengthUnit,
 			settings_detail::PlaneUnit,
@@ -1069,6 +1076,7 @@ using geometry_setting_types = std::tuple<
 			using MesherLinearDeflection = settings_detail::MesherLinearDeflection;
 			using MesherAngularDeflection = settings_detail::MesherAngularDeflection;
 			using ReorientShells = settings_detail::ReorientShells;
+			using MaxFacesToReorient = settings_detail::MaxFacesToReorient;
 			using LoftUseRuledSurfaces = settings_detail::LoftUseRuledSurfaces;
 			using LengthUnit = settings_detail::LengthUnit;
 			using PlaneUnit = settings_detail::PlaneUnit;

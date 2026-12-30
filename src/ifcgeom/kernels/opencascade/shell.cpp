@@ -70,10 +70,14 @@ bool open_cascade_kernel::convert(const taxonomy::shell::ptr l, TopoDS_Shape& sh
 		return false;
 	}
 
-	// @todo
-	// face_list.Extent() <= settings_.get<settings::MaxFacesToReorient>().get() &&
+	bool reorient = settings_.get<settings::ReorientShells>().get();
+	const int max_faces_to_reorient = settings_.get<settings::MaxFacesToReorient>().get();
+	if (reorient && max_faces_to_reorient > 0 && face_list.Extent() > max_faces_to_reorient) {
+		logger_.message(ifcopenshell::logger::LOG_WARNING, "GEO", 418, "Not orienting " + std::to_string(face_list.Extent()) + " faces, more than max-faces-to-reorient:", l->instance);
+		reorient = false;
+	}
 
-	if (!settings_.get<settings::ReorientShells>().get() || !create_solid_from_faces(face_list, shape, settings_.get<settings::Precision>().get())) {
+	if (!reorient || !create_solid_from_faces(face_list, shape, settings_.get<settings::Precision>().get())) {
 		TopoDS_Compound compound;
 		BRep_Builder builder;
 		builder.MakeCompound(compound);
