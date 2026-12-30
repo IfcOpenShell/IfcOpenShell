@@ -45,6 +45,7 @@ import bonsai.bim.module.drawing.helper as helper
 import bonsai.bim.module.drawing.svg_annotations as svg_annotations
 import bonsai.bim.module.drawing.svg_browser as svg_browser
 import bonsai.bim.module.drawing.svg_gpu_linework as svg_gpu_linework
+import bonsai.bim.module.drawing.svg_selection as svg_selection
 import bonsai.bim.module.drawing.svg_text as svg_text
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
@@ -119,6 +120,7 @@ class SvgOverlay:
             return
         if cls.installed is None:
             cls.installed = SpaceView3D.draw_handler_add(cls.draw, (), "WINDOW", "POST_VIEW")
+        svg_selection.SelectionOutline.install()  # Again, as whatever is installed last is drawn on top.
         for handlers, handler in cls.get_handlers():
             if handler not in handlers:
                 handlers.append(handler)

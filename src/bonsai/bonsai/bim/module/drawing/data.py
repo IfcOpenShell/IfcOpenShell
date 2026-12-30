@@ -834,8 +834,13 @@ class DecoratorData:
     @classmethod
     def object_decorators(cls, handler):
         import bonsai.bim.module.drawing.decoration
+        import bonsai.bim.module.drawing.svg_selection
 
-        if not bonsai.bim.module.drawing.decoration.DecorationsHandler.installed:
+        # The outline of selected annotations needs them too, for those that only the SVG shows.
+        if not (
+            bonsai.bim.module.drawing.decoration.DecorationsHandler.installed
+            or bonsai.bim.module.drawing.svg_selection.SelectionOutline.installed
+        ):
             return []
 
         props = tool.Drawing.get_document_props()

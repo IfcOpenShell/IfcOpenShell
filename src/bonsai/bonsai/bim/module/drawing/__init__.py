@@ -22,7 +22,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import decoration, gizmos, handler, operator, prop, ui, workspace
+from . import decoration, gizmos, handler, operator, prop, svg_selection, ui, workspace
 
 classes = (
     operator.ActivateDrawing,
@@ -194,6 +194,7 @@ def register():
     bpy.types.Object.BIMAssignedProductProperties = bpy.props.PointerProperty(type=prop.BIMAssignedProductProperties)
     bpy.types.Object.BIMTextProperties = bpy.props.PointerProperty(type=prop.BIMTextProperties)
     bpy.types.TextCurve.BIMTextProperties = bpy.props.PointerProperty(type=prop.BIMTextProperties)
+    svg_selection.SelectionOutline.install()
     bpy.app.handlers.load_post.append(handler.load_post)
     bpy.app.handlers.depsgraph_update_pre.append(handler.depsgraph_update_pre_handler)
     bpy.types.VIEW3D_MT_image_add.append(ui.add_object_button)
@@ -202,6 +203,7 @@ def register():
 
 def unregister():
     decoration.SvgOverlay.uninstall()
+    svg_selection.SelectionOutline.uninstall()
     if not bpy.app.background:
         bpy.utils.unregister_tool(workspace.AnnotationTool)
     del bpy.types.Scene.DocProperties

@@ -316,6 +316,7 @@ class BIM_PT_drawings(Panel):
                 self.layout.label(text=SvgOverlay.message, icon="ERROR")
             if SvgOverlay.notice:
                 self.layout.label(text=SvgOverlay.notice, icon="INFO")
+        self.layout.prop(tool.Blender.get_addon_preferences(), "selection_outline_width")
 
         row = self.layout.row(align=True)
         row.prop(self.props, "target_view", text="")
