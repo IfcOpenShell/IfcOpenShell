@@ -92,29 +92,15 @@ def get_item_data(model, name, item):
     }
 
 
-def _columns(values, points: list, names: tuple, offset: int = 0) -> dict:
-    """The named components of a field at the given nodes, one list per name, from the component at offset on."""
-    return {name: [float(values[p][offset + k]) for p in points] for k, name in enumerate(names)}
+def _columns(values, points: list, names: tuple) -> dict:
+    """The named components of a field at the given nodes, one list per name."""
+    return {name: [float(values[p][k]) for p in points] for k, name in enumerate(names)}
 
 
-def get_item_result_data(model, field_label, name, item, field_type):
-    """The values of a result field at the nodes of a member's group (get_item_data), one list per component: for
-    InternalForces N to MFZ on a curve member and NXX to QY on a surface member, for Displacements DX to DRZ."""
+def get_item_displacements(model, field_label, name, item):
+    """The displacements at the nodes of a member's group (get_item_data), DX to DRZ, one list per component."""
     points = get_item_data(model, name, item)["points"]
-    values = model.point_data[field_label]
-    if field_type == "InternalForces":
-        if item["geometry_type"] == "Edge":
-            return _columns(values, points, ("N", "VY", "VZ", "MT", "MFY", "MFZ"))
-
-        elif item["geometry_type"] == "Face":
-            offset = {8: 0, 14: 6}.get(len(values[points[0]]))
-            assert offset is not None, (
-                f"Internal force field with {len(values[points[0]])} field values for {field_label} and {item['Name']} "
-            )
-            return _columns(values, points, ("NXX", "NYY", "NXY", "MXX", "MYY", "MXY", "QX", "QY"), offset)
-
-    if field_type == "Displacements":
-        return _columns(values, points, ("DX", "DY", "DZ", "DRX", "DRY", "DRZ"))
+    return _columns(model.point_data[field_label], points, ("DX", "DY", "DZ", "DRX", "DRY", "DRZ"))
 
 
 def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, data):
@@ -126,6 +112,9 @@ def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, dat
         print(f"Med file with results not found for case_instant: {global_case}")
         return []
 
+    # internal_forces imports this module, so it is imported when the function runs.
+    from . import internal_forces
+
     units = Units(ifc_file)
     result = meshlane.read(rmed_path, "med")
     if global_case == "LC":
@@ -135,11 +124,14 @@ def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, dat
     else:
         assert False, global_case
 
+    # Read before the file gets its result groups, as a run without them is refused.
+    forces = internal_forces.read_element_forces(rmed_path) if "InternalForces" in field_types else None
     result_cases = [_case_result_group(ifc_file, ifc_model, case) for case in model_cases]
     rows = []
     for field in field_types:
         if field == "InternalForces":
-            rows = rows + internal_forces_to_ifc(ifc_file, result, model_cases, result_cases, data["members"], units)
+            members = data["members"]
+            rows = rows + internal_forces_to_ifc(ifc_file, result, forces, model_cases, result_cases, members, units)
         elif field == "Displacements":
             rows = rows + displacements_to_ifc(ifc_file, result, model_cases, result_cases, data["members"], units)
         elif field == "Reactions":
@@ -301,16 +293,16 @@ def _item_in_file_units(info, units):
 
 
 def _values_in_file_units(values, units):
-    """An item's result values (get_item_result_data) in the file's units, each by its column's kind of quantity
+    """An item's result values in the file's units, each by its column's kind of quantity
     (units.column_unit), to WRITTEN_DIGITS."""
     return {key: written(units.write(column, column_unit(key))) for key, column in values.items()}
 
 
-# Per result written on the members: the field Code_Aster writes it in, the ObjectType of its result groups, the
-# start of their names, and the axes of its values.
+# Per result written on the members: the ObjectType of its result groups, the start of their names, and the axes of
+# its values.
 _MEMBER_RESULTS = {
-    "InternalForces": ("ELEMENT_FORCE", "INTERNAL_FORCE", "Internal Forces for ", "LOCAL_COORDS"),
-    "Displacements": ("MODEL_DISP", "GLOBAL_DISPLACEMENT", "Global Displacements for ", "GLOBAL_COORDS"),
+    "InternalForces": ("INTERNAL_FORCE", "Internal Forces for ", "LOCAL_COORDS"),
+    "Displacements": ("GLOBAL_DISPLACEMENT", "Global Displacements for ", "GLOBAL_COORDS"),
 }
 _DISPLACEMENT = (
     "IfcStructuralLoadSingleDisplacement",
@@ -342,40 +334,51 @@ _NODE_VALUES = {
 }
 
 
-def internal_forces_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units=None):
-    """The internal forces of every member, per case, in the file's units: at each node of a curve member an
+def internal_forces_to_ifc(ifc_file, result, forces, model_cases, result_root_cases, items, units=None):
+    """The internal forces of every member, per case, in the file's units, from those of its elements
+    (internal_forces.member_forces), one value at each node, as IFC allows one at a place: on a curve member an
     IfcStructuralLoadSingleForce (N, VY and VZ as forces, MT, MFY and MFZ as moments), and of a surface member an
     IfcStructuralLoadLinearForce, as its forces and moments are per length (NXX, NYY and NXY as LinearForceX to Z,
     MXX, MYY and MXY as LinearMomentX to Z)."""
+    from .internal_forces import member_forces
+
     units = units or Units(ifc_file)
-    return _member_results_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units, "InternalForces")
+    values = [member_forces(result, forces, getGroupName(item["ref_id"]), item, by_side=False)[1] for item in items]
+    return _member_results_to_ifc(
+        ifc_file, result, model_cases, result_root_cases, items, units, "InternalForces", values
+    )
 
 
 def displacements_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units=None):
     """The displacements of every member's nodes, per case, in the file's length and angle units."""
     units = units or Units(ifc_file)
-    return _member_results_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units, "Displacements")
+    labels = field_labels(result, "MODEL_DISP", len(model_cases))
+    values = [
+        [get_item_displacements(result, label, getGroupName(item["ref_id"]), item) for label in labels]
+        for item in items
+    ]
+    return _member_results_to_ifc(
+        ifc_file, result, model_cases, result_root_cases, items, units, "Displacements", values
+    )
 
 
-def _member_results_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units, field_type):
-    """The InternalForces or Displacements of every member, per case: a result group of the kind for each case, and
-    for each member and case a reaction whose load configuration holds a value at each of the member's nodes
-    (_node_values). Returns a row per member, case and node."""
-    field, object_type, prefix, axes = _MEMBER_RESULTS[field_type]
-    field_cases = field_labels(result, field, len(model_cases))
+def _member_results_to_ifc(ifc_file, result, model_cases, result_root_cases, items, units, field_type, values):
+    """The InternalForces or Displacements of every member, per case, from their values by member and case: a result
+    group of the kind for each case, and for each member and case a reaction whose load configuration holds a value at
+    each of the member's nodes (_node_values). Returns a row per member, case and node."""
+    object_type, prefix, axes = _MEMBER_RESULTS[field_type]
     assignments = [
         _result_group(ifc_file, result_root_cases[i_case]["assignment"], object_type, prefix + case["Name"])
         for i_case, case in enumerate(model_cases)
     ]
 
     rows = []
-    for item in items:
+    for item, by_case in zip(items, values, strict=True):
         group_name = getGroupName(item["ref_id"])
         info = _item_in_file_units(get_item_data(result, group_name, item), units)
         assert len(info["coords"]) >= 2
-        for i_case, field_case in enumerate(field_cases):
-            values = get_item_result_data(result, field_case, group_name, item, field_type=field_type)
-            values = _values_in_file_units(values, units)
+        for i_case, in_si in enumerate(by_case):
+            in_file_units = _values_in_file_units(in_si, units)
             title = prefix + model_cases[i_case]["Name"]
             reaction = _reaction(
                 ifc_file,
@@ -393,7 +396,8 @@ def _member_results_to_ifc(ifc_file, result, model_cases, result_root_cases, ite
                 Locations=tuple([tuple(node) for node in info["local_coords"]]),
             )
             node_values = _NODE_VALUES[field_type, item["geometry_type"]]
-            rows += _node_values(ifc_file, reaction, values, info, item, f"LCC-{i_case + 1}", title, node_values)
+            case = f"LCC-{i_case + 1}"
+            rows += _node_values(ifc_file, reaction, in_file_units, info, item, case, title, node_values)
     return rows
 
 

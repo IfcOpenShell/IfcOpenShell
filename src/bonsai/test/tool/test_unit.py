@@ -121,6 +121,29 @@ class TestAddDerivedUnit(NewFile):
         ifcopenshell.validate.validate(ifc, logger, express_rules=True)
         assert [s for s in logger.statements if "IfcDerivedUnit" in str(s)] == []
 
+    def test_a_rotational_stiffness_is_built_per_radian_in_a_degree_project(self):
+        ifc = self.setup_project(lambda f: ifcopenshell.api.unit.add_conversion_based_unit(f, name="degree"))
+        unit = subject.add_derived_unit("ROTATIONALSTIFFNESSUNIT")
+        angle = [e.Unit for e in unit.Elements if e.Unit.UnitType == "PLANEANGLEUNIT"]
+        assert len(angle) == 1 and angle[0].is_a("IfcSIUnit") and angle[0].Name == "RADIAN"
+        assert ifcopenshell.util.unit.get_unit_scale(unit) == pytest.approx(1.0)
+
+    def test_a_density_is_built_in_kilograms_per_cubic_metre_in_a_millimetre_project(self):
+        self.setup_project(lambda f: ifcopenshell.api.unit.add_si_unit(f, "LENGTHUNIT", prefix="MILLI"))
+        unit = subject.add_derived_unit("MASSDENSITYUNIT")
+        assert ifcopenshell.util.unit.get_unit_symbol(unit) == "kg/m3"
+        assert ifcopenshell.util.unit.get_unit_scale(unit, mass_unit="kg") == pytest.approx(1.0)
+
+    def test_a_density_is_built_in_pcf_in_a_foot_project(self):
+        self.setup_project(lambda f: ifcopenshell.api.unit.add_conversion_based_unit(f, name="foot"))
+        unit = subject.add_derived_unit("MASSDENSITYUNIT")
+        assert [e.Unit.Name for e in unit.Elements] == ["pound", "cubic foot"]
+
+    def test_a_fixed_component_reuses_the_project_unit_when_it_is_the_same(self):
+        ifc = self.setup_project(lambda f: ifcopenshell.api.unit.add_si_unit(f, "PLANEANGLEUNIT"))
+        subject.add_derived_unit("ROTATIONALSTIFFNESSUNIT")
+        assert len([u for u in ifc.by_type("IfcSIUnit") if u.UnitType == "PLANEANGLEUNIT"]) == 1
+
     def test_a_repeated_component_type_reuses_one_unit(self):
         ifc = self.setup_project()
         unit = subject.add_derived_unit("LINEARMOMENTUNIT")
@@ -187,6 +210,17 @@ class TestComponentUnitChoices(NewFile):
         self.setup_pa_foot_project()
         assert self.labels("FORCEUNIT")[0] == "SI (N)"
         assert self.labels("MASSUNIT")[0] == "SI (kg)"
+
+    def test_the_default_of_a_fixed_component_is_its_fixed_unit(self):
+        ifc = self.setup_pa_foot_project()
+        degree = ifcopenshell.api.unit.add_conversion_based_unit(ifc, name="degree")
+        ifcopenshell.api.unit.assign_unit(ifc, units=[degree])
+        labels = [label for _, label, _ in subject.get_component_unit_choices("PLANEANGLEUNIT")]
+        assert labels[0] == "Default (°)"
+        choices = subject.get_component_unit_choices("PLANEANGLEUNIT", "ROTATIONALSTIFFNESSUNIT")
+        assert choices[0][1] == "Default (rad)"
+        choices = subject.get_component_unit_choices("MASSUNIT", "MASSDENSITYUNIT")
+        assert choices[0][1] == "Default (lb)"
 
     def test_offset_units_are_not_offered(self):
         self.setup_pa_foot_project()

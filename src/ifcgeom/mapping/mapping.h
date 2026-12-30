@@ -28,6 +28,7 @@ namespace geom {
 
 		const ifcopenshell::declaration* placement_rel_to_type_;
 		const express::base placement_rel_to_instance_;
+		bool placement_ignore_translation_only_ = false;
 
 		Eigen::Matrix4d offset_and_rotation_ = Eigen::Matrix4d::Identity();
 

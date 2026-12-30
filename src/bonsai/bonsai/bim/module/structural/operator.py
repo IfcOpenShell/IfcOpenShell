@@ -597,6 +597,43 @@ class UnassignStructuralAnalysisModelFromBuilding(bpy.types.Operator, tool.Ifc.O
         )
 
 
+class AssignGroupToStructuralAnalysisModel(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.assign_group_to_structural_analysis_model"
+    bl_label = "Add Group to Model"
+    bl_description = "Put the chosen group in the structural analysis model, so that its property sets apply there"
+    bl_options = {"REGISTER", "UNDO"}
+    structural_analysis_model: bpy.props.IntProperty()
+
+    def _execute(self, context):
+        props = tool.Structural.get_structural_props()
+        if not props.group:
+            self.report({"WARNING"}, "There is no group to add. Add one in the Groups panel first.")
+            return {"CANCELLED"}
+        ifc_file = tool.Ifc.get()
+        core.assign_group_to_model(
+            tool.Ifc,
+            structural_analysis_model=ifc_file.by_id(self.structural_analysis_model),
+            group=ifc_file.by_id(int(props.group)),
+        )
+
+
+class UnassignGroupFromStructuralAnalysisModel(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.unassign_group_from_structural_analysis_model"
+    bl_label = "Remove Group from Model"
+    bl_description = "Take the group out of the structural analysis model. The group itself is kept"
+    bl_options = {"REGISTER", "UNDO"}
+    structural_analysis_model: bpy.props.IntProperty()
+    group: bpy.props.IntProperty()
+
+    def _execute(self, context):
+        ifc_file = tool.Ifc.get()
+        core.unassign_group_from_model(
+            tool.Ifc,
+            structural_analysis_model=ifc_file.by_id(self.structural_analysis_model),
+            group=ifc_file.by_id(self.group),
+        )
+
+
 class AssignStructuralBuildingElements(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.assign_structural_building_elements"
     bl_label = "Link Selected Building Elements"
@@ -1383,7 +1420,8 @@ def clear_load_preview(context: bpy.types.Context) -> None:
 
 
 class StructuralForceInput:
-    """Force inputs shared by the Apply Load and Edit Load dialogs."""
+    """Force inputs shared by the Apply Load and Edit Load dialogs. Each dialog starts from zero, or from the load
+    being edited, never from the last values entered: those would apply the last load again unnoticed."""
 
     load_category: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     preview_load: bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})
@@ -1400,6 +1438,7 @@ class StructuralForceInput:
             ),
         ],
         update=update_force_inputs,
+        options={"SKIP_SAVE"},
     )
     projected: bpy.props.BoolProperty(
         name="Per Projected Length",
@@ -1407,14 +1446,15 @@ class StructuralForceInput:
         "rafter or a pitched roof is given per horizontal length or plan area, instead of per true length or area "
         "of the member. Global axes only",
         update=update_force_inputs,
+        options={"SKIP_SAVE"},
     )
-    x: bpy.props.FloatProperty(name="X", update=update_force_inputs)
-    y: bpy.props.FloatProperty(name="Y", update=update_force_inputs)
-    z: bpy.props.FloatProperty(name="Z", update=update_force_inputs)
-    moment_x: bpy.props.FloatProperty(name="Moment X", update=update_force_inputs)
-    moment_y: bpy.props.FloatProperty(name="Moment Y", update=update_force_inputs)
-    moment_z: bpy.props.FloatProperty(name="Moment Z", update=update_force_inputs)
-    load_name: bpy.props.StringProperty(name="Load Name")
+    x: bpy.props.FloatProperty(name="X", update=update_force_inputs, options={"SKIP_SAVE"})
+    y: bpy.props.FloatProperty(name="Y", update=update_force_inputs, options={"SKIP_SAVE"})
+    z: bpy.props.FloatProperty(name="Z", update=update_force_inputs, options={"SKIP_SAVE"})
+    moment_x: bpy.props.FloatProperty(name="Moment X", update=update_force_inputs, options={"SKIP_SAVE"})
+    moment_y: bpy.props.FloatProperty(name="Moment Y", update=update_force_inputs, options={"SKIP_SAVE"})
+    moment_z: bpy.props.FloatProperty(name="Moment Z", update=update_force_inputs, options={"SKIP_SAVE"})
+    load_name: bpy.props.StringProperty(name="Load Name", options={"SKIP_SAVE"})
 
     def get_components(self) -> tuple[float, float, float]:
         return get_force_components(self)
@@ -1668,6 +1708,11 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
     load_group: bpy.props.EnumProperty(name="Load Case", items=get_edit_load_groups, options={"SKIP_SAVE"})
     initial_load_group: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     new_load_case_name: bpy.props.StringProperty(name="New Load Case", default="Load Case")
+    remove: bpy.props.BoolProperty(
+        name="Remove This Applied Load",
+        description="Remove the applied load instead of editing it. Its load definition is kept",
+        options={"SKIP_SAVE"},
+    )
 
     def get_load(self) -> ifcopenshell.entity_instance:
         ifc_file = tool.Ifc.get()
@@ -1716,6 +1761,11 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
         load = self.get_load()
         category = get_load_category(load)
         layout = self.layout
+        if self.activity:
+            layout.prop(self, "remove")
+            if self.remove:
+                layout.label(text=f"{load.Name or 'Unnamed'} stays in the Load Definitions", icon="INFO")
+                return
         if self.get_movable_activities():
             layout.prop(self, "load_group")
             if self.load_group == "0":
@@ -1739,6 +1789,8 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
 
     def _execute(self, context):
         ShaderInfo.preview = {}  # The edit below refreshes the shown loads.
+        if self.activity and self.remove:
+            return self.remove_activity()
         load = self.get_load()
         if not (category := get_load_category(load)):
             return self.edit_in_loads_panel(load)  # Run without its dialog, as from a script.
@@ -1757,6 +1809,17 @@ class EditStructuralLoadValues(bpy.types.Operator, tool.Ifc.Operator, Structural
                 self.move_activity(ifc_file, activity, target)
         if tool.Structural.get_structural_props().is_editing_loads:
             bpy.ops.bim.load_structural_loads()
+        return {"FINISHED"}
+
+    def remove_activity(self) -> set[str]:
+        ifcopenshell.api.structural.remove_structural_activity(
+            tool.Ifc.get(), activity=tool.Ifc.get().by_id(self.activity)
+        )
+        props = tool.Structural.get_structural_props()
+        if props.active_load_group_id and props.load_group_editing_type == "ACTIVITY":
+            bpy.ops.bim.enable_editing_structural_load_group_activities(load_group=props.active_load_group_id)
+        if props.is_editing_loads:
+            bpy.ops.bim.load_structural_loads()  # Its load is used once less.
         return {"FINISHED"}
 
     def get_movable_activities(self) -> list[ifcopenshell.entity_instance]:

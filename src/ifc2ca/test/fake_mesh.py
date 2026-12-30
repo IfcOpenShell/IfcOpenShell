@@ -18,11 +18,19 @@
 
 # This file was generated with the assistance of an AI coding tool.
 
-"""A mesh standing in for the one Code_Aster reads, for the tests of what the command file works out on it."""
+"""A mesh standing in for the one Code_Aster reads, for the tests of what the command file works out on it, and the
+forces of the elements of a stand-in result file."""
 
 from __future__ import annotations
 
 import numpy as np
+
+
+def element_forces(result):
+    """What internal_forces.read_element_forces gives for a stand-in result file: on each element, the forces its
+    ELEMENT_FORCE fields hold at the element's nodes, an instant each."""
+    nodal = [values[:, :6] for name, values in result.point_data.items() if name.startswith("ELEMENT_FORCE")]
+    return [{block.type: np.moveaxis(values[block.data], 2, 0) for block in result.cells} for values in nodal]
 
 
 class FakeMesh:

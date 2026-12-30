@@ -39,16 +39,15 @@ import math
 import os
 from pathlib import Path
 
+import h5py
 import meshlane
 import numpy as np
 import pytest
 
 from ifc2ca import Ifc2CA, ca2ifc, results
+from ifc2ca.internal_forces import CURVE_FORCES
 from ifc2ca.scriptCodeAster import CommandFileConstructor
 from ifc2ca.units import column_unit
-
-# A dependency of ifc2ca, taken this way as the repository's type check runs without it.
-h5py = pytest.importorskip("h5py")
 
 SALOME = os.environ.get("IFC2CA_SALOME")
 SALOME_IMAGE = os.environ.get("IFC2CA_SALOME_IMAGE")
@@ -450,6 +449,11 @@ def test_a_line_support_across_a_beam_holds_it_where_they_cross(shells, analyse,
     p = shells.SPANS_LOAD
     assert_balanced(analysis, [(0.0, 0.0, -2 * p)])
     assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 8, "C": 5 * p / 16}, rel=1e-6)
+    # The shear jumps from 11/16 of a span's load to minus that where the line crosses the beam.
+    (rows,) = _internal_forces(analysis, "Beam")
+    before, after = [row for row in rows if row["s"] == pytest.approx(shells.SPANS_L)]
+    assert (before["VZ"], after["VZ"]) == pytest.approx((11 * p / 16, -11 * p / 16), rel=1e-6)
+    assert (before["MFY"], after["MFY"]) == pytest.approx([3 * p * shells.SPANS_L / 16] * 2, rel=1e-6)
 
 
 @pytest.mark.parametrize("length", [2.0, 2.15])
@@ -475,11 +479,116 @@ def test_beams_along_parts_of_a_sprung_line_settle_evenly(shells, analyse, lengt
 
 def test_a_beam_along_part_of_a_line_support_is_held_where_it_lies(shells, analyse):
     """A beam's end lies along part of a fixed line support, and a second beam along the rest: the line clamps
-    the first beam where the line starts, and the supports carry 5/16 and 11/16 of the load."""
+    the first beam where the line starts, and the supports carry 5/16 and 11/16 of the load. There the beam's shear
+    11 P / 16 and moment 3 P L / 16 end: past it, along the line, it has none."""
     analysis = analyse(shells.propped_beam(), "propped_beam", 0.5)
-    p = shells.PROPPED_LOAD
+    p, l = shells.PROPPED_LOAD, shells.PROPPED_L
     assert_balanced(analysis, [(0.0, 0.0, -p)])
     assert _reactions_fz(analysis) == pytest.approx({"A": 5 * p / 16, "B": 11 * p / 16}, rel=1e-6)
+    (rows,) = _internal_forces(analysis, "Beam")
+    assert [row["s"] for row in rows] == pytest.approx([0.0, 0.5, 1.0, 1.5, 1.5, 2.0, 2.5, 3.0, 3.0, 3.5, 4.0])
+    assert [rows[i]["VZ"] for i in (7, 8, 9)] == pytest.approx([11 * p / 16, 0.0, 0.0], abs=1e-6 * p)
+    assert [rows[i]["MFY"] for i in (7, 8, 9)] == pytest.approx([3 * p * l / 16, 0.0, 0.0], abs=1e-6 * p)
+
+
+def _internal_forces(analysis, item, target="LoadCase"):
+    """The rows of the internal forces of a member, by case or combination."""
+    rows = analysis.project.read_results(analysis.mesh, target, ["InternalForces"])
+    cases = analysis.data["load_cases" if target == "LoadCase" else "load_combinations"]
+    return [[row for row in rows if row["item"] == item and row["case"] == case["Name"]] for case in cases]
+
+
+def test_a_beam_has_two_rows_at_a_joint_between_its_ends_in_every_case(shells, analyse):
+    """A beam of span L on two supports, with a point connection in its middle, under a point load P there and, in a
+    second case, under a load q by length. The shear is P / 2 before the load and - P / 2 after it, and in the second
+    case q (L / 2 - s), with no jump; the moment is P s / 2 up to the middle, and q s (L - s) / 2. The forces of a
+    combination are the sum of the cases' by its factors, row by row."""
+    analysis = analyse(shells.jointed_beam(), "jointed_beam", 0.5)
+    p, q, l = shells.JOINTED_LOAD, shells.JOINTED_LINE_LOAD, shells.JOINTED_L
+    point, line = _internal_forces(analysis, "Beam")
+    engine = {"with_docker": True, "docker_image": IMAGE, "launcher": LAUNCHER}
+    analysis.project.run_code_aster(analysis.mesh, "LoadCombination", **engine)
+    (combined,) = _internal_forces(analysis, "Beam", "LoadCombination")
+    for in_point, in_line, row in zip(point, line, combined, strict=True):
+        assert row["node"] == in_point["node"]
+        for name in CURVE_FORCES:
+            expected = np.dot(shells.JOINTED_FACTORS, (in_point[name], in_line[name]))
+            assert row[name] == pytest.approx(expected, abs=1e-6 * p)
+    for rows in (point, line):
+        assert [row["s"] for row in rows] == pytest.approx([0.0, 0.5, 1.0, 1.5, 2.0, 2.0, 2.5, 3.0, 3.5, 4.0])
+    for i, (at_p, at_q) in enumerate(zip(point, line, strict=True)):
+        s = at_p["s"]
+        # Code_Aster gives a shear upwards on the part before the section, and a moment that bends the beam downwards,
+        # as negative VZ and MFY.
+        assert at_p["VZ"] == pytest.approx(-p / 2 if i < 5 else p / 2, rel=1e-6)
+        assert at_p["MFY"] == pytest.approx(-p * min(s, l - s) / 2, abs=1e-6 * p)
+        assert at_q["VZ"] == pytest.approx(-q * (l / 2 - s), abs=1e-6 * q)
+        assert at_q["MFY"] == pytest.approx(-q * s * (l - s) / 2, abs=1e-6 * q)
+
+
+def test_the_forces_of_a_beam_on_a_sprung_line_are_its_own(shells, analyse):
+    """The left of two beams on a sprung line, under a load q by length: its first node's spring carries K DZ times half
+    a segment, R, and up to the next node the moment is R s - q s^2 / 2. The spring's own force is in none of it."""
+    analysis = analyse(shells.sprung_beams(), "sprung_beams_forces", 0.5)
+    (rows,) = _internal_forces(analysis, "Left")
+    first = np.argmin(np.linalg.norm(analysis.points - (0.0, 0.0, 0.0), axis=1))
+    reaction = -shells.SPRUNG_K * 0.25 * analysis.displacements[0][first, 2]
+    moment = reaction * 0.5 - shells.SPRUNG_LOAD * 0.5**2 / 2
+    assert rows[1]["s"] == pytest.approx(0.5) and moment == pytest.approx(-3.93, abs=0.01)
+    assert rows[1]["MFY"] == pytest.approx(-moment, abs=1e-6 * shells.SPRUNG_LOAD)
+
+
+def test_the_moments_of_a_slab_are_those_of_a_beam_of_its_width(shells, analyse):
+    """The slab cantilevered from the wall under a pressure q, with Poisson's ratio zero: q (S - v)^2 / 2 by width at v
+    from the wall, to a hundredth of the largest at this mesh."""
+    analysis = analyse(shells.l_panels(), "l_panels_forces", 0.25)
+    (rows,) = _internal_forces(analysis, "Slab")
+    q, span = shells.L_PRESSURE, shells.L_SPAN
+    expected = [q * (span - row["v"]) ** 2 / 2 for row in rows]
+    assert [abs(row["MYY"]) for row in rows] == pytest.approx(expected, abs=0.01 * q * span**2 / 2)
+
+
+def _by_side(analysis, item, rows, axis, at):
+    """The rows of a surface member at the nodes where its coordinate axis is at, in two lists: the rows of the elements
+    before that line, then the rows of the elements past it."""
+    before, past = set(), set()
+    for element in analysis.project.read_results(analysis.mesh, "LoadCase", ["SurfaceElements"]):
+        if element["item"] == item:
+            along = [rows[row][axis] for row in element["rows"]]
+            on_line = [row for row, place in zip(element["rows"], along) if place == pytest.approx(at)]
+            (past if np.mean(along) > at else before).update(on_line)
+    assert not before & past
+    return [[rows[row] for row in sorted(side)] for side in (before, past)]
+
+
+def test_a_wall_over_two_storeys_has_the_force_below_a_floor_and_above_it(shells, analyse):
+    """The wall is one member, with a floor framing into it at mid-height and a roof at its top. Each slab brings it the
+    load on the slab less the reaction of the slab's far support. Above the floor the wall carries the roof's part, and
+    below it both. The force varies a little along the floor's line, so its sum there is compared, to a hundredth."""
+    analysis = analyse(shells.storeys(), "storeys", 0.5)
+    (rows,) = _internal_forces(analysis, "Wall")
+    load = shells.STOREY_PRESSURE * shells.STOREY_S * shells.STOREY_W
+    reactions = [row for row in analysis.rows if row["result"] == "Reactions"]
+    roof = load - sum(row["FZ"] for row in reactions if row["item"] == "Far roof")
+    floor = load - sum(row["FZ"] for row in reactions if row["item"] == "Far floor")
+    assert floor > 0.9 * roof  # The two sides differ by far more than the tolerance.
+    below, above = _by_side(analysis, "Wall", rows, "z", shells.STOREY_H)
+    for side, carried in ((below, roof + floor), (above, roof)):
+        x, force = np.array(sorted((row["x"], row["NYY"]) for row in side)).T
+        assert len(x) == round(shells.STOREY_W / 0.5) + 1
+        assert np.sum(np.diff(x) * (force[1:] + force[:-1]) / 2) == pytest.approx(-carried, rel=1e-2)
+
+
+def test_a_slab_clamped_on_a_line_inside_has_the_moment_of_each_side(shells, analyse):
+    """The slab is two cantilevers of A and B from the line, under a pressure q: q A^2 / 2 and q B^2 / 2 by width there,
+    to a hundredth of the larger at this mesh."""
+    analysis = analyse(shells.clamped_strip(), "clamped_strip", 0.25)
+    (rows,) = _internal_forces(analysis, "Slab")
+    q, a, b = shells.STRIP_PRESSURE, shells.STRIP_A, shells.STRIP_B
+    for side, span in zip(_by_side(analysis, "Slab", rows, "y", a), (a, b), strict=True):
+        assert len(side) == round(shells.STRIP_W / 0.25) + 1
+        for row in side:
+            assert abs(row["MYY"]) == pytest.approx(q * span**2 / 2, abs=0.01 * q * a**2 / 2)
 
 
 def test_supports_drawn_a_hair_off_a_plate_hold_it_as_drawn_exactly(shells, analyse):

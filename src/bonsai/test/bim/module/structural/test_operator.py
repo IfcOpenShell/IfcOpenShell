@@ -23,6 +23,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.structural.data import (
     LoadGroupDecorationData,
     StructuralLoadCasesData,
+    StructuralLoadCombinationsData,
     StructuralLoadsData,
     StructuralMemberData,
 )
@@ -43,6 +44,21 @@ class TestLoadBoundaryConditions(NewFile):
         props.filtered_boundary_conditions = True
         bpy.ops.bim.load_boundary_conditions()
         assert sorted(c.name for c in props.boundary_conditions) == ["Pinned"]
+
+
+class TestDrawBoundaryConditionEditableUi(NewFile):
+    def test_each_attribute_name_has_a_column_of_its_own(self):
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.load_boundary_conditions()
+        bpy.ops.bim.add_boundary_condition(ifc_class="IfcBoundaryNodeCondition")
+        layout = mock.MagicMock()
+        ui.draw_boundary_condition_editable_ui(layout, tool.Structural.get_structural_props())
+        names = [c.kwargs.get("text") for c in layout.split.return_value.label.call_args_list]
+        assert "TranslationalStiffnessX" in names
+        assert "RotationalStiffnessZ" in names
+        # The type dropdown has no label: the name was cut short as its label.
+        types = layout.split.return_value.split.return_value.prop.call_args_list
+        assert types and all(c.kwargs.get("text") == "" for c in types)
 
 
 class TestEnableEditingStructuralItemAxis(NewFile):
@@ -274,6 +290,150 @@ class TestStructuralAnalysisModelsIFC2X3(NewFile):
         props.structural_analysis_model_attributes["Name"].string_value = "Frame"
         bpy.ops.bim.edit_structural_analysis_model()
         assert model.Name == "Frame"
+
+
+class TestStructuralLoadPanelsIFC2X3(NewFile):
+    # IFC2X3 types load groups by PredefinedType and has no load configurations.
+    class Layout(mock.MagicMock):
+        def panel(self, *args, **kwargs):
+            return mock.MagicMock(), mock.MagicMock()
+
+    def setup_project(self) -> ifcopenshell.entity_instance:
+        tool.Project.get_project_props().export_schema = "IFC2X3"
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.add_structural_analysis_model()
+        (model,) = tool.Ifc.get().by_type("IfcStructuralAnalysisModel")
+        bpy.ops.bim.set_current_structural_analysis_model(structural_analysis_model=model.id())
+        tool.Structural.get_structural_props().structural_item_class = "IfcStructuralCurveMember"
+        bpy.ops.bim.add_structural_item()
+        obj = bpy.context.active_object
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        return model
+
+    def draw(self, panel_class) -> None:
+        for data in (StructuralLoadCasesData, StructuralLoadCombinationsData, StructuralLoadsData):
+            data.is_loaded = False
+        panel = mock.MagicMock()
+        panel.layout = self.Layout()
+        for name in dir(panel_class):
+            if name.startswith("draw_"):
+                setattr(panel, name, getattr(panel_class, name).__get__(panel))
+        assert panel_class.poll(bpy.context)
+        panel_class.draw(panel, bpy.context)
+
+    def get_groups(self, predefined_type: str) -> list[ifcopenshell.entity_instance]:
+        groups = tool.Ifc.get().by_type("IfcStructuralLoadGroup")
+        return [g for g in groups if g.PredefinedType == predefined_type]
+
+    def test_load_cases(self):
+        model = self.setup_project()
+        bpy.ops.bim.add_structural_load_case()
+        (case,) = self.get_groups("LOAD_CASE")
+        bpy.ops.bim.add_structural_load_group(load_case=case.id())
+        (group,) = self.get_groups("LOAD_GROUP")
+        bpy.ops.bim.apply_structural_load(load_group=str(group.id()), z=-2.0)
+        bpy.ops.bim.enable_editing_structural_load_case(load_case=case.id())
+        bpy.ops.bim.enable_editing_structural_load_group_activities(load_group=group.id())
+        self.draw(ui.BIM_PT_structural_load_cases)
+        tool.Structural.get_structural_props().load_case_attributes["Name"].string_value = "Wind"
+        bpy.ops.bim.edit_structural_load_case()
+        assert case.Name == "Wind"
+        bpy.ops.bim.duplicate_structural_load_case(load_case=case.id())
+        assert len(self.get_groups("LOAD_CASE")) == 2
+        bpy.ops.bim.unassign_structural_load_case(load_case=case.id(), structural_analysis_model=model.id())
+        assert case not in model.LoadedBy
+        bpy.ops.bim.assign_structural_load_case(load_case=case.id(), structural_analysis_model=model.id())
+        assert case in model.LoadedBy
+        bpy.ops.bim.remove_structural_load_case(load_case=case.id())
+        assert len(self.get_groups("LOAD_CASE")) == 1
+        self.draw(ui.BIM_PT_structural_load_cases)
+
+    def test_load_combinations(self):
+        self.setup_project()
+        bpy.ops.bim.add_structural_load_combination()
+        (combination,) = self.get_groups("LOAD_COMBINATION")
+        bpy.ops.bim.enable_editing_structural_load_combination(load_combination=combination.id())
+        self.draw(ui.BIM_PT_structural_load_combinations)
+        bpy.ops.bim.edit_structural_load_combination()
+        bpy.ops.bim.remove_structural_load_combination(load_combination=combination.id())
+        assert not self.get_groups("LOAD_COMBINATION")
+
+    def test_show_loads(self):
+        self.setup_project()
+        self.draw(ui.BIM_PT_show_structural_activities)
+
+    def test_load_definitions(self):
+        self.setup_project()
+        bpy.ops.bim.load_structural_loads()
+        bpy.ops.bim.add_structural_load(ifc_class="IfcStructuralLoadLinearForce")
+        (load,) = tool.Ifc.get().by_type("IfcStructuralLoadLinearForce")
+        bpy.ops.bim.enable_editing_structural_load(structural_load=load.id())
+        self.draw(ui.BIM_PT_structural_loads)
+        bpy.ops.bim.edit_structural_load()
+        bpy.ops.bim.remove_structural_load(structural_load=load.id())
+        assert not tool.Ifc.get().by_type("IfcStructuralLoadLinearForce")
+
+
+class TestBoundaryConditionsIFC2X3(NewFile):
+    # IFC2X3 gives each stiffness as a plain number, not a choice of a boolean or a measure.
+    def setup_project(self) -> None:
+        tool.Project.get_project_props().export_schema = "IFC2X3"
+        bpy.ops.bim.create_project()
+        bpy.ops.bim.add_structural_analysis_model()
+        (model,) = tool.Ifc.get().by_type("IfcStructuralAnalysisModel")
+        bpy.ops.bim.set_current_structural_analysis_model(structural_analysis_model=model.id())
+
+    def set_values(self, attributes) -> None:
+        attributes["LinearStiffnessX"].float_value = -1.0
+        attributes["LinearStiffnessZ"].float_value = 5000.0
+        attributes["RotationalStiffnessX"].is_null = True
+
+    def test_editing_a_connection_condition(self):
+        self.setup_project()
+        tool.Structural.get_structural_props().structural_item_class = "IfcStructuralPointConnection"
+        bpy.ops.bim.add_structural_item()
+        connection = tool.Ifc.get_entity(bpy.context.active_object)
+        bpy.ops.bim.add_structural_boundary_condition(connection=connection.id())
+        condition = connection.AppliedCondition
+        bpy.ops.bim.enable_editing_structural_boundary_condition(boundary_condition=condition.id())
+        props = tool.Structural.get_object_structural_props(bpy.context.active_object)
+        assert props.boundary_condition_attributes["LinearStiffnessX"].enum_value == "IfcLinearStiffnessMeasure"
+        self.set_values(props.boundary_condition_attributes)
+        bpy.ops.bim.edit_structural_boundary_condition(connection=connection.id())
+        assert condition.LinearStiffnessX == -1.0
+        assert condition.LinearStiffnessZ == 5000.0
+        assert condition.RotationalStiffnessX is None
+
+    def test_editing_in_the_boundary_conditions_panel(self):
+        self.setup_project()
+        assert ui.BIM_PT_boundary_conditions.poll(bpy.context)
+        bpy.ops.bim.load_boundary_conditions()
+        bpy.ops.bim.add_boundary_condition(ifc_class="IfcBoundaryNodeCondition")
+        (condition,) = tool.Ifc.get().by_type("IfcBoundaryNodeCondition")
+        props = tool.Structural.get_structural_props()
+        assert props.active_boundary_condition_id == condition.id()
+        self.set_values(props.boundary_condition_attributes)
+        bpy.ops.bim.edit_boundary_condition()
+        assert condition.LinearStiffnessX == -1.0
+        assert condition.LinearStiffnessZ == 5000.0
+        assert condition.RotationalStiffnessX is None
+
+    def test_minus_one_is_shown_as_rigid(self):
+        # IFC2X3 has no boolean for a rigid stiffness: -1 stands for it, which the panel says.
+        self.setup_project()
+        bpy.ops.bim.load_boundary_conditions()
+        bpy.ops.bim.add_boundary_condition(ifc_class="IfcBoundaryNodeCondition")
+        props = tool.Structural.get_structural_props()
+        layout = mock.MagicMock()
+        ui.draw_boundary_condition_editable_ui(layout, props)
+        assert "A stiffness of -1 means rigid" in [c.kwargs.get("text") for c in layout.label.call_args_list]
+        layout = mock.MagicMock()
+        values = [{"name": "LinearStiffnessX", "value": -1.0, "is_bool": False}]
+        values.append({"name": "LinearStiffnessZ", "value": 5000.0, "is_bool": False})
+        ui.draw_boundary_condition_read_only_ui(layout, {"attributes": values})
+        labels = [c.kwargs.get("text") for c in layout.split.return_value.row.return_value.label.call_args_list]
+        assert labels == ["Rigid (-1)", "5000.0"]
 
 
 class TestToggleStructuralItems(NewFile):
@@ -671,6 +831,16 @@ class TestGetLoadUnitSymbol(NewFile):
         assert get_load_unit_symbol("IfcStructuralSurfaceMember") == "kN/m2"
 
 
+class TestForceInputsStartFromZero:
+    # Blender fills a dialog with the last values entered unless its properties are SKIP_SAVE: the next load would
+    # repeat the last one unnoticed. bpy.ops calls in tests store no last values, so the flags are tested.
+    @pytest.mark.parametrize("dialog", ["apply_structural_load", "edit_structural_load_values"])
+    def test_force_inputs_are_not_remembered(self, dialog):
+        properties = getattr(bpy.ops.bim, dialog).get_rna_type().properties
+        names = ("axes", "projected", "x", "y", "z", "moment_x", "moment_y", "moment_z", "load_name")
+        assert [n for n in names if not properties[n].is_skip_save] == []
+
+
 class TestApplyStructuralLoadAxes(NewFile):
     def make_item(self, ifc_class, z_down=False):
         ifc = ifcopenshell.file(schema="IFC4")
@@ -789,6 +959,28 @@ class TestApplyStructuralLoadAxes(NewFile):
         bpy.ops.bim.edit_structural_load_values(
             activity=activity.id(), load_group=case, initial_load_group=case, **values
         )
+
+    def test_removing_the_applied_load_being_edited(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        activity = self.get_activity(member)
+        load, case = activity.AppliedLoad, ifcopenshell.util.structural.get_activity_load_cases(activity)[0]
+        self.edit_activity(activity, remove=True, z=-3.0)
+        assert not ifcopenshell.util.structural.get_item_activities(member)
+        assert not [o for rel in case.IsGroupedBy for o in rel.RelatedObjects]
+        assert load.LinearForceZ == -2.0  # The load definition is kept, unchanged.
+
+    def test_removing_applies_only_to_an_applied_load(self):
+        ifc, member = self.make_item("IfcStructuralCurveMember")
+        bpy.ops.bim.apply_structural_load(load_group="0", z=-2.0)
+        activity = self.get_activity(member)
+        bpy.ops.bim.edit_structural_load_values(structural_load=activity.AppliedLoad.id(), remove=True, z=-3.0)
+        assert self.get_activity(member) == activity
+        assert activity.AppliedLoad.LinearForceZ == -3.0
+
+    def test_the_remove_choice_is_not_remembered(self):
+        properties = bpy.ops.bim.edit_structural_load_values.get_rna_type().properties
+        assert properties["remove"].is_skip_save
 
     def test_editing_a_load_to_per_true_length(self):
         ifc, member = self.make_item("IfcStructuralCurveMember")

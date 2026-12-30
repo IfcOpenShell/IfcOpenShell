@@ -13,14 +13,14 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'aws-actions/configure-aws-credentials@v6.3.2'
+        - 'aws-actions/configure-aws-credentials@v6.3.3'
         - 'dtolnay/rust-toolchain@v1'
         - 'hendrikmuhs/ccache-action@v1.2.28'
     '.github/workflows/build-ifcopenshell-macos.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'aws-actions/configure-aws-credentials@v6.3.2'
+        - 'aws-actions/configure-aws-credentials@v6.3.3'
         - 'dtolnay/rust-toolchain@v1'
         - 'hendrikmuhs/ccache-action@v1.2.28'
     '.github/workflows/build-ifcopenshell-native-wasm.yml':
@@ -35,12 +35,12 @@ workflows:
         - 'actions/setup-node@v7.2.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'aws-actions/configure-aws-credentials@v6.3.2'
+        - 'aws-actions/configure-aws-credentials@v6.3.3'
         - 'hendrikmuhs/ccache-action@v1.2.28'
     '.github/workflows/build-ifcopenshell-windows.yml':
         - 'actions/checkout@v7.0.1'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'aws-actions/configure-aws-credentials@v6.3.2'
+        - 'aws-actions/configure-aws-credentials@v6.3.3'
         - 'hendrikmuhs/ccache-action@v1.2.28'
     '.github/workflows/build-ifcopenshell.yml': []
     '.github/workflows/publish-aichat-app.yml':
@@ -244,9 +244,9 @@ dependencies:
         commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         owner_id: 115962839
         repo_id: 846733598
-    'aws-actions/configure-aws-credentials@v6.3.2':
-        ref: 'v6.3.2'
-        commit: 'sha1-dc15517bef6b1d2dbba9c6871a971c61ecfbc08e'
+    'aws-actions/configure-aws-credentials@v6.3.3':
+        ref: 'v6.3.3'
+        commit: 'sha1-789683517d297d8e6dae7a179e3ab5483a61a739'
         owner_id: 57468012
         repo_id: 220391287
     'docker/build-push-action@v7.4.0':

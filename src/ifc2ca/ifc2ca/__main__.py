@@ -226,15 +226,18 @@ def _add_results_parser(commands):
         nargs="+",
         choices=list(FIELDS),
         default=["InternalForces"],
-        help="Result types to write. Defaults to InternalForces",
+        help="Result types to write. Defaults to InternalForces. SurfaceElements, for csv and json, gives the nodes "
+        "of each element of the surface members, and the row of InternalForces on the element's side of each node, to "
+        "draw results over them",
     )
     results.add_argument(
         "--format",
         choices=["csv", "json", "ifc"],
         default="csv",
-        help="csv (the default) writes the results as tables, one file per field, with one row per member, case and "
-        "node, and per case and support point for reactions. json writes them as one document, nested by field, "
-        "case and item. ifc writes them into the IFC file",
+        help="csv (the default) writes a table per field, one file each. Displacements and InternalForces have a row "
+        "per member, case and node; where a connection may make the internal forces jump, the node has a row for each "
+        "side. Reactions have a row per case and support point, SurfaceElements a row per element. json writes one "
+        "document, nested by field, case and item, SurfaceElements by item alone. ifc writes into the IFC file",
     )
     results.add_argument(
         "-o",
@@ -311,7 +314,7 @@ def _results_to_csv(project: Ifc2CA, model, args):
     if args.output == "-":
         if len(fields) > 1:
             raise SystemExit("-o - prints one CSV field; drop -o, or give a file name, to write several")
-        rows = project.read_results(mesh, args.target, fields)
+        rows = _or_exit(project.read_results, mesh, args.target, fields)
         _write_csv([row for row in rows if row["result"] == fields[0]], None, project.units)
         return
     if not args.output:
@@ -320,7 +323,7 @@ def _results_to_csv(project: Ifc2CA, model, args):
         files = _field_files(fields, args.output)
     else:
         files = {fields[0]: Path(args.output)}
-    rows = project.read_results(mesh, args.target, fields)
+    rows = _or_exit(project.read_results, mesh, args.target, fields)
     for field, path in files.items():
         mine = [row for row in rows if row["result"] == field]
         _write_csv(mine, str(path), project.units)
@@ -337,7 +340,7 @@ def _results_to_json(project: Ifc2CA, model, args):
         path = Path(args.output)
     else:
         path = project.folder_path / f"{mesh['name']}_{_run_label(project, mesh, args.target)}_results.json"
-    rows = project.read_results(mesh, args.target, list(dict.fromkeys(args.fields)))
+    rows = _or_exit(project.read_results, mesh, args.target, list(dict.fromkeys(args.fields)))
     _write_nested(rows, path, project.units)
     if path is not None:
         print(f"results: {path} ({len(rows)} rows)")
@@ -345,8 +348,10 @@ def _results_to_json(project: Ifc2CA, model, args):
 
 def _results_to_ifc(project: Ifc2CA, model, args):
     """Write the results into the IFC file, saved over the input or as the given file."""
+    if "SurfaceElements" in args.fields:
+        raise SystemExit("SurfaceElements are written with --format csv or json, and not into the IFC file")
     mesh = _mesh(project, model, args.mesh)
-    rows = project.write_results_to_ifc(mesh, args.target, args.fields)
+    rows = _or_exit(project.write_results_to_ifc, mesh, args.target, args.fields)
     if args.output:
         project.save_as(args.output)
     else:
