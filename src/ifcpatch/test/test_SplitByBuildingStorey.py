@@ -28,11 +28,13 @@ import ifcopenshell.api.geometry
 import ifcopenshell.api.group
 import ifcopenshell.api.material
 import ifcopenshell.api.nest
+import ifcopenshell.api.owner
 import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.spatial
 import ifcopenshell.api.system
 import ifcopenshell.api.type
+import ifcopenshell.api.unit
 import ifcopenshell.guid
 import ifcopenshell.util.placement
 import ifcopenshell.validate
@@ -271,6 +273,7 @@ class TestSplitByBuildingStorey(test.bootstrap.IFC4):
 
     def test_cross_storey_filling_and_placement_rebase(self, tmp_path: Path):
         _, _, _, storey1, storey2 = self._create_two_storey_skeleton()
+        ifcopenshell.api.unit.assign_unit(self.file, length={"is_metric": True, "raw": "METERS"})
 
         # Wall + opening on storey1, window explicitly contained in storey2 but placed relative to opening1
         wall1 = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall", name="Wall1")
@@ -318,7 +321,7 @@ class TestSplitByBuildingStorey(test.bootstrap.IFC4):
         assert not out2.by_type("IfcRelFillsElement")
         assert not out2.by_type("IfcRelVoidsElement")
         win2_out = out2.by_guid(window2.GlobalId)
-        assert np.allclose(ifcopenshell.util.placement.get_local_placement(win2_out.ObjectPlacement), m_window2)
+        assert np.allclose(ifcopenshell.util.placement.get_placement(win2_out.ObjectPlacement), m_window2)
         # Every IfcLocalPlacement in out2 must belong to a surviving product (IFC2X3 PlacesObject SET [1:1]).
         for pl in out2.by_type("IfcLocalPlacement"):
             assert len(pl.PlacesObject) == 1
@@ -389,6 +392,53 @@ class TestSplitByBuildingStorey(test.bootstrap.IFC4):
         assert out1.by_guid(sb_c1.GlobalId).CorrespondingBoundary is None
         assert out2.by_guid(sb_c2.GlobalId).CorrespondingBoundary is None
 
+    def test_prunes_unused_type_geometry_and_properties_with_shared_material(self, tmp_path: Path, monkeypatch):
+        if self.file.schema == "IFC2X3":
+            application = ifcopenshell.api.owner.add_application(self.file)
+            monkeypatch.setattr(ifcopenshell.api.owner.settings, "get_application", lambda file: application)
+        _, _, _, storey1, storey2 = self._create_two_storey_skeleton()
+        ifcopenshell.api.unit.assign_unit(self.file, length={"is_metric": True, "raw": "METERS"})
+        model = ifcopenshell.api.context.add_context(self.file, context_type="Model")
+        body = ifcopenshell.api.context.add_context(
+            self.file, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW", parent=model
+        )
+        types = []
+        for i, storey in enumerate((storey1, storey2), start=1):
+            wall = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall")
+            ifcopenshell.api.spatial.assign_container(self.file, products=[wall], relating_structure=storey)
+            wall_type = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWallType", name=f"T{i}")
+            types.append(wall_type)
+            rep = ifcopenshell.api.geometry.add_wall_representation(self.file, context=body, height=float(i))
+            ifcopenshell.api.geometry.assign_representation(self.file, product=wall_type, representation=rep)
+            ifcopenshell.api.type.assign_type(
+                self.file, related_objects=[wall], relating_type=wall_type, should_map_representations=False
+            )
+            pset = ifcopenshell.api.pset.add_pset(self.file, product=wall_type, name=f"Properties{i}")
+            ifcopenshell.api.pset.edit_pset(self.file, pset=pset, properties={"Code": wall_type.Name})
+
+        material = ifcopenshell.api.material.add_material(self.file, name="Concrete")
+        ifcopenshell.api.material.assign_material(self.file, products=types, material=material)
+        (rel,) = self.file.by_type("IfcRelAssociatesMaterial")
+        assert set(rel.RelatedObjects) == set(types)
+        source = self.file.to_string()
+        ifcpatch.execute({"file": self.file, "recipe": "SplitByBuildingStorey", "arguments": [str(tmp_path)]})
+        assert self.file.to_string() == source
+
+        for i in (1, 2):
+            out = ifcopenshell.open(tmp_path / f"{i - 1}-Level{i}.ifc")
+            (kept,) = out.by_type("IfcTypeObject")
+            assert kept.Name == f"T{i}"
+            assert out.by_type("IfcRelAssociatesMaterial")[0].RelatedObjects == (kept,)
+            (rep_map,) = out.by_type("IfcRepresentationMap")
+            assert kept.RepresentationMaps == (rep_map,)
+            assert out.by_type("IfcShapeRepresentation") == (rep_map.MappedRepresentation,)
+            assert [solid.Depth for solid in out.by_type("IfcExtrudedAreaSolid")] == [float(i)]
+            (pset,) = out.by_type("IfcPropertySet")
+            assert kept.HasPropertySets == (pset,)
+            assert pset.Name == f"Properties{i}"
+            assert [prop.NominalValue.wrappedValue for prop in out.by_type("IfcPropertySingleValue")] == [kept.Name]
+            assert not _validation_errors(out, express_rules=True)
+
     def test_preserves_layers_groups_systems_and_prunes_unused_types(self, tmp_path: Path):
         project, _, building, storey1, storey2 = self._create_two_storey_skeleton()
         ctx = ifcopenshell.api.context.add_context(self.file, context_type="Model")
@@ -402,6 +452,11 @@ class TestSplitByBuildingStorey(test.bootstrap.IFC4):
         if self.file.schema == "IFC2X3":
             self.file.create_entity("IfcGeneralProfileProperties", ProfileDefinition=profile1, Perimeter=2.4)
         else:
+            self.file.create_entity(
+                "IfcExternalReferenceRelationship",
+                RelatingReference=self.file.create_entity("IfcClassificationReference", Identification="R1"),
+                RelatedResourceObjects=[profile1],
+            )
             self.file.create_entity(
                 "IfcProfileProperties",
                 Name="Pset_Profile",
@@ -463,9 +518,7 @@ class TestSplitByBuildingStorey(test.bootstrap.IFC4):
         sys2 = ifcopenshell.api.system.add_system(self.file, ifc_class="IfcSystem")
         sys2.Name = "Sys2"
         ifcopenshell.api.system.assign_system(self.file, products=[wall2], system=sys2)
-        ifcopenshell.api.system.assign_building_element(self.file, system=sys2, building=building) if hasattr(
-            ifcopenshell.api.system, "assign_building_element"
-        ) else self.file.create_entity(
+        self.file.create_entity(
             "IfcRelServicesBuildings",
             GlobalId=ifcopenshell.guid.new(),
             OwnerHistory=building.OwnerHistory,
@@ -518,6 +571,10 @@ class TestSplitByBuildingStorey(test.bootstrap.IFC4):
 
         assert len(out1.by_type("IfcProfileProperties")) == 1
         if self.file.schema != "IFC2X3":
+            (reference,) = out1.by_type("IfcExternalReferenceRelationship")
+            assert reference.RelatingReference.Identification == "R1"
+            assert reference.RelatedResourceObjects == (out1.by_type("IfcProfileDef")[0],)
+            assert not out2.by_type("IfcExternalReferenceRelationship")
             assert len(out1.by_type("IfcSpatialZone")) == 1
             assert not out2.by_type("IfcSpatialZone")
 

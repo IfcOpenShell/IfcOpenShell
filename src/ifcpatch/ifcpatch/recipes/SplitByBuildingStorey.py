@@ -133,6 +133,20 @@ class Patcher:
         else:
             contexts = list(old_ifc.by_type("IfcContext"))
 
+        inverse_elements: list[ifcopenshell.entity_instance] = []
+        for entity in contexts:
+            inverse_elements.extend(old_ifc.get_inverse(entity))
+        for product in kept_products:
+            inverse_elements.extend(old_ifc.get_inverse(product))
+
+        # Shared associations can copy unused types before those types are pruned.
+        kept_types = {rel.RelatingType for rel in inverse_elements if rel.is_a("IfcRelDefinesByType")}
+        for type_obj in old_ifc.by_type("IfcTypeObject"):
+            if type_obj not in kept_types:
+                type_obj.HasPropertySets = None
+                if type_obj.is_a("IfcTypeProduct"):
+                    type_obj.RepresentationMaps = None
+
         for ctx in contexts:
             new_ifc.add(ctx)
             for rep_ctx in getattr(ctx, "RepresentationContexts", None) or ():
@@ -149,12 +163,6 @@ class Patcher:
                     old_ifc, new_ifc, product.Representation, rep_item_map, kept_profiles
                 )
 
-        inverse_elements: list[ifcopenshell.entity_instance] = []
-        for entity in contexts:
-            inverse_elements.extend(old_ifc.get_inverse(entity))
-        for product in kept_products:
-            inverse_elements.extend(old_ifc.get_inverse(product))
-
         added_rels: list[ifcopenshell.entity_instance] = []
         seen_inverses: set[int] = set()
         for inv in inverse_elements:
@@ -163,9 +171,6 @@ class Patcher:
                 continue
             seen_inverses.add(inv_id)
             if inv.is_a("IfcProduct") and inv not in kept_products:
-                continue
-            # Defer IfcRelDeclares so project-declared unused IfcTypeProducts are not pulled in with full meshes.
-            if inv.is_a("IfcRelDeclares"):
                 continue
             if inv.is_a("IfcRelationship"):
                 if self._has_excluded_required_product(inv, kept_products, schema):
@@ -178,16 +183,6 @@ class Patcher:
         kept_new_types = self._copy_asset_and_group_inverses(
             old_ifc, new_ifc, added_rels, kept_products, schema, rep_item_map, kept_profiles
         )
-
-        # Copy IfcRelDeclares entries only after clearing unused type meshes so unused types can be pruned cleanly.
-        kept_old_type_guids = {t.GlobalId for t in kept_new_types if t.GlobalId}
-        for ctx in contexts:
-            for inv in old_ifc.get_inverse(ctx):
-                if inv.is_a("IfcRelDeclares"):
-                    for defn in inv.RelatedDefinitions or ():
-                        if defn.is_a("IfcTypeProduct") and defn.GlobalId not in kept_old_type_guids:
-                            defn.RepresentationMaps = None
-                    new_ifc.add(inv)
 
         self._copy_presentation_layers(old_ifc, new_ifc, rep_item_map)
 
@@ -274,10 +269,10 @@ class Patcher:
                 continue
             if not placement_chain_has_excluded(pl):
                 continue
-            world_matrix = ifcopenshell.util.placement.get_local_placement(pl)
+            world_matrix = ifcopenshell.util.placement.get_placement(pl)
             ancestor_pl = nearest_kept_ancestor(pl)
             if ancestor_pl is not None:
-                ancestor_matrix = ifcopenshell.util.placement.get_local_placement(ancestor_pl)
+                ancestor_matrix = ifcopenshell.util.placement.get_placement(ancestor_pl)
                 rel_matrix = np.linalg.inv(ancestor_matrix) @ world_matrix
             else:
                 rel_matrix = world_matrix
@@ -480,7 +475,8 @@ class Patcher:
                     new_ifc.add(rep)
                 for prop in getattr(item, "HasProperties", None) or ():
                     new_ifc.add(prop)
-                for ext_ref in getattr(item, "HasExternalReferences", None) or ():
+                inverse = "HasExternalReference" if item.is_a("IfcProfileDef") else "HasExternalReferences"
+                for ext_ref in getattr(item, inverse, None) or ():
                     new_ifc.add(ext_ref)
                 if is_ifc2x3:
                     if item.is_a("IfcMaterial"):
