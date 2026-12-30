@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 import ifcopenshell
+import ifcopenshell.util.element
 
 
 def remove_cost_value(
@@ -25,6 +26,10 @@ def remove_cost_value(
 
     The cost value may be assigned either to a cost item, a construction
     resource, or another cost value (i.e. it is a subcomponent of a cost)
+
+    The cost value is purged along with its components and unit basis. If it
+    is still used elsewhere, such as by another cost item sharing the values
+    of a rate, it is only unassigned from the parent.
 
     :param parent: The IfcCostItem, IfcConstructionResource, or IfcCostValue
         that the IfcCostValue is assigned to.
@@ -45,10 +50,7 @@ def remove_cost_value(
 
         ifcopenshell.api.cost.remove_cost_value(model, parent=item, cost_value=value)
     """
-    if file.get_total_inverses(cost_value) == 1:
-        file.remove(cost_value)
-        # TODO deep purge
-    elif parent.is_a("IfcCostItem"):
+    if parent.is_a("IfcCostItem"):
         values = list(parent.CostValues)
         values.remove(cost_value)
         parent.CostValues = values if values else None
@@ -60,3 +62,12 @@ def remove_cost_value(
         components = list(parent.Components)
         components.remove(cost_value)
         parent.Components = components if components else None
+    # Purge the value with its components and unit basis, unless it is still used
+    # elsewhere (e.g. shared with the cost items assigned to a rate). Units are
+    # kept even if nothing else uses them, as they are not part of the value.
+    units = {
+        e
+        for e in file.traverse(cost_value)
+        if e.is_a("IfcNamedUnit") or e.is_a("IfcDerivedUnit") or e.is_a("IfcMonetaryUnit")
+    }
+    ifcopenshell.util.element.remove_deep2(file, cost_value, do_not_delete=units)

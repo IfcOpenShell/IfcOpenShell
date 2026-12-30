@@ -26,7 +26,9 @@ def remove_cost_item(file: ifcopenshell.file, cost_item: ifcopenshell.entity_ins
 
     All associated relationships with the cost item are also removed,
     however the related resources, products, and tasks themselves are
-    retained.
+    retained. Its cost values and quantities are purged too, unless they
+    are still used elsewhere (e.g. the values of a rate shared by other
+    cost items, or the quantities of a product).
 
     :param cost_item: The IfcCostItem entity you want to remove
     :return: None
@@ -39,7 +41,6 @@ def remove_cost_item(file: ifcopenshell.file, cost_item: ifcopenshell.entity_ins
         item = ifcopenshell.api.cost.add_cost_item(model, cost_schedule=schedule)
         ifcopenshell.api.cost.remove_cost_item(model, cost_item=item)
     """
-    # TODO: do a deep purge
     for inverse in file.get_inverse(cost_item):
         if inverse.is_a("IfcRelNests"):
             if inverse.RelatingObject == cost_item:
@@ -57,6 +58,11 @@ def remove_cost_item(file: ifcopenshell.file, cost_item: ifcopenshell.entity_ins
             file.remove(inverse)
             if history:
                 ifcopenshell.util.element.remove_deep2(file, history)
+    # IFC2X3 cost items have neither attribute
+    for cost_value in getattr(cost_item, "CostValues", None) or ():
+        ifcopenshell.api.cost.remove_cost_value(file, parent=cost_item, cost_value=cost_value)
+    for quantity in getattr(cost_item, "CostQuantities", None) or ():
+        ifcopenshell.api.cost.remove_cost_item_quantity(file, cost_item=cost_item, physical_quantity=quantity)
     history = cost_item.OwnerHistory
     file.remove(cost_item)
     if history:
