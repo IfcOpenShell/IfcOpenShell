@@ -62,6 +62,7 @@ import bonsai.bim.export_ifc
 import bonsai.bim.handler
 import bonsai.bim.import_ifc
 import bonsai.bim.module.drawing.sheeter as sheeter
+import bonsai.bim.module.drawing.svg_annotations as svg_annotations
 import bonsai.bim.module.drawing.svgwriter as svgwriter
 import bonsai.core.drawing as core
 import bonsai.core.geometry
@@ -497,16 +498,7 @@ class CreateDrawing(bpy.types.Operator):
         return {"FINISHED"}
 
     def get_camera_dimensions(self) -> tuple[float, float]:
-        assert bpy.context.scene
-        render = bpy.context.scene.render
-        assert isinstance(self.camera.data, bpy.types.Camera)
-        if self.is_landscape(render):
-            width = self.camera.data.ortho_scale
-            height = width / render.resolution_x * render.resolution_y
-        else:
-            height = self.camera.data.ortho_scale
-            width = height / render.resolution_y * render.resolution_x
-        return width, height
+        return tool.Drawing.get_camera_dimensions(self.camera)
 
     def combine_svgs(
         self, context: bpy.types.Context, underlay: Optional[str], linework: Optional[str], annotation: Optional[str]
@@ -528,29 +520,10 @@ class CreateDrawing(bpy.types.Operator):
                 shutil.copyfile(os.path.splitext(underlay)[0] + ".png", os.path.splitext(svg_path)[0] + "-underlay.png")
             if linework:
                 with open(linework) as infile:
-                    should_skip = False
-                    for i, line in enumerate(infile):
-                        if i == 0:
-                            continue
-                        if "</svg>" in line:
-                            continue
-                        elif "<defs>" in line:
-                            should_skip = True
-                            continue
-                        elif "</defs>" in line:
-                            should_skip = False
-                            continue
-                        elif should_skip:
-                            continue
-                        outfile.write(line)
+                    outfile.write(svg_annotations.get_linework_body(infile.read()))
             if annotation:
                 with open(annotation) as infile:
-                    for i, line in enumerate(infile):
-                        if i < 2:
-                            continue
-                        if "</svg>" in line:
-                            continue
-                        outfile.write(line)
+                    outfile.write(svg_annotations.get_layer_body(infile.read()))
             outfile.write("</svg>")
         return svg_path
 
@@ -1914,31 +1887,8 @@ class CreateDrawing(bpy.types.Operator):
         if os.path.isfile(svg_path) and self.props.should_use_annotation_cache:
             return svg_path
 
-        elements = tool.Drawing.get_group_elements(tool.Drawing.get_drawing_group(self.camera_element))
-        filtered_drawing_elements = tool.Drawing.get_drawing_elements(self.camera_element)
-        filtered_drawing_annotations = {e for e in filtered_drawing_elements if e.is_a("IfcAnnotation")}
-        elements = {e for e in elements if e in filtered_drawing_elements}
-        elements = list(elements | filtered_drawing_annotations)
-
-        annotations = sorted(
-            elements,
-            key=lambda a: (
-                tool.Drawing.get_annotation_z_index(a),
-                1 if ifcopenshell.util.element.get_predefined_type(a) == "TEXT" else 0,
-                # Deterministic tiebreaker so equal-priority annotations keep a
-                # stable order across sessions. Without it the order comes from
-                # the set union above, which depends on entity hashes (and thus
-                # the file pointer), shuffling annotations between Blender
-                # restarts. See #6608.
-                a.id(),
-            ),
-        )
-
-        precision = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "MetricPrecision")
-        if not precision:
-            precision = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "ImperialPrecision")
-
-        decimal_places = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "DecimalPlaces")
+        annotations = svg_annotations.get_annotations(self.camera_element)
+        precision, decimal_places = svg_annotations.get_precision(self.camera_element)
         self.svg_writer.metadata = self.metadata
         self.svg_writer.create_blank_svg(svg_path).draw_annotations(annotations, precision, decimal_places).save()
 
@@ -1951,9 +1901,6 @@ class CreateDrawing(bpy.types.Operator):
 
         if ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "IsNTS"):
             self.human_scale = "NTS"
-
-    def is_landscape(self, render):
-        return render.resolution_x > render.resolution_y
 
     def get_material_name(self, element: ifcopenshell.entity_instance) -> str:
         if hasattr(element, "Name") and element.Name:
