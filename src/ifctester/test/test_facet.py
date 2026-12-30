@@ -1430,6 +1430,48 @@ class TestProperty:
         prop.NominalValue = ifc.create_entity("IfcMassDensityMeasure", 2000.0)
         run("Derived units use kg instead of g 2/2", facet=facet, inst=element, expected=False)
 
+        # A slug defined through a derived unit is already in kilograms
+        newton = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="FORCEUNIT")
+        second = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="TIMEUNIT")
+        metre = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT")
+        slug_factor_unit = ifcopenshell.api.unit.add_derived_unit(
+            ifc, unit_type="USERDEFINED", userdefinedtype="MASS", attributes={newton: 1, second: 2, metre: -1}
+        )
+        slug = ifc.createIfcConversionBasedUnit(
+            ifc.createIfcDimensionalExponents(0, 1, 0, 0, 0, 0, 0),
+            "MASSUNIT",
+            "slug",
+            ifc.createIfcMeasureWithUnit(ifc.createIfcReal(14.5939), slug_factor_unit),
+        )
+        cubic_foot = ifcopenshell.api.unit.add_conversion_based_unit(ifc, name="cubic foot")
+        prop.Unit = ifcopenshell.api.unit.add_derived_unit(
+            ifc, unit_type="MASSDENSITYUNIT", userdefinedtype=None, attributes={slug: 1, cubic_foot: -1}
+        )
+        prop.Unit.Name = "slug/ft3"
+        prop.NominalValue = ifc.create_entity("IfcMassDensityMeasure", 2.0)
+        restriction = Restriction(options={"minInclusive": 1030.0, "maxInclusive": 1031.0}, base="double")
+        facet = Property(propertySet="Foo_Bar", baseName="Foo", value=restriction, dataType="IfcMassDensityMeasure")
+        run("Derived units do not scale a mass in kg twice", facet=facet, inst=element, expected=True)
+
+        restriction = Restriction(options={"maxInclusive": 25.0}, base="double")
+        facet = Property(propertySet="Foo_Bar", baseName="Foo", value=restriction, dataType="IfcLinearVelocityMeasure")
+        list_property = ifc.createIfcPropertyListValue(
+            Name="Foo", ListValues=[ifc.createIfcLinearVelocityMeasure(80.0), ifc.createIfcLinearVelocityMeasure(100.0)]
+        )
+        pset.HasProperties = [list_property]
+        run("Derived units are converted in a list property 1/2", facet=facet, inst=element, expected=True)
+        list_property.ListValues = [ifc.createIfcLinearVelocityMeasure(100.0)]
+        run("Derived units are converted in a list property 2/2", facet=facet, inst=element, expected=False)
+        bounded_property = ifc.createIfcPropertyBoundedValue(
+            Name="Foo",
+            UpperBoundValue=ifc.createIfcLinearVelocityMeasure(120.0),
+            LowerBoundValue=ifc.createIfcLinearVelocityMeasure(80.0),
+        )
+        pset.HasProperties = [bounded_property]
+        run("Derived units are converted in a bounded property 1/2", facet=facet, inst=element, expected=True)
+        bounded_property.LowerBoundValue = ifc.createIfcLinearVelocityMeasure(100.0)
+        run("Derived units are converted in a bounded property 2/2", facet=facet, inst=element, expected=False)
+
     def setup_ifc(self):
         ifc = ifcopenshell.file()
         ifc.createIfcProject()

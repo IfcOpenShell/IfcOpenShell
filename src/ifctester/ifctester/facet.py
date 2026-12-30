@@ -76,9 +76,7 @@ def get_psets(element):
 
 def convert_to_standard_unit(value, unit, to_prefix=None):
     if unit.is_a("IfcDerivedUnit"):
-        # get_unit_scale() scales mass to grams, but the IDS standard unit is the kilogram
-        mass_exponent = sum(e.Exponent for e in unit.Elements if e.Unit.UnitType == "MASSUNIT")
-        return value * ifcopenshell.util.unit.get_unit_scale(unit) / 1000**mass_exponent
+        return value * ifcopenshell.util.unit.get_unit_scale(unit, mass_unit="kg")
     return ifcopenshell.util.unit.convert(
         value, getattr(unit, "Prefix", None), unit.Name, to_prefix, ifcopenshell.util.unit.si_type_names[unit.UnitType]
     )
