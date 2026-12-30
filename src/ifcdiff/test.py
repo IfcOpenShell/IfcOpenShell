@@ -294,3 +294,96 @@ class TestIfcDiff:
         assert ifc_diff.added_elements == set()
         assert ifc_diff.deleted_elements == set()
         assert ifc_diff.change_register == {wall_guid: {"attributes_changed": True}}
+
+    def test_many_duplicate_global_ids_message_is_capped(self):
+        # Cap long missing/duplicate GlobalId error messages to keep reports readable,
+        # inserting in reverse order to lock deterministic sorting before capping.
+        old_file = ifcopenshell.file(schema="IFC4")
+        new_file = ifcopenshell.file(schema="IFC4")
+        guids = [f"00000000000000000000{i:02d}" for i in range(1, 9)]
+        for guid in reversed(guids):
+            new_file.create_entity("IfcSlab", GlobalId=guid, Name="A")
+            new_file.create_entity("IfcSlab", GlobalId=guid, Name="B")
+        new_file = ifcopenshell.file.from_string(new_file.to_string())
+
+        ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
+        with pytest.raises(ValueError) as exc_info:
+            ifc_diff.diff()
+
+        msg = str(exc_info.value)
+        positions = [msg.index(guid) for guid in guids[:5]]
+        assert positions == sorted(positions)
+        for guid in guids[5:]:
+            assert guid not in msg
+        assert msg.endswith(", and 3 more")
+
+    def test_many_duplicate_global_ids_in_both_models_are_capped_independently(self):
+        # Both old and new models should keep their own capped summary and remaining count.
+        old_guids = [f"00000000000000000001{i:02d}" for i in range(1, 8)]
+        new_guids = [f"00000000000000000002{i:02d}" for i in range(1, 9)]
+
+        old_file = ifcopenshell.file(schema="IFC4")
+        for guid in reversed(old_guids):
+            old_file.create_entity("IfcWall", GlobalId=guid, Name="A")
+            old_file.create_entity("IfcWall", GlobalId=guid, Name="B")
+        old_file = ifcopenshell.file.from_string(old_file.to_string())
+
+        new_file = ifcopenshell.file(schema="IFC4")
+        for guid in reversed(new_guids):
+            new_file.create_entity("IfcSlab", GlobalId=guid, Name="C")
+            new_file.create_entity("IfcSlab", GlobalId=guid, Name="D")
+        new_file = ifcopenshell.file.from_string(new_file.to_string())
+
+        ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
+        with pytest.raises(ValueError) as exc_info:
+            ifc_diff.diff()
+
+        msg = str(exc_info.value)
+        assert "old model:" in msg
+        assert "new model:" in msg
+        old_section, new_section = msg.split("; new model: ", 1)
+        assert old_section.endswith(", and 2 more")
+        assert new_section.endswith(", and 3 more")
+        for guid in old_guids[:5]:
+            assert guid in old_section
+        for guid in old_guids[5:]:
+            assert guid not in old_section
+        for guid in new_guids[:5]:
+            assert guid in new_section
+        for guid in new_guids[5:]:
+            assert guid not in new_section
+
+    def test_duplicate_global_id_with_many_entities_message_is_capped(self):
+        # Cap per-GlobalId entity lists when many entities share one GlobalId.
+        guid = "0000000000000000000099"
+        old_file = ifcopenshell.file(schema="IFC4")
+        new_file = ifcopenshell.file(schema="IFC4")
+        slab_ids = [new_file.create_entity("IfcSlab", GlobalId=guid, Name=f"S{i}").id() for i in range(8)]
+        new_file = ifcopenshell.file.from_string(new_file.to_string())
+
+        ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
+        with pytest.raises(ValueError) as exc_info:
+            ifc_diff.diff()
+
+        msg = str(exc_info.value)
+        expected_shown = ", ".join(f"#{slab_id} IfcSlab" for slab_id in slab_ids[:5])
+        assert f"{guid} ({expected_shown}, and 3 more)" in msg
+        for slab_id in slab_ids[5:]:
+            assert f"#{slab_id} IfcSlab" not in msg
+
+    def test_many_missing_global_ids_message_is_capped(self):
+        # Cap long lists of elements with missing GlobalIds.
+        old_file = ifcopenshell.file(schema="IFC4")
+        new_file = ifcopenshell.file(schema="IFC4")
+        slab_ids = [new_file.create_entity("IfcSlab", Name=f"Missing{i}").id() for i in range(8)]
+        new_file = ifcopenshell.file.from_string(new_file.to_string())
+
+        ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
+        with pytest.raises(ValueError) as exc_info:
+            ifc_diff.diff()
+
+        msg = str(exc_info.value)
+        expected_shown = ", ".join(f"#{slab_id} IfcSlab" for slab_id in slab_ids[:5])
+        assert f"new model: {expected_shown}, and 3 more" in msg
+        for slab_id in slab_ids[5:]:
+            assert f"#{slab_id} IfcSlab" not in msg

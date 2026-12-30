@@ -42,6 +42,14 @@ __version__ = version = "0.0.0"
 
 
 RELATIONSHIP_TYPE = Literal["geometry", "attributes", "type", "property", "container", "aggregate", "classification"]
+_MAX_REPORTED_ITEMS = 5
+
+
+def _format_capped(items: list[str], total: int) -> str:
+    shown = ", ".join(items)
+    if total > len(items):
+        return f"{shown}, and {total - len(items)} more"
+    return shown
 
 
 class IfcDiff:
@@ -110,8 +118,8 @@ class IfcDiff:
         for label, elements in (("old model", old_elements), ("new model", new_elements)):
             missing = sorted((e for e in elements if e.GlobalId is None), key=lambda e: e.id())
             if missing:
-                entries = ", ".join(f"#{e.id()} {e.is_a()}" for e in missing)
-                missing_sections.append(f"{label}: {entries}")
+                shown = [f"#{e.id()} {e.is_a()}" for e in missing[:_MAX_REPORTED_ITEMS]]
+                missing_sections.append(f"{label}: {_format_capped(shown, len(missing))}")
         if missing_sections:
             raise ValueError(f"Missing GlobalId(s) found in {'; '.join(missing_sections)}")
         return {e.GlobalId for e in old_elements}, {e.GlobalId for e in new_elements}
@@ -134,11 +142,14 @@ class IfcDiff:
             duplicates = self._find_duplicate_guids(ifc, guids)
             if not duplicates:
                 continue
+            sorted_duplicates = sorted(duplicates.items())
             entries = []
-            for guid, entities in sorted(duplicates.items()):
-                entity_list = ", ".join(f"#{e.id()} {e.is_a()}" for e in sorted(entities, key=lambda e: e.id()))
+            for guid, entities in sorted_duplicates[:_MAX_REPORTED_ITEMS]:
+                sorted_entities = sorted(entities, key=lambda e: e.id())
+                shown_entities = [f"#{e.id()} {e.is_a()}" for e in sorted_entities[:_MAX_REPORTED_ITEMS]]
+                entity_list = _format_capped(shown_entities, len(sorted_entities))
                 entries.append(f"{guid or repr(guid)} ({entity_list})")
-            sections.append(f"{label}: {', '.join(entries)}")
+            sections.append(f"{label}: {_format_capped(entries, len(sorted_duplicates))}")
         if sections:
             raise ValueError(f"Duplicate GlobalId(s) found in {'; '.join(sections)}")
 
