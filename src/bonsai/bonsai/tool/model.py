@@ -23,10 +23,9 @@ from __future__ import annotations
 import collections.abc
 import hashlib
 import json
-import math
 from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
-from math import atan, cos, degrees, pi, radians
+from math import atan, atan2, cos, degrees, pi, radians, tau
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -690,10 +689,10 @@ class Model(bonsai.core.tool.Model):
             # The shortest turn from the old direction to the new, about the axis start, then on to where it is now
             if np.linalg.norm(cross) > 1e-9:
                 rotation = mathutils.Matrix.Rotation(
-                    math.atan2(np.linalg.norm(cross), d0 @ d1), 4, mathutils.Vector(cross / np.linalg.norm(cross))
+                    atan2(np.linalg.norm(cross), d0 @ d1), 4, mathutils.Vector(cross / np.linalg.norm(cross))
                 )
             else:
-                rotation = mathutils.Matrix.Rotation(math.pi, 4, mathutils.Vector((0.0, 0.0, 1.0)))
+                rotation = mathutils.Matrix.Rotation(pi, 4, mathutils.Vector((0.0, 0.0, 1.0)))
             return np.array(
                 mathutils.Matrix.Translation(a1) @ rotation @ mathutils.Matrix.Translation(-a0), dtype=float
             )
@@ -777,9 +776,9 @@ class Model(bonsai.core.tool.Model):
         before, after = flatten(original + offset), flatten(start_co)
         if np.linalg.norm(before) < 1e-6 or np.linalg.norm(after) < 1e-6:
             return None
-        turn = math.atan2(np.cross(before, after) @ direction, before @ after)
-        if abs(math.degrees(turn) - round(math.degrees(turn))) < 1e-3:
-            turn = math.radians(round(math.degrees(turn)))
+        turn = atan2(np.cross(before, after) @ direction, before @ after)
+        if abs(degrees(turn) - round(degrees(turn))) < 1e-3:
+            turn = radians(round(degrees(turn)))
         return turn if abs(turn) > 1e-9 else None
 
     @classmethod
@@ -845,11 +844,11 @@ class Model(bonsai.core.tool.Model):
         start, end = flatten(profile_co.mean(axis=0)), flatten(handle_co)
         if np.linalg.norm(start) < 1e-6 or np.linalg.norm(end) < 1e-6:
             return None  # On the axis, so it marks no angle
-        angle = math.atan2(np.cross(start, end) @ direction, start @ end) % math.tau
-        if angle < math.radians(0.01):
-            angle = math.tau
-        if abs(math.degrees(angle) - round(math.degrees(angle))) < 1e-3:
-            angle = math.radians(round(math.degrees(angle)))
+        angle = atan2(np.cross(start, end) @ direction, start @ end) % tau
+        if angle < radians(0.01):
+            angle = tau
+        if abs(degrees(angle) - round(degrees(angle))) < 1e-3:
+            angle = radians(round(degrees(angle)))
         if abs(angle - mesh["bbim_revolve_angle"]) < 1e-9:
             return None
         return angle
