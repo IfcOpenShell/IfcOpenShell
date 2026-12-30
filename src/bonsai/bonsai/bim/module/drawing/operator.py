@@ -426,6 +426,7 @@ class CreateDrawing(bpy.types.Operator):
                         bpy.ops.bim.update_representation(obj=self.camera.name, ifc_representation_class="")
                         # Reassign props as data is recreated during the update.
                         self.cprops = tool.Drawing.get_camera_props(self.camera)
+                        tool.Drawing.sync_active_drawing_style(self.camera)
 
                     camera_dims = self.get_camera_dimensions()
                     self.svg_writer = svgwriter.SvgWriter(
@@ -2624,6 +2625,7 @@ class ActivateDrawingBase(tool.Ifc.Operator):
 
         if camera_props.update_representation(camera.matrix_world):
             bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
+            tool.Drawing.sync_active_drawing_style(camera)
             # Restore the scale after update if needed
             if is_reflected:
                 camera.scale = (-1, -1, -1)
