@@ -278,12 +278,15 @@ class ProfileDecorator:
                 else:
                     unselected_vertices.append(co)
 
+        handle_set = set(handles)
         for edge in bm.edges:
             edge_indices = [v.index for v in edge.verts]
             if edge.hide:
                 continue
             if edge.select:
                 selected_edges.append(edge_indices)
+            elif edge.verts[0] in handle_set and edge.verts[1] in handle_set:
+                continue  # A revolve's axis edge, drawn with the revolve
             else:
                 i1, i2 = edge.verts[0].index, edge.verts[1].index
                 # making sure that both vertices are in the same group
@@ -308,6 +311,7 @@ class ProfileDecorator:
 
         if handles:
             self.draw_extrusion(obj, bm, set(handles), special_elements_color, background_elements_color)
+            self.draw_revolve(obj, bm, set(handles), special_elements_color, background_elements_color)
 
         self.draw_batch("POINTS", unselected_vertices, tool.Blender.transparent_color(unselected_elements_color, 0.5))
         self.draw_batch("POINTS", error_vertices, error_elements_color)
@@ -391,6 +395,124 @@ class ProfileDecorator:
         ghost = [tuple(matrix @ Vector(co + end)) for co in all_co]
         edges = [(e.verts[0].index, e.verts[1].index) for e in bm.edges if not e.hide]
         self.draw_batch("LINES", ghost, ghost_color, edges)
+
+    def draw_revolve(
+        self,
+        obj: bpy.types.Object,
+        bm: bmesh.types.BMesh,
+        handles: set[bmesh.types.BMVert],
+        line_color,
+        ghost_color,
+    ) -> None:
+        """Draw a revolved profile's axis, the arc its handles span, and the profile where the revolution ends,
+        and where it starts if the start handle moved, as they will be saved."""
+        mesh = obj.data
+        if "bbim_revolve_axis" not in mesh:
+            return
+        names = {g.index: g.name for g in obj.vertex_groups}
+        deform_layer = bm.verts.layers.deform.active
+        end_handle = start_handle = None
+        axis_verts: list[bmesh.types.BMVert] = []
+        for v in sorted(handles, key=lambda v: v.index):
+            groups = set()
+            if deform_layer:
+                groups = {names.get(g) for g in tool.Blender.bmesh_get_vertex_groups(v, deform_layer)}
+            if tool.Model.REVOLVE_START_GROUP in groups:
+                start_handle = v
+            elif tool.Model.REVOLVE_AXIS_GROUP in groups:
+                axis_verts.append(v)
+            elif end_handle is None:
+                end_handle = v
+        if end_handle is None:
+            return
+        all_co = np.array([v.co for v in bm.verts], dtype=float)
+        is_profile = np.array([v not in handles for v in bm.verts])
+        profile_co = all_co[is_profile]
+        if not len(profile_co):
+            return
+        offset, state, _ = tool.Model.plan_profile_edit(mesh, profile_co, None, False)
+        profile_move = None
+        if state == "MOVED":
+            # Moved within its plane, the profile leaves the axis where it is
+            profile_move, offset = offset, np.array([0.0, 0.0, offset[2]])
+        moved_axis = None
+        motion = None
+        if len(axis_verts) == 2:
+            motion = tool.Model.get_revolve_axis_motion(mesh, axis_verts[0].co, axis_verts[1].co)
+        if len(axis_verts) == 2 and not tool.Model.is_turning_motion(motion):
+            live = tool.Model.get_live_revolve_axis(mesh, axis_verts[0].co, axis_verts[1].co, offset)
+            stored = np.array(mesh["bbim_revolve_axis"], dtype=float)
+            if live and not tool.Model.is_same_line(live, (stored[:3] + offset, stored[3:])):
+                moved_axis = live
+            if live and "bbim_revolve_axis_ends" in mesh:
+                ends = np.array(mesh["bbim_revolve_axis_ends"], dtype=float).reshape(2, 3)
+                if profile_move is not None and np.allclose(
+                    np.array([axis_verts[0].co, axis_verts[1].co]) - ends, profile_move, atol=1e-6
+                ):
+                    # The axis moved with the profile, so the whole item moves and nothing turns
+                    profile_move, offset, moved_axis = None, profile_move, None
+        end_angle = turn = None
+        if not tool.Model.is_carried_by(mesh["bbim_revolve_handle"], end_handle.co, motion):
+            end_angle = tool.Model.get_revolve_angle(mesh, profile_co, end_handle.co, offset, profile_move, moved_axis)
+        if end_angle is None:
+            end_angle = mesh["bbim_revolve_angle"]
+        start_carried = start_handle is None or tool.Model.is_carried_by(
+            mesh["bbim_revolve_start"], start_handle.co, motion
+        )
+        if not start_carried:
+            turn = tool.Model.get_revolve_turn(mesh, start_handle.co, offset, profile_move, moved_axis)
+        turn = turn or 0.0
+        sweep = (end_angle - turn) % math.tau or math.tau
+        axis = np.array(mesh["bbim_revolve_axis"], dtype=float)
+        point, direction = moved_axis if moved_axis is not None else (axis[:3] + offset, axis[3:])
+
+        matrix = obj.matrix_world
+        if motion is not None:
+            # Drawn where the axis edge takes the whole revolve
+            matrix = matrix @ Matrix(motion.tolist())
+        if len(axis_verts) != 2:  # Otherwise the axis is an edge of the mesh, drawn with the profile
+            along = (profile_co - point) @ direction
+            margin = max(float(along.max() - along.min()) * 0.25, 0.1)
+            ends = [point + direction * (along.min() - margin), point + direction * (along.max() + margin)]
+            self.draw_batch("LINES", [tuple(matrix @ Vector(co)) for co in ends], line_color, [(0, 1)])
+
+        # The arc runs at the end handle's radius and height, from the start to the end
+        centre = profile_co.mean(axis=0)
+        h = np.array(end_handle.co, dtype=float) - point
+        c = centre - point
+        out = c - (c @ direction) * direction
+        radius = np.linalg.norm(h - (h @ direction) * direction)
+        if np.linalg.norm(out) > 1e-9:
+            base = point + (h @ direction) * direction + out / np.linalg.norm(out) * radius
+        else:
+            base = centre
+        steps = max(2, int(math.degrees(sweep) / 7.5) + 1)
+        arc = [
+            tool.Model.rotate_about_axis(base, point, direction, turn + sweep * i / (steps - 1)) for i in range(steps)
+        ]
+        arc_edges = [(i, i + 1) for i in range(steps - 1)]
+        # In the active object colour, to tell it from the profile's own arcs
+        arc_color = (*bpy.context.preferences.themes[0].view_3d.object_active, 1)
+        self.draw_batch("LINES", [tuple(matrix @ Vector(co)) for co in arc], arc_color, arc_edges)
+        axis_edges = []
+        if len(axis_verts) == 2:
+            axis_edges = [e for e in axis_verts[0].link_edges if e.other_vert(axis_verts[0]) == axis_verts[1]]
+        if axis_edges and not any(e.select or e.hide for e in axis_edges):
+            # The axis edge too, unless it is selected, when it is drawn as selected with the profile
+            axis_line = [tuple(obj.matrix_world @ v.co) for v in axis_verts]
+            self.draw_batch("LINES", axis_line, arc_color, [(0, 1)])
+
+        edges = [
+            (e.verts[0].index, e.verts[1].index)
+            for e in bm.edges
+            if not e.hide and e.verts[0] not in handles and e.verts[1] not in handles
+        ]
+        ghost_angles = [end_angle]
+        if turn or motion is not None:
+            ghost_angles.append(turn)  # The profile's own new place
+        for ghost_angle in ghost_angles:
+            ghost = tool.Model.rotate_about_axis(all_co, point, direction, ghost_angle)
+            self.draw_batch("LINES", [tuple(matrix @ Vector(co)) for co in ghost], ghost_color, edges)
 
     def create_matrix(self, p, x, y, z):
         return Matrix([x, y, z, p]).to_4x4().transposed()
