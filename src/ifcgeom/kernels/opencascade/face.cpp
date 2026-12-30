@@ -582,7 +582,9 @@ bool open_cascade_kernel::convert(const taxonomy::face::ptr face, TopoDS_Shape& 
 							ifcopenshell::logger::root().notice("GEO", 166, "Detected reversed wire, reattempting with reversed basis surface");
 							TopoDS_Face reversed_result;
 							convert(face, reversed_result, true);
-							result = reversed_result;
+							// The face was built on the reversed basis surface, so its normal points the
+							// other way; reverse it so the orientation the loop asks for is kept.
+							result = TopoDS::Face(reversed_result.Reversed());
 							return true;
 						} else
 #endif

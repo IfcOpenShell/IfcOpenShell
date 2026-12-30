@@ -103,6 +103,26 @@ def test_advanced_brep_through_hole_volume_9570(deflection):
     assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(expected, rel=0.005)
 
 
+def test_advanced_brep_reversed_surface_retry_576():
+    # The two torus faces of this drain elbow take the reversed-basis-surface retry (GEO166). The retried
+    # face must keep the orientation its loop asks for, or the elbow comes out inside-out with zero volume.
+    path = Path(__file__).parent.parent / "fixtures/geom/advanced_brep_reversed_surface_576.ifc"
+    model = ifcopenshell.open(path)
+    product = model.by_type("IfcBuildingElementProxy")[0]
+    shape = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), product, geometry_library="opencascade")
+    # A 14 mm tube, 80 mm along its bent centreline: pi * 7^2 * 80 mm^3.
+    assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(math.pi * 0.007**2 * 0.080, rel=0.02)
+    # Consistent winding: every edge is traversed once in each direction.
+    vertices = np.round(ifcopenshell.util.shape.get_vertices(shape.geometry), 8)
+    _, indices = np.unique(vertices, axis=0, return_inverse=True)
+    faces = indices[ifcopenshell.util.shape.get_faces(shape.geometry)]
+    directed = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    _, counts = np.unique(directed, axis=0, return_counts=True)
+    assert np.all(counts == 1)
+    _, counts = np.unique(np.sort(directed, axis=1), axis=0, return_counts=True)
+    assert np.all(counts == 2)
+
+
 @pytest.mark.parametrize("axis_first", [True, False], ids=["axis_first", "body_first"])
 def test_create_shape_prefers_body_over_axis_9771(axis_first):
     model = ifcopenshell.api.project.create_file(version="IFC4")
