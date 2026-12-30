@@ -29,6 +29,7 @@ Run via: make build-ids-docs (from src/ifctester/)
 import functools
 import os
 import re
+import sys
 import uuid
 from pathlib import Path
 from xml.dom.minidom import parseString
@@ -212,7 +213,8 @@ test_facet.run = FacetDocGenerator()
 test_facet.set_facet = test_facet.run.set_facet
 test_ids.run = IdsDocGenerator()
 
-pytest.main(["-p", "no:pytest-blender"])
+if exit_code := pytest.main(["-p", "no:pytest-blender"]):
+    sys.exit(exit_code)
 
 for facet, testcases in test_facet.run.testcases.items():
     with open(os.path.join(outdir, f"testcases-{facet}.md"), "w", encoding="utf-8") as f:
