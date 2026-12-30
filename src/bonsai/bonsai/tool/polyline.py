@@ -54,7 +54,18 @@ class Polyline(bonsai.core.tool.Polyline):
         def get_number_value(self, attribute_name):
             value = getattr(self, f"_{attribute_name}")
             if value:
-                return float(value)
+                try:
+                    return float(value)
+                except (ValueError, TypeError):
+                    # Regression fix for #5884: formatted display strings such as
+                    # "7.000 m" can end up stored as the attribute value after
+                    # tabbing between input fields. Reuse validate_input, which
+                    # already parses unit-suffixed input and returns the value in
+                    # internal (meter) units, matching every downstream caller.
+                    is_valid, parsed = Polyline.validate_input(str(value), attribute_name)
+                    if is_valid:
+                        return float(parsed)
+                    raise
             else:
                 return value
 
