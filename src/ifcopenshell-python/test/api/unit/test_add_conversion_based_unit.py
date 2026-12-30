@@ -88,6 +88,20 @@ class TestAddConversionBasedUnitIFC2X3(test.bootstrap.IFC2X3):
             assert target_unit.Name == "SECOND"
             assert target_unit.Prefix is None
 
+    def test_reusing_an_existing_si_unit(self):
+        metre = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT")
+        unit = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="foot")
+        assert unit.ConversionFactor.UnitComponent == metre
+        assert len(self.file.by_type("IfcSIUnit")) == 1
+
+    def test_not_reusing_an_si_unit_with_another_prefix(self):
+        millimetre = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="LENGTHUNIT", prefix="MILLI")
+        unit = ifcopenshell.api.unit.add_conversion_based_unit(self.file, name="foot")
+        si_unit = unit.ConversionFactor.UnitComponent
+        assert si_unit != millimetre
+        assert si_unit.Name == "METRE"
+        assert si_unit.Prefix is None
+
 
 class TestAddConversionBasedUnitIFC4(test.bootstrap.IFC4, TestAddConversionBasedUnitIFC2X3):
     def test_adding_a_unit_with_offset(self):
