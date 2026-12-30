@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+import contextlib
 import json
 import logging
 import multiprocessing
@@ -31,6 +32,7 @@ from typing import (
     Any,
     Literal,
     NamedTuple,
+    NotRequired,
     Optional,
     TypedDict,
     Union,
@@ -567,8 +569,14 @@ class CreateDrawing(bpy.types.Operator):
 
         tool.Blender.sync_render_visibility()
 
+        if drawing_style.use_drawing_relative_shadows:
+            light = tool.Drawing.camera_relative_light(context.scene, self.camera)
+        else:
+            light = contextlib.nullcontext()
+
         if drawing_style.render_type == "DEFAULT":
-            bpy.ops.render.render(write_still=True)
+            with light:
+                bpy.ops.render.render(write_still=True)
         else:
             previous_visibility: dict[str, bool] = {}
             collection = tool.Blender.get_object_bim_props(self.camera).collection
@@ -598,7 +606,7 @@ class CreateDrawing(bpy.types.Operator):
             space.shading.type = "RENDERED"
             context.scene.render.image_settings.file_format = "PNG"
 
-            with tool.Blender.bonsai_crash_txt("render.opengl"):
+            with tool.Blender.bonsai_crash_txt("render.opengl"), light:
                 bpy.ops.render.opengl(write_still=True)
 
             space.shading.type = previous_shading
@@ -2713,6 +2721,7 @@ class RemoveDrawing(bpy.types.Operator, tool.Ifc.Operator):
 class DrawingStyleJson(TypedDict):
     render_type: "RenderType"
     raster_style: dict[str, Any]
+    use_drawing_relative_shadows: NotRequired[bool]
 
 
 class ReloadDrawingStyles(bpy.types.Operator):
@@ -2759,6 +2768,7 @@ class ReloadDrawingStyles(bpy.types.Operator):
             drawing_style["name"] = style_name  # setting as attribute to avoid triggering setter
             drawing_style.render_type = style_data["render_type"]
             drawing_style.raster_style = json.dumps(style_data["raster_style"])
+            drawing_style.use_drawing_relative_shadows = style_data.get("use_drawing_relative_shadows", False)
 
         if current_style is not None:
             if current_style not in styles:
@@ -2894,6 +2904,8 @@ class SaveDrawingStylesData(bpy.types.Operator, tool.Ifc.Operator):
         styles_data: dict[str, DrawingStyleJson] = {}
         for style in drawing_styles:
             styles_data[style.name] = {"render_type": style.render_type, "raster_style": json.loads(style.raster_style)}
+            if style.use_drawing_relative_shadows:
+                styles_data[style.name]["use_drawing_relative_shadows"] = True
 
         with open(json_path, "w") as fo:
             json.dump(styles_data, fo, indent=4)

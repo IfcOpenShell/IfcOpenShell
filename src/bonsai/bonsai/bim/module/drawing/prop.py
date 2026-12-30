@@ -363,11 +363,19 @@ class DrawingStyle(PropertyGroup):
         name="Render Type",
         default="VIEWPORT",
     )
+    use_drawing_relative_shadows: BoolProperty(
+        name="Drawing-Relative Shadows",
+        description=(
+            "Rotate the light with the drawing camera so shadows fall the same way on every drawing. Workbench only"
+        ),
+        default=False,
+    )
 
     if TYPE_CHECKING:
         name: str
         raster_style: str
         render_type: RenderType
+        use_drawing_relative_shadows: bool
 
 
 class RasterStyleProperty(enum.Enum):

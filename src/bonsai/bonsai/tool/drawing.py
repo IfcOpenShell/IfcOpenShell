@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -26,7 +27,7 @@ import platform
 import re
 import shutil
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Optional, Union
@@ -2150,6 +2151,25 @@ class Drawing(bonsai.core.tool.Drawing):
             if abs((a_quaternion @ axis).angle(b_quaternion @ axis) - (math.pi / 2)) < 1e-5:
                 return True
         return False
+
+    @classmethod
+    def get_camera_light_direction(cls, camera: bpy.types.Object, light_direction: Vector) -> Vector:
+        """Workbench reads `scene.display.light_direction` (x, y, z) as the world direction (-x, z, -y)."""
+        direction = Vector((-light_direction.x, light_direction.z, -light_direction.y))
+        rotation = camera.matrix_world.to_3x3().normalized()
+        right, up, back = rotation.col[0], rotation.col[1], rotation.col[2]
+        direction = direction.x * right - direction.y * back + direction.z * up
+        return Vector((-direction.x, -direction.z, direction.y))
+
+    @classmethod
+    @contextlib.contextmanager
+    def camera_relative_light(cls, scene: bpy.types.Scene, camera: bpy.types.Object) -> Generator[None]:
+        light_direction = scene.display.light_direction.copy()
+        scene.display.light_direction = cls.get_camera_light_direction(camera, light_direction)
+        try:
+            yield
+        finally:
+            scene.display.light_direction = light_direction
 
     @classmethod
     def get_camera_block(cls, obj: bpy.types.Object) -> dict:
