@@ -93,7 +93,8 @@ class DumbSlabGenerator:
         polyline_props = tool.Model.get_polyline_props()
         polyline_data = polyline_props.insertion_polyline
         polyline_points = polyline_data[0].polyline_points if polyline_data else []
-        self.location = Vector((polyline_points[0].x, polyline_points[0].y, self.container_obj.location.z))
+        z = self.container_obj.location.z if self.container_obj else polyline_points[0].z
+        self.location = Vector((polyline_points[0].x, polyline_points[0].y, z))
         self.polyline = [tuple(Vector((p.x, p.y, 0.0)) - self.location) for p in polyline_points]
 
         if len(self.polyline) <= 2:
@@ -115,7 +116,8 @@ class DumbSlabGenerator:
         poly = tool.Model.get_polygons_from_wall_axis(walls)
         polyline_points = [tuple([v for v in c]) for c in poly.exterior.coords]
 
-        self.location = Vector((polyline_points[0][0], polyline_points[0][1], self.container_obj.location.z))
+        z = self.container_obj.location.z if self.container_obj else walls[0].location.z
+        self.location = Vector((polyline_points[0][0], polyline_points[0][1], z))
         self.polyline = [tuple(Vector((p[0], p[1], 0.0)) - self.location) for p in polyline_points]
 
         if len(self.polyline) <= 2:
