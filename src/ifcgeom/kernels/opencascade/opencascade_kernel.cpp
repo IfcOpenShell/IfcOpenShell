@@ -50,6 +50,7 @@ bool ifcopenshell::geom::open_cascade_kernel::convert_openings(const express::ba
 	bst.attempt_2d = settings_.get<settings::BooleanAttempt2d>().get();
 	bst.debug = settings_.get<settings::DebugBooleanOperations>().get();
 	bst.precision = settings_.get<settings::Precision>().get();
+	bst.eliminate_slivers = settings_.get<settings::EliminateSlivers>().get();
 	bst.logger = &logger_;
 
 	std::vector< std::pair<double, TopoDS_Shape> > opening_vector;
@@ -280,7 +281,7 @@ bool ifcopenshell::geom::open_cascade_kernel::unify_shapes(const std::vector<ifc
 }
 
 bool ifcopenshell::geom::open_cascade_kernel::convert_impl(const taxonomy::revolve::ptr r, std::vector<ifcopenshell::geom::conversion_result>& results) {
-
+	return handle_occt_exception([&]() -> bool {
 
 	gp_Ax1 ax(
 		convert_xyz<gp_Pnt>(*r->axis_origin),
@@ -313,6 +314,8 @@ bool ifcopenshell::geom::open_cascade_kernel::convert_impl(const taxonomy::revol
 		r->surface_style
 	));
 	return true;
+
+	});
 }
 
 // IfcSchema::IfcRelVoidsElement::list::ptr ifcopenshell::geom::Kernel::find_openings(IfcSchema::IfcProduct* product) {

@@ -164,6 +164,7 @@
 %ignore PrecisionFactor;
 %ignore DebugBooleanOperations;
 %ignore BooleanAttempt2d;
+%ignore EliminateSlivers;
 %ignore WeldVertices;
 %ignore UseWorldCoords;
 %ignore UnifyShapes;

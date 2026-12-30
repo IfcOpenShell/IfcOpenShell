@@ -37,7 +37,7 @@ namespace ifcopenshell::geom {
 		TopoDS_Edge first_edge(const TopoDS_Wire& w);
 
 		// Returns new wire with the edge replaced by a linear edge with the vertex v moved to p
-		TopoDS_Wire adjust(const TopoDS_Wire& w, const TopoDS_Vertex& v, const gp_Pnt& p);
+		TopoDS_Wire adjust(const TopoDS_Wire& w, const TopoDS_Vertex& v, const gp_Pnt& p, bool rebuild_straight_edges = false);
 
 		// A wrapper around BRepBuilderAPI_MakeWire that makes sure segments are connected either by moving end points or by adding intermediate segments
 		class wire_builder {
@@ -47,9 +47,11 @@ namespace ifcopenshell::geom {
 			bool override_next_;
 			gp_Pnt next_override_;
 			express::base inst_;
+			// Rebuild a straight edge through a moved end vertex instead of only replacing the vertex.
+			bool rebuild_straight_edges_;
 
 		public:
-            wire_builder(double p, const express::base& inst = express::base()) : p_(p), override_next_(false), inst_(inst) {}
+            wire_builder(double p, const express::base& inst = express::base(), bool rebuild_straight_edges = false) : p_(p), override_next_(false), inst_(inst), rebuild_straight_edges_(rebuild_straight_edges) {}
 
 			void operator()(const TopoDS_Shape& a);
 

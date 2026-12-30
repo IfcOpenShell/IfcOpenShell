@@ -93,6 +93,7 @@ SETTING = Literal[
     "elevation-ref",
     "elevation-ref-guid",
     "element-hierarchy",
+    "eliminate-slivers",
     "enable-layerset-slicing",
     "force-space-transparency",
     "generate-uvs",
