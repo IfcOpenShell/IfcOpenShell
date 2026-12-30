@@ -193,14 +193,20 @@ class SelectLibraryFile(bpy.types.Operator, IFCFileSelector, ImportHelper):
     bl_label = "Select Library File"
     bl_options = {"REGISTER", "UNDO"}
     bl_description = (
-        "Select an IFC file that can be used as a library.\n\nALT+click to reload the current loaded library file."
+        "Select one or more IFC files that can be used as libraries. "
+        "Shift or Ctrl+click in the file browser to select several files.\n\n"
+        "ALT+click to reload the currently loaded library files."
     )
     filter_glob: bpy.props.StringProperty(default="*.ifc;*.ifczip;*.ifcxml", options={"HIDDEN"})
+    files: bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"HIDDEN", "SKIP_SAVE"})
+    directory: bpy.props.StringProperty(subtype="DIR_PATH", options={"HIDDEN", "SKIP_SAVE"})
     append_all: bpy.props.BoolProperty(default=False)
     use_relative_path: bpy.props.BoolProperty(name="Use Relative Path", default=False)
 
     if TYPE_CHECKING:
         filter_glob: str
+        files: bpy.types.bpy_prop_collection_idprop[bpy.types.OperatorFileListElement]
+        directory: str
         append_all: bool
         use_relative_path: bool
 
@@ -218,53 +224,121 @@ class SelectLibraryFile(bpy.types.Operator, IFCFileSelector, ImportHelper):
 
         return ImportHelper.invoke(self, context, event)
 
+    def get_filepaths(self) -> list[str]:
+        """Selected library paths, the active one first."""
+        if self.reload_previous_file:
+            others = [p for p in IfcStore.library_files if p != IfcStore.library_path]
+            return [IfcStore.library_path] + others
+        filepath = self.get_filepath()
+        names = [f.name for f in self.files if f.name]
+        if not names or not self.directory:
+            return [filepath]
+        filepaths = []
+        for name in names:
+            path = Path(self.directory) / name
+            if self.use_relative_path:
+                path = path.relative_to(bpy.path.abspath("//"))
+            filepaths.append(path.as_posix())
+        if filepath in filepaths:
+            filepaths.remove(filepath)
+            filepaths.insert(0, filepath)
+        return filepaths
+
     def execute(self, context):
         IfcStore.begin_transaction(self)
         old_filepath = IfcStore.library_path
-        result = self._execute(context)
-        self.transaction_data = {"old_filepath": old_filepath, "filepath": self.get_filepath()}
+        old_filepaths = list(IfcStore.library_files)
+        filepaths = self.get_filepaths()
+        result = self._execute(context, filepaths)
+        self.transaction_data = {
+            "old_filepath": old_filepath,
+            "old_filepaths": old_filepaths,
+            "filepath": filepaths[0],
+            "filepaths": filepaths,
+        }
         IfcStore.add_transaction_operation(self)
         IfcStore.end_transaction(self)
         return result
 
-    def _execute(self, context):
-        filepath = self.get_filepath()
+    def _execute(self, context, filepaths: list[str]):
         ifc_file = tool.Ifc.get()
-        library_file: ifcopenshell.file
-        library_file = ifcopenshell.open(filepath)
-        if library_file.schema_identifier != ifc_file.schema_identifier:
-            self.report(
-                {"ERROR"},
-                f"Schema of library file ({library_file.schema_identifier}) is not compatible with the current IFC file ({ifc_file.schema_identifier}).",
-            )
-            return {"CANCELLED"}
+        library_files: dict[str, ifcopenshell.file] = {}
+        for filepath in filepaths:
+            library_file = ifcopenshell.open(filepath)
+            if library_file.schema_identifier != ifc_file.schema_identifier:
+                self.report(
+                    {"ERROR"},
+                    f"Schema of library file {os.path.basename(filepath)} ({library_file.schema_identifier}) is not compatible with the current IFC file ({ifc_file.schema_identifier}).",
+                )
+                return {"CANCELLED"}
+            library_files[filepath] = library_file
 
-        IfcStore.library_path = filepath
-        IfcStore.library_file = library_file
+        IfcStore.library_files = library_files
+        IfcStore.library_path = filepaths[0]
+        IfcStore.library_file = library_files[filepaths[0]]
         bpy.ops.bim.refresh_library()
         if context.area:
             context.area.tag_redraw()
         if self.append_all:
-            bpy.ops.bim.append_entire_library()
+            for filepath in filepaths:
+                IfcStore.library_path = filepath
+                IfcStore.library_file = library_files[filepath]
+                bpy.ops.bim.append_entire_library()
+            IfcStore.library_path = filepaths[0]
+            IfcStore.library_file = library_files[filepaths[0]]
         ProjectLibraryData.load()
-        self.report({"INFO"}, f"Loaded library from {filepath}.")
+        if len(filepaths) == 1:
+            self.report({"INFO"}, f"Loaded library from {filepaths[0]}.")
+        else:
+            self.report({"INFO"}, f"Loaded {len(filepaths)} libraries.")
         return {"FINISHED"}
+
+    def load_library_files(self, filepaths: list[str], active_filepath: str) -> None:
+        IfcStore.library_files = {p: ifcopenshell.open(p) for p in filepaths}
+        IfcStore.library_path = active_filepath
+        IfcStore.library_file = IfcStore.library_files[active_filepath]
 
     def rollback(self, data):
         if data["old_filepath"]:
-            IfcStore.library_path = data["old_filepath"]
-            IfcStore.library_file = ifcopenshell.open(data["old_filepath"])
+            self.load_library_files(data["old_filepaths"] or [data["old_filepath"]], data["old_filepath"])
         else:
             IfcStore.library_path = ""
             IfcStore.library_file = None
+            IfcStore.library_files = {}
 
     def commit(self, data):
-        IfcStore.library_path = data["filepath"]
-        IfcStore.library_file = ifcopenshell.open(data["filepath"])
+        self.load_library_files(data["filepaths"], data["filepath"])
 
     def draw(self, context):
         self.layout.prop(self, "append_all", text="Append Entire Library")
         IFCFileSelector.draw(self, context)
+
+
+LOADED_LIBRARY_FILES_ENUM: list[tuple[str, str, str]] = []
+
+
+def get_loaded_library_files(self, context):
+    global LOADED_LIBRARY_FILES_ENUM
+    LOADED_LIBRARY_FILES_ENUM = [(p, Path(p).stem, p) for p in IfcStore.library_files]
+    return LOADED_LIBRARY_FILES_ENUM
+
+
+class SetActiveLibraryFile(bpy.types.Operator):
+    bl_idname = "bim.set_active_library_file"
+    bl_label = "Set Active Library File"
+    bl_description = "Choose which loaded library file to browse, declare assets in and save"
+    bl_options = {"REGISTER", "UNDO"}
+    filepath: bpy.props.EnumProperty(items=get_loaded_library_files, name="Library File")
+
+    if TYPE_CHECKING:
+        filepath: str
+
+    def execute(self, context):
+        if self.filepath not in IfcStore.library_files:
+            return {"CANCELLED"}
+        tool.Project.set_active_library_file(self.filepath)
+        bpy.ops.bim.refresh_library()
+        return {"FINISHED"}
 
 
 class RefreshLibrary(bpy.types.Operator):
@@ -274,32 +348,10 @@ class RefreshLibrary(bpy.types.Operator):
     bl_options = {"UNDO"}
 
     def execute(self, context):
-        self.props = tool.Project.get_project_props()
-
-        self.props.library_elements.clear()
-        self.props.library_breadcrumb.clear()
-
-        library_file = IfcStore.library_file
-        assert library_file
-
-        if not self.props.show_library_tree:
-            for appendable_type in sorted(tool.Project.get_appendable_asset_types()):
-                elements = library_file.by_type(appendable_type)
-                self.props.add_library_asset_class(appendable_type, len(elements))
-            return {"FINISHED"}
-
-        # Library tree.
-        # Add entry for unassigned elements.
-        elements = set()
-        for importable_type in sorted(tool.Project.get_appendable_asset_types()):
-            elements.update(library_file.by_type(importable_type))
-        rels = tool.Project.get_project_library_rels(library_file)
-        elements = {e for e in elements if not tool.Project.is_element_assigned_to_project_library(e, rels)}
-        self.props.add_library_project_library("Unassigned", len(elements), 0, False)
-
-        root_context = library_file.by_type("IfcProject")[0]
-        hierarchy = tool.Project.get_project_hierarchy(library_file)
-        tool.Project.load_project_libraries_to_ui(root_context, hierarchy)
+        props = tool.Project.get_project_props()
+        props.library_breadcrumb.clear()
+        assert IfcStore.library_file
+        tool.Project.load_library_tree()
         return {"FINISHED"}
 
 
@@ -310,135 +362,27 @@ class ChangeLibraryElement(bpy.types.Operator):
     element_name: bpy.props.StringProperty()
     breadcrumb_type: bpy.props.EnumProperty(items=[(i, i, "") for i in get_args(BreadcrumbType)])
     library_id: bpy.props.IntProperty()
+    library_path: bpy.props.StringProperty()
 
     if TYPE_CHECKING:
         element_name: str
         breadcrumb_type: BreadcrumbType
         library_id: int
+        library_path: str
 
     def execute(self, context):
-        self.props = tool.Project.get_project_props()
-        self.file = tool.Ifc.get()
-        library_file = IfcStore.library_file
-        assert library_file
-        self.library_file = library_file
-
-        crumb = self.props.library_breadcrumb.add()
+        props = tool.Project.get_project_props()
+        crumb = props.library_breadcrumb.add()
         crumb.name = self.element_name
         crumb.breadcrumb_type = self.breadcrumb_type
         if self.breadcrumb_type == "LIBRARY":
             crumb.library_id = self.library_id
-
-        active_project_library = None
-        library_elements = None
-        project_library_rels = None
-        # Reverse to get last library in hierarchy.
-        for entry in reversed(self.props.library_breadcrumb):
-            if entry.breadcrumb_type == "LIBRARY":
-                if entry.library_id == 0:
-                    # For unassigned elements.
-                    active_project_library = "NO_LIBRARY"
-                    project_library_rels = tool.Project.get_project_library_rels(library_file)
-                else:
-                    active_project_library = library_file.by_id(entry.library_id)
-                    library_elements = tool.Project.get_project_library_elements(active_project_library)
-                break
-
-        def filter_elements(elements: list[ifcopenshell.entity_instance]) -> list[ifcopenshell.entity_instance]:
-            if active_project_library is None:
-                return elements
-            elif active_project_library == "NO_LIBRARY":
-                assert project_library_rels is not None
-                return [
-                    element
-                    for element in elements
-                    if not tool.Project.is_element_assigned_to_project_library(element, project_library_rels)
-                ]
-            else:
-                assert library_elements is not None
-                return [e for e in elements if e in library_elements]
-
-        self.props.library_elements.clear()
-
-        if self.breadcrumb_type == "LIBRARY":
-            hierarchy = tool.Project.get_project_hierarchy(library_file)
-            assert active_project_library is not None
-            if active_project_library != "NO_LIBRARY" and hierarchy[active_project_library]:
-                tool.Project.load_project_libraries_to_ui(active_project_library, hierarchy)
-
-            for appendable_type in sorted(tool.Project.get_appendable_asset_types()):
-                elements = library_file.by_type(appendable_type)
-                if elements := filter_elements(elements):
-                    self.props.add_library_asset_class(appendable_type, len(elements))
-
-        else:  # breadcrumb_type CLASS.
-            elements = self.library_file.by_type(self.element_name)
-            elements = list(filter_elements(elements))
-            ifc_classes_elements: dict[str, list[ifcopenshell.entity_instance]] = defaultdict(list)
-            for element in elements:
-                ifc_classes_elements[element.is_a()].append(element)
-
-            if len(ifc_classes_elements) == 1 and next(iter(ifc_classes_elements)) == self.element_name:
-                for name, ifc_definition_id in sorted(
-                    [(self.get_name(e), e.id()) for e in ifc_classes_elements[self.element_name]]
-                ):
-                    self.add_library_asset(name, ifc_definition_id)
-            else:
-                for ifc_class in sorted(ifc_classes_elements):
-                    if ifc_class == self.element_name:
-                        continue
-                    self.props.add_library_asset_class(ifc_class, len(ifc_classes_elements[ifc_class]))
-                elements_ = ifc_classes_elements[self.element_name]
-                for name, ifc_definition_id, ifc_class in sorted(
-                    [(self.get_name(e), e.id(), e.is_a()) for e in elements_]
-                ):
-                    self.add_library_asset(name, ifc_definition_id)
-
-        # Could occur if all elements were assigned to a different library.
-        if len(self.props.library_elements) == 0:
-            bpy.ops.bim.rewind_library()
-
+        elif self.breadcrumb_type == "FILE":
+            crumb.library_path = self.library_path
+            if self.library_path in IfcStore.library_files and self.library_path != IfcStore.library_path:
+                # Opening a file makes it the library to declare assets in and save.
+                tool.Project.set_active_library_file(self.library_path)
         return {"FINISHED"}
-
-    def get_name(self, element: ifcopenshell.entity_instance) -> str:
-        attr_name = tool.Project.get_library_element_attr_name(element)
-        return getattr(element, attr_name) or "Unnamed"
-
-    def add_library_asset(self, name: str, ifc_definition_id: int) -> None:
-        new = self.props.library_elements.add()
-        new["name"] = name
-        new.ifc_definition_id = ifc_definition_id
-        element = self.library_file.by_id(ifc_definition_id)
-
-        # is_declarable.
-        project_libraries_exist = bool(
-            self.library_file.schema != "IFC2X3" and self.library_file.by_type("IfcProjectLibrary")
-        )
-        is_declarable = project_libraries_exist and element.is_a("IfcObjectDefinition")
-        new.is_declarable = is_declarable
-
-        selected_library = self.props.selected_project_library
-        # is_declared.
-        if not is_declarable:
-            new.is_declared = False
-        elif has_context := element.HasContext:
-            relating_context: ifcopenshell.entity_instance
-            relating_context = has_context[0].RelatingContext
-            new.is_declared = relating_context == self.library_file.by_id(int(selected_library))
-
-        # is_appended.
-        try:
-            if element.is_a("IfcMaterial"):
-                next(e for e in self.file.by_type("IfcMaterial") if e.Name == name)
-            elif element.is_a("IfcProfileDef"):
-                next(e for e in self.file.by_type("IfcProfileDef") if e.ProfileName == name)
-            elif element.is_a("IfcPresentationStyle"):
-                next(e for e in self.file.by_type(element.is_a()) if e.Name == name)
-            else:
-                self.file.by_guid(element.GlobalId)
-            new.is_appended = True
-        except (AttributeError, RuntimeError, StopIteration):
-            new.is_appended = False
 
 
 class RewindLibrary(bpy.types.Operator):
@@ -447,22 +391,9 @@ class RewindLibrary(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        self.props = tool.Project.get_project_props()
-        total_breadcrumbs = len(self.props.library_breadcrumb)
-        if total_breadcrumbs < 2:
-            bpy.ops.bim.refresh_library()
-            return {"FINISHED"}
-        current_element = self.props.library_breadcrumb[total_breadcrumbs - 2]
-        element_name = current_element.name
-        breadcrumb_type = current_element.breadcrumb_type
-        library_id = current_element.library_id
-        self.props.library_breadcrumb.remove(total_breadcrumbs - 1)
-        self.props.library_breadcrumb.remove(total_breadcrumbs - 2)
-        bpy.ops.bim.change_library_element(
-            element_name=element_name,
-            breadcrumb_type=breadcrumb_type,
-            library_id=library_id,
-        )
+        props = tool.Project.get_project_props()
+        if props.library_breadcrumb:
+            props.library_breadcrumb.remove(len(props.library_breadcrumb) - 1)
         return {"FINISHED"}
 
 
@@ -605,6 +536,38 @@ class AppendLibraryElementByQuery(bpy.types.Operator, tool.Ifc.Operator):
         self.layout.prop(self, "query")
 
 
+class AppendCheckedLibraryElements(bpy.types.Operator):
+    bl_idname = "bim.append_checked_library_elements"
+    bl_label = "Append Checked"
+    bl_description = "Append every checked asset in the library list to the current project"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get():
+            cls.poll_message_set("Please create or load a project first.")
+            return False
+        props = tool.Project.get_project_props()
+        if not any(e.is_checked for e in props.library_elements):
+            cls.poll_message_set("No assets are checked.")
+            return False
+        return True
+
+    def execute(self, context):
+        props = tool.Project.get_project_props()
+        # An asset can be listed (and checked) in several places; append it once.
+        checked: dict[tuple[str, int], int] = {}
+        for i, e in enumerate(props.library_elements):
+            if e.is_checked and e.element_type == "ASSET":
+                checked.setdefault((e.library_path, e.ifc_definition_id), i)
+        for (library_path, definition), prop_index in checked.items():
+            bpy.ops.bim.append_library_element(definition=definition, prop_index=prop_index, library_path=library_path)
+        for e in props.library_elements:
+            e.is_checked = False
+        self.report({"INFO"}, f"Appended {len(checked)} assets.")
+        return {"FINISHED"}
+
+
 class AppendLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.append_library_element"
     bl_label = "Append Library Element"
@@ -616,11 +579,17 @@ class AppendLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
     definition: bpy.props.IntProperty()
     prop_index: bpy.props.IntProperty()
     assume_unique_by_name: bpy.props.BoolProperty(name="Assume Unique By Name", default=True, options={"SKIP_SAVE"})
+    library_path: bpy.props.StringProperty(
+        name="Library Path",
+        description="Loaded library file to append from. Empty means the active library file",
+        options={"SKIP_SAVE"},
+    )
 
     if TYPE_CHECKING:
         definition: int
         prop_index: int
         assume_unique_by_name: bool
+        library_path: str
 
     file: ifcopenshell.file
 
@@ -638,7 +607,7 @@ class AppendLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         self.file = tool.Ifc.get()
-        library_file = IfcStore.library_file
+        library_file = tool.Project.get_library_file(self.library_path)
         assert library_file
         element = ifcopenshell.api.project.append_asset(
             self.file,
@@ -665,12 +634,15 @@ class AppendLibraryElement(bpy.types.Operator, tool.Ifc.Operator):
             # E.g. other IfcPresentationStyles.
             pass
 
-        try:
-            props = tool.Project.get_project_props()
-            props.library_elements[self.prop_index].is_appended = True
-        except:
-            # TODO Remove this terrible code when I refactor this into the core
-            pass
+        # The same asset can be listed in several places, so mark every row of it.
+        props = tool.Project.get_project_props()
+        for row in props.library_elements:
+            if (
+                row.element_type == "ASSET"
+                and row.ifc_definition_id == self.definition
+                and tool.Project.get_library_file(row.library_path) is library_file
+            ):
+                row.is_appended = True
         bonsai.bim.handler.refresh_ui_data()
         return {"FINISHED"}
 
