@@ -40,6 +40,7 @@ jobs:
               - 'src/ifc2ca/**'
               - 'src/ifcblender/**'
               - 'src/ifcconvert/**'
+              - 'src/ifccsv/**'
               - 'src/ifcdiff/**'
               - 'src/ifcgeom/**'
               - 'src/ifcgeomserver/**'
@@ -342,6 +343,9 @@ jobs:
           pip install -e ../ifc5d --no-deps
           pip install odfpy openpyxl
           cd ../ifc5d && make test || fail "ifc5d"
+          pip install pandas
+          pip install -e ../ifccsv --no-deps
+          cd ../ifccsv && make test || fail "ifccsv"
           pip install -e ../ifcquery --no-deps
           cd ../ifcquery && make test || fail "ifcquery"
           pip install -e ../ifcedit --no-deps
