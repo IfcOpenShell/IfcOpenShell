@@ -151,8 +151,8 @@ class TestIfcDiff:
         old_file = ifcopenshell.file.from_string(old_file.to_string())
 
         new_file = ifcopenshell.file(schema="IFC4")
-        s1 = new_file.create_entity("IfcSlab", GlobalId=guid, Name="Same")
-        s2 = new_file.create_entity("IfcSlab", GlobalId=guid, Name="Same")
+        s1_id = new_file.create_entity("IfcSlab", GlobalId=guid, Name="Same").id()
+        s2_id = new_file.create_entity("IfcSlab", GlobalId=guid, Name="Same").id()
         new_file = ifcopenshell.file.from_string(new_file.to_string())
 
         ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
@@ -161,13 +161,13 @@ class TestIfcDiff:
 
         msg = str(exc_info.value)
         assert "new model" in msg
-        assert f"{guid} (#{s1.id()} IfcSlab, #{s2.id()} IfcSlab)" in msg
+        assert f"{guid} (#{s1_id} IfcSlab, #{s2_id} IfcSlab)" in msg
         assert logging.root.manager.disable < logging.CRITICAL
 
     def test_duplicate_global_id_in_old_model_raises(self):
         guid = "0000000000000000000003"
         old_file = ifcopenshell.file(schema="IFC4")
-        slabs = [old_file.create_entity("IfcSlab", GlobalId=guid, Name="Same") for _ in range(3)]
+        slab_ids = [old_file.create_entity("IfcSlab", GlobalId=guid, Name="Same").id() for _ in range(3)]
         old_file = ifcopenshell.file.from_string(old_file.to_string())
 
         new_file = ifcopenshell.file(schema="IFC4")
@@ -180,7 +180,7 @@ class TestIfcDiff:
 
         msg = str(exc_info.value)
         assert "old model" in msg
-        expected_ids = ", ".join(f"#{slab.id()} IfcSlab" for slab in slabs)
+        expected_ids = ", ".join(f"#{slab_id} IfcSlab" for slab_id in slab_ids)
         assert f"{guid} ({expected_ids})" in msg
 
     def test_duplicate_global_id_across_different_classes_raises(self):
@@ -190,8 +190,8 @@ class TestIfcDiff:
         old_file = ifcopenshell.file.from_string(old_file.to_string())
 
         new_file = ifcopenshell.file(schema="IFC4")
-        wall = new_file.create_entity("IfcWall", GlobalId=guid, Name="Wall")
-        slab = new_file.create_entity("IfcSlab", GlobalId=guid, Name="Slab")
+        wall_id = new_file.create_entity("IfcWall", GlobalId=guid, Name="Wall").id()
+        slab_id = new_file.create_entity("IfcSlab", GlobalId=guid, Name="Slab").id()
         new_file = ifcopenshell.file.from_string(new_file.to_string())
 
         for filter_query in (None, "IfcWall"):
@@ -200,15 +200,15 @@ class TestIfcDiff:
                 ifc_diff.diff()
 
             msg = str(exc_info.value)
-            assert f"{guid} (#{wall.id()} IfcWall, #{slab.id()} IfcSlab)" in msg
+            assert f"{guid} (#{wall_id} IfcWall, #{slab_id} IfcSlab)" in msg
 
     def test_duplicate_global_id_with_excluded_root_entity_raises(self):
         # An IfcOpeningElement is excluded from default element selection,
         # yet still overwrites the model's by_guid index at parse time.
         guid = "0000000000000000000005"
         old_file = ifcopenshell.file(schema="IFC4")
-        wall = old_file.create_entity("IfcWall", GlobalId=guid, Name="Wall")
-        opening = old_file.create_entity("IfcOpeningElement", GlobalId=guid, Name="Opening")
+        wall_id = old_file.create_entity("IfcWall", GlobalId=guid, Name="Wall").id()
+        opening_id = old_file.create_entity("IfcOpeningElement", GlobalId=guid, Name="Opening").id()
         old_file = ifcopenshell.file.from_string(old_file.to_string())
 
         new_file = ifcopenshell.file(schema="IFC4")
@@ -221,19 +221,19 @@ class TestIfcDiff:
 
         msg = str(exc_info.value)
         assert "old model" in msg
-        assert f"{guid} (#{wall.id()} IfcWall, #{opening.id()} IfcOpeningElement)" in msg
+        assert f"{guid} (#{wall_id} IfcWall, #{opening_id} IfcOpeningElement)" in msg
 
     def test_duplicate_global_id_in_both_models_reports_both(self):
         guid_old = "0000000000000000000006"
         guid_new = "0000000000000000000007"
         old_file = ifcopenshell.file(schema="IFC4")
-        o1 = old_file.create_entity("IfcWall", GlobalId=guid_old, Name="A")
-        o2 = old_file.create_entity("IfcWall", GlobalId=guid_old, Name="B")
+        o1_id = old_file.create_entity("IfcWall", GlobalId=guid_old, Name="A").id()
+        o2_id = old_file.create_entity("IfcWall", GlobalId=guid_old, Name="B").id()
         old_file = ifcopenshell.file.from_string(old_file.to_string())
 
         new_file = ifcopenshell.file(schema="IFC4")
-        n1 = new_file.create_entity("IfcSlab", GlobalId=guid_new, Name="C")
-        n2 = new_file.create_entity("IfcSlab", GlobalId=guid_new, Name="D")
+        n1_id = new_file.create_entity("IfcSlab", GlobalId=guid_new, Name="C").id()
+        n2_id = new_file.create_entity("IfcSlab", GlobalId=guid_new, Name="D").id()
         new_file = ifcopenshell.file.from_string(new_file.to_string())
 
         ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
@@ -241,14 +241,14 @@ class TestIfcDiff:
             ifc_diff.diff()
 
         msg = str(exc_info.value)
-        assert f"old model: {guid_old} (#{o1.id()} IfcWall, #{o2.id()} IfcWall)" in msg
-        assert f"new model: {guid_new} (#{n1.id()} IfcSlab, #{n2.id()} IfcSlab)" in msg
+        assert f"old model: {guid_old} (#{o1_id} IfcWall, #{o2_id} IfcWall)" in msg
+        assert f"new model: {guid_new} (#{n1_id} IfcSlab, #{n2_id} IfcSlab)" in msg
 
     def test_duplicate_empty_global_id_reports_repr(self):
         old_file = ifcopenshell.file(schema="IFC4")
         new_file = ifcopenshell.file(schema="IFC4")
-        w1 = new_file.create_entity("IfcWall", GlobalId="", Name="A")
-        w2 = new_file.create_entity("IfcWall", GlobalId="", Name="B")
+        w1_id = new_file.create_entity("IfcWall", GlobalId="", Name="A").id()
+        w2_id = new_file.create_entity("IfcWall", GlobalId="", Name="B").id()
         new_file = ifcopenshell.file.from_string(new_file.to_string())
 
         ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
@@ -256,16 +256,16 @@ class TestIfcDiff:
             ifc_diff.diff()
 
         msg = str(exc_info.value)
-        assert f"new model: '' (#{w1.id()} IfcWall, #{w2.id()} IfcWall)" in msg
+        assert f"new model: '' (#{w1_id} IfcWall, #{w2_id} IfcWall)" in msg
 
     def test_missing_global_id_in_selected_elements_raises(self):
         old_file = ifcopenshell.file(schema="IFC4")
-        o1 = old_file.create_entity("IfcSlab", Name="OldMissing")
+        o1_id = old_file.create_entity("IfcSlab", Name="OldMissing").id()
         old_file = ifcopenshell.file.from_string(old_file.to_string())
 
         new_file = ifcopenshell.file(schema="IFC4")
-        n1 = new_file.create_entity("IfcSlab", Name="NewMissingA")
-        n2 = new_file.create_entity("IfcSlab", Name="NewMissingB")
+        n1_id = new_file.create_entity("IfcSlab", Name="NewMissingA").id()
+        n2_id = new_file.create_entity("IfcSlab", Name="NewMissingB").id()
         new_file = ifcopenshell.file.from_string(new_file.to_string())
 
         ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
@@ -273,24 +273,24 @@ class TestIfcDiff:
             ifc_diff.diff()
 
         msg = str(exc_info.value)
-        assert f"old model: #{o1.id()} IfcSlab" in msg
-        assert f"new model: #{n1.id()} IfcSlab, #{n2.id()} IfcSlab" in msg
+        assert f"old model: #{o1_id} IfcSlab" in msg
+        assert f"new model: #{n1_id} IfcSlab, #{n2_id} IfcSlab" in msg
         assert logging.root.manager.disable < logging.CRITICAL
 
     def test_duplicate_global_id_on_unrelated_entities_does_not_fail(self):
         dup_pset_guid = "0000000000000000000008"
         old_file = setup_project()
-        wall = ifcopenshell.api.root.create_entity(old_file, ifc_class="IfcWall", name="Foo")
+        wall_guid = ifcopenshell.api.root.create_entity(old_file, ifc_class="IfcWall", name="Foo").GlobalId
         old_file.create_entity("IfcPropertySet", GlobalId=dup_pset_guid, Name="PsetA")
         old_file.create_entity("IfcPropertySet", GlobalId=dup_pset_guid, Name="PsetB")
         old_file.create_entity("IfcPropertySet", Name="PsetMissingGuid")
         old_file = ifcopenshell.file.from_string(old_file.to_string())
 
         new_file = ifcopenshell.file.from_string(old_file.to_string())
-        new_file.by_guid(wall.GlobalId).Name = "Bar"
+        new_file.by_guid(wall_guid).Name = "Bar"
 
         ifc_diff = ifcdiff.IfcDiff(old_file, new_file, relationships=["attributes"])
         ifc_diff.diff()
         assert ifc_diff.added_elements == set()
         assert ifc_diff.deleted_elements == set()
-        assert ifc_diff.change_register == {wall.GlobalId: {"attributes_changed": True}}
+        assert ifc_diff.change_register == {wall_guid: {"attributes_changed": True}}
