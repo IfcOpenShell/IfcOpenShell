@@ -30,6 +30,28 @@ import ifcopenshell.api.unit
 from ifcopenshell.util.shape_builder import ShapeBuilder, V, ifc_safe_vector_type
 
 
+# EN 10365 UPN sizes: depth, flange width, web and flange thickness, root and toe radius.
+# boltspy repeats the UPE table under the UPN names.
+UPN_SIZES = {
+    "UPN80": [80, 45, 6, 8, 8, 4],
+    "UPN100": [100, 50, 6, 8.5, 8.5, 4.5],
+    "UPN120": [120, 55, 7, 9, 9, 4.5],
+    "UPN140": [140, 60, 7, 10, 10, 5],
+    "UPN160": [160, 65, 7.5, 10.5, 10.5, 5.5],
+    "UPN180": [180, 70, 8, 11, 11, 5.5],
+    "UPN200": [200, 75, 8.5, 11.5, 11.5, 6],
+    "UPN220": [220, 80, 9, 12.5, 12.5, 6.5],
+    "UPN240": [240, 85, 9.5, 13, 13, 6.5],
+    "UPN260": [260, 90, 10, 14, 14, 7],
+    "UPN280": [280, 95, 10, 15, 15, 7.5],
+    "UPN300": [300, 100, 10, 16, 16, 8],
+    "UPN320": [320, 100, 14, 17.5, 17.5, 9],
+    "UPN350": [350, 100, 14, 16, 16, 8],
+    "UPN380": [380, 102, 13.5, 16, 16, 8],
+    "UPN400": [400, 110, 14, 18, 18, 9],
+}
+
+
 class LibraryGenerator:
     def generate(self, parse_profiles_type="EU", output_filename="IFC4 EU Steel.ifc"):
         print(f'Generating {parse_profiles_type} steel library "{output_filename}"')
@@ -136,6 +158,13 @@ class LibraryGenerator:
                 bolts_data = bolt_class.parameters.tables[0].data
                 data_units = [bolt_class.parameters.types[col] for col in bolts_cols_original]
                 bolts_data = assure_data_units_is_mm(bolts_data, data_units)
+
+                if bolt_class.id == "cbeam_upn":
+                    bolts_cols = ["Depth", "FlangeWidth", "WebThickness", "FlangeThickness", "FilletRadius", "EdgeRadius"]
+                    bolts_data = UPN_SIZES
+                elif bolt_class.id == "ibeam_ipe":
+                    # boltspy has 21 mm, the radius of IPE500
+                    bolts_data["IPE550"][bolts_cols.index("FilletRadius")] = 24
 
                 for prof_name in bolts_data.keys():
                     ifc_params = dict(zip(bolts_cols, bolts_data[prof_name], strict=True))
