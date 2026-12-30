@@ -33,11 +33,13 @@ import ifcopenshell.api.owner.settings
 import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.spatial
+import ifcopenshell.api.structural
 import ifcopenshell.api.system
 import ifcopenshell.api.type
 import ifcopenshell.api.unit
 import ifcopenshell.guid
 import ifcopenshell.util.placement
+import ifcopenshell.util.structural
 import ifcopenshell.validate
 import numpy as np
 import pytest
@@ -606,6 +608,174 @@ class TestSplitByBuildingStorey(test.bootstrap.IFC4):
         out2 = ifcopenshell.open(str(tmp_path / "1-Level2.ifc"))
         _assert_valid_split(self.file, out2)
         assert {g.GlobalId for g in out2.by_type("IfcGrid")} == {grid1.GlobalId}
+
+    def test_preserves_self_weight_load_case_and_combination_factors(self, tmp_path: Path):
+        _, _, building, storey1, storey2 = self._create_two_storey_skeleton()
+        wall1 = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall", name="Wall1")
+        wall2 = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcWall", name="Wall2")
+        ifcopenshell.api.spatial.assign_container(self.file, products=[wall1], relating_structure=storey1)
+        ifcopenshell.api.spatial.assign_container(self.file, products=[wall2], relating_structure=storey2)
+
+        # Unrelated group whose only member is on storey2 must still be removed on storey1.
+        unrelated_parent = ifcopenshell.api.group.add_group(self.file, name="ParentGroup")
+        unrelated_empty = ifcopenshell.api.group.add_group(self.file, name="EmptyGroup")
+        ifcopenshell.api.group.assign_group(self.file, products=[wall1, unrelated_empty], group=unrelated_parent)
+        ifcopenshell.api.group.assign_group(self.file, products=[wall2], group=unrelated_empty)
+
+        # Retained analysis model with a structural member (structural items resolve to no storey
+        # container, so Member1 and RetainedModel survive in both split outputs).
+        analysis_model = ifcopenshell.api.structural.add_structural_analysis_model(self.file)
+        analysis_model.Name = "RetainedModel"
+        ifcopenshell.api.structural.assign_to_building(
+            self.file, structural_analysis_model=analysis_model, building=building
+        )
+        member1 = ifcopenshell.api.root.create_entity(
+            self.file, ifc_class="IfcStructuralCurveMember", name="Member1", predefined_type="RIGID_JOINED_MEMBER"
+        )
+        ifcopenshell.api.structural.assign_structural_analysis_model(
+            self.file, products=[member1], structural_analysis_model=analysis_model
+        )
+
+        # Pattern A: self-weight-only load case in LoadedBy, combined alongside a live load case
+        # with an action into ULS_Direct (not directly in LoadedBy), plus a load-case property set.
+        dead_direct = ifcopenshell.api.structural.add_structural_load_case(
+            self.file, name="DeadDirect", action_type="PERMANENT_G", action_source="DEAD_LOAD_G"
+        )
+        if self.file.schema != "IFC2X3":
+            dead_direct.SelfWeightCoefficients = (0.0, 0.0, -1.0)
+        dead_pset = ifcopenshell.api.pset.add_pset(self.file, product=dead_direct, name="Pset_LoadCaseCustom")
+        ifcopenshell.api.pset.edit_pset(self.file, pset=dead_pset, properties={"Source": "SelfWeight"})
+
+        live_case = ifcopenshell.api.structural.add_structural_load_case(
+            self.file, name="LiveCase", action_type="VARIABLE_Q", action_source="LIVE_LOAD_Q"
+        )
+        live_force = self.file.create_entity("IfcStructuralLoadSingleForce", ForceZ=-1000.0)
+        live_action = ifcopenshell.api.root.create_entity(
+            self.file, ifc_class="IfcStructuralPointAction", name="LiveAction"
+        )
+        live_action.AppliedLoad = live_force
+        live_action.GlobalOrLocal = "GLOBAL_COORDS"
+        live_action.DestabilizingLoad = False
+        ifcopenshell.api.group.assign_group(self.file, products=[live_action], group=live_case)
+
+        uls_direct = ifcopenshell.api.structural.add_structural_load_combination(
+            self.file, name="ULS_Direct", purpose="ULS"
+        )
+        ifcopenshell.api.structural.assign_structural_load_combination(
+            self.file, load_case=dead_direct, load_combination=uls_direct, factor=1.35
+        )
+        ifcopenshell.api.structural.assign_structural_load_combination(
+            self.file, load_case=live_case, load_combination=uls_direct, factor=1.5
+        )
+
+        # Pattern B: load combination in LoadedBy referencing a self-weight-only load case (not directly in LoadedBy).
+        dead_via_combo = ifcopenshell.api.structural.add_structural_load_case(
+            self.file, name="DeadViaCombo", action_type="PERMANENT_G", action_source="DEAD_LOAD_G"
+        )
+        if self.file.schema != "IFC2X3":
+            dead_via_combo.SelfWeightCoefficients = (0.0, 0.0, -1.0)
+        uls_loaded = ifcopenshell.api.structural.add_structural_load_combination(
+            self.file, name="ULS_Loaded", purpose="ULS"
+        )
+        ifcopenshell.api.structural.assign_structural_load_combination(
+            self.file, load_case=dead_via_combo, load_combination=uls_loaded, factor=1.2
+        )
+
+        ifcopenshell.api.structural.assign_structural_load_group(
+            self.file, load_groups=[dead_direct, uls_loaded], structural_analysis_model=analysis_model
+        )
+
+        # Pattern C: combination reached only through IfcStructuralResultGroup.ResultForLoadGroup
+        # (e.g. RFEM-style models where LoadedBy is empty), grouping a self-weight-only load case.
+        dead_via_result = ifcopenshell.api.structural.add_structural_load_case(
+            self.file, name="DeadViaResult", action_type="PERMANENT_G", action_source="DEAD_LOAD_G"
+        )
+        if self.file.schema != "IFC2X3":
+            dead_via_result.SelfWeightCoefficients = (0.0, 0.0, -1.0)
+        uls_result = ifcopenshell.api.structural.add_structural_load_combination(
+            self.file, name="ULS_Result", purpose="ULS"
+        )
+        ifcopenshell.api.structural.assign_structural_load_combination(
+            self.file, load_case=dead_via_result, load_combination=uls_result, factor=1.4
+        )
+        result_group = ifcopenshell.api.root.create_entity(
+            self.file, ifc_class="IfcStructuralResultGroup", name="ResultGroup"
+        )
+        result_group.TheoryType = "FIRST_ORDER_THEORY"
+        result_group.ResultForLoadGroup = uls_result
+        result_group.IsLinear = True
+        reaction_force = self.file.create_entity("IfcStructuralLoadSingleForce", ForceZ=1000.0)
+        reaction = ifcopenshell.api.root.create_entity(
+            self.file, ifc_class="IfcStructuralPointReaction", name="Reaction1"
+        )
+        reaction.AppliedLoad = reaction_force
+        reaction.GlobalOrLocal = "GLOBAL_COORDS"
+        ifcopenshell.api.group.assign_group(self.file, products=[reaction], group=result_group)
+
+        # Excluded analysis model (servicing building, grouped with storey2's wall2 so it becomes
+        # empty on storey1) must NOT leak its load group into storey1.
+        unused_model = ifcopenshell.api.structural.add_structural_analysis_model(self.file)
+        unused_model.Name = "Storey2OnlyModel"
+        ifcopenshell.api.structural.assign_to_building(
+            self.file, structural_analysis_model=unused_model, building=building
+        )
+        ifcopenshell.api.group.assign_group(self.file, products=[wall2], group=unused_model)
+        unused_dead = ifcopenshell.api.structural.add_structural_load_case(
+            self.file, name="Storey2Dead", action_type="PERMANENT_G", action_source="DEAD_LOAD_G"
+        )
+        if self.file.schema != "IFC2X3":
+            unused_dead.SelfWeightCoefficients = (0.0, 0.0, -1.0)
+        ifcopenshell.api.structural.assign_structural_load_group(
+            self.file, load_groups=[unused_dead], structural_analysis_model=unused_model
+        )
+
+        source = self.file.to_string()
+        ifcpatch.execute({"file": self.file, "recipe": "SplitByBuildingStorey", "arguments": [str(tmp_path)]})
+        assert self.file.to_string() == source
+
+        out1 = ifcopenshell.open(str(tmp_path / "0-Level1.ifc"))
+        out2 = ifcopenshell.open(str(tmp_path / "1-Level2.ifc"))
+        _assert_valid_split(self.file, out1)
+        _assert_valid_split(self.file, out2)
+
+        # Retained model on storey1 keeps all three self-weight-only load cases, psets, and combination factors.
+        models1 = out1.by_type("IfcStructuralAnalysisModel")
+        assert [m.GlobalId for m in models1] == [analysis_model.GlobalId]
+        assert {g.GlobalId for g in (models1[0].LoadedBy or ())} == {dead_direct.GlobalId, uls_loaded.GlobalId}
+
+        out_dead_direct = out1.by_guid(dead_direct.GlobalId)
+        out_live_case = out1.by_guid(live_case.GlobalId)
+        out_dead_via_combo = out1.by_guid(dead_via_combo.GlobalId)
+        out_dead_via_result = out1.by_guid(dead_via_result.GlobalId)
+        out_uls_direct = out1.by_guid(uls_direct.GlobalId)
+        out_uls_loaded = out1.by_guid(uls_loaded.GlobalId)
+        out_uls_result = out1.by_guid(uls_result.GlobalId)
+
+        if self.file.schema != "IFC2X3":
+            for case in (out_dead_direct, out_dead_via_combo, out_dead_via_result):
+                assert case.is_a("IfcStructuralLoadCase")
+                assert case.SelfWeightCoefficients == (0.0, 0.0, -1.0)
+            factor_rels = out1.by_type("IfcRelAssignsToGroupByFactor")
+            assert len(factor_rels) == 4
+
+        assert ifcopenshell.util.structural.get_combination_factors(out_uls_direct) == {
+            out_dead_direct: 1.35,
+            out_live_case: 1.5,
+        }
+        assert ifcopenshell.util.structural.get_combination_factors(out_uls_loaded) == {out_dead_via_combo: 1.2}
+        assert ifcopenshell.util.structural.get_combination_factors(out_uls_result) == {out_dead_via_result: 1.4}
+        assert any(p.Name == "Pset_LoadCaseCustom" for p in out1.by_type("IfcPropertySet"))
+
+        # Unrelated empty group and excluded storey2 model/load group are not retained on storey1.
+        group_names1 = {g.Name for g in out1.by_type("IfcGroup")}
+        assert "EmptyGroup" not in group_names1
+        assert "Storey2OnlyModel" not in group_names1
+        assert "Storey2Dead" not in group_names1
+
+        # Storey2 retains both the shared structural model and its storey2-only model/load case.
+        models2 = {m.GlobalId: m for m in out2.by_type("IfcStructuralAnalysisModel")}
+        assert set(models2) == {analysis_model.GlobalId, unused_model.GlobalId}
+        assert [g.GlobalId for g in (models2[unused_model.GlobalId].LoadedBy or ())] == [unused_dead.GlobalId]
 
     def test_sanitizes_storey_name_for_filename(self, tmp_path: Path):
         _, _, _, storey1, storey2 = self._create_two_storey_skeleton()

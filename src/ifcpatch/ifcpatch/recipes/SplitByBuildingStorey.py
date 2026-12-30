@@ -439,19 +439,36 @@ class Patcher:
             elif rel.is_a("IfcRelAssignsToGroup") and rel.RelatingGroup:
                 group_queue.append(rel.RelatingGroup)
 
-        # Traverse retained groups upward (nested group hierarchy) and copy their properties/associations.
+        # Traverse retained groups upward (nested group hierarchy), follow structural analysis
+        # load references (LoadedBy, ResultForLoadGroup, and nested structural load groups), and
+        # copy their properties/associations.
         while group_queue:
             group = group_queue.pop()
             if group.id() in seen_groups:
                 continue
             seen_groups.add(group.id())
             new_ifc.add(group)
+            if group.is_a("IfcStructuralAnalysisModel"):
+                for load_group in getattr(group, "LoadedBy", None) or ():
+                    group_queue.append(load_group)
+            elif group.is_a("IfcStructuralResultGroup") and getattr(group, "ResultForLoadGroup", None):
+                group_queue.append(group.ResultForLoadGroup)
             for inv in old_ifc.get_inverse(group):
                 if inv.is_a("IfcRelAssignsToGroup"):
-                    # Keep parent group assignments where this group is a member; do not pull in sibling members.
+                    # Keep parent group assignments where this group is a member; do not pull in
+                    # non-load-group sibling members. For structural load groups (e.g. load
+                    # combinations), also descend to child load groups so memberless cases (such
+                    # as self-weight-only load cases) and their combination factors survive.
                     if group in (inv.RelatedObjects or ()) and inv.RelatingGroup:
                         new_ifc.add(inv)
                         group_queue.append(inv.RelatingGroup)
+                    elif group.is_a("IfcStructuralLoadGroup") and inv.RelatingGroup == group:
+                        child_load_groups = [
+                            obj for obj in (inv.RelatedObjects or ()) if obj.is_a("IfcStructuralLoadGroup")
+                        ]
+                        if child_load_groups:
+                            new_ifc.add(inv)
+                            group_queue.extend(child_load_groups)
                 elif inv.is_a("IfcRelDefinesByProperties") or inv.is_a("IfcRelAssociates"):
                     if not self._has_excluded_required_product(inv, kept_products, schema):
                         self._clear_excluded_optional_products(inv, kept_products, schema)
@@ -575,13 +592,28 @@ class Patcher:
                     new_ifc.remove(rel)
                     changed = True
 
+    def _is_referenced_load_group(self, group: ifcopenshell.entity_instance) -> bool:
+        if not group.is_a("IfcStructuralLoadGroup"):
+            return False
+        if getattr(group, "LoadGroupFor", None) or getattr(group, "SourceOfResultGroup", None):
+            return True
+        return any(
+            rel.is_a("IfcRelAssignsToGroup") and rel.RelatingGroup and rel.RelatingGroup.is_a("IfcStructuralLoadGroup")
+            for rel in (getattr(group, "HasAssignments", None) or ())
+        )
+
     def _remove_empty_groups(self, new_ifc: ifcopenshell.file, schema: W.schema_definition) -> None:
         # Remove groups/systems (e.g. sibling groups pulled in via parent group assignments or
         # systems pulled in via IfcRelServicesBuildings) that lost all surviving members.
+        # Keep structural load groups that have no direct action members (e.g. self-weight-only
+        # load cases) while they are still referenced by a retained analysis model, result group,
+        # or parent structural load group (such as a load combination).
         changed = True
         while changed:
             changed = False
             for group in list(new_ifc.by_type("IfcGroup")):
+                if self._is_referenced_load_group(group):
+                    continue
                 if not getattr(group, "IsGroupedBy", None):
                     for inv in list(new_ifc.get_inverse(group)):
                         if inv.is_a("IfcRelServicesBuildings"):
