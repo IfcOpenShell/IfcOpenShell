@@ -1054,7 +1054,11 @@ class ReloadIfcFile(bpy.types.Operator, tool.Ifc.Operator, ImportHelper):
         new = ifcopenshell.open(self.filepath)
 
         ifc_diff = ifcdiff.IfcDiff(old, new, relationships=[])
-        ifc_diff.diff()
+        try:
+            ifc_diff.diff()
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
 
         changed_elements = set([k for k, v in ifc_diff.change_register.items() if "geometry_changed" in v])
 
