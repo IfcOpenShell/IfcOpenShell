@@ -2448,6 +2448,9 @@ class OverrideModeSetEdit(bpy.types.Operator, tool.Ifc.Operator):
         # So leaving edit mode can tell an untouched profile from an edited one
         assert isinstance(mesh := obj.data, bpy.types.Mesh)
         tool.Geometry.get_mesh_props(mesh).mesh_checksum = tool.Geometry.get_mesh_checksum(mesh)
+        # Marking an arc or a circle moves no vertex, so its edges and markers are compared too, once any
+        # handles are in place
+        mesh["bbim_profile_topology"] = tool.Model.get_profile_topology(obj)
         return "PROFILE"
 
     def enable_edit_mode(self, context: bpy.types.Context) -> Union[None, set[str]]:
@@ -2645,10 +2648,17 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
         return True
 
     def is_unchanged_item_edit(self, obj: bpy.types.Object) -> bool:
-        """Compare against the checksum taken when the item entered edit mode."""
+        """Compare against the checksum taken when the item entered edit mode.
+
+        The checksum only covers vertices, edges and faces, so a profile's arc and circle markers are compared too:
+        marking a 3-point arc moves no vertex.
+        """
         assert isinstance(mesh := obj.data, bpy.types.Mesh)
         checksum = tool.Geometry.get_mesh_props(mesh).mesh_checksum
-        return bool(checksum) and checksum == tool.Geometry.get_mesh_checksum(mesh)
+        if not checksum or checksum != tool.Geometry.get_mesh_checksum(mesh):
+            return False
+        topology = mesh.get("bbim_profile_topology")
+        return topology is None or topology == tool.Model.get_profile_topology(obj)
 
     def validate_profile_edits(self, objs: list[bpy.types.Object]) -> Union[str, None]:
         """Check the edited profiles and curves without writing anything to the IFC.
