@@ -103,6 +103,29 @@ def test_advanced_brep_through_hole_volume_9570(deflection):
     assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(expected, rel=0.005)
 
 
+@pytest.mark.parametrize(
+    "fixture",
+    ["faceted_brep_distinct_duplicate_face_600.ifc", "faceted_brep_repeated_face_418.ifc"],
+    ids=["distinct_loop", "same_face_twice"],
+)
+def test_faceted_brep_duplicate_face_is_dropped(fixture):
+    # A unit cube whose closed shell lists one face twice: once as a second IfcPolyLoop with the same
+    # vertices (600) and once as the same IfcFace repeated (#418). Either way exactly one copy must be built,
+    # or the shell is non-manifold and boolean operations on it blow up.
+    path = Path(__file__).parent.parent / "fixtures/geom" / fixture
+    model = ifcopenshell.open(path)
+    product = model.by_type("IfcBuildingElementProxy")[0]
+    shape = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), product, geometry_library="opencascade")
+    assert ifcopenshell.util.shape.get_volume(shape.geometry) == pytest.approx(1.0)
+    vertices = np.round(ifcopenshell.util.shape.get_vertices(shape.geometry), 8)
+    _, indices = np.unique(vertices, axis=0, return_inverse=True)
+    faces = indices[ifcopenshell.util.shape.get_faces(shape.geometry)]
+    assert len(faces) == 12
+    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    _, counts = np.unique(edges, axis=0, return_counts=True)
+    assert np.all(counts == 2)
+
+
 @pytest.mark.parametrize("axis_first", [True, False], ids=["axis_first", "body_first"])
 def test_create_shape_prefers_body_over_axis_9771(axis_first):
     model = ifcopenshell.api.project.create_file(version="IFC4")

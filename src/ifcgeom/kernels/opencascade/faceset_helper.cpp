@@ -108,6 +108,7 @@ ifcopenshell::geom::open_cascade_kernel::faceset_helper::faceset_helper(
 
 		vertex_mapping_.clear();
 		duplicates_.clear();
+		repeated_.clear();
 		duplicate_identities_built_.clear();
 
 		edge_use.clear();
@@ -161,7 +162,8 @@ ifcopenshell::geom::open_cascade_kernel::faceset_helper::faceset_helper(
 		//   - std::pair<bool, edge_set_t> with pair::first populated from external (FaceBound / OuterBound)
 		// The second has been found more reliable for typical models, because inner bound winding can be wrong.
 		// The can be made more resilient by first checking correct population of external and falling back to approach 1.
-		std::set<std::pair<bool, edge_set_t>> edge_sets;
+		// Maps every edge set to the identity of the first loop that has it.
+		std::map<std::pair<bool, edge_set_t>, int> edge_sets;
 
 		for (auto& loop : loops) {
 			std::vector<std::pair<int, int> > segments;
@@ -173,12 +175,19 @@ ifcopenshell::geom::open_cascade_kernel::faceset_helper::faceset_helper(
 			});
 
 			const auto edge_set_key = std::make_pair(loop->external.value_or(false), segment_set);
-			if (edge_sets.find(edge_set_key) != edge_sets.end()) {
+			auto first = edge_sets.find(edge_set_key);
+			if (first != edge_sets.end()) {
 				duplicate_faces++;
-				duplicates_.insert(loop->identity());
+				if (first->second == loop->identity()) {
+					// The same loop listed again (#418): one copy is kept.
+					repeated_.insert(loop->identity());
+				} else {
+					// A different loop with the same edges: dropped.
+					duplicates_.insert(loop->identity());
+				}
 				continue;
 			}
-            edge_sets.insert(edge_set_key);
+			edge_sets.emplace(edge_set_key, loop->identity());
 
 			if (segments.size() >= 3) {
 				for (auto& p : segments) {
@@ -206,7 +215,7 @@ ifcopenshell::geom::open_cascade_kernel::faceset_helper::faceset_helper(
 		}
 	}
 
-	if (duplicates_.size() || loops_removed || (non_manifold && shell->closed.value_or(false))) {
+	if (duplicates_.size() || repeated_.size() || loops_removed || (non_manifold && shell->closed.value_or(false))) {
 		ifcopenshell::logger::root().warning("GEO", 169, boost::lexical_cast<std::string>(duplicate_faces) + " duplicate faces removed, " + boost::lexical_cast<std::string>(loops_removed) + " degenerate loops eliminated and " + boost::lexical_cast<std::string>(non_manifold) + " non-manifold edges");
 	}
 }
@@ -252,10 +261,12 @@ bool ifcopenshell::geom::open_cascade_kernel::faceset_helper::wire(const ifcopen
 }
 
 bool ifcopenshell::geom::open_cascade_kernel::faceset_helper::wires(const ifcopenshell::geom::taxonomy::loop::ptr loop, NCollection_List<TopoDS_Shape>& wires) {
-	// A loop whose edge set duplicates another's is skipped. When the duplicates
-	// share one identity (the same IfcFace listed repeatedly, #418), set semantics
-	// keep exactly one copy: the first occurrence builds, the rest are skipped.
+	// A loop whose edge set duplicates an earlier loop's is skipped. When the
+	// same loop is listed repeatedly (#418) exactly one copy is built.
 	if (duplicates_.find(loop->identity()) != duplicates_.end()) {
+		return false;
+	}
+	if (repeated_.find(loop->identity()) != repeated_.end()) {
 		if (!duplicate_identities_built_.insert(loop->identity()).second) {
 			return false;
 		}
