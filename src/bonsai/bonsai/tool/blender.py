@@ -145,12 +145,15 @@ class Blender(bonsai.core.tool.Blender):
     @classmethod
     def activate_camera(cls, obj: bpy.types.Object) -> None:
 
-        area = cls.get_view3d_area()
-        assert area
-        assert isinstance((space := area.spaces[0]), bpy.types.SpaceView3D)
-        is_local_view = space.local_view is not None
-
         assert bpy.context.screen and bpy.context.scene
+        unlocked = [space for space in tool.Drawing.get_followers() if not tool.Drawing.is_viewport_locked(space)]
+        space = next(iter(tool.Drawing.followers or unlocked), None)
+        if not space:  # All viewports are locked.
+            bpy.context.scene.camera = obj
+            return
+        # Isolated viewports are in local view just to display their own objects.
+        is_local_view = space.local_view is not None and not tool.Drawing.get_document_props().viewports_isolated
+
         if is_local_view:
             # Turn off local view before activating drawing, and then turn it on again.
             for a in bpy.context.screen.areas:
@@ -432,15 +435,33 @@ class Blender(bonsai.core.tool.Blender):
         return context_override
 
     @classmethod
-    def get_viewport_position(cls) -> dict:
-        region_3d = cls.get_viewport_context()["area"].spaces[0].region_3d
+    def get_viewport_contexts(cls) -> list[dict[str, Any]]:
+        """Same as `get_viewport_context`, but for all open viewports that display the current view layer."""
+        assert (wm := bpy.context.window_manager)
+        contexts = []
+        for window in wm.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D" and window.view_layer == bpy.context.view_layer:
+                    region = next(region for region in area.regions if region.type == "WINDOW")
+                    context_override = {"window": window, "screen": window.screen, "area": area, "region": region}
+                    contexts.append(context_override | {"space_data": area.spaces.active})
+        return contexts
+
+    @classmethod
+    def get_viewport_spaces(cls) -> list[bpy.types.SpaceView3D]:
+        """Get all open viewports, see `get_viewport_contexts`."""
+        return [viewport["space_data"] for viewport in cls.get_viewport_contexts()]
+
+    @classmethod
+    def get_viewport_position(cls, space: bpy.types.SpaceView3D) -> dict:
+        region_3d = space.region_3d
         copy_if_possible = lambda x: x.copy() if hasattr(x, "copy") else x
         viewport_data = {attr: copy_if_possible(getattr(region_3d, attr)) for attr in VIEWPORT_ATTRIBUTES}
         return viewport_data
 
     @classmethod
-    def set_viewport_position(cls, data: dict) -> None:
-        region_3d = cls.get_viewport_context()["area"].spaces[0].region_3d
+    def set_viewport_position(cls, space: bpy.types.SpaceView3D, data: dict) -> None:
+        region_3d = space.region_3d
         for attr in VIEWPORT_ATTRIBUTES:
             setattr(region_3d, attr, data[attr])
 
@@ -2392,6 +2413,31 @@ class Blender(bonsai.core.tool.Blender):
             if obj:
                 obj.select_set(True)
         bpy.context.view_layer.objects.active = previously_active
+
+    @classmethod
+    def isolate_objects_in_viewport(cls, viewport: dict[str, Any], objs: set[bpy.types.Object]) -> None:
+        """Display only the given objects in the viewport, without affecting other viewports.
+
+        Objects that are hidden in the view layer stay hidden.
+
+        :param viewport: Context override from `get_viewport_contexts`.
+        """
+        assert bpy.context.view_layer
+        space = viewport["space_data"]
+        if not space.local_view:
+            # Local view can be entered only with something selected. Actual objects are set below.
+            view_layer_objs = bpy.context.view_layer.objects
+            obj = next((o for o in view_layer_objs if o.visible_get(viewport=space) and not o.hide_select), None)
+            if obj is None:
+                return
+            was_selected = obj.select_get()
+            obj.select_set(True)
+            with bpy.context.temp_override(**viewport):
+                # Framing the selection would make the viewport leave its camera.
+                bpy.ops.view3d.localview(frame_selected=False)
+            obj.select_set(was_selected)
+        for obj in bpy.context.view_layer.objects:
+            obj.local_view_set(space, obj in objs)
 
     @classmethod
     def sync_render_visibility(cls):

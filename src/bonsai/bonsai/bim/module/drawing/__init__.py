@@ -108,6 +108,7 @@ classes = (
     operator.SelectAssignedProduct,
     operator.SelectSimilarTextLiteralValue,
     operator.ToggleTargetView,
+    operator.ToggleViewportLock,
     operator.ToggleDrawingCategorySelection,
     operator.OpenDocumentationWebUi,
     operator.FilterSelectedObjectsIfIntersectedByCamera,
@@ -177,6 +178,9 @@ classes = (
 )
 
 
+_draw_handler = None
+
+
 def menu_func(self, context):
     active_obj = context.active_object
     if active_obj:
@@ -196,8 +200,12 @@ def register():
     bpy.types.TextCurve.BIMTextProperties = bpy.props.PointerProperty(type=prop.BIMTextProperties)
     bpy.app.handlers.load_post.append(handler.load_post)
     bpy.app.handlers.depsgraph_update_pre.append(handler.depsgraph_update_pre_handler)
+    bpy.app.handlers.depsgraph_update_post.append(handler.depsgraph_update_post_handler)
     bpy.types.VIEW3D_MT_image_add.append(ui.add_object_button)
     bpy.types.VIEW3D_MT_object_context_menu.append(menu_func)
+    bpy.types.VIEW3D_HT_header.prepend(ui.draw_viewport_lock)
+    global _draw_handler
+    _draw_handler = bpy.types.SpaceView3D.draw_handler_add(tool.Drawing.check_drawn_viewport, (), "WINDOW", "PRE_VIEW")
 
 
 def unregister():
@@ -211,5 +219,8 @@ def unregister():
     del bpy.types.TextCurve.BIMTextProperties
     bpy.app.handlers.load_post.remove(handler.load_post)
     bpy.app.handlers.depsgraph_update_pre.remove(handler.depsgraph_update_pre_handler)
+    bpy.app.handlers.depsgraph_update_post.remove(handler.depsgraph_update_post_handler)
     bpy.types.VIEW3D_MT_image_add.remove(ui.add_object_button)
     bpy.types.VIEW3D_MT_object_context_menu.remove(menu_func)
+    bpy.types.VIEW3D_HT_header.remove(ui.draw_viewport_lock)
+    bpy.types.SpaceView3D.draw_handler_remove(_draw_handler, "WINDOW")

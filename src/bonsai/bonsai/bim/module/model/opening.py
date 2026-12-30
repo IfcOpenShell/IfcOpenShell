@@ -667,9 +667,7 @@ class RecalculateFill(bpy.types.Operator, tool.Ifc.Operator):
                         tool.Geometry.recut_host(building_obj, representation)
 
         # Refresh cut decorator
-        DecoratorData.cut_cache.clear()
-        DecoratorData.fill_cache.clear()
-        DecoratorData.slice_cache.clear()
+        DecoratorData.clear_cache()
 
         return {"FINISHED"}
 

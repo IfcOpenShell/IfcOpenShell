@@ -16,8 +16,10 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+import contextlib
 import json
 import os
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any, Union
 
@@ -235,21 +237,49 @@ FONT_SIZES = {
 class DecoratorData:
     # stores 1 type of data per object
     data = {}
+    # Viewports may display different drawings, `load` selects the one that `data` belongs to.
+    data_by_viewport: dict[tuple[int, int], dict[str, Any]] = {}
     cut_cache = {}
     slice_cache = {}
     fill_cache = {}
     camera_location_checksum = ""
     camera_rotation_checksum = ""
+    # Everything about the cut above is for the active drawing, this is the same for ones in locked viewports.
+    locked_cuts: dict[int, dict[str, Any]] = {}
+
+    @classmethod
+    @contextlib.contextmanager
+    def use_locked_cut(cls, drawing_id: int) -> Generator[None]:
+        """Replace the cut of the active drawing while another one is being decorated."""
+        empty_cut = {"cut_cache": {}, "slice_cache": {}, "fill_cache": {}}
+        empty_cut |= {"camera_location_checksum": "", "camera_rotation_checksum": ""}
+        active_cut = {name: getattr(cls, name) for name in empty_cut}
+        for name, value in cls.locked_cuts.get(drawing_id, empty_cut).items():
+            setattr(cls, name, value)
+        try:
+            yield
+        finally:
+            cls.locked_cuts[drawing_id] = {name: getattr(cls, name) for name in empty_cut}
+            for name, value in active_cut.items():
+                setattr(cls, name, value)
 
     @classmethod
     def clear_cache(cls):
+        cls.locked_cuts = {}
         cls.cut_cache = {}
-        cls.layerset_cache = {}
+        cls.slice_cache = {}
         cls.fill_cache = {}
 
     @classmethod
-    def load(cls, handler):
+    def load(cls, handler, drawing: ifcopenshell.entity_instance) -> None:
+        if not cls.is_loaded:
+            cls.data_by_viewport = {}
         cls.is_loaded = True
+        viewport = bpy.context.space_data
+        key = (drawing.id(), viewport.as_pointer())
+        if data := cls.data_by_viewport.get(key):
+            cls.data = data
+            return
 
         text = {}
         dimension = {}
@@ -272,12 +302,13 @@ class DecoratorData:
                 fall[obj.name] = cls.get_fall_data(obj)
             elif tool.Drawing.is_annotation_object_type(element, ("SYMBOL",)):
                 symbol[obj.name] = cls.get_symbol_data(obj)
-        cls.data = {
+        cls.data = cls.data_by_viewport[key] = {
             "text": text,
             "dimension": dimension,
             "fall": fall,
             "symbol": symbol,
-            "object_decorators": cls.object_decorators(handler),
+            "object_decorators": cls.object_decorators(handler, drawing, viewport),
+            "drawing_pset_data": ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing"),
         }
 
     @classmethod
@@ -828,14 +859,10 @@ class DecoratorData:
         return tool.Drawing.get_annotation_symbol(element)
 
     @classmethod
-    def object_decorators(cls, handler):
+    def object_decorators(cls, handler, drawing: ifcopenshell.entity_instance, viewport: bpy.types.SpaceView3D):
         import bonsai.bim.module.drawing.decoration
 
         if not bonsai.bim.module.drawing.decoration.DecorationsHandler.installed:
-            return []
-
-        props = tool.Drawing.get_document_props()
-        if (drawing := props.get_active_drawing()) is None:
             return []
 
         camera = tool.Ifc.get_object(drawing)
@@ -844,7 +871,6 @@ class DecoratorData:
         assert collection
 
         results = []
-        viewport = tool.Blender.get_view3d_space()
 
         for obj in collection.all_objects:
             if not obj.visible_get(viewport=viewport):

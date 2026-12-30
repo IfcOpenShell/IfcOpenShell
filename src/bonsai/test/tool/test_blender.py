@@ -85,6 +85,69 @@ class TestViewportDecoratorDrawBatch(NewFile):
         decorator.shader.uniform_float.assert_not_called()
 
 
+class TestIsolateObjectsInViewport(NewFile):
+    def setup_scene(self):
+        self.objs = [bpy.data.objects.new(name, bpy.data.meshes.new(name)) for name in "ABC"]
+        for obj in self.objs:
+            bpy.context.scene.collection.objects.link(obj)
+        with bpy.context.temp_override(**subject.get_viewport_contexts()[0]):
+            bpy.ops.screen.area_split(direction="VERTICAL", factor=0.5)
+        viewports = subject.get_viewport_contexts()
+        assert len(viewports) == 2
+        return viewports
+
+    def get_visible(self, viewport):
+        return "".join(o.name for o in self.objs if o.visible_get(viewport=viewport["space_data"]))
+
+    def test_other_viewports_are_not_affected(self):
+        viewport, other_viewport = self.setup_scene()
+        a, b, c = self.objs
+        subject.isolate_objects_in_viewport(viewport, {a, b})
+        assert self.get_visible(viewport) == "AB"
+        assert self.get_visible(other_viewport) == "ABC"
+        subject.isolate_objects_in_viewport(other_viewport, {b, c})
+        subject.isolate_objects_in_viewport(viewport, {a})
+        assert self.get_visible(viewport) == "A"
+        assert self.get_visible(other_viewport) == "BC"
+
+    def test_no_objects(self):
+        viewport, other_viewport = self.setup_scene()
+        subject.isolate_objects_in_viewport(viewport, set())
+        assert self.get_visible(viewport) == ""
+        assert self.get_visible(other_viewport) == "ABC"
+
+    def test_hidden_objects_stay_hidden(self):
+        viewport, _ = self.setup_scene()
+        a, b, _ = self.objs
+        b.hide_set(True)
+        subject.isolate_objects_in_viewport(viewport, {a, b})
+        assert self.get_visible(viewport) == "A"
+        b.hide_set(False)
+        assert self.get_visible(viewport) == "AB"
+
+    def test_selection_and_camera_view_are_kept(self):
+        viewport, _ = self.setup_scene()
+        a, b, c = self.objs
+        c.select_set(True)
+        viewport["space_data"].region_3d.view_perspective = "CAMERA"
+        subject.isolate_objects_in_viewport(viewport, {a, b})
+        assert bpy.context.selected_objects == [c]
+        assert viewport["space_data"].region_3d.view_perspective == "CAMERA"
+
+    def test_leaving_local_view_keeps_local_camera(self):
+        viewport, _ = self.setup_scene()
+        cameras = [bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")) for _ in range(2)]
+        space = viewport["space_data"]
+        space.use_local_camera = True
+        space.camera = cameras[0]
+        subject.isolate_objects_in_viewport(viewport, {self.objs[0]})
+        space.camera = cameras[1]
+        tool.Drawing.leave_local_views()
+        assert space.local_view is None
+        assert space.camera == cameras[1]
+        assert self.get_visible(viewport) == "ABC"
+
+
 class TestCopyNodeGraph(NewFile):
     def test_run(self):
         material_to = bpy.data.materials.new("material_to")

@@ -450,6 +450,11 @@ class DocProperties(PropertyGroup):
     active_sheet_index: IntProperty(name="Active Sheet Index")
     drawing_styles: CollectionProperty(name="Drawing Styles", type=DrawingStyle)
     should_draw_decorations: BoolProperty(name="Should Draw Decorations", update=update_should_draw_decorations)
+    isolated_viewports: StringProperty(
+        name="Isolated Viewports",
+        description="What viewports display, for their pointers: id, IFC id of the drawing and whether it's up to date",
+    )
+    viewport_copies: PointerProperty(name="Viewport Copies", type=bpy.types.Collection)
 
     if TYPE_CHECKING:
         should_use_underlay_cache: bool
@@ -478,6 +483,12 @@ class DocProperties(PropertyGroup):
         active_sheet_index: int
         drawing_styles: bpy.types.bpy_prop_collection_idprop[DrawingStyle]
         should_draw_decorations: bool
+        isolated_viewports: str
+        viewport_copies: Union[bpy.types.Collection, None]
+
+    @property
+    def viewports_isolated(self) -> bool:
+        return bool(self.isolated_viewports)
 
     def get_active_drawing(self) -> Union[ifcopenshell.entity_instance, None]:
         drawing_id = self.active_drawing_id

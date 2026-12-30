@@ -381,6 +381,21 @@ class CreateDrawing(bpy.types.Operator):
         return self.execute(context)
 
     def execute(self, context):
+        drawing = tool.Drawing.get_camera_drawing(context.scene.camera)
+        if self.print_all:
+            # Each of them is activated in the same viewports, in the end it's the active one again.
+            keep_viewports = tool.Drawing.keep_viewports(tool.Drawing.get_followers(drawing))
+        else:
+            # Visible objects end up in the created drawing.
+            keep_viewports = tool.Drawing.keep_viewports(drawing=drawing)
+        with keep_viewports:
+            restore_cameras = tool.Drawing.get_viewport_cameras_restorer()
+            try:
+                return self.create_drawings(context)
+            finally:
+                restore_cameras()
+
+    def create_drawings(self, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
         self.props = tool.Drawing.get_document_props()
         assert context.scene and context.scene.camera
 
@@ -1891,6 +1906,9 @@ class AddAnnotation(bpy.types.Operator, tool.Ifc.Operator):
         if not (drawing := dprops.get_active_drawing()):
             self.report({"WARNING"}, "No active drawing.")
             return
+        if tool.Drawing.is_other_drawing_displayed():
+            self.report({"ERROR"}, "Activate the drawing of this viewport first to add annotations there.")
+            return
 
         obj = core.add_annotation(
             tool.Ifc,
@@ -2387,14 +2405,26 @@ class ActivateModel(bpy.types.Operator):
         "Show all objects (and apply status filters if they were enabled before) and hide all annotations."
     )
 
+    def invoke(self, context, event):
+        if not tool.Drawing.get_drawing_space() and tool.Blender.get_view3d_space():
+            self.report({"ERROR"}, "There's no unlocked viewport to display the model.")
+            return {"CANCELLED"}
+        return self.execute(context)
+
     def execute(self, context):
+        with tool.Drawing.keep_viewports(tool.Drawing.get_followers()):
+            self.activate_model(context)
+        # Locked viewports may still display drawings.
+        is_isolated = tool.Drawing.get_document_props().viewports_isolated
+        if tool.Model.get_model_props().show_cut_decorator and not is_isolated:
+            CutDecorator.uninstall()
+        return {"FINISHED"}
+
+    def activate_model(self, context: bpy.types.Context) -> None:
         start_time = time.time()
 
         dprops = tool.Drawing.get_document_props()
         dprops.active_drawing_id = 0
-        model_props = tool.Model.get_model_props()
-        if model_props.show_cut_decorator:
-            CutDecorator.uninstall()
 
         ifc_file = tool.Ifc.get()
 
@@ -2455,6 +2485,23 @@ class ActivateModel(bpy.types.Operator):
         if operator_time > 10:
             self.report({"INFO"}, f"{self.bl_label} was finished in {operator_time:.2f} seconds.")
 
+
+class ToggleViewportLock(bpy.types.Operator):
+    bl_idname = "bim.toggle_viewport_lock"
+    bl_label = "Lock Viewport"
+    bl_options = {"REGISTER", "UNDO"}
+    bl_description = (
+        "Keep what this viewport displays when another drawing or the model is activated, other viewports display it"
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return isinstance(context.space_data, bpy.types.SpaceView3D) and len(tool.Blender.get_viewport_spaces()) > 1
+
+    def execute(self, context):
+        space = context.space_data
+        tool.Drawing.set_viewport_lock(space, not tool.Drawing.is_viewport_locked(space))
+        tool.Drawing.sync_viewports()
         return {"FINISHED"}
 
 
@@ -2464,7 +2511,8 @@ class ActivateDrawingBase(tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
     bl_description = (
         "Activates the selected drawing view.\n\n"
-        + "ALT+CLICK to keep the viewport position.\n\n"
+        + "ALT+CLICK to keep the viewport position. If it displays another drawing, the viewport gets locked "
+        + "and the next one is used.\n\n"
         + "SHIFT+CLICK to load a quick preview of the drawing view.\n\n"
         + "SHIFT+CTRL+CLICK to load the annotations of all selected drawings without switching views, "
         + "then select their cameras (the first selected drawing's camera becomes active).\n\n"
@@ -2510,6 +2558,9 @@ class ActivateDrawingBase(tool.Ifc.Operator):
             if event.alt:
                 self.include_annotations_in_selection = True
             return self.execute(context)
+        if not tool.Drawing.get_drawing_space(tool.Ifc.get().by_id(self.drawing)):
+            self.report({"ERROR"}, "There's no unlocked viewport to display the drawing.")
+            return {"CANCELLED"}
         if event.type == "LEFTMOUSE" and event.alt:
             self.should_view_from_camera = False
         if event.type == "LEFTMOUSE" and event.shift:
@@ -2557,45 +2608,43 @@ class ActivateDrawingBase(tool.Ifc.Operator):
         dprops = tool.Drawing.get_document_props()
 
         if self.use_quick_preview:
-            tool.Blender.activate_camera(tool.Drawing.import_temporary_drawing_camera(drawing))
+            with tool.Drawing.keep_viewports():
+                tool.Blender.activate_camera(tool.Drawing.import_temporary_drawing_camera(drawing))
             return {"FINISHED"}
 
-        viewport_position = None
+        followers = tool.Drawing.get_followers(drawing)
+        locked_space = kept_space = viewport_position = None
+        if tool.Drawing.followers is not None:
+            followers = []  # Viewports are not changed if it's a part of `bim.create_drawing`.
+        elif not self.should_view_from_camera and (space := tool.Drawing.get_drawing_space(drawing)):
+            is_other_drawing = tool.Drawing.get_displayed_drawing_id(space) not in (0, self.drawing)
+            if is_other_drawing and tool.Drawing.get_drawing_space(drawing, excluded_space=space):
+                locked_space = space
+                followers = tool.Drawing.get_followers(drawing, excluded_space=space)
+            else:
+                kept_space = space
+                if space.region_3d.view_perspective != "CAMERA":
+                    viewport_position = tool.Blender.get_viewport_position(space)
+                if is_other_drawing and len(tool.Blender.get_viewport_spaces()) > 1:
+                    self.report({"WARNING"}, "There's no other unlocked viewport, the previous drawing is replaced.")
 
-        v3d_space = tool.Blender.get_view3d_space()
-        assert v3d_space
-        if self.should_view_from_camera:
-            # Since we must switch to drawing camera, undo local camera in viewport.
-            # The code is needed to undo `else` branch from activating other cameras.
-            v3d_space.use_local_camera = False
-        else:
-            # Since we use `scene.camera` to store active drawing,
-            # the only way to preserve previous drawing camera position is making it local.
-            r3d = v3d_space.region_3d
-            assert r3d
-            if r3d.view_perspective == "CAMERA":
-                if v3d_space.use_local_camera:
-                    # Nothing to do, local camera is already set by user.
-                    pass
+        with tool.Drawing.keep_viewports(followers):
+            if locked_space:
+                tool.Drawing.set_viewport_lock(locked_space, True)
+            for space in followers:
+                if tool.Drawing.is_viewport_locked(space):
+                    continue  # It already displays the drawing.
+                if space == kept_space:
+                    tool.Drawing.keep_viewport_camera(space, drawing)
                 else:
-                    previous_camera = context.scene.camera
-                    if previous_camera:
-                        v3d_space.camera = previous_camera
-                        v3d_space.use_local_camera = True
-            else:
-                viewport_position = tool.Blender.get_viewport_position()
+                    # Since we must switch to drawing camera, undo local camera in viewport.
+                    tool.Drawing.set_viewport_lock(space, False)
+            core.activate_drawing_view(tool.Ifc, tool.Blender, tool.Drawing, drawing=drawing)
+            dprops.active_drawing_id = self.drawing
 
-        core.activate_drawing_view(tool.Ifc, tool.Blender, tool.Drawing, drawing=drawing)
+        if viewport_position:
+            tool.Blender.set_viewport_position(kept_space, viewport_position)
 
-        if not self.should_view_from_camera:
-            if viewport_position is None:
-                # Local camera takes priority over active scene camera,
-                # so nothing to do after drawing view activation.
-                pass
-            else:
-                tool.Blender.set_viewport_position(viewport_position)
-
-        dprops.active_drawing_id = self.drawing
         dprops.drawing_styles.clear()
         bpy.ops.bim.reload_drawing_styles()
         bpy.ops.bim.activate_drawing_style()
@@ -2637,7 +2686,8 @@ class ActivateDrawing(bpy.types.Operator, ActivateDrawingBase):
     bl_options = {"REGISTER", "UNDO"}
     bl_description = (
         "Activates the selected drawing view.\n\n"
-        + "ALT+CLICK to keep the viewport position.\n\n"
+        + "ALT+CLICK to keep the viewport position. If it displays another drawing, the viewport gets locked "
+        + "and the next one is used.\n\n"
         + "SHIFT+CLICK to load a quick preview of the drawing view.\n\n"
         + "SHIFT+CTRL+CLICK to load the annotations of all selected drawings without switching views, "
         + "then select their cameras (the first selected drawing's camera becomes active).\n\n"
@@ -2651,7 +2701,8 @@ class ActivateDrawingFromSheet(bpy.types.Operator, ActivateDrawingBase):
     bl_options = {"REGISTER", "UNDO"}
     bl_description = (
         "Activates the selected drawing view.\n\n"
-        + "ALT+CLICK to keep the viewport position.\n\n"
+        + "ALT+CLICK to keep the viewport position. If it displays another drawing, the viewport gets locked "
+        + "and the next one is used.\n\n"
         + "SHIFT+CLICK to load a quick preview of the drawing view"
     )
 
@@ -2700,6 +2751,7 @@ class RemoveDrawing(bpy.types.Operator, tool.Ifc.Operator):
             drawings = [tool.Ifc.get().by_id(self.drawing)]
 
         for drawing in drawings:
+            tool.Drawing.unlock_drawing(drawing)
             sheet_references = tool.Drawing.get_sheet_references(drawing)
             for reference in sheet_references:
                 tool.Drawing.remove_drawing_from_sheet(reference)
@@ -2814,7 +2866,8 @@ class SaveDrawingStyle(bpy.types.Operator, tool.Ifc.Operator):
     # TODO: check undo redo
 
     def _execute(self, context):
-        assert (space := tool.Blender.get_view3d_space())  # Do not remove. It is used later in eval
+        space = tool.Drawing.get_active_drawing_space() or tool.Blender.get_view3d_space()
+        assert space  # Do not remove. It is used later in eval
         scene = context.scene
         assert scene
         style = {}
@@ -2965,7 +3018,7 @@ class ActivateDrawingStyle(bpy.types.Operator, tool.Ifc.Operator):
 
     def set_raster_style(self, context: bpy.types.Context) -> None:
         scene = context.scene  # Do not remove. It is used in exec later
-        assert (space := tool.Blender.get_view3d_space())  # Do not remove. It is used in exec later
+        space = tool.Drawing.get_active_drawing_space()  # Do not remove. It is used in exec later
         style: dict[str, Any] = json.loads(self.drawing_style.raster_style)
 
         VIEWPORT_SHADING_TYPE = "scene.display.shading.type"
@@ -3065,7 +3118,8 @@ class ActivateDrawingStyle(bpy.types.Operator, tool.Ifc.Operator):
             path, value, warning, skip = preprocess(path, value)
             self.has_warnings_during_activation |= warning
 
-            if skip:
+            # All viewports may be locked to other drawings.
+            if skip or (not space and path.startswith("space.")):
                 continue
 
             try:

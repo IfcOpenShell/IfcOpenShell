@@ -163,6 +163,8 @@ def get_angle_circle(circle_start, circle_angle, counterclockwise, segments=20):
 class BaseDecorator:
     # base name of objects to decorate
     objecttype = "NOTDEFINED"
+    # camera of the drawing that is being decorated
+    camera: bpy.types.Object
 
     def __init__(self):
         self.font_id = 0  # 0 is the default font
@@ -170,11 +172,12 @@ class BaseDecorator:
         # POLYLINE_UNIFORM_COLOR is good for smoothed lines since `bgl.enable(GL_LINE_SMOOTH)` is deprecated
         self.line_shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
         self.base_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        self.format_distance = cache(format_distance)
 
     def get_camera_width_mm(self):
         # Horrific prototype code to ensure bgl draws at drawing scales
         # https://blender.stackexchange.com/questions/16493/is-there-a-way-to-fit-the-viewport-to-the-current-field-of-view
-        camera = bpy.context.scene.camera
+        camera = self.camera
         render = bpy.context.scene.render
 
         # Always use the camera's ortho_scale as the width in model space
@@ -493,15 +496,14 @@ class BaseDecorator:
 
         self.draw_label(context, text=text, line_no=line_number_start, multiline=True, **draw_label_kwargs)
 
-    @cache
     def format_value(self, context, value, suppress_zero_inches=False, custom_unit=None, in_unit_length=False):
-        drawing_pset_data = DrawingsData.data["active_drawing_pset_data"]
+        drawing_pset_data = DecoratorData.data["drawing_pset_data"]
         precision = drawing_pset_data.get("MetricPrecision", None)
         if not precision:
             precision = drawing_pset_data.get("ImperialPrecision", None)
 
         decimal_places = drawing_pset_data.get("DecimalPlaces", None)
-        return format_distance(
+        return self.format_distance(
             value,
             precision=precision,
             decimal_places=decimal_places,
@@ -536,7 +538,7 @@ class BaseDecorator:
         self.draw_lines(context, None, output_verts, output_edges)
 
     def get_annotation_direction(self, context: bpy.types.Context, obj: bpy.types.Object) -> Vector:
-        camera = context.scene.camera
+        camera = self.camera
 
         def get_basis_vector(matrix, i=0):
             """returns basis vector for i in world space, unaffected by object scale"""
@@ -898,7 +900,7 @@ class AngleDecorator(BaseDecorator):
             base_edge = edge0 if tool.Cad.is_counter_clockwise_order(p0, p1, p2) else edge1
             text_offset = (Matrix.Rotation(-angle_rad / 2, 2) @ base_edge).normalized() * (radius + ANGLE_LABEL_OFFSET)
             label_position = p1 + text_offset
-            drawing_pset_data = DrawingsData.data["active_drawing_pset_data"]
+            drawing_pset_data = DecoratorData.data["drawing_pset_data"]
             decimal_places = drawing_pset_data.get("AngleDecimalPlaces", None)
             text = f"{round(angle, decimal_places)}°"
             label_dir = Vector((1, 0))
@@ -1646,13 +1648,10 @@ class CutDecorator:
 
     @classmethod
     def install(cls, context):
-        DecoratorData.cut_cache.clear()
-        DecoratorData.slice_cache.clear()
-        DecoratorData.fill_cache.clear()
+        DecoratorData.clear_cache()
         if cls.installed:
             cls.uninstall()
         handler = cls()
-        handler.cache_camera_matrix()
         cls.installed = SpaceView3D.draw_handler_add(handler, (context,), "WINDOW", "POST_VIEW")
 
     @classmethod
@@ -1664,7 +1663,8 @@ class CutDecorator:
         cls.installed = None
 
     def __call__(self, context):
-        if not context.scene.camera:
+        self.camera = tool.Drawing.get_displayed_camera(context.space_data)
+        if not self.camera:
             return
 
         # Check if any viewport is in local view
@@ -1672,7 +1672,9 @@ class CutDecorator:
         for area in context.screen.areas:
             if area.type == "VIEW_3D":
                 space = area.spaces.active
-                if isinstance(space, bpy.types.SpaceView3D) and space.local_view:
+                # Isolated viewports are in local view just to display their own objects.
+                is_isolated = tool.Drawing.get_document_props().viewports_isolated
+                if isinstance(space, SpaceView3D) and space.local_view and not is_isolated:
                     in_local_view = True
                     break
 
@@ -1692,6 +1694,14 @@ class CutDecorator:
         if in_local_view and not self.__class__.local_view_has_annotation:
             return
 
+        self.originals = tool.Drawing.get_viewport_copies()
+        if self.camera == context.scene.camera:
+            self.draw(context)
+        else:
+            with DecoratorData.use_locked_cut(tool.Blender.get_ifc_definition_id(self.camera)):
+                self.draw(context)
+
+    def draw(self, context: bpy.types.Context) -> None:
         self.addon_prefs = tool.Blender.get_addon_preferences()
         selected_elements_color = self.addon_prefs.decorator_color_selected
         self.fallback_colour = (0.3, 0.3, 0.3, 1)
@@ -1714,7 +1724,11 @@ class CutDecorator:
         classes_no_cut = [word.strip() for word in classes_no_cut_str.split(",")]
 
         for obj in [o for o in bpy.context.visible_objects if o.type == "MESH"]:
-            if not (element := tool.Ifc.get_entity(obj)):
+            original = self.originals.get(obj, obj)
+            if not (element := tool.Ifc.get_entity(original)):
+                continue
+            # New viewports display both of them until they are isolated.
+            if original != obj and original.visible_get(viewport=context.space_data):
                 continue
             # Skip the elements in the following classes
             if element.is_a() in classes_no_cut:
@@ -1723,7 +1737,7 @@ class CutDecorator:
 
             verts, edges = DecoratorData.cut_cache[element.id()]
             if verts:
-                if obj.select_get():
+                if original.select_get():
                     selected_vertices.extend(verts)
                     selected_edges.extend([[vi + selected_vertex_i_offset for vi in e] for e in edges])
                     selected_vertex_i_offset += len(verts)
@@ -1734,7 +1748,7 @@ class CutDecorator:
 
             verts, edges = DecoratorData.slice_cache.get(element.id(), (None, None))
             if verts:
-                if obj.select_get():
+                if original.select_get():
                     selected_vertices.extend(verts)
                     selected_edges.extend([[vi + selected_vertex_i_offset for vi in e] for e in edges])
                     selected_vertex_i_offset += len(verts)
@@ -1787,8 +1801,7 @@ class CutDecorator:
         batch.draw(shader)
 
     def cache_camera_matrix(self) -> None:
-        assert bpy.context.scene and bpy.context.scene.camera
-        obj = bpy.context.scene.camera
+        obj = self.camera
         DecoratorData.camera_location_checksum = repr(
             tool.Blender.np_array_legacy(obj.matrix_world.translation).tobytes()
         )
@@ -1799,8 +1812,7 @@ class CutDecorator:
             self.cache_camera_matrix()
             return True  # Let's be conservative
 
-        assert bpy.context.scene and bpy.context.scene.camera
-        obj = bpy.context.scene.camera
+        obj = self.camera
 
         # Handle both old float64 and new float32 checksums for version compatibility
         loc_checksum_bytes: bytes = eval(DecoratorData.camera_location_checksum)
@@ -1827,7 +1839,8 @@ class CutDecorator:
 
         # Currently selected objects must be recalculated as they may be being moved / edited.
         # If the camera is selected, we also recalculate as the user may be moving the camera.
-        is_selected = obj.select_get()
+        # Copies are never selected, but they follow the original object.
+        is_selected = self.originals.get(obj, obj).select_get()
         recalc_cut = not has_cut_cache or is_selected or self.camera_moved
         recalc_fill = not has_fill_cache or is_selected or self.camera_moved
         if not (recalc_cut or recalc_fill):
@@ -1835,7 +1848,7 @@ class CutDecorator:
 
         # The intersection test builds a bmesh and scans every vertex; both recalculations need
         # the same answer, so compute it once here rather than once in each.
-        is_intersecting = tool.Drawing.is_intersecting_camera(obj, context.scene.camera)
+        is_intersecting = tool.Drawing.is_intersecting_camera(obj, self.camera)
         if recalc_cut:
             self.recalculate_cut(context, obj, element, is_intersecting)
         if recalc_fill:
@@ -1845,7 +1858,7 @@ class CutDecorator:
         self, context, obj: bpy.types.Object, element: ifcopenshell.entity_instance, is_intersecting: bool
     ) -> None:
         if is_intersecting:
-            verts, edges = tool.Drawing.bisect_mesh(obj, context.scene.camera)
+            verts, edges = tool.Drawing.bisect_mesh(obj, self.camera)
             DecoratorData.cut_cache[element.id()] = (verts, edges)
         else:
             DecoratorData.cut_cache[element.id()] = (False, False)
@@ -1866,8 +1879,8 @@ class CutDecorator:
         bm_original.from_mesh(mesh)
 
         # Slice our mesh into a 2D drawing cut (2D is always easier)
-        camera_matrix = obj.matrix_world.inverted() @ context.scene.camera.matrix_world
-        global_offset = context.scene.camera.matrix_world.col[2].xyz * -context.scene.camera.data.clip_start
+        camera_matrix = obj.matrix_world.inverted() @ self.camera.matrix_world
+        global_offset = self.camera.matrix_world.col[2].xyz * -self.camera.data.clip_start
         plane_co = camera_matrix.translation
         plane_no = camera_matrix.col[2].xyz
         geom = bm_original.verts[:] + bm_original.edges[:] + bm_original.faces[:]
@@ -1884,14 +1897,14 @@ class CutDecorator:
         bmesh.ops.triangle_fill(bm_original, use_dissolve=True, edges=bm_original.edges)
 
         if not (material := ifcopenshell.util.element.get_material(element)):
-            verts, tris = self.get_bmesh_tris(obj, bm_original, context.scene.camera)
+            verts, tris = self.get_bmesh_tris(obj, bm_original, self.camera)
             DecoratorData.fill_cache[element_id].setdefault(self.fallback_colour, []).append((verts, tris))
             return
 
         if material.is_a() not in ("IfcMaterialLayerSet", "IfcMaterialLayerSetUsage"):
             # Constituents, lists, and item styles not supported yet
             material = ifcopenshell.util.element.get_materials(element)[0]
-            verts, tris = self.get_bmesh_tris(obj, bm_original, context.scene.camera)
+            verts, tris = self.get_bmesh_tris(obj, bm_original, self.camera)
             colour = self.get_material_colour(material)
             DecoratorData.fill_cache[element_id].setdefault(colour, []).append((verts, tris))
             return
@@ -1913,7 +1926,7 @@ class CutDecorator:
 
         if len(layer_set.MaterialLayers) == 1:
             material = layer_set.MaterialLayers[0].Material
-            verts, tris = self.get_bmesh_tris(obj, bm_original, context.scene.camera)
+            verts, tris = self.get_bmesh_tris(obj, bm_original, self.camera)
             colour = self.get_material_colour(material)
             DecoratorData.fill_cache[element_id].setdefault(colour, []).append((verts, tris))
             return
@@ -1981,7 +1994,7 @@ class CutDecorator:
                 bmesh.ops.bisect_plane(bm_fill, geom=geom, dist=0.0001, plane_co=prev_co, plane_no=no, clear_inner=True)
 
             DecoratorData.fill_cache[element_id].setdefault(colour, []).append(
-                self.get_bmesh_tris(obj, bm_fill, context.scene.camera)
+                self.get_bmesh_tris(obj, bm_fill, self.camera)
             )
 
         DecoratorData.slice_cache[element.id()] = (verts, edges)
@@ -2108,7 +2121,9 @@ class DecorationsHandler:
         for area in context.screen.areas:
             if area.type == "VIEW_3D":
                 space = area.spaces.active
-                if isinstance(space, bpy.types.SpaceView3D) and space.local_view:
+                # Isolated viewports are in local view just to display their own objects.
+                is_isolated = tool.Drawing.get_document_props().viewports_isolated
+                if isinstance(space, SpaceView3D) and space.local_view and not is_isolated:
                     in_local_view = True
                     break
 
@@ -2135,9 +2150,13 @@ class DecorationsHandler:
         if not DrawingsData.is_loaded:
             DrawingsData.load()
 
-        if not DecoratorData.is_loaded:
-            DecoratorData.load(self)
+        BaseDecorator.camera = tool.Drawing.get_displayed_camera(context.space_data)
+        drawing = tool.Drawing.get_document_props().get_active_drawing()
+        if tool.Drawing.get_document_props().viewports_isolated:
+            drawing = tool.Drawing.get_camera_drawing(BaseDecorator.camera)
+        if not drawing or not BaseDecorator.camera:
+            return
+        DecoratorData.load(self, drawing)
 
-        object_decorators = DecoratorData.data.get("object_decorators", [])
-        for obj, decorator in object_decorators:
+        for obj, decorator in DecoratorData.data["object_decorators"]:
             decorator.decorate(context, obj)

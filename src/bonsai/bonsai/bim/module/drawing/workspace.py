@@ -288,6 +288,9 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
         if not (camera := context.scene.camera) or not tool.Ifc.get_entity(camera):
             self.report({"ERROR"}, "No drawing active for annotation hotkeys.")
             return {"CANCELLED"}
+        if self.hotkey in ("S_A", "S_T") and tool.Drawing.is_other_drawing_displayed():
+            self.report({"ERROR"}, "Activate the drawing of this viewport first to add annotations there.")
+            return {"CANCELLED"}
 
         self.props = tool.Drawing.get_annotation_props()
         getattr(self, f"hotkey_{self.hotkey}")()
