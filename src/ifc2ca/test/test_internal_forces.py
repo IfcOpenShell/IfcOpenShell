@@ -165,7 +165,8 @@ def test_a_beam_along_a_connection_has_one_mean_inside_it_and_two_rows_where_it_
 
 
 def _written_loads(run, ifc_file, item, kind):
-    """The load configuration written into the file for each case, of a member standing in for its one of the kind."""
+    """The load configuration written into the file for each case, of a member standing in for its one of the kind. The
+    caller keeps the file: its entities cannot be read once it is gone."""
     (member,) = ifc_file.by_type(f"IfcStructural{kind}Member")
     group = {"GlobalId": "0" * 22, "RelatedObjects": []}
     groups = [{"assignment": ifc_file.create_entity("IfcRelAssignsToGroup", **group)} for _ in DATA["load_cases"]]
@@ -176,14 +177,16 @@ def _written_loads(run, ifc_file, item, kind):
 
 
 def test_the_ifc_file_has_one_value_at_a_joint_the_mean_of_both_sides(run, shells):
-    for instant, load in enumerate(_written_loads(run, shells.jointed_beam(), BEAM, "Curve"), start=1):
+    ifc_file = shells.jointed_beam()
+    for instant, load in enumerate(_written_loads(run, ifc_file, BEAM, "Curve"), start=1):
         assert load.Locations == ((0.0,), (1.0,), (3.0,), (4.0,)) and len(load.Values) == 4
         assert load.Values[1].ForceX == np.mean([_value(instant, 2, 1, 0), _value(instant, 3, 1, 0)])
 
 
 def test_the_ifc_file_has_one_value_at_a_node_on_a_line_of_a_slab_the_mean_of_its_elements(run, shells):
     run[0].point_sets = SLAB_LINE
-    for instant, load in enumerate(_written_loads(run, shells.plate(), SLAB, "Surface"), start=1):
+    ifc_file = shells.plate()
+    for instant, load in enumerate(_written_loads(run, ifc_file, SLAB, "Surface"), start=1):
         assert len(set(load.Locations)) == len(load.Values) == len(SLAB_POINTS)
         # Node 9, the fifth of the slab: the first triangle and the second quadrangle.
         assert load.Values[4].LinearForceX == np.mean([_value(instant, 0, 0, 0), _value(instant, 1, 1, 0)])
