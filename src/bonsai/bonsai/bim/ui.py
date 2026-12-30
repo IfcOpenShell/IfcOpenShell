@@ -516,6 +516,16 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         size=4,
         description="Color of selected verts/edges (used in profile editing mode)",
     )
+    selection_outline_width: bpy.props.FloatProperty(
+        name="Selection Outline",
+        description="Thickness in pixels of the outline around selected objects, in the color of selected elements. "
+        "0 for none",
+        default=4.0,
+        min=0.0,
+        max=12.0,
+        precision=1,
+        update=lambda self, context: tool.Blender.update_all_viewports(),
+    )
     decorator_color_unselected: bpy.props.FloatVectorProperty(
         name="Not Selected Elements Color",
         subtype="COLOR",
@@ -725,6 +735,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         tmp_dir: str
         decorations_colour: tuple[float, float, float, float]
         decorator_color_selected: tuple[float, float, float, float]
+        selection_outline_width: float
         decorator_color_unselected: tuple[float, float, float, float]
         decorator_color_special: tuple[float, float, float, float]
         decorator_color_error: tuple[float, float, float, float]
@@ -855,6 +866,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
     def draw_decorator_colors(self, layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
         layout.row().prop(self, "decorations_colour")
         layout.row().prop(self, "decorator_color_selected")
+        layout.row().prop(self, "selection_outline_width")
         layout.row().prop(self, "decorator_color_unselected")
         layout.row().prop(self, "decorator_color_special")
         layout.row().prop(self, "decorator_color_error")

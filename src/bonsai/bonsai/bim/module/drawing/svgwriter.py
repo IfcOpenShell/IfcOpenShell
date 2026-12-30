@@ -358,55 +358,59 @@ class SvgWriter:
         self.precision = precision
         self.decimal_places = decimal_places
 
+        for element in self.sort_annotations(annotations):
+            self.draw_annotation(element)
+
+        # Experimental integration with the MeasureIt-ARCH Add-on
+        self.draw_measureit_arch_dimension_annotations()
+        return self
+
+    def sort_annotations(self, annotations: list[ifcopenshell.entity_instance]) -> list[ifcopenshell.entity_instance]:
         # Sort annotations to ensure FILLAREA types are drawn first (at the bottom)
         def sort_key(element):
             predefined_type = ifcopenshell.util.element.get_predefined_type(element)
             # Return 0 for FILLAREA to draw them first, 1 for everything else
             return 0 if predefined_type == "FILL_AREA" else 1
 
-        annotations = sorted(annotations, key=sort_key)
+        return sorted(annotations, key=sort_key)
 
-        for element in annotations:
-            obj = tool.Ifc.get_object(element)
-            if (
-                not isinstance(obj, bpy.types.Object)
-                or (object_type := ifcopenshell.util.element.get_predefined_type(element)) == "DRAWING"
-            ):
-                continue
-            elif object_type == "GRID":
-                self.draw_grid_annotation(obj)
-            elif object_type == "TEXT_LEADER":
-                self.draw_leader_annotation(obj)
-            elif object_type == "STAIR_ARROW":
-                self.draw_stair_annotation(obj)
-            elif object_type == "DIMENSION":
-                self.draw_dimension_annotations(obj)
-            elif object_type == "ANGLE":
-                self.draw_angle_annotations(obj)
-            elif object_type == "RADIUS":
-                self.draw_radius_annotations(obj)
-            elif object_type == "DIAMETER":
-                self.draw_diameter_annotations(obj)
-            elif object_type == "ELEVATION":
-                self.draw_elevation_annotation(obj)
-            elif object_type == "SECTION":
-                self.draw_section_annotation(obj)
-            elif object_type == "BREAKLINE":
-                self.draw_break_annotations(obj)
-            elif object_type == "PLAN_LEVEL":
-                self.draw_plan_level_annotation(obj)
-            elif object_type == "SECTION_LEVEL":
-                self.draw_section_level_annotation(obj)
-            elif object_type == "TEXT":
-                self.draw_text_annotation(obj, obj.location)
-            elif object_type in ("FALL", "SLOPE_ANGLE", "SLOPE_FRACTION", "SLOPE_PERCENT"):
-                self.draw_fall_annotations(obj)
-            else:
-                self.draw_misc_annotation(obj)
-
-        # Experimental integration with the MeasureIt-ARCH Add-on
-        self.draw_measureit_arch_dimension_annotations()
-        return self
+    def draw_annotation(self, element: ifcopenshell.entity_instance) -> None:
+        obj = tool.Ifc.get_object(element)
+        if (
+            not isinstance(obj, bpy.types.Object)
+            or (object_type := ifcopenshell.util.element.get_predefined_type(element)) == "DRAWING"
+        ):
+            return
+        elif object_type == "GRID":
+            self.draw_grid_annotation(obj)
+        elif object_type == "TEXT_LEADER":
+            self.draw_leader_annotation(obj)
+        elif object_type == "STAIR_ARROW":
+            self.draw_stair_annotation(obj)
+        elif object_type == "DIMENSION":
+            self.draw_dimension_annotations(obj)
+        elif object_type == "ANGLE":
+            self.draw_angle_annotations(obj)
+        elif object_type == "RADIUS":
+            self.draw_radius_annotations(obj)
+        elif object_type == "DIAMETER":
+            self.draw_diameter_annotations(obj)
+        elif object_type == "ELEVATION":
+            self.draw_elevation_annotation(obj)
+        elif object_type == "SECTION":
+            self.draw_section_annotation(obj)
+        elif object_type == "BREAKLINE":
+            self.draw_break_annotations(obj)
+        elif object_type == "PLAN_LEVEL":
+            self.draw_plan_level_annotation(obj)
+        elif object_type == "SECTION_LEVEL":
+            self.draw_section_level_annotation(obj)
+        elif object_type == "TEXT":
+            self.draw_text_annotation(obj, obj.location)
+        elif object_type in ("FALL", "SLOPE_ANGLE", "SLOPE_FRACTION", "SLOPE_PERCENT"):
+            self.draw_fall_annotations(obj)
+        else:
+            self.draw_misc_annotation(obj)
 
     def draw_section_level_annotation(self, obj):
         offset = Vector([self.raw_width, self.raw_height]) / 2
@@ -1066,7 +1070,10 @@ class SvgWriter:
                 text_position_svg_str = ", ".join(map(str, text_position_svg))
                 text_transform = f"translate({text_position_svg_str}) rotate({angle})"
 
-                text_tag = self.svg.text("", transform=text_transform, class_=classes_str, **base_text_attrs)
+                # Font size 0 removes the spaces that indentation adds between tspans, as in create_text_tag.
+                text_tag = self.svg.text(
+                    "", transform=text_transform, class_=classes_str, style="font-size: 0;", **base_text_attrs
+                )
 
                 line_idx = 0
                 new_line = True
@@ -1084,7 +1091,10 @@ class SvgWriter:
                     if bullet_next:
                         text_content = "\u2022 " + (text_content or "")
                         bullet_next = False
+                    if idx + 1 == len(text_segments) or text_segments[idx + 1].get("break", False):
+                        text_content = text_content.rstrip()
 
+                    has_leading_space = not new_line and text_content.startswith(" ")
                     if new_line:
                         dy, x, y = f"{line_idx}em", 0, 0
                         new_line = False
@@ -1092,6 +1102,9 @@ class SvgWriter:
                         dy, x, y = None, None, None
 
                     tspan = self.svg.tspan(text_content, class_=classes_str)
+                    if has_leading_space:
+                        # Otherwise it's merged into the indentation before it, which has no size.
+                        tspan.attribs["xml:space"] = "preserve"
                     if segment.get("bold", False):
                         tspan.attribs["font-weight"] = "bold"
                     if segment.get("italic", False):

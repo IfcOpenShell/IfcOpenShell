@@ -62,13 +62,14 @@ import bonsai.bim.export_ifc
 import bonsai.bim.handler
 import bonsai.bim.import_ifc
 import bonsai.bim.module.drawing.sheeter as sheeter
+import bonsai.bim.module.drawing.svg_annotations as svg_annotations
 import bonsai.bim.module.drawing.svgwriter as svgwriter
 import bonsai.core.drawing as core
 import bonsai.core.geometry
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.drawing.data import DecoratorData, ElementValuesData
-from bonsai.bim.module.drawing.decoration import CutDecorator
+from bonsai.bim.module.drawing.decoration import CutDecorator, SvgOverlay
 from bonsai.bim.module.drawing.prop import (
     RASTER_STYLE_PROPERTIES_EXCLUDE,
     RasterStyleProperty,
@@ -486,6 +487,9 @@ class CreateDrawing(bpy.types.Operator):
                 with profile("Combine SVG layers"):
                     svg_path = self.combine_svgs(context, underlay_svg, linework_svg, annotation_svg)
 
+            if self.props.should_draw_svg_overlay:
+                SvgOverlay.refresh()
+
             if self.open_viewer:
                 drawing_uri = tool.Drawing.get_document_uri(tool.Drawing.get_drawing_document(self.drawing))
                 tool.Drawing.open_with_user_command(tool.Blender.get_addon_preferences().svg_command, drawing_uri)
@@ -497,16 +501,7 @@ class CreateDrawing(bpy.types.Operator):
         return {"FINISHED"}
 
     def get_camera_dimensions(self) -> tuple[float, float]:
-        assert bpy.context.scene
-        render = bpy.context.scene.render
-        assert isinstance(self.camera.data, bpy.types.Camera)
-        if self.is_landscape(render):
-            width = self.camera.data.ortho_scale
-            height = width / render.resolution_x * render.resolution_y
-        else:
-            height = self.camera.data.ortho_scale
-            width = height / render.resolution_y * render.resolution_x
-        return width, height
+        return tool.Drawing.get_camera_dimensions(self.camera)
 
     def combine_svgs(
         self, context: bpy.types.Context, underlay: Optional[str], linework: Optional[str], annotation: Optional[str]
@@ -528,29 +523,10 @@ class CreateDrawing(bpy.types.Operator):
                 shutil.copyfile(os.path.splitext(underlay)[0] + ".png", os.path.splitext(svg_path)[0] + "-underlay.png")
             if linework:
                 with open(linework) as infile:
-                    should_skip = False
-                    for i, line in enumerate(infile):
-                        if i == 0:
-                            continue
-                        if "</svg>" in line:
-                            continue
-                        elif "<defs>" in line:
-                            should_skip = True
-                            continue
-                        elif "</defs>" in line:
-                            should_skip = False
-                            continue
-                        elif should_skip:
-                            continue
-                        outfile.write(line)
+                    outfile.write(svg_annotations.get_linework_body(infile.read()))
             if annotation:
                 with open(annotation) as infile:
-                    for i, line in enumerate(infile):
-                        if i < 2:
-                            continue
-                        if "</svg>" in line:
-                            continue
-                        outfile.write(line)
+                    outfile.write(svg_annotations.get_layer_body(infile.read()))
             outfile.write("</svg>")
         return svg_path
 
@@ -681,6 +657,25 @@ class CreateDrawing(bpy.types.Operator):
 
         return LineworkContexts(body_contexts, annotation_contexts)
 
+    def get_shape_ids_in_view(self, shapes: list) -> set[int]:
+        """Find the shapes that touch the camera's volume, as nothing else can end up in the drawing.
+
+        Only for shapes of the camera's own file, since the ids of other files may be the same.
+
+        Writing a shape to the serialiser is far slower than creating it, and a drawing without an
+        Include filter considers the whole model. This compares actual geometry rather than Blender
+        objects, whose active mesh may belong to another context.
+        """
+        geom_settings = ifcopenshell.geom.settings()
+        geom_settings.set("iterator-output", ifcopenshell.ifcopenshell_wrapper.NATIVE)
+        camera_shapes = list(ifcopenshell.geom.iterator(geom_settings, tool.Ifc.get(), include=[self.camera_element]))
+        if not camera_shapes:
+            return {shape.id for shape in shapes}
+        tree = ifcopenshell.geom.tree()
+        for shape in camera_shapes + shapes:
+            tree.add_element(shape)
+        return {element.id() for element in tree.select_box(self.camera_element, extend=0.01)}
+
     def serialize_contexts_elements(
         self,
         ifc: ifcopenshell.file,
@@ -719,11 +714,15 @@ class CreateDrawing(bpy.types.Operator):
                 it = ifcopenshell.geom.iterator(
                     geom_settings, ifc, multiprocessing.cpu_count(), include=drawing_elements
                 )
+                shapes = list(it)
+                ids_in_view = self.get_shape_ids_in_view(shapes) if ifc is tool.Ifc.get() else None
                 processed = set()
-                for elem in it:
+                for elem in shapes:
                     processed.add(ifc.by_id(elem.id))
-                    self.serialiser.write(elem)
-                    tree.add_element(elem)
+                    if ids_in_view is None or elem.id in ids_in_view:
+                        self.serialiser.write(elem)
+                    if self.cprops.fill_mode != "NONE":
+                        tree.add_element(elem)
                 drawing_elements -= processed
 
     def generate_bisect_linework(self, context: bpy.types.Context, root) -> None:
@@ -1477,13 +1476,108 @@ class CreateDrawing(bpy.types.Operator):
 
         # ─── Metadata ──────────────────────────────────────────────
         for key in self.metadata:
-            value = ifcopenshell.util.selector.get_element_value(element, key)
-            if value:
-                classes.append(
-                    tool.Drawing.canonicalise_class_name(key) + "-" + tool.Drawing.canonicalise_class_name(str(value))
-                )
+            head, _, tail = key.partition(".")
+            if layer and tail and head in self.MATERIAL_QUERY_HEADS:
+                # This group is one material layer, so a material query describes that layer,
+                # not the whole element. Otherwise a slab's concrete layer is tagged with the
+                # gravel layer's classes as well, and any CSS matching them paints it wrongly.
+                # Category is defined on both the set item and the material it references, and
+                # the set item wins where it is set - mirror the precedence util.selector uses
+                # for "mats.Category", so a layer keys the same way whether or not it is cut.
+                if tail == "Category" and getattr(layer, "Category", None) is not None:
+                    source = layer
+                else:
+                    source = self.get_cut_material(element, layer)
+                value = ifcopenshell.util.selector.get_element_value(source, tail) if source else None
+            else:
+                value = ifcopenshell.util.selector.get_element_value(element, key)
+            if not value:
+                continue
+            # A query may resolve to several values, e.g. "mats.Category" on a layered wall.
+            # Emit one class per value rather than stringifying the list, which would produce
+            # an unusable class like "matsCategory-NoneNoneBrick" - unstable, since it changes
+            # whenever a layer is added, and unmatchable by any meaningful CSS selector.
+            values = value if isinstance(value, (list, tuple, set)) else (value,)
+            prefix = tool.Drawing.canonicalise_class_name(key)
+            for v in values:
+                if v is None:
+                    continue  # An unset value in a list, e.g. a layer material with no Category.
+                if not (name := tool.Drawing.canonicalise_class_name(str(v))):
+                    continue  # Nothing survived canonicalisation, so there is no class to make.
+                if (svg_class := f"{prefix}-{name}") not in classes:
+                    classes.append(svg_class)
 
         return classes
+
+    # Join criteria may key on the material of the cut itself, which is not the same thing as
+    # the element's material - see get_cut_material. Deliberately its own word rather than a reuse
+    # of the selector's "material": which material a cut carries depends on which layer is being
+    # drawn, so it is drawing state that no query over the element alone can express. Keeping it
+    # separate also leaves "material.Name" meaning the same thing here as everywhere else.
+    CUT_MATERIAL_QUERY_HEAD = "cut_material"
+
+    # Selector queries which resolve to a material. On a cut which is a single material layer,
+    # these describe that layer rather than the element's whole material set - see get_svg_classes.
+    MATERIAL_QUERY_HEADS = ("material", "mat", "materials", "mats")
+
+    def get_cut_material(self, element, layer):
+        """Get the single material which identifies a cut, if there is one.
+
+        For a cut which is one layer of a layer set, that is the layer's own material, not the
+        layer set. Otherwise it is the element's material, but only where it is unambiguous: an
+        element with several materials and unlayered geometry isn't identified by any one of them.
+        """
+        if layer:
+            return layer.Material  # Optional, as a layer may represent an air gap.
+        materials = ifcopenshell.util.element.get_materials(element)
+        return materials[0] if len(materials) == 1 else None
+
+    def get_join_keys(self, element, layer, join_criteria: list[str]) -> list:
+        """Build the key deciding which cut linework may be merged together.
+
+        A "cut_material" query is resolved against the material of the cut, so that the same
+        material keys the same way whether or not it arrived as a layer. This lets a layer join a
+        non-layered element of the same material - e.g. a slab's concrete layer merging into a
+        concrete footing - which is impossible if the layer's values are merely appended to the
+        element's, as the two key tuples can then never even be the same length. Every other query
+        is resolved against the element, as a layer carries no status of its own.
+        """
+        keys = []
+        material = self.get_cut_material(element, layer)
+        has_material_query = False
+        has_material_value = False
+
+        for query in join_criteria:
+            head, _, tail = query.partition(".")
+            if is_material_query := head == self.CUT_MATERIAL_QUERY_HEAD:
+                has_material_query = True
+                if material is None:
+                    key = None
+                elif tail:
+                    key = ifcopenshell.util.selector.get_element_value(material, tail)
+                else:
+                    # A bare "cut_material" keys on the material itself: the same entity, rather
+                    # than merely the same name.
+                    key = material
+            else:
+                key = ifcopenshell.util.selector.get_element_value(element, query)
+
+            if isinstance(key, (list, tuple)):
+                keys.extend(key)
+                values = key
+            else:
+                keys.append(key)
+                values = (key,)
+
+            if is_material_query and any(v is not None for v in values):
+                has_material_value = True
+
+        if has_material_query and not has_material_value:
+            # Nothing identified this cut's material, so every unidentified cut would otherwise
+            # share a key and merge on contact. Fall back to the class to keep them apart.
+            keys.append(element.is_a())
+
+        return keys
 
     def is_manifold(self, obj) -> bool:
         result = self.is_manifold_cache.get(obj.data.name, None)
@@ -1546,16 +1640,19 @@ class CreateDrawing(bpy.types.Operator):
     def merge_linework_and_add_metadata(self, root):
         join_criteria = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "JoinCriteria")
         if join_criteria:
-            join_criteria = join_criteria.split(",")
+            # Strip, as JoinClasses does: a stray space would stop a query being recognised
+            # as a cut_material query and silently disable the layer-aware key.
+            join_criteria = [q.strip() for q in join_criteria.split(",") if q.strip()]
         else:
             # Drawing convention states that same objects classes with the same material are merged when cut.
+            # Drop "class" (per-drawing, via EPset_Drawing.JoinCriteria) to also merge across classes, e.g.
+            # to let a slab's concrete layer read continuous into a concrete footing.
             join_criteria = [
                 "class",
-                "material.Name",
+                "cut_material.Name",
                 "/Pset_.*Common/.Status",
                 "EPset_Status.Status",
                 "EPset_Status.UserDefinedStatus",
-                "Material.Name",
             ]
 
         join_classes = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "JoinClasses")
@@ -1671,23 +1768,7 @@ class CreateDrawing(bpy.types.Operator):
             if not any(element.is_a(c) for c in join_classes):
                 continue
 
-            keys = []
-            for query in join_criteria:
-                key = ifcopenshell.util.selector.get_element_value(element, query)
-                if isinstance(key, (list, tuple)):
-                    keys.extend(key)
-                else:
-                    keys.append(key)
-
-            if layer:
-                for query in join_criteria:
-                    key = ifcopenshell.util.selector.get_element_value(layer, query)
-                    if isinstance(key, (list, tuple)):
-                        keys.extend(key)
-                    else:
-                        keys.append(key)
-
-            hash_keys = hash(tuple(keys))
+            hash_keys = hash(tuple(self.get_join_keys(element, layer, join_criteria)))
 
             if el.findall("{http://www.w3.org/2000/svg}path"):
                 joined_paths.setdefault(hash_keys, []).append(el)
@@ -1809,31 +1890,8 @@ class CreateDrawing(bpy.types.Operator):
         if os.path.isfile(svg_path) and self.props.should_use_annotation_cache:
             return svg_path
 
-        elements = tool.Drawing.get_group_elements(tool.Drawing.get_drawing_group(self.camera_element))
-        filtered_drawing_elements = tool.Drawing.get_drawing_elements(self.camera_element)
-        filtered_drawing_annotations = {e for e in filtered_drawing_elements if e.is_a("IfcAnnotation")}
-        elements = {e for e in elements if e in filtered_drawing_elements}
-        elements = list(elements | filtered_drawing_annotations)
-
-        annotations = sorted(
-            elements,
-            key=lambda a: (
-                tool.Drawing.get_annotation_z_index(a),
-                1 if ifcopenshell.util.element.get_predefined_type(a) == "TEXT" else 0,
-                # Deterministic tiebreaker so equal-priority annotations keep a
-                # stable order across sessions. Without it the order comes from
-                # the set union above, which depends on entity hashes (and thus
-                # the file pointer), shuffling annotations between Blender
-                # restarts. See #6608.
-                a.id(),
-            ),
-        )
-
-        precision = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "MetricPrecision")
-        if not precision:
-            precision = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "ImperialPrecision")
-
-        decimal_places = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "DecimalPlaces")
+        annotations = svg_annotations.get_annotations(self.camera_element)
+        precision, decimal_places = svg_annotations.get_precision(self.camera_element)
         self.svg_writer.metadata = self.metadata
         self.svg_writer.create_blank_svg(svg_path).draw_annotations(annotations, precision, decimal_places).save()
 
@@ -1846,9 +1904,6 @@ class CreateDrawing(bpy.types.Operator):
 
         if ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "IsNTS"):
             self.human_scale = "NTS"
-
-    def is_landscape(self, render):
-        return render.resolution_x > render.resolution_y
 
     def get_material_name(self, element: ifcopenshell.entity_instance) -> str:
         if hasattr(element, "Name") and element.Name:
