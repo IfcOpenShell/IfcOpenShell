@@ -1789,6 +1789,13 @@ class TestRestriction:
         assert restriction != "AB"
         assert restriction != "01"
 
+    def test_multiple_patterns_match_with_or(self):
+        restriction = Restriction(options={"pattern": ["[A-Z]{2}[0-9]{2}", "[a-z]{2}[0-9]{2}"]})
+        assert restriction == "AB01"
+        assert restriction == "ab12"
+        assert restriction != "Ab12"
+        assert restriction != "AB"
+
     def test_pattern_treats_anchors_as_literal_characters(self):
         restriction = Restriction(options={"pattern": "^.{1,5}$"})
         assert restriction != "AB"
@@ -1847,6 +1854,16 @@ class TestRestriction:
         run("Regex patterns can be used 2/3", facet=facet, inst=element, expected=True)
         element.Name = "A5"
         run("Regex patterns can be used 3/3", facet=facet, inst=element, expected=False)
+
+        ifc = ifcopenshell.file()
+        restriction = Restriction(options={"pattern": ["[A-Z]{2}[0-9]{2}", "[a-z]{2}[0-9]{2}"]})
+        facet = Attribute(name="Name", value=restriction)
+        element = ifc.createIfcWall(Name="WT01")
+        run("Multiple regex patterns work in OR 1/3", facet=facet, inst=element, expected=True)
+        element.Name = "ab12"
+        run("Multiple regex patterns work in OR 2/3", facet=facet, inst=element, expected=True)
+        element.Name = "A5"
+        run("Multiple regex patterns work in OR 3/3", facet=facet, inst=element, expected=False)
 
         ifc = ifcopenshell.file()
         restriction = Restriction(options={"pattern": ".*"})
