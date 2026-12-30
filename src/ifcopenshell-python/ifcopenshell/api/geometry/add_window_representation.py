@@ -373,7 +373,8 @@ def add_window_representation(
     :param partition_type: Type of the window. Defaults to SINGLE_PANEL.
     :param lining_properties: WindowLiningProperties or a dictionary to create one.
         See WindowLiningProperties description for details.
-    :param panel_properties: A list of WindowPanelProperties or dictionaries to create one.
+    :param panel_properties: A list of WindowPanelProperties or dictionaries to create one,
+        with one entry per panel of the partition type. If omitted, every panel gets default properties.
         See WindowPanelProperties description for details.
     :param unit_scale: The unit scale as calculated by
         ifcopenshell.util.unit.calculate_unit_scale. If not provided, it
@@ -396,8 +397,10 @@ def add_window_representation(
     lining_properties.initialize_properties(unit_scale)
     lining_properties = dataclasses.asdict(lining_properties)
 
+    panel_schema = DEFAULT_PANEL_SCHEMAS[partition_type]
     if panel_properties is None:
-        panel_properties = [WindowPanelProperties()]
+        panel_count = len({panel_i for row in panel_schema for panel_i in row})
+        panel_properties = [WindowPanelProperties() for _ in range(panel_count)]
 
     for i in range(len(panel_properties)):
         properties = panel_properties[i]
@@ -411,7 +414,7 @@ def add_window_representation(
         unit_scale,
         overall_height,
         overall_width,
-        DEFAULT_PANEL_SCHEMAS[partition_type],
+        panel_schema,
         lining_properties,
         panel_properties,
         part_of_product,
