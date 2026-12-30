@@ -1070,7 +1070,10 @@ class SvgWriter:
                 text_position_svg_str = ", ".join(map(str, text_position_svg))
                 text_transform = f"translate({text_position_svg_str}) rotate({angle})"
 
-                text_tag = self.svg.text("", transform=text_transform, class_=classes_str, **base_text_attrs)
+                # Font size 0 removes the spaces that indentation adds between tspans, as in create_text_tag.
+                text_tag = self.svg.text(
+                    "", transform=text_transform, class_=classes_str, style="font-size: 0;", **base_text_attrs
+                )
 
                 line_idx = 0
                 new_line = True
@@ -1088,7 +1091,10 @@ class SvgWriter:
                     if bullet_next:
                         text_content = "\u2022 " + (text_content or "")
                         bullet_next = False
+                    if idx + 1 == len(text_segments) or text_segments[idx + 1].get("break", False):
+                        text_content = text_content.rstrip()
 
+                    has_leading_space = not new_line and text_content.startswith(" ")
                     if new_line:
                         dy, x, y = f"{line_idx}em", 0, 0
                         new_line = False
@@ -1096,6 +1102,9 @@ class SvgWriter:
                         dy, x, y = None, None, None
 
                     tspan = self.svg.tspan(text_content, class_=classes_str)
+                    if has_leading_space:
+                        # Otherwise it's merged into the indentation before it, which has no size.
+                        tspan.attribs["xml:space"] = "preserve"
                     if segment.get("bold", False):
                         tspan.attribs["font-weight"] = "bold"
                     if segment.get("italic", False):
