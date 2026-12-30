@@ -127,3 +127,33 @@ class TestSelectByMaterial:
         material.get_elements_by_material("material").should_be_called().will_return("elements")
         spatial.select_products("elements").should_be_called()
         subject.select_by_material(material, spatial, material="material")
+
+
+class TestUnassignMaterial:
+    def usage(self):
+        # Core tests run without ifcopenshell: a stand-in for a usage.
+        class Usage:
+            def is_a(self):
+                return "IfcMaterialProfileSetUsage"
+
+        return Usage()
+
+    def test_unassigning_a_usage_from_the_type_it_comes_with(self, ifc, material):
+        usage = self.usage()
+        ifc.get_entity("obj").should_be_called().will_return("element")
+        material.get_material("element", should_inherit=False).should_be_called().will_return(usage)
+        material.get_material("element", should_inherit=True).should_be_called().will_return(usage)
+        material.get_type("element").should_be_called().will_return("element_type")
+        ifc.run("material.unassign_material", products=["element_type"]).should_be_called()
+        material.ensure_material_unassigned(elements=["element_type"]).should_be_called()
+        subject.unassign_material(ifc, material, objects=["obj"])
+
+    def test_unassigning_a_usage_from_an_element_without_a_type(self, ifc, material):
+        usage = self.usage()
+        ifc.get_entity("obj").should_be_called().will_return("element")
+        material.get_material("element", should_inherit=False).should_be_called().will_return(usage)
+        material.get_material("element", should_inherit=True).should_be_called().will_return(usage)
+        material.get_type("element").should_be_called().will_return(None)
+        ifc.run("material.unassign_material", products=["element"]).should_be_called()
+        material.ensure_material_unassigned(elements=["element"]).should_be_called()
+        subject.unassign_material(ifc, material, objects=["obj"])
