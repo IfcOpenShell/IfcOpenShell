@@ -946,10 +946,18 @@ void mapping::initialize_units_() {
     }
 
     // @todo move to a more descriptive function
-    if (settings_.get<settings::BuildingLocalPlacement>().get()) {
+    const bool building_placement = settings_.get<settings::BuildingLocalPlacement>().get();
+    const bool site_placement = settings_.get<settings::SiteLocalPlacement>().get();
+    const bool building_translation = settings_.get<settings::BuildingLocalTranslation>().get();
+    const bool site_translation = settings_.get<settings::SiteLocalTranslation>().get();
+    if (int(building_placement) + int(site_placement) + int(building_translation) + int(site_translation) > 1) {
+        throw ifcopenshell::exception("Site/building local placement and translation settings are mutually exclusive");
+    }
+    placement_ignore_translation_only_ = building_translation || site_translation;
+    if (building_placement || building_translation) {
         placement_rel_to_type_ = file_->schema()->declaration_by_name("IfcBuilding");
     }
-    if (settings_.get<settings::SiteLocalPlacement>().get()) {
+    if (site_placement || site_translation) {
         placement_rel_to_type_ = file_->schema()->declaration_by_name("IfcSite");
     }
 

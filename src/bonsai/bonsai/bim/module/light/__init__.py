@@ -58,8 +58,8 @@ def register():
     bpy.types.Scene.BIMRadianceExporeterProperies = bpy.props.PointerProperty(type=prop.RadianceExporterProperties)
     bpy.types.Scene.BIMSolarProperties = bpy.props.PointerProperty(type=prop.BIMSolarProperties)
 
-    if os.name != "nt":
-        # Permissions are lost due to a bug in Blender when installing the wheels.
+    if os.name != "nt" and bpy.app.version < (5, 4, 0):
+        # Permissions are lost due to a bug in Blender < 5.4 when installing the wheels.
         # See https://projects.blender.org/blender/blender/issues/166849
         bin_path = Path(get_pyradiance_path()) / "bin"
         for file in bin_path.iterdir():

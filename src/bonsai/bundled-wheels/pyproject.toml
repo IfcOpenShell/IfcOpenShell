@@ -22,7 +22,7 @@ dependencies = [
     # Provides express rule validation for ifcopenshell.validate
     # Blender's extension wheels take precedence over its Python site-packages.
     # Keep this cap in sync with pyproject.toml and scripts/setup_pytest.py for pytest-bdd.
-    "pytest<9.2",
+    "pytest>=9.2.0",
     # Provides Brickschema functionality
     # Is not platform specific but has platform specific dependencies.
     # The SQLAlchemy store must be 0.7.1 or later (SQLAlchemy 2.1, rdflib 7, and the
@@ -40,7 +40,7 @@ dependencies = [
     # Required by drawing module
     "lxml>=6.1.3",
     # Required by drawing module for markdown hyperlinks in annotations
-    "markdown-it-py>=4.3.0",
+    "markdown-it-py>=4.4.0",
     "mdurl>=0.1.2",
     # Required by qto and drawing module
     "shapely>=2.2.0",
@@ -57,7 +57,7 @@ dependencies = [
     # Provides networkx graph analysis for project dependency calculations
     "networkx>=3.6",
     # Required by IFCDiff
-    "deepdiff>=9.2.1",
+    "deepdiff>=9.3.0",
     # Required by IFCCSV and ifcopenshell.util.selector
     "lark>=1.3.1",
     # Required by IFC4D
@@ -67,10 +67,10 @@ dependencies = [
     "python-socketio[asyncio-client]>=5.18.1",
     "aiohttp>=3.14.5",
     # Required to access platform specific paths
-    "platformdirs>=4.14.8",
+    "platformdirs>=4.16.0",
     # Required by light module
     "pytz>=2026.6",
-    "tzfpy>=2.1.2",
+    "tzfpy>=2.2.0",
     "pyradiance>=1.1.5",
     # Required by ifctester web ui.
     "flask>=3.1.3",

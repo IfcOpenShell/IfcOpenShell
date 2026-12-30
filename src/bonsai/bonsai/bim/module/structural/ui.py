@@ -91,15 +91,22 @@ def get_unit_symbol_for_measure(measure_class: str) -> str:
 def draw_boundary_condition_editable_ui(
     layout: bpy.types.UILayout, props: Union[BIMStructuralProperties, BIMObjectStructuralProperties]
 ) -> None:
+    if tool.Ifc.get().schema == "IFC2X3":
+        layout.label(text="A stiffness of -1 means rigid", icon="INFO")
     # Reimplement `draw_attributes` as we need to support multiple types for the same attribute.
     for attribute in props.boundary_condition_attributes:
         if attribute.data_type == "string":
             row = layout.row(align=True)
             bonsai.bim.helper.draw_attribute(attribute, row, enable_search=True)
         else:
+            # The name gets a column of its own, as wide as in the read-only rows: as the label of
+            # the type dropdown it was cut to "Translatio...", which hid the axis. The dropdown has
+            # two choices and can be narrow.
             split = layout.split(factor=0.55, align=True)
-            split.prop(attribute, "enum_value", text=attribute["name"])
-            val_row = split.row(align=True)
+            split.label(text=attribute["name"])
+            value = split.split(factor=0.4, align=True)
+            value.prop(attribute, "enum_value", text="")
+            val_row = value.row(align=True)
             if attribute.enum_value == "IfcBoolean":
                 val_row.prop(attribute, "bool_value", text="")
             else:
@@ -119,6 +126,8 @@ def draw_boundary_condition_read_only_ui(layout: bpy.types.UILayout, boundary_co
             val_row.label(text="Unset (Unknown)")
         elif attribute["is_bool"]:
             val_row.label(text="", icon="CHECKBOX_HLT" if attribute["value"] else "CHECKBOX_DEHLT")
+        elif attribute["value"] == -1 and tool.Ifc.get().schema == "IFC2X3":
+            val_row.label(text="Rigid (-1)")
         else:
             val_row.label(text=str(attribute["value"]))
 
@@ -536,6 +545,7 @@ class BIM_PT_structural_analysis_models(Panel):
                 "active_structural_analysis_model_index",
             )
             self.draw_served_buildings()
+            self.draw_groups()
 
         if self.props.active_structural_analysis_model_id:
             draw_attributes(self.props.structural_analysis_model_attributes, self.layout)
@@ -560,6 +570,27 @@ class BIM_PT_structural_analysis_models(Panel):
             prop_with_search(row, self.props, "building", text="")
             op = row.operator("bim.assign_structural_analysis_model_to_building", text="", icon="ADD")
             op.structural_analysis_model = model_id
+
+    def draw_groups(self) -> None:
+        index = self.props.active_structural_analysis_model_index
+        if not 0 <= index < len(self.props.structural_analysis_models):
+            return
+        model_id = self.props.structural_analysis_models[index].ifc_definition_id
+        box = self.layout.box()
+        box.label(text="Groups", icon="OUTLINER")
+        for group_id, name in StructuralAnalysisModelsData.data["model_groups"].get(model_id, []):
+            row = box.row(align=True)
+            row.label(text=name)
+            op = row.operator("bim.unassign_group_from_structural_analysis_model", text="", icon="X")
+            op.structural_analysis_model = model_id
+            op.group = group_id
+        if StructuralAnalysisModelsData.data["groups_not_in_model"].get(model_id):
+            row = box.row(align=True)
+            prop_with_search(row, self.props, "group", text="")
+            op = row.operator("bim.assign_group_to_structural_analysis_model", text="", icon="ADD")
+            op.structural_analysis_model = model_id
+        elif not StructuralAnalysisModelsData.data["model_groups"].get(model_id):
+            box.label(text="No group in the project", icon="INFO")
 
 
 class BIM_UL_structural_analysis_models(UIList):
@@ -654,8 +685,7 @@ class BIM_PT_structural_load_cases(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not StructuralLoadCasesData.is_loaded:
@@ -792,8 +822,7 @@ class BIM_PT_structural_load_combinations(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not StructuralLoadCombinationsData.is_loaded:
@@ -895,8 +924,7 @@ class BIM_PT_show_structural_activities(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         self.props = tool.Structural.get_structural_props()
@@ -933,8 +961,7 @@ class BIM_PT_structural_loads(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not StructuralLoadsData.is_loaded:
@@ -1034,8 +1061,7 @@ class BIM_PT_boundary_conditions(Panel):
 
     @classmethod
     def poll(cls, context):
-        file = tool.Ifc.get()
-        return file and hasattr(file, "schema") and file.schema != "IFC2X3"
+        return bool(tool.Ifc.get())
 
     def draw(self, context):
         if not BoundaryConditionsData.is_loaded:

@@ -18,6 +18,7 @@
 
 import ifcopenshell.api.group
 import ifcopenshell.api.root
+import ifcopenshell.guid
 import ifcopenshell.util.element
 import test.bootstrap
 
@@ -42,6 +43,45 @@ class TestAssignGroup(test.bootstrap.IFC4):
 
         assert len(self.file.by_type("IfcRelAssignsToGroup")) == 1
         assert set(ifcopenshell.util.element.get_grouped_by(group)) == set(self.file.by_type("IfcWall"))
+
+
+class TestAssignGroupIFC4(test.bootstrap.IFC4):
+    def test_not_into_a_relationship_with_a_factor(self):
+        combination = ifcopenshell.api.root.create_entity(
+            self.file, ifc_class="IfcStructuralLoadGroup", predefined_type="LOAD_COMBINATION"
+        )
+        load_case = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcStructuralLoadCase")
+        by_factor = self.file.create_entity(
+            "IfcRelAssignsToGroupByFactor",
+            GlobalId=ifcopenshell.guid.new(),
+            RelatedObjects=[load_case],
+            RelatingGroup=combination,
+            Factor=1.35,
+        )
+        group = ifcopenshell.api.group.add_group(self.file)
+        rel = ifcopenshell.api.group.assign_group(self.file, products=[group], group=combination)
+        assert rel.is_a() == "IfcRelAssignsToGroup"
+        assert rel.RelatedObjects == (group,)
+        assert by_factor.RelatedObjects == (load_case,)
+        # A second product joins the plain relationship
+        group2 = ifcopenshell.api.group.add_group(self.file)
+        assert ifcopenshell.api.group.assign_group(self.file, products=[group2], group=combination) == rel
+        assert set(rel.RelatedObjects) == {group, group2}
+
+    def test_not_twice_when_already_grouped_by_factor(self):
+        combination = ifcopenshell.api.root.create_entity(
+            self.file, ifc_class="IfcStructuralLoadGroup", predefined_type="LOAD_COMBINATION"
+        )
+        load_case = ifcopenshell.api.root.create_entity(self.file, ifc_class="IfcStructuralLoadCase")
+        by_factor = self.file.create_entity(
+            "IfcRelAssignsToGroupByFactor",
+            GlobalId=ifcopenshell.guid.new(),
+            RelatedObjects=[load_case],
+            RelatingGroup=combination,
+            Factor=1.5,
+        )
+        assert ifcopenshell.api.group.assign_group(self.file, products=[load_case], group=combination) == by_factor
+        assert len(self.file.by_type("IfcRelAssignsToGroup")) == 1
 
 
 class TestAssignGroupIFC2X3(test.bootstrap.IFC2X3, TestAssignGroup):

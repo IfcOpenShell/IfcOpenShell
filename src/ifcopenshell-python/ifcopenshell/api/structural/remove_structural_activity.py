@@ -27,7 +27,9 @@ def remove_structural_activity(file: ifcopenshell.file, activity: ifcopenshell.e
 
     The activity is disconnected from its structural item and removed from
     its load groups. The applied load is kept, as other activities may share
-    it.
+    it, except a load configuration that no longer has a use: it holds the
+    activity's own values at its points, so it is removed, with each of its
+    loads nothing else uses.
 
     :param activity: The IfcStructuralActivity to remove.
     :return: None
@@ -38,4 +40,11 @@ def remove_structural_activity(file: ifcopenshell.file, activity: ifcopenshell.e
 
         ifcopenshell.api.structural.remove_structural_activity(model, activity=activity)
     """
+    applied_load = activity.AppliedLoad
     ifcopenshell.api.root.remove_product(file, product=activity)
+    if applied_load.is_a("IfcStructuralLoadConfiguration") and not file.get_total_inverses(applied_load):
+        values = set(applied_load.Values)
+        file.remove(applied_load)
+        for value in values:
+            if not file.get_total_inverses(value):
+                file.remove(value)
