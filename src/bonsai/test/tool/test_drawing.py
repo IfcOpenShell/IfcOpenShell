@@ -158,6 +158,18 @@ class TestImportCameraProps(NewFile):
         assert props.ridge_angle_min_degrees == pytest.approx(30.0)
         assert props.render_flush is True
 
+    def test_imports_generate_material_layers_from_drawing_pset(self):
+        ifc = ifcopenshell.file()
+        tool.Ifc.set(ifc)
+        drawing = ifc.createIfcAnnotation(ObjectType="DRAWING")
+        pset = ifcopenshell.api.pset.add_pset(ifc, product=drawing, name="EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"GenerateMaterialLayers": False})
+        camera = bpy.data.cameras.new("Camera")
+
+        subject.import_camera_props(drawing, camera)
+
+        assert subject.get_camera_props(camera).generate_material_layers is False
+
 
 class TestSyncPerspectiveCameraShifts(NewFile):
     def test_round_trips_perspective_camera_shifts_through_drawing_pset(self):
