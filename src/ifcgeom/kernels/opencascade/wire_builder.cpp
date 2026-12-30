@@ -24,7 +24,7 @@ TopoDS_Edge ifcopenshell::geom::util::first_edge(const TopoDS_Wire & w) {
 }
 
 // Returns new wire with the edge replaced by a linear edge with the vertex v moved to p
-TopoDS_Wire ifcopenshell::geom::util::adjust(const TopoDS_Wire & w, const TopoDS_Vertex & v, const gp_Pnt & p) {
+TopoDS_Wire ifcopenshell::geom::util::adjust(const TopoDS_Wire & w, const TopoDS_Vertex & v, const gp_Pnt & p, bool rebuild_straight_edges) {
 	NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> map;
 	TopExp::MapShapesAndAncestors(w, TopAbs_VERTEX, TopAbs_EDGE, map);
 
@@ -49,7 +49,22 @@ TopoDS_Wire ifcopenshell::geom::util::adjust(const TopoDS_Wire & w, const TopoDS
 		b.MakeVertex(v2, p, BRep_Tool::Tolerance(v));
 
 		ShapeBuild_ReShape reshape;
-		reshape.Replace(v.Oriented(TopAbs_FORWARD), v2);
+		if (rebuild_straight_edges) {
+			// Only replacing the vertex leaves it off the line by the adjusted distance, beyond
+			// its tolerance, and BRepPrimAPI_MakePrism then rejects the wire as "Courbes non
+			// jointives". Rebuild the straight edges through the moved vertex instead.
+			for (it.Initialize(edges); it.More(); it.Next()) {
+				const TopoDS_Edge& e = TopoDS::Edge(it.Value());
+				TopoDS_Vertex e1, e2;
+				TopExp::Vertices(e, e1, e2);
+				TopoDS_Edge replacement = e1.IsSame(v)
+					? BRepBuilderAPI_MakeEdge(v2, e2).Edge()
+					: BRepBuilderAPI_MakeEdge(e1, v2).Edge();
+				reshape.Replace(e.Oriented(TopAbs_FORWARD), replacement);
+			}
+		} else {
+			reshape.Replace(v.Oriented(TopAbs_FORWARD), v2);
+		}
 
 		return TopoDS::Wire(reshape.Apply(w));
 	} else if (single_circle) {
@@ -137,7 +152,7 @@ void ifcopenshell::geom::util::wire_builder::operator()(const TopoDS_Shape& a) {
 	if (override_next_) {
 		override_next_ = false;
 		TopoDS_Edge e = first_edge(w);
-		mw_.Add(adjust(w, TopExp::FirstVertex(e, true), next_override_));
+		mw_.Add(adjust(w, TopExp::FirstVertex(e, true), next_override_, rebuild_straight_edges_));
 	} else {
 		mw_.Add(w);
 	}
@@ -150,7 +165,7 @@ void ifcopenshell::geom::util::wire_builder::operator()(const TopoDS_Shape& a, c
 	if (override_next_) {
 		override_next_ = false;
 		TopoDS_Edge e = first_edge(w1);
-		w1 = adjust(w1, TopExp::FirstVertex(e, true), next_override_);
+		w1 = adjust(w1, TopExp::FirstVertex(e, true), next_override_, rebuild_straight_edges_);
 	}
 
 	TopoDS_Vertex w11, w12, w21, w22;
@@ -199,7 +214,7 @@ void ifcopenshell::geom::util::wire_builder::operator()(const TopoDS_Shape& a, c
 
 			// Preferably adjust the segment that is linear
 			if (is_line1 || (is_circle1 && !is_line2)) {
-				mw_.Add(adjust(w1, w12, p2));
+				mw_.Add(adjust(w1, w12, p2, rebuild_straight_edges_));
 				ifcopenshell::logger::root().notice("GEO", 209, "Adjusted edge end-point with distance " + boost::lexical_cast<std::string>(dist) + " on:", inst_);
 			} else if ((is_line2 || is_circle2) && !last) {
 				mw_.Add(w1);
