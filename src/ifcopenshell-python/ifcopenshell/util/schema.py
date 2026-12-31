@@ -416,6 +416,16 @@ class Migrator:
                     )
                 to_delete.add(assignment)
 
+            # IfcDoorStyle and IfcWindowStyle are removed in IFC4X3, replace them with their IFC4 successors
+            for style in old_file.by_type("IfcDoorStyle"):
+                door_type = reassign_class(old_file, style, "IfcDoorType")
+                door_type.PredefinedType = "NOTDEFINED"
+            for style in old_file.by_type("IfcWindowStyle"):
+                operation_type = style.OperationType
+                window_type = reassign_class(old_file, style, "IfcWindowType")
+                window_type.PredefinedType = "NOTDEFINED"
+                window_type.PartitioningType = operation_type
+
         for element in to_delete:
             old_file.remove(element)
 
