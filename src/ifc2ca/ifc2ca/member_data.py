@@ -39,6 +39,14 @@ logger = logging.getLogger(__name__)
 # names them.
 SECTION_PROPERTIES = ("CrossSectionArea", "MomentOfInertiaY", "MomentOfInertiaZ", "TorsionalConstantX")
 
+# The predefined types of curve members that carry less than the beam ifc2ca runs every one as, and what they carry.
+_LIMITED_TYPES = {
+    "PIN_JOINED_MEMBER": "axial force only",
+    "CABLE": "axial tension only",
+    "TENSION_MEMBER": "no axial compression",
+    "COMPRESSION_MEMBER": "no axial tension",
+}
+
 
 def _is_rectangle(profile: dict) -> bool:
     """A solid or hollow rectangle profile of an area, which Code_Aster takes by its dimensions (SECTION =
@@ -238,8 +246,36 @@ def _material_set_lines(where: str, member: dict, curve: bool, materials: dict, 
     return lines
 
 
+def warn_limited_types(members: list[dict]):
+    """Log a warning naming the curve members whose predefined type carries less than a beam (_LIMITED_TYPES), and
+    when the results hold all the same."""
+    found = {}
+    for member in members:
+        if member["PredefinedType"] in _LIMITED_TYPES:
+            names = found.setdefault(member["PredefinedType"], [])
+            names.append(message_name(member["ref_id"], member.get("Name")))
+    if not found:
+        return
+    lines = [f"{len(names)} {kind}, {_LIMITED_TYPES[kind]}: {_first(names)}" for kind, names in found.items()]
+    logger.warning(
+        "\n".join(
+            [
+                f"{sum(map(len, found.values()))} member(s) are run as beams, which carry more than their predefined "
+                "type says. The results of a load case or combination hold where every one of them stays within its "
+                "type:",
+                *lines,
+            ]
+        )
+    )
+
+
+def _first(names: list[str]) -> str:
+    """The first three names, and how many more there are."""
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
 def _used_by(names: list[str]) -> str:
-    return f"used by {', '.join(names[:3])}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return f"used by {_first(names)}"
 
 
 def _material_lines(materials: dict) -> list[str]:

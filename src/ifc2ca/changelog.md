@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 31/12/26
+
+- A warning names the curve members whose `PredefinedType` carries less than the beam they are run as, such as a `TENSION_MEMBER` or a `PIN_JOINED_MEMBER`, and says when the results hold all the same. They were run without a word
+
 ## 30/12/26
 
 - A value whose kind the file assigns no unit is read as `ifcopenshell.util.unit.get_project_si_scale` reads it. A modulus of elasticity or shear is now in force per length squared, where it was in the pressure unit: in a file in millimetres and newtons 210000 is steel, and a modulus typed in pascals needs its unit assigned. An inertia, a section modulus and a warping constant are now in powers of the length unit, where they were in SI. A density is now in lb/ft3 in a file whose length unit is imperial, so that steel at 490 is read as 7849 kg/m3, where it was 490 kg/m3; in any other file it is still in kg/m3. A rotational stiffness is still read per radian, and a file that assigns these units is read as before

@@ -136,6 +136,52 @@ def test_a_load_transfer_member_is_refused_by_name(shells):
     assert "'Slab': it is a LOAD_TRANSFER member" in _refusal(b.finish())
 
 
+@pytest.mark.parametrize(
+    "kind, carries",
+    [
+        ("PIN_JOINED_MEMBER", "axial force only"),
+        ("CABLE", "axial tension only"),
+        ("TENSION_MEMBER", "no axial compression"),
+        ("COMPRESSION_MEMBER", "no axial tension"),
+    ],
+)
+def test_a_curve_member_of_a_type_that_carries_less_than_a_beam_is_named_in_a_warning(shells, caplog, kind, carries):
+    b, beam, _ = _cantilever(shells)
+    beam.PredefinedType = kind
+    _parse(b.finish())
+    assert "1 member(s) are run as beams, which carry more than their predefined type says" in caplog.text
+    assert f"\n1 {kind}, {carries}: IfcStructuralCurveMember #{beam.id()} 'Beam'\n" in caplog.text
+
+
+def test_a_warning_of_several_types_has_a_line_for_each_and_names_three_members_of_a_type(shells, caplog):
+    b, beam, profile = _cantilever(shells)
+    beam.PredefinedType = "COMPRESSION_MEMBER"
+    for i in range(5):
+        b.beam(f"Tie {i}", (0, 0, i), (4, 0, i), (0, 0, 1), profile).PredefinedType = "TENSION_MEMBER"
+    _parse(b.finish())
+    assert caplog.text.count("member(s) are run as beams") == 1
+    assert "6 member(s) are run as beams" in caplog.text
+    assert "\n1 COMPRESSION_MEMBER, no axial tension: " in caplog.text
+    assert "\n5 TENSION_MEMBER, no axial compression: " in caplog.text
+    assert "'Tie 2' and 2 more\n" in caplog.text
+    assert "'Tie 3'" not in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["RIGID_JOINED_MEMBER", "USERDEFINED", "NOTDEFINED"])
+def test_a_curve_member_of_another_type_gives_no_warning(shells, caplog, kind):
+    b, beam, _ = _cantilever(shells)
+    beam.PredefinedType, beam.ObjectType = kind, "Beam"
+    _parse(b.finish())
+    assert "predefined type" not in caplog.text
+
+
+def test_a_bending_element_is_run_as_a_shell_without_a_warning(shells, caplog):
+    b, slab = _slab(shells)
+    slab.PredefinedType = "BENDING_ELEMENT"
+    _parse(b.finish())
+    assert "predefined type" not in caplog.text
+
+
 def test_a_material_without_young_modulus_is_refused_by_name(shells):
     b, _, _ = _cantilever(shells)
     for prop in b.f.by_type("IfcPropertySingleValue"):
