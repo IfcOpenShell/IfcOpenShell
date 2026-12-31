@@ -176,6 +176,7 @@ def typeof(inst):
     return express_set(inner())
 
 class indeterminate_type:
+    __hash__ = object.__hash__
 
     def __bool__(self):
         return False
@@ -12046,9 +12047,9 @@ def IfcFirstProjAxis(zaxis, arg):
     return xaxis
 
 def IfcGetBasisSurface(c):
-    surfs = []
+    surfs = express_set([])
     if 'ifc4x1.ifcpcurve' in typeof(c):
-        surfs = [express_getattr(c, 'BasisSurface', INDETERMINATE)]
+        surfs = express_set([express_getattr(c, 'BasisSurface', INDETERMINATE)])
     elif 'ifc4x1.ifcsurfacecurve' in typeof(c):
         n = sizeof(express_getattr(c, 'AssociatedGeometry', INDETERMINATE))
         for i in range(1, n + 1):

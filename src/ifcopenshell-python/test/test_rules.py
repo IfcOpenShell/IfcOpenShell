@@ -49,5 +49,44 @@ def test_file(filepath: Path, expected_result: Result):
             assert len(results) == 0
 
 
+@pytest.mark.parametrize(
+    "schema, same_surface, has_common_surface",
+    [
+        ("IFC4", False, True),  # IFC4 reads Segments[1] on every iteration.
+        ("IFC4X3_ADD2", True, True),
+        ("IFC4X3_ADD2", False, False),
+    ],
+)
+def test_composite_curve_basis_surface(schema, same_surface, has_common_surface):
+    model = ifcopenshell.file(schema=schema)
+    surface = model.createIfcPlane()
+    other = surface if same_surface else model.createIfcPlane()
+    segments = [
+        model.createIfcCompositeCurveSegment(ParentCurve=model.createIfcPcurve(plane)) for plane in (surface, other)
+    ]
+    curve = model.createIfcCompositeCurveOnSurface(segments)
+    assert curve.BasisSurface == ({surface} if has_common_surface else set())
+
+
+def test_composite_curve_basis_surface_deduplicates_associated_surfaces():
+    model = ifcopenshell.file(schema="IFC4")
+    surface = model.createIfcPlane()
+    pcurves = [model.createIfcPcurve(surface) for _ in range(2)]
+    parent = model.createIfcSurfaceCurve(AssociatedGeometry=pcurves)
+    curve = model.createIfcCompositeCurveOnSurface([model.createIfcCompositeCurveSegment(ParentCurve=parent)])
+    assert curve.BasisSurface == {surface}
+
+
+def test_composite_curve_basis_surface_with_missing_surface():
+    from ifcopenshell.express.rules import IFC4
+
+    model = ifcopenshell.file(schema="IFC4")
+    pcurve = model.createIfcPcurve()
+    segments = [model.createIfcCompositeCurveSegment(ParentCurve=pcurve) for _ in range(2)]
+    curve = model.createIfcCompositeCurveOnSurface(segments)
+    (surface,) = curve.BasisSurface
+    assert surface is IFC4.INDETERMINATE
+
+
 if __name__ == "__main__":
     pytest.main(["-sx", __file__, "--import-mode=importlib"])

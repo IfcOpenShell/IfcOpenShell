@@ -176,6 +176,7 @@ def typeof(inst):
     return express_set(inner())
 
 class indeterminate_type:
+    __hash__ = object.__hash__
 
     def __bool__(self):
         return False
