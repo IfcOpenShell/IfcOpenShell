@@ -2547,7 +2547,7 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         if not context.active_object:
             return {"FINISHED"}
-        for obj in self.edited_objs:
+        for obj in getattr(self, "edited_objs", ()):
             if self.should_save:
                 bpy.ops.bim.update_representation(obj=obj.name, ifc_representation_class="")
                 if getattr(tool.Ifc.get_entity(obj), "HasOpenings", False):
@@ -2556,7 +2556,7 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
                 tool.Geometry.reload_representation(obj)
             tool.Ifc.finish_edit(obj)
 
-        for obj in self.unchanged_objs_with_openings:
+        for obj in getattr(self, "unchanged_objs_with_openings", ()):
             tool.Geometry.reload_representation(obj)
             tool.Ifc.finish_edit(obj)
         return {"FINISHED"}
@@ -2815,7 +2815,7 @@ class DirectProfileEdit(bpy.types.Operator, tool.Ifc.Operator):
             return self.exit_element_edit_mode(context, obj, element)
 
         # For other edit modes, use standard operator
-        return bpy.ops.bim.override_mode_set_object()
+        return bpy.ops.bim.override_mode_set_object("INVOKE_DEFAULT")
 
     def exit_item_edit_mode(self, context, obj):
         """Exit from representation item editing."""
