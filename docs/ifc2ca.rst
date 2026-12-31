@@ -110,13 +110,16 @@ member where a load acts on part of it.
 
 Every value is read in SI units, whatever units the file uses: in the unit its property states, if it states
 one, else in the unit the project's ``IfcUnitAssignment`` gives its kind. IFC does not say what a value whose
-kind has no unit there means. ifc2ca reads it as ifc_structural_mechanics does: a load, a stiffness or an
-area in units made of the file's length and force units, a modulus in its pressure unit, and a density, an
-inertia or a pressure in SI. A planar load in a file in millimetres and kilonewtons that assigns no
-``PLANARFORCEUNIT`` is read in kN/mm². Where the file's unit of length, force, mass, angle or pressure is not
-SI, a warning names each such kind and the unit it is read in. The mesh, the command file and Code_Aster work
-in SI, and ``parse`` writes the model in SI, with the file's length unit under ``length_unit``. Messages give
-lengths in the file's length unit.
+kind has no unit there means. ifc2ca reads it as ``ifcopenshell.util.unit.get_project_si_scale`` does, in a
+unit made of the file's other units: a load, a stiffness or a modulus of elasticity or shear of its force and
+length units, and an area, an inertia or another section property of its length unit. In a file in millimetres
+and kilonewtons, a planar load and a modulus of elasticity with no unit are read in kN/mm². Some kinds do not
+follow the file's units: a rotational stiffness is read per radian, also in a file in degrees, a density in
+kg/m³, or in lb/ft³ where the file's length unit is imperial, such as a foot or an inch, and a length, force,
+mass, angle or pressure in SI. Where the file's unit of length, force, mass, angle or pressure is not SI, a
+warning names each such kind and the unit it is read in. The mesh, the command file and Code_Aster work in SI,
+and ``parse`` writes the model in SI, with the file's length unit under ``length_unit``. Messages give lengths
+in the file's length unit.
 
 A load case's ``SelfWeightCoefficients`` load every member with its own weight, along the coefficients in
 global axes: a curve member by its density times g times its section's area per length, a surface member by
