@@ -358,6 +358,7 @@ class Ifc2CA:
 
         members = [self.parse_member(member) for member in self.get_members(model=model)]
         member_data.check_member_data(self.units, members)
+        member_data.warn_limited_types(members)
         connections = [self.parse_connection(connection) for connection in self.get_connections(model=model)]
         for member in members:
             member["connections"] = self.parse_member_connections(member, connections=connections)

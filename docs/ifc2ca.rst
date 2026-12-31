@@ -65,6 +65,14 @@ dimensions the values the pset leaves out, with a warning naming them, or all fo
 A solid or hollow rectangle that states none of them is given by its dimensions. A member without these is refused before any file is written, naming it, its
 material or its profile.
 
+Every curve member is run as a beam, in a linear analysis. Its ``PredefinedType`` may say it carries less: axial
+force only for a ``PIN_JOINED_MEMBER``, axial tension only for a ``CABLE``, no axial compression for a
+``TENSION_MEMBER`` and no axial tension for a ``COMPRESSION_MEMBER``. ``parse`` and ``mesh`` name these members in a
+warning. The results of a load case or combination hold where every one of them stays within its type. For example,
+with bracing of ``TENSION_MEMBER``, they hold where no bracing is in compression.
+
+Every surface member is run as a shell, whatever its ``PredefinedType``.
+
 Each member meets the connections it is related to. A relationship that joins a member to a connection
 its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``mesh``
 before it writes any file, and ``run`` before it writes the command file, naming the member, the connection
