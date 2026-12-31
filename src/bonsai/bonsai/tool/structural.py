@@ -797,10 +797,19 @@ class Structural(bonsai.core.tool.Structural):
 
         for rel in ecc_rels:
             rel_id = rel.id()
+            connection = getattr(rel, "RelatedStructuralConnection", None)
             try:
                 ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel)
             except ZeroEccentricityError:
-                ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel, remove=True)
+                new_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
+                    ifc_file, relation=rel, remove=True
+                )
+                if connection and new_rel:
+                    conn_obj = tool.Ifc.get_object(connection)
+                    if conn_obj:
+                        cprops = cls.get_object_structural_props(conn_obj)
+                        if cprops.active_connects_structural_member == rel_id:
+                            cprops.active_connects_structural_member = new_rel.id()
                 msg = f"Removed eccentricity on connection #{rel_id}: member end now coincides with connection vertex."
                 if report:
                     report({"INFO"}, msg)

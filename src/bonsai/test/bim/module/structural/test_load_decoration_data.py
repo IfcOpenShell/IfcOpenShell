@@ -985,13 +985,21 @@ class TestConnectionEccentricities(NewIfc):
         rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc, relation=rel)
         assert rel.is_a("IfcRelConnectsWithEccentricity")
 
+        cobj = bpy.data.objects.new("Joint", None)
+        bpy.context.scene.collection.objects.link(cobj)
+        tool.Ifc.link(connection, cobj)
+        cprops = tool.Structural.get_object_structural_props(cobj)
+        cprops.active_connects_structural_member = rel.id()
+
         # Move beam end directly onto the connection vertex
         v1.VertexGeometry.Coordinates = (4.25, 0.0, 0.0)
         reports: list[tuple[set[str], str]] = []
         tool.Structural.sync_connection_eccentricities(member, report=lambda lvl, msg: reports.append((lvl, msg)))
 
         assert not ifc.by_type("IfcRelConnectsWithEccentricity")
-        assert len(ifc.by_type("IfcRelConnectsStructuralMember")) == 1
+        remaining = ifc.by_type("IfcRelConnectsStructuralMember")
+        assert len(remaining) == 1
+        assert cprops.active_connects_structural_member == remaining[0].id()
         assert len(reports) == 1 and reports[0][0] == {"INFO"}
 
     def test_non_coincident_value_error_preserves_eccentricity_and_reports_warning(self):
