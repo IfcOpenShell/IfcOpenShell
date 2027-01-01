@@ -33,7 +33,7 @@ dependencies = [
     # Required for SVG to DXF conversion
     "ezdxf>=1.4.5",
     # Required by bcf
-    "xsdata>=26.10",
+    "xsdata>=26.12",
     "xmlschema>=4.3.2",
     "elementpath>=5.1.4",
     "six>=1.17.0",
