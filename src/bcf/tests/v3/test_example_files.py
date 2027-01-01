@@ -61,13 +61,13 @@ def assert_everything_in_place(bcf: BcfXml):
             file=[
                 mdl.File(
                     filename="BCF-ARK",
-                    date=XmlDateTime(2021, 1, 4, 9, 37, 45),
+                    date=XmlDateTime(2021, 1, 4, 9, 37, 45, offset=0),
                     reference="https://bimsync.com/project/f5fbb3c695274d1890036bf64f77eb71/revisions/007afab57f264d2296aae0a452486ae1",
                     is_external=True,
                 ),
                 mdl.File(
                     filename="BCF-MEP",
-                    date=XmlDateTime(2017, 8, 7, 9, 51, 34),
+                    date=XmlDateTime(2017, 8, 7, 9, 51, 34, offset=0),
                     reference="https://bimsync.com/project/f5fbb3c695274d1890036bf64f77eb71/revisions/a21ed391f9e046a2bb2bc879c48f1d48",
                     is_external=True,
                 ),
@@ -78,7 +78,7 @@ def assert_everything_in_place(bcf: BcfXml):
 
     expected_comments = [
         mdl.Comment(
-            date=XmlDateTime(2021, 2, 17, 9, 16, 4, 160_000_000),
+            date=XmlDateTime(2021, 2, 17, 9, 16, 4, 160_000_000, offset=0),
             author="Architect@example.com",
             comment="A comment",
             viewpoint=mdl.CommentViewpoint(guid="20ad2ff7-ceac-4d4b-b288-ad92a0f65182"),
@@ -99,9 +99,9 @@ def assert_everything_in_place(bcf: BcfXml):
         reference_links=mdl.TopicReferenceLinks(),
         title="Document Reference Internal",
         labels=mdl.TopicLabels(),
-        creation_date=XmlDateTime(2021, 2, 17, 9, 16, 4, 160_000_000),
+        creation_date=XmlDateTime(2021, 2, 17, 9, 16, 4, 160_000_000, offset=0),
         creation_author="Architect@example.com",
-        modified_date=XmlDateTime(2021, 2, 17, 9, 16, 4, 160_000_000),
+        modified_date=XmlDateTime(2021, 2, 17, 9, 16, 4, 160_000_000, offset=0),
         assigned_to="OtherUser@doe.com",
         document_references=mdl.TopicDocumentReferences(
             document_reference=[
