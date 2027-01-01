@@ -64,7 +64,7 @@ dependencies = [
     "pyp6xer>=2.0",
     # Required by web module
     # Is not platform specific but has platform specific dependencies.
-    "python-socketio[asyncio-client]>=5.18.1",
+    "python-socketio[asyncio-client]>=5.20.0",
     "aiohttp>=3.14.5",
     # Required to access platform specific paths
     "platformdirs>=4.16.0",
