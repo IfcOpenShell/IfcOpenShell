@@ -170,7 +170,7 @@ dependencies = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.5" },
     { name = "alembic", specifier = ">=1.20.1" },
-    { name = "brickschema", specifier = ">=0.8.0" },
+    { name = "brickschema", specifier = ">=0.9.0" },
     { name = "brickschema-rdflib-sqlalchemy", specifier = ">=0.7.1" },
     { name = "cjio", specifier = ">=0.8,<0.10" },
     { name = "deepdiff", specifier = ">=9.3.0" },
@@ -207,7 +207,7 @@ requires-dist = [
 
 [[package]]
 name = "brickschema"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "owlrl" },
@@ -216,9 +216,9 @@ dependencies = [
     { name = "rdflib" },
     { name = "reasonable" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6e/e0/232101f85ccf33c7d7d5ef65da88afb5b7a596ae588bdd08958440e7d23b/brickschema-0.8.0.tar.gz", hash = "sha256:52cb8fae17a8b093cc9a0778c1acff98e4ee03baa02614313313617fa781f4e8", size = 1834383, upload-time = "2026-09-25T18:53:36.394Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/7c/b75fd8a28516176fb0e7d380cae89f21636940a30d3d6113c2804c696c95/brickschema-0.9.0.tar.gz", hash = "sha256:8c1d23cefe8d3158d36321ca6caf95d05bff4994c7bc5f919d4962dc92b1796c", size = 1843043, upload-time = "2026-12-06T23:16:56.631Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/c9/f6386d7cc38ff35cc317acb106b9d8e24fb6340e4c41d9a345190d499951/brickschema-0.8.0-py3-none-any.whl", hash = "sha256:8ef3881534d8973da88c86538350c7242eb61285f2dae4a210de6cc8b4346186", size = 1376349, upload-time = "2026-09-25T18:53:34.329Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/14/4526de6d3cd9cadf3b134529bf0a25f022e727d5ff1d4f2801080b00a249/brickschema-0.9.0-py3-none-any.whl", hash = "sha256:c2f56d581510602668e3d85e89b01d3ba16efc7b50afd288441c0eb7fbef16f6", size = 1382602, upload-time = "2026-12-06T23:16:54.887Z" },
 ]
 
 [[package]]
@@ -889,14 +889,14 @@ wheels = [
 
 [[package]]
 name = "pyshifty"
-version = "0.5.1"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/47/b4/f268c0f4887452f95471e7fd74864489bbc129ef96422c762c9ef55387d1/pyshifty-0.5.1.tar.gz", hash = "sha256:a8f51e2a0eca151a9e76aad29829d24fb9f79d429a7e304ea82e9618d8bb5836", size = 536643, upload-time = "2026-09-25T20:04:45.978Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/43/ca53f84e6089dc56582129fac24895db0cab262afe574a2b69995b553baa/pyshifty-0.7.0.tar.gz", hash = "sha256:d775d67c2b10a725b15ce94ea090e9ba1ccadd88b7f68d5e05472ba0ad969b18", size = 700034, upload-time = "2026-12-06T20:49:54.084Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/6d/498233221c1420cdf7d2548e78295c4325ff7319be951c77f84b2d35aa71/pyshifty-0.5.1-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:5f3673fe161c5a92b2324c24652a15c17e6f273a0dab4555da646d144f42622a", size = 3865478, upload-time = "2026-09-25T20:04:35.605Z" },
-    { url = "https://files.pythonhosted.org/packages/ef/0a/5cff0a29cb7636ee3fc3e5f0938c3f3a2bb002dc854517947bd86b985447/pyshifty-0.5.1-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:10d92369015e39f892c044832f4872305b96832414d2df5fe552bfa0e764602d", size = 4260096, upload-time = "2026-09-25T20:04:39.116Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/b4/474509d472c6c06c9750d96ff297445aa04c24f6aaf297dba7534a64b764/pyshifty-0.5.1-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b566905c3a1a27e62e09c35eacd4190bc5b4e507c8d2c3010fe8f8c6bb835b29", size = 4258875, upload-time = "2026-09-25T20:04:42.718Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/8f/e3ab139d671091a8a374c4a22be3f6e8819136c6cef742fc81738c7d5444/pyshifty-0.5.1-cp39-abi3-win_amd64.whl", hash = "sha256:01c5d835e605e53436c25daed82ad12bba0ab87f449a965315699568e846bf72", size = 4342410, upload-time = "2026-09-25T20:04:44.359Z" },
+    { url = "https://files.pythonhosted.org/packages/20/4d/119bb5bbbc762c37e64e0d74b32552252a9e17408856a9ea6d56788b13d8/pyshifty-0.7.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:eb423fc634e240a7d662d3bbd249a53e62773c559e06f2c45cf91b0c672953a7", size = 6587314, upload-time = "2026-12-06T20:49:42.988Z" },
+    { url = "https://files.pythonhosted.org/packages/9d/b5/3de50d6d84334075a3c272ffe6bf188ccab5ccaacaea25d143698ef2deab/pyshifty-0.7.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6ab7f2a62d871f3c53c159ab251e247878647a2676964f2baab8203a9a683ce8", size = 7259612, upload-time = "2026-12-06T20:49:47.008Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/e9/12f1f8f2139102cc99c794895034714f354c1c481dd5cae464c56c3e89bd/pyshifty-0.7.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:f471c6e8b923839fe69762afecb84bfae81262b3bc297f86e9c612301278bab8", size = 7256078, upload-time = "2026-12-06T20:49:50.138Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/0d/037d05e68e2228b7f4d5625de17954f3181a915329b0603a9fe2b9784519/pyshifty-0.7.0-cp39-abi3-win_amd64.whl", hash = "sha256:dd8eee6bac779bf0dd885f41986025afe0429d6a70373bb97dd0488c20e58a34", size = 7414608, upload-time = "2026-12-06T20:49:52.013Z" },
 ]
 
 [[package]]
