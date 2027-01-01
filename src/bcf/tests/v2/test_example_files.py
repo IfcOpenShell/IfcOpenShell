@@ -86,7 +86,7 @@ def assert_everything_in_place(bcf: BcfXml):
     second_th = bcf.topics["d1068c81-af04-4546-b63c-348810f6c716"]
     assert second_th.topic == mdl.Topic(
         title="Referenced topic",
-        creation_date=XmlDateTime(2017, 5, 22, 7, 51, 0, 42987900),
+        creation_date=XmlDateTime(2017, 5, 22, 7, 51, 0, 42987900, offset=0),
         creation_author="dangl@iabi.eu",
         description="This is just an empty topic that acts as a referenced topic.",
         guid="d1068c81-af04-4546-b63c-348810f6c716",
@@ -105,11 +105,11 @@ def assert_first_topic_handler(topic_handler: TopicHandler):
         priority="High",
         index=0,
         labels=["Structural", "IT Development"],
-        creation_date=XmlDateTime(2015, 6, 21, 12, 0, 0),
+        creation_date=XmlDateTime(2015, 6, 21, 12, 0, 0, offset=0),
         creation_author="dangl@iabi.eu",
-        modified_date=XmlDateTime(2015, 6, 21, 14, 22, 47),
+        modified_date=XmlDateTime(2015, 6, 21, 14, 22, 47, offset=0),
         modified_author="dangl@iabi.eu",
-        due_date=XmlDateTime(2016, 10, 2, 14, 22, 47),
+        due_date=XmlDateTime(2016, 10, 2, 14, 22, 47, offset=0),
         assigned_to="linhard@iabi.eu",
         stage="Construction Start",
         description="This is a topic with all informations present.",
@@ -136,7 +136,7 @@ def assert_first_topic_handler(topic_handler: TopicHandler):
         file=[
             mdl.HeaderFile(
                 filename="IfcPile_01.ifc",
-                date=XmlDateTime(2014, 10, 27, 16, 27, 27),
+                date=XmlDateTime(2014, 10, 27, 16, 27, 27, offset=0),
                 reference="../IfcPile_01.ifc",
                 ifc_project="0M6o7Znnv7hxsbWgeu7oQq",
                 ifc_spatial_structure_element="23B$bNeGHFQuMYJzvUX0FD",
@@ -148,29 +148,29 @@ def assert_first_topic_handler(topic_handler: TopicHandler):
 
     expected_th1_comments = [
         mdl.Comment(
-            date=XmlDateTime(2015, 8, 31, 12, 40, 17),
+            date=XmlDateTime(2015, 8, 31, 12, 40, 17, offset=0),
             author="dangl@iabi.eu",
             comment="This is an unmodified topic at the uppermost hierarchical level.\nAll times in the XML are marked as UTC times.",
             guid="07ccdba0-1736-47e1-807d-67dc6f3addaa",
         ),
         mdl.Comment(
-            date=XmlDateTime(2015, 8, 31, 14, 0, 1),
+            date=XmlDateTime(2015, 8, 31, 14, 0, 1, offset=0),
             author="dangl@iabi.eu",
             comment="This comment was a reply to the first comment in BCF v2.0. This is a no longer supported functionality and therefore is to be treated as a regular comment in v2.1.",
             guid="a12766c2-61bc-40b4-ab19-e9f45fd0b0bf",
         ),
         mdl.Comment(
-            date=XmlDateTime(2015, 8, 31, 13, 7, 11),
+            date=XmlDateTime(2015, 8, 31, 13, 7, 11, offset=0),
             author="dangl@iabi.eu",
             comment="This comment again is in the highest hierarchy level.\nIt references a viewpoint.",
             viewpoint=mdl.CommentViewpoint(guid="4ab7514b-b216-4d56-98d2-45cf8500ff5a"),
             guid="c2bb5bb0-773d-45dd-bdaa-19a216439ed3",
         ),
         mdl.Comment(
-            date=XmlDateTime(2015, 8, 31, 15, 42, 58),
+            date=XmlDateTime(2015, 8, 31, 15, 42, 58, offset=0),
             author="dangl@iabi.eu",
             comment="This comment contained some spllng errs.\nHopefully, the modifier did catch them all.",
-            modified_date=XmlDateTime(2015, 8, 31, 16, 7, 11),
+            modified_date=XmlDateTime(2015, 8, 31, 16, 7, 11, offset=0),
             modified_author="dangl@iabi.eu",
             guid="0b843a5c-c3bf-41ef-be98-52a9f7bd9790",
         ),
