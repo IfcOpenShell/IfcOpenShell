@@ -234,7 +234,9 @@ class IfcCsv:
         for summary_type, sis in summary_indices.items():
             for si in sis:
                 if summary_type == "SUM":
-                    self.summaries[si] = sum(summary_values[si])
+                    self.summaries[si] = sum(summary_values.get(si, []))
+                elif not summary_values.get(si):
+                    continue
                 elif summary_type == "AVERAGE":
                     self.summaries[si] = mean(summary_values[si])
                 elif summary_type == "MIN":
