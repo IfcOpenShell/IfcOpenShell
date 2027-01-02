@@ -420,7 +420,13 @@ class Ifc(bonsai.core.tool.Ifc):
 
         @final
         def execute(self, context) -> set[rna_enums.OperatorReturnItems]:
-            IfcStore.execute_ifc_operator(self, context)
+            validate = getattr(self, "validate_ifc_operation", None)
+            if validate and (message := validate(context)):
+                self.report({"WARNING"}, message)
+                return {"CANCELLED"}
+            result = IfcStore.execute_ifc_operator(self, context)
+            if validate and result == {"CANCELLED"}:
+                return result
             return {"FINISHED"}
 
         # NOTE: this class can't inherit from abc.ABC to use abc.abstractmethod

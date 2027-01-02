@@ -29,7 +29,7 @@ import bonsai.tool as tool
 from bonsai.bim.helper import draw_attribute, prop_with_search
 from bonsai.bim.module.model.data import AuthoringData, ItemData
 from bonsai.bim.module.model.prop import get_ifc_class
-from bonsai.bim.module.model.wall import DumbWallAligner, DumbWallJoiner
+from bonsai.bim.module.model.wall import DumbWallAligner, DumbWallJoiner, _wall_dependency_message
 from bonsai.bim.module.system.data import PortData
 
 
@@ -1112,6 +1112,10 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
     def description(cls, context, properties):
         return properties.description or ""
 
+    def validate_ifc_operation(self, context):
+        if self.hotkey == "C_E":
+            return _wall_dependency_message(tool.Model.get_selected_mesh_ifc_objects(), changing_depth=True)
+
     def _execute(self, context):
         self.props = tool.Model.get_model_props()
         self.has_ifc_class = True
@@ -1128,7 +1132,9 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
                 self.has_ifc_class = bool(tool.Blender.get_enum_safe(self.props, "ifc_class"))
             except:
                 pass
-        getattr(self, f"hotkey_{self.hotkey}")()
+        result = getattr(self, f"hotkey_{self.hotkey}")()
+        if self.hotkey == "C_E":
+            return result
 
     def invoke(self, context, event):
         # https://blender.stackexchange.com/questions/276035/how-do-i-make-operators-remember-their-property-values-when-called-from-a-hotkey
@@ -1486,8 +1492,9 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
 
         if new_height > 0:
             props = tool.Model.get_model_props()
+            if "CANCELLED" in bpy.ops.bim.change_extrusion_depth(depth=new_height):
+                return {"CANCELLED"}
             props.extrusion_depth = new_height
-            bpy.ops.bim.change_extrusion_depth(depth=new_height)
             self.report({"INFO"}, f"Extended {len(layer2_objects)} LAYER2 object(s) to z: {cursor_z:.2f}m")
         else:
             self.report(
