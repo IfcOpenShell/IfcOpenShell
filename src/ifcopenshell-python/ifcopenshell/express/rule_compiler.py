@@ -564,10 +564,14 @@ def process_query(context):
     return f"[{str(context.variable_id).lower()} for {str(context.variable_id).lower()} in {context.aggregate_source} if {context.logical_expression if context.logical_expression and context.logical_expression.branches() else context.expression}]"
 
 
+def is_set_variable(variable):
+    return bool(variable.parameter_type.generalized_types.general_aggregation_types.general_set_type)
+
+
 def process_local_variable(context):
     if context.expression:
         expr = str(context.expression)
-        if context.parameter_type.generalized_types.general_aggregation_types.general_set_type:
+        if is_set_variable(context):
             expr = re.sub(r"(\[[^\]]*\])", "express_set(\\1)", expr)
 
         return "%s = %s" % (str(context.variable_id).lower(), expr)
@@ -607,8 +611,18 @@ def process_assignment(context):
         # @todo ugly regex hack
         aggr, index = m.groups()
         return f"temp = list({aggr})\ntemp[{index}] = {context.expression}\n{aggr} = temp"
-    else:
-        return "%s = %s" % (lhs, context.expression)
+    # An aggregate literal assigned after the LOCAL block still has the declared type.
+    expr = str(context.expression)
+    initializer = context.expression.simple_expression.term.factor.simple_factor.aggregate_initializer
+    if not context.qualifier and len(initializer) == 1 and expr == str(initializer):
+        scope = context.parent()
+        while scope and not scope.algorithm_head:
+            scope = scope.parent()
+        for variable in scope.algorithm_head.local_decl.local_variable:
+            if is_set_variable(variable) and any(str(v).lower() == lhs for v in variable.variable_id):
+                expr = f"express_set({expr})"
+                break
+    return f"{lhs} = {expr}"
 
 
 def process_case_action(context):
@@ -1040,6 +1054,8 @@ def typeof(inst):
     return express_set(inner())
 
 class indeterminate_type:
+    # EXPRESS equality returns unknown, but the singleton can be a SET member.
+    __hash__ = object.__hash__
     def __bool__(self):
         return False
     def bop(self, *other):
