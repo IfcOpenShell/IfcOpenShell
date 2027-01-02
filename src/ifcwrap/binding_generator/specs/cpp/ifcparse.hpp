@@ -77,6 +77,8 @@ IFCAPI_DISCOVER_METHOD(file, initialize, initialize, const std::string&, ifcopen
 IFCAPI_DISCOVER_METHOD(file, instance_by_guid, by_guid, const std::string&)
 IFCAPI_DISCOVER_METHOD(file, instance_by_id, by_id, int)
 IFCAPI_DISCOVER_METHOD(file, instances_by_reference, instances_by_reference, int)
+IFCAPI_DISCOVER_METHOD(file, lazy_loading, lazy_loading)
+IFCAPI_DISCOVER_METHOD(file, lazy_loading, set_lazy_loading, bool)
 IFCAPI_DISCOVER_METHOD(file, process_deletion_inverse, process_deletion_inverse, const express::base&)
 IFCAPI_DISCOVER_METHOD(file, recalculate_id_counter, recalculate_id_counter)
 IFCAPI_DISCOVER_METHOD(file, remove_entity, remove, const express::base&)
@@ -340,6 +342,10 @@ inline std::unique_ptr<ifcopenshell::file> open(const std::string& path, bool re
         throw std::runtime_error(std::string("Failed to open IFC file: ") + path);
     }
     return file;
+}
+
+inline std::unique_ptr<ifcopenshell::file> create_uninitialized() {
+    return std::make_unique<ifcopenshell::file>(ifcopenshell::uninitialized_tag{});
 }
 
 inline std::unique_ptr<ifcopenshell::file> open_bypass(
