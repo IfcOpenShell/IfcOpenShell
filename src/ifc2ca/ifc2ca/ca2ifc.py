@@ -125,7 +125,8 @@ def results_to_ifc(ifc_file, ifc_model, rmed_path, global_case, field_types, dat
         assert False, global_case
 
     # Read before the file gets its result groups, as a run without them is refused.
-    forces = internal_forces.read_element_forces(rmed_path) if "InternalForces" in field_types else None
+    named = "InternalForces" in field_types
+    forces = internal_forces.element_forces(rmed_path, result, data, global_case) if named else None
     result_cases = [_case_result_group(ifc_file, ifc_model, case) for case in model_cases]
     rows = []
     for field in field_types:

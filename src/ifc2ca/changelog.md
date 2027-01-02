@@ -2,6 +2,10 @@
 
 ## 02/01/27
 
+- A surface member with the `ObjectType` `LOAD_TRANSFER`, such as cladding or a deck that is not modelled, passes its loads and its weight on to the curve connections it bears on, where it was refused. Each part of its load is shared by the lever rule between the nearest bearing edge and the one opposite, as agreed on https://github.com/IfcOpenShell/analysis-models/issues/9. It is not meshed and adds no stiffness. Point and line loads on connections joined to such members alone are passed on as well
+- A line load on a curve connection is applied to the connection's nodes. A connection's line has no element to load, so that Code_Aster stopped on it in a model without beams (`CALCUL_38`), and left the load out in a model with any, which the load conversion check alone reported
+- The shear at the end of a beam that carries such a load alone is the support's reaction: the load of half an element goes straight into the support's node, and is given back to the element
+- The plane of a surface member far from the origin, as in map coordinates, is found without the error of rounding
 - The springs of a member's relationship to a point connection, such as a beam's semi-rigid end, are written to the command file. They were left out without a word, and the member was released there as at a hinge. A mesh made before can be run again, and is to be made again where Code_Aster refuses the spring (`MODELISA_90`), as it does where the member's node is a rounding error away from the connection's
 - The axes of a relationship's condition that its `ConditionCoordinateSystem` states are read along the member's own axes, as IFC gives them. The two turns were taken in the wrong order, so that a release, a restraint or a spring of such a relationship could act along another axis
 - The reactions of a support joined to its members by springs are read: the force of those springs was taken out of the reaction, which was given as about zero, and the solution equilibrium check reported the load as unbalanced. Results of an earlier run can be read again without running Code_Aster

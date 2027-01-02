@@ -48,6 +48,22 @@ line_springs, cell_groups = line_spring_occurrences(
     ],
 )
 {%- endif %}
+{%- if line_loads %}
+
+# The loads along curve connections, as the forces and moments its nodes take of them, for each load case
+node_loads, load_groups = line_load_occurrences(
+    coordinates,
+    mesh.getConnectivity(),
+    mesh.getCells,
+    nodes_of,
+    [
+        {%- for line in line_loads %}
+        {{ line }},
+        {%- endfor %}
+    ],
+)
+node_groups += load_groups
+{%- endif %}
 {%- if surface %}
 
 # The rows of the surface supports: where other rows hold a member's node inside a surface support already, the

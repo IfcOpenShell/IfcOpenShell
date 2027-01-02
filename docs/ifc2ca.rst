@@ -57,10 +57,9 @@ elsewhere is refused, naming the items.
 
 Each member needs a material that states a ``YoungModulus``. A curve member takes its material and its
 profile from an ``IfcMaterialProfileSet``, and a surface member its material from an ``IfcMaterial`` or an
-``IfcMaterialLayerSet`` and its ``Thickness``, which must be above zero. A ``LOAD_TRANSFER`` member is refused,
-as it passes its loads on without stiffness of its own, which ifc2ca does not do yet. A profile gives its
-section by the ``CrossSectionArea``, ``MomentOfInertiaY``, ``MomentOfInertiaZ`` and ``TorsionalConstantX`` of
-its ``Pset_ProfileMechanical``. An I-shape takes from its
+``IfcMaterialLayerSet`` and its ``Thickness``, which must be above zero. A load-transfer panel (below) needs
+neither. A profile gives its section by the ``CrossSectionArea``, ``MomentOfInertiaY``, ``MomentOfInertiaZ``
+and ``TorsionalConstantX`` of its ``Pset_ProfileMechanical``. An I-shape takes from its
 dimensions the values the pset leaves out, with a warning naming them, or all four where it has no such pset.
 A solid or hollow rectangle that states none of them is given by its dimensions. A member without these is refused before any file is written, naming it, its
 material or its profile.
@@ -71,7 +70,36 @@ force only for a ``PIN_JOINED_MEMBER``, axial tension only for a ``CABLE``, no a
 warning. The results of a load case or combination hold where every one of them stays within its type. For example,
 with bracing of ``TENSION_MEMBER``, they hold where no bracing is in compression.
 
-Every surface member is run as a shell, whatever its ``PredefinedType``.
+Every surface member is run as a shell, whatever its ``PredefinedType``, but for load-transfer panels.
+
+A load-transfer panel passes its loads on without stiffness of its own: cladding, a deck that is not modelled,
+or the surface a wind load acts on. It is an ``IfcStructuralSurfaceMember`` with the ``PredefinedType``
+``USERDEFINED`` and the ``ObjectType`` ``LOAD_TRANSFER``, as `agreed for IFC
+<https://github.com/IfcOpenShell/analysis-models/issues/9>`_. It is not meshed. It bears on each of its
+``IfcStructuralCurveConnection`` that also joins another member or has a condition that holds it, along the part
+of the connection's line that lies on the panel. A connection joined to panels alone takes nothing, and neither
+does a point or surface connection, such as a column at the panel's corner, which a warning names. The load at
+each point of the panel is shared by the lever rule between the nearest bearing edge and the next one that a line
+from there through the load meets, so that its force and its moment are kept: a uniform load on a rectangle with
+four bearing edges gives the usual trapezia and triangles, and with two opposite ones half to each.
+
+- Where all the bearing edges lie on one line, as at a balcony, they take the moment of the load about them as well.
+- Where they lie on two parallel lines, the panel spans from line to line. Where it hangs over one of them, as at
+  eaves, that line takes more than the load there and the other is lifted. Where the line through the load meets no
+  edge opposite, each line takes its share at the nearest point of its edges, and some of the moment is lost.
+- Otherwise, where no bearing edge is opposite, the nearest takes the whole load, and the moment of moving it there
+  is lost.
+
+``parse`` and ``mesh`` name a panel that loses some of its load's moment in a warning, with the moment. The edges are
+taken as a file draws them: one a thousandth of the panel's size from it lies on it, and edges whose lines are less than
+a hundredth of its size apart, such as those of walls of different thickness in a row, are on one line. A connection
+that bears and lies farther off is refused, naming it.
+
+The panel's own weight is passed on in the same way, where it has a material and a thickness, and so are point loads
+and line loads on connections joined to panels alone. The loads go to the curve connections, whose relationships
+carry them on to beams, walls and slabs, or whose own condition takes them to the ground. A panel with a load and no
+bearing edge is refused, naming it. The IFC file keeps the panel's loads alone: what ifc2ca works out from them is
+in the JSON that ``parse`` writes, as ``line_loads`` of the connections.
 
 Each member meets the connections it is related to. A relationship that joins a member to a connection
 its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``mesh``
@@ -115,7 +143,8 @@ in a warning, so that the model can be corrected. A load along such a direction 
 model, and the model is refused, naming the connection, the direction and the load cases.
 
 Point loads are read on point connections, and line and planar loads over the whole of the member or
-connection they act on. A point load on a member, or a load with geometry of its own, is refused by name
+connection they act on. A load along a curve connection goes to the connection's nodes, each taking what is beside
+it. A point load on a member, or a load with geometry of its own, is refused by name
 before any file is written: put a point load on a point connection joined to the member, and split a
 member where a load acts on part of it.
 
@@ -256,6 +285,11 @@ the ends of a curve member they may jump where a point connection joins it, with
 member, where a curve connection crosses it, and where a curve or surface connection along it begins or ends.
 The node there stands twice: first with the forces before it along the member, then with those after it.
 
+The shear at the end of a beam under a load-transfer panel, or under a line load on a connection along it, is that
+of the load spread along the beam, so that it equals the support's reaction there. Where a support or another member
+lies along the beam too, what each carries of the load is not known apart, and the forces are those of loads at the
+nodes: the shear at the end leaves out the load of half an element, as it does under a slab.
+
 On a surface member they may jump across a curve connection: a line support, or another member that meets the
 surface along a line. A node on such a line has a row for each side of it, one after the other: two where the line
 passes through the node, three where a second line ends on it, four where two lines cross. A node where a line ends
@@ -332,7 +366,8 @@ are kept either way. As a library, ``run_code_aster`` logs the same lines throug
   planar loads as intensity times the surface's area, or its projected area, local loads turned to global axes,
   self-weight as each member's weight at its middle or centroid, load groups and cases by their coefficients and
   combinations by their factors. It catches a load lost, added or
-  scaled between the IFC and Code_Aster. It cannot see a load the IFC model itself states wrongly, nor an action
+  scaled between the IFC and Code_Aster. The moment that load-transfer panels are known to lose (above) is in the
+  difference the row gives, and not in the share of the load. It cannot see a load the IFC model itself states wrongly, nor an action
   on an item outside the model or in no load group or load case, which neither side counts. ``--fields LoadConversion``
   gives the same per case as a row.
 - **Solution equilibrium**: the support reactions against the loads Code_Aster received, for example

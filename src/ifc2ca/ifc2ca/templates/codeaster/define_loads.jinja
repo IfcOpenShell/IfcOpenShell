@@ -1,11 +1,4 @@
-{#- One instant per case. DEFI_FONCTION needs two points at least, so a single case is a constant. #}
-{%- macro function(load) -%}
-{%- if time | length == 1 -%}
-DEFI_CONSTANTE(VALE={{ load[0] }})
-{%- else -%}
-DEFI_FONCTION(NOM_PARA='INST', ABSCISSE={{ time }}, ORDONNEE={{ tuple(load) }})
-{%- endif -%}
-{%- endmacro -%}
+{%- from "codeaster/function.jinja" import function with context -%}
 # STEP: DEFINE TIME
 {%- if time | length == 1 %}
 {{ analysis_time }} = DEFI_LIST_REEL(VALE = {{ time }})
@@ -18,6 +11,8 @@ DEFI_FONCTION(NOM_PARA='INST', ABSCISSE={{ time }}, ORDONNEE={{ tuple(load) }})
     )
 )
 {%- endif %}
+
+{%- if has_loads %}
 
 # STEP: DEFINE LOADS
 {{ load }} = AFFE_CHAR_MECA_F(
@@ -53,4 +48,5 @@ DEFI_FONCTION(NOM_PARA='INST', ABSCISSE={{ time }}, ORDONNEE={{ tuple(load) }})
         {%- endfor %}
     ),
 )
+{%- endif %}
 {{ "\n" }}

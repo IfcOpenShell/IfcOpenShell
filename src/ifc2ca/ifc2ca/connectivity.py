@@ -54,6 +54,7 @@ from .geometry import (
     polygon_plane,
     segment_crossings,
 )
+from .load_transfer import reach
 from .loads import FORCES, MOMENTS
 from .runtime import DEPENDENT as _DEPENDENT
 from .runtime import GROUND
@@ -208,16 +209,16 @@ def loaded_free_directions(data: dict) -> list[str]:
     names = [case.get("Name") or f"#{case['id']}" for case in data.get("load_cases", [])]
     lines = []
     for conn in data["connections"]:
-        loads = (conn.get("loads") or {}).get("loadsLC")
-        if not loads:
-            continue
+        every = [(conn.get("loads") or {}).get("loadsLC"), *(load["loads"] for load in conn.get("line_loads", []))]
         for dofs, direction in conn.get("free_directions") or []:
             translation = tuple(dofs) == ("DX", "DY", "DZ")
-            vectors = np.array([loads.get(key, np.zeros(len(names))) for key in (FORCES if translation else MOMENTS)])
-            along = np.abs(np.asarray(direction, dtype=float) @ vectors)
-            cases = [
-                name for name, a, size in zip(names, along, np.linalg.norm(vectors, axis=0)) if a > _LOAD_SHARE * size
-            ]
+            loaded = np.zeros(len(names), dtype=bool)
+            for loads in filter(None, every):
+                keys = FORCES if translation else MOMENTS
+                vectors = np.array([loads.get(key, np.zeros(len(names))) for key in keys])
+                along = np.abs(np.asarray(direction, dtype=float) @ vectors)
+                loaded |= along > _LOAD_SHARE * np.linalg.norm(vectors, axis=0)
+            cases = [name for name, is_loaded in zip(names, loaded) if is_loaded]
             if cases:
                 kind = "translation along" if translation else "rotation about"
                 where = message_name(conn["ref_id"], conn.get("Name"))
@@ -228,20 +229,24 @@ def loaded_free_directions(data: dict) -> list[str]:
 def relation_gaps(data: dict) -> list[dict]:
     """The relationships that join a member to a connection its topology does not reach, farther apart than the
     model's tolerance: a member drawn short of its connection, or beside it. An IfcRelConnectsWithEccentricity
-    states such an offset, and its relationships are left out. Each gap is a dict of the relationship, the
-    member and the connection (ref_id and Name) and their distance, in the model's length unit."""
+    states such an offset, and its relationships are left out, as are those of a load-transfer panel to the
+    connections it does not bear on; to the others it reaches as far as its drawing may slip (load_transfer.reach).
+    Each gap is a dict of the relationship, the member and the connection (ref_id and Name) and their distance, in
+    the model's length unit."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
+    panels = data.get("panels", [])
     gaps = []
-    for member in data["members"]:
+    for member in data["members"] + panels:
+        nearest = reach(member, tolerance) if member in panels else tolerance
         for rel in member["connections"]:
-            if rel["eccentricity"]:
+            if rel["eccentricity"] or rel["related_connection"] not in connections:
                 continue
             conn = connections[rel["related_connection"]]
             distance = geometry_distance(
                 conn["geometry"], conn["geometry_type"], member["geometry"], member["geometry_type"]
             )
-            if distance > tolerance:
+            if distance > nearest:
                 gaps.append(
                     {
                         "relation": rel["ref_id"],

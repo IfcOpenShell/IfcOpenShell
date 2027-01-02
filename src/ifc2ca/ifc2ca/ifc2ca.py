@@ -30,7 +30,7 @@ import meshlane
 import numpy as np
 from jinja2 import Environment, FileSystemLoader
 
-from . import ca2ifc, ifc_results, loads, member_data, structural_items
+from . import ca2ifc, ifc_results, load_transfer, loads, member_data, structural_items
 from .connectivity import (
     FreeConnectionsError,
     check_gaps,
@@ -356,45 +356,60 @@ class Ifc2CA:
         items = list(self.get_members(model=model)) + list(self.get_connections(model=model))
         structural_items.check_shared_placement(self.units, model, items, get_placement(model.SharedPlacement))
 
-        members = [self.parse_member(member) for member in self.get_members(model=model)]
+        members, panels = self._parse_members(model)
         member_data.check_member_data(self.units, members)
         member_data.warn_limited_types(members)
         connections = [self.parse_connection(connection) for connection in self.get_connections(model=model)]
-        for member in members:
+        for member in members + panels:
             member["connections"] = self.parse_member_connections(member, connections=connections)
-        self._parse_loads(model, data, members, connections)
+        data["connections"] = self._parse_loads(model, data, members, panels, connections)
 
         data["members"] = members
-        data["connections"] = connections
+        data["panels"] = panels
         data["db"] = member_data.build_db(self.units, members)
         if note := self.units.unassigned_note():
             logger.warning(note)
 
         return json.loads(json.dumps(data, cls=IFC2JSONEncoder))
 
-    def _parse_loads(self, model: ios.entity_instance, data: dict, members: list[dict], connections: list[dict]):
+    def _parse_members(self, model: ios.entity_instance) -> tuple[list[dict], list[dict]]:
+        """The model's members, and apart from them its load-transfer panels, which are none of the analysis
+        (load_transfer)."""
+        items = [self.parse_member(member) for member in self.get_members(model=model)]
+        panels = [item for item in items if load_transfer.is_panel(item)]
+        return [item for item in items if not load_transfer.is_panel(item)], panels
+
+    def _parse_loads(
+        self, model: ios.entity_instance, data: dict, members: list[dict], panels: list[dict], connections: list[dict]
+    ) -> list[dict]:
         """Fill the items' loads per load case and load combination, with the members' self-weight, and the model's
         load cases and combinations in its data, each with the IFC's own load totals for the load conversion check
-        after a run."""
+        after a run. Returns the connections of the analysis, which the panels' loads are passed on to
+        (load_transfer.pass_loads)."""
         load_cases = self.get_load_cases(model=model)
         load_case_ids = [load_case.id() for load_case in load_cases]
         load_groups = self.get_load_groups(model=model)
         load_group_ids = [load_group.id() for load_group in load_groups]
-        for item in members + connections:
+        items = members + panels + connections
+        for item in items:
             item["loads"] = self.parse_item_loads(
                 item=item,
                 # An action counts in its load group, or in its load case when it is grouped there directly.
                 load_group_ids=load_group_ids + load_case_ids,
                 load_cases=load_cases,
             )
-        loads.add_self_weight(self.units, members, load_cases)
+        loads.add_self_weight(self.units, members + panels, load_cases)
+        tolerance = model_tolerance({"members": members + panels, "connections": connections})
+        names = [load_case.Name or f"#{load_case.id()}" for load_case in load_cases]
+        kept, lost = load_transfer.pass_loads(self.units, panels, members, connections, names, tolerance)
         load_combinations = self.get_load_combinations(model=model)
         if len(load_combinations):
-            self.parse_combination_loads(members + connections, load_combinations, load_case_ids)
+            self.parse_combination_loads(items, load_combinations, load_case_ids)
 
-        case_totals = self.get_load_totals(members + connections, load_cases)
+        case_totals = self.get_load_totals(items, load_cases)
         data["load_cases"] = [
-            load_case.get_info() | {"ifc_totals": total} for load_case, total in zip(load_cases, case_totals)
+            load_case.get_info() | {"ifc_totals": total, "lost_moment": moment}
+            for load_case, total, moment in zip(load_cases, case_totals, lost)
         ]
         data["load_combinations"] = [
             load_combination.get_info()
@@ -403,11 +418,13 @@ class Ifc2CA:
         ]
         for combination in data["load_combinations"]:
             combination["factors"] = self.get_combination_factors(self.file.by_id(combination["id"]), load_case_ids)
+            combination["lost_moment"] = combination["factors"] @ lost
             combination["load_cases"] = [
                 item.Name
                 for item in ifcopenshell.util.element.get_grouped_by(self.file.by_id(combination["id"]))
                 if loads.is_load_case(item)
             ]
+        return kept
 
     # expose CRUD api functions
     # functions for meshes
@@ -659,7 +676,7 @@ class Ifc2CA:
         """The model's results as the IFC file holds them, with every value in SI units, as parse_model reads."""
         self._units = Units(self.file)
         data = {"model": self._model_info(model)}
-        members = [self.parse_member(member) for member in self.get_members(model=model)]
+        members, panels = self._parse_members(model)
         connections = [self.parse_connection(connection) for connection in self.get_connections(model=model)]
 
         result_cases = self.get_result_cases(model=model)
@@ -670,10 +687,11 @@ class Ifc2CA:
             result_groups.extend(groups)
             case_data["groups"] = [group.get_info() for group in groups]
         result_group_ids = ifc_results.result_group_ids(result_groups, result_type)
-        for item in members + connections:
+        for item in members + panels + connections:
             item["results"] = self.parse_item_results(item=item, result_group_ids=result_group_ids)
 
         data["members"] = members
+        data["panels"] = panels
         data["connections"] = connections
         data["db"] = member_data.build_db(self.units, members)
 

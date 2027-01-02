@@ -60,7 +60,7 @@ def _cases(data: dict, scope: str) -> list[dict]:
 
 def member_rows(result, data: dict, scope: str, field: str, forces=None) -> list[dict]:
     """Displacements or internal forces of every member, per case and node of the member; for the internal forces,
-    forces are those of the run's elements (internal_forces.read_element_forces)."""
+    forces are those of the run's elements (internal_forces.element_forces)."""
     cases = _cases(data, scope)
     rows = []
     for member in data["members"]:
@@ -317,8 +317,9 @@ def load_conversion_rows(result, data: dict, scope: str, equilibrium: list[dict]
     Ifc2CA.get_load_totals), forces and moments about the global origin. Their difference is given relative to the
     load, the larger of the IFC force and the IFC moment over the model's extent, and for moments relative to the
     load times the extent. A difference shows a load lost, added or scaled between the IFC and Code_Aster, which the
-    solution equilibrium cannot see. Blind to a load the IFC states wrongly: it is on both sides. Empty for a model
-    parsed before the totals were recorded."""
+    solution equilibrium cannot see. Blind to a load the IFC states wrongly: it is on both sides. The moment the
+    load-transfer panels are known to lose, as a warning names when the model is read (load_transfer.pass_loads), is in
+    the difference and not in its relative value. Empty for a model parsed before the totals were recorded."""
     cases = _cases(data, scope)
     if not all("ifc_totals" in case for case in cases):
         return []
@@ -329,14 +330,15 @@ def load_conversion_rows(result, data: dict, scope: str, equilibrium: list[dict]
         stated = np.asarray(case["ifc_totals"], dtype=float)
         received = np.array([received_by_case[case["Name"]][f"applied_{k}"] for k in REACTIONS])
         difference = received - stated
+        unknown = difference + np.concatenate([np.zeros(3), case.get("lost_moment", np.zeros(3))])
         load = max(float(np.linalg.norm(stated[:3])), float(np.linalg.norm(stated[3:])) / extent)
         row = {"result": "LoadConversion", "case": case["Name"]}
         row.update({f"ifc_{k}": float(v) for k, v in zip(REACTIONS, stated)})
         row.update({f"received_{k}": float(v) for k, v in zip(REACTIONS, received)})
         row.update({f"difference_{k}": float(v) for k, v in zip(REACTIONS, difference)})
         if load > 0.0:
-            row["relative_force"] = float(np.linalg.norm(difference[:3])) / load
-            row["relative_moment"] = float(np.linalg.norm(difference[3:])) / (load * extent)
+            row["relative_force"] = float(np.linalg.norm(unknown[:3])) / load
+            row["relative_moment"] = float(np.linalg.norm(unknown[3:])) / (load * extent)
         else:
             # No load in the IFC: whatever Code_Aster received is all difference.
             row["relative_force"] = float("inf") if difference[:3].any() else 0.0
@@ -360,7 +362,8 @@ def field_rows(rmed_path, data: dict, scope: str, fields, tolerance: float) -> l
         elif field == "SurfaceElements":
             rows += surface_element_rows(result, data)
         else:
-            forces = internal_forces.read_element_forces(rmed_path) if field == "InternalForces" else None
+            named = field == "InternalForces"
+            forces = internal_forces.element_forces(rmed_path, result, data, scope) if named else None
             rows += member_rows(result, data, scope, field, forces)
     return rows
 

@@ -128,12 +128,13 @@ def test_a_surface_member_needs_a_thickness_above_zero(shells, thickness, words)
     assert f"'Slab': {words}" in _refusal(b.finish())
 
 
-def test_a_load_transfer_member_is_refused_by_name(shells):
-    """A LOAD_TRANSFER member passes its loads on without stiffness, which ifc2ca does not do yet: analysed as a
-    shell, it would add stiffness the model says it lacks."""
-    b, slab = _slab(shells, 0.2)
-    slab.PredefinedType, slab.ObjectType = "USERDEFINED", "LOAD_TRANSFER"
-    assert "'Slab': it is a LOAD_TRANSFER member" in _refusal(b.finish())
+def test_a_load_transfer_curve_member_is_refused_by_name(shells):
+    """The type is one for surfaces, which pass their loads on to their edges: analysed as a beam, the member would add
+    stiffness the model says it lacks."""
+    f = shells.frame()
+    beam = next(member for member in f.by_type("IfcStructuralCurveMember") if member.Name == "Beam")
+    beam.PredefinedType, beam.ObjectType = "USERDEFINED", "LOAD_TRANSFER"
+    assert "'Beam': it is a LOAD_TRANSFER curve member" in _refusal(f)
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,8 @@
+{#- A value at each instant, one per case. DEFI_FONCTION needs two points at least, so a single case is a constant. #}
+{%- macro function(values) -%}
+{%- if time | length == 1 -%}
+DEFI_CONSTANTE(VALE={{ values[0] }})
+{%- else -%}
+DEFI_FONCTION(NOM_PARA='INST', ABSCISSE={{ time }}, ORDONNEE={{ tuple(values) }})
+{%- endif -%}
+{%- endmacro -%}
