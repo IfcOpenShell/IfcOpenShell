@@ -324,8 +324,8 @@ class Builder:
         return connection
 
     def point_connection(self, name, p, condition, related):
-        """related: (member, condition specification) pairs, or (member, specification, x) triples for a
-        relationship with an eccentricity, joined to the member at x along it."""
+        """related: (member, condition specification) pairs, or (member, specification, place) triples for a
+        relationship with an eccentricity, joined to the member at x along it, or at a point in its local axes."""
         connection = self.f.create_entity(
             "IfcStructuralPointConnection",
             GlobalId=self.guid(),
@@ -338,9 +338,11 @@ class Builder:
             attributes = {}
             entity = "IfcRelConnectsStructuralMember"
             if eccentric:
+                (place,) = eccentric
+                place = place if isinstance(place, tuple) else (place, 0.0, 0.0)
                 entity = "IfcRelConnectsWithEccentricity"
                 attributes["ConnectionConstraint"] = self.f.create_entity(
-                    "IfcConnectionPointEccentricity", PointOnRelatingElement=self.point((eccentric[0], 0.0, 0.0))
+                    "IfcConnectionPointEccentricity", PointOnRelatingElement=self.point(place)
                 )
             self.f.create_entity(
                 entity,
@@ -699,6 +701,24 @@ def slab_over_a_pit(pieces: bool = False) -> ifcopenshell.file:
     else:
         b.surface_connection("Ground", corners, (0, 0, 1), (1, 0, 0), "pinned", [(slab, "none")], openings=[pit])
     b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -WELL_PRESSURE))])
+    return b.finish()
+
+
+# A slab POST_X by POST_Y, clamped along x = 0 and held up at a point by a post whose head is POST_ARM below it, under a
+# uniform pressure. Its local axes are turned a quarter: x along global y, y against global x.
+POST_X, POST_Y, POST_ARM, POST_PRESSURE = 4.0, 3.0, 0.3, 3.0e3
+
+
+def slab_on_a_post(x: float, y: float, arm: float = POST_ARM) -> ifcopenshell.file:
+    """The slab, with the post at (x, y): joined to it with an eccentricity, or without an arm directly. The post holds
+    its point upwards alone, so that the arm changes nothing."""
+    b = Builder("A slab on a post")
+    corners = [(0, 0, 0), (POST_X, 0, 0), (POST_X, POST_Y, 0), (0, POST_Y, 0)]
+    slab = b.panel("Slab", corners, (0, 0, 1), (0, 1, 0), L_T)
+    b.curve_connection("Wall", (0, 0, 0), (0, POST_Y, 0), (0, 0, 1), "fixed", [(slab, "none")])
+    related = (slab, "none", (y, -x, 0.0)) if arm else (slab, "none")
+    b.point_connection("Post", (x, y, -arm), "dof:f,f,t,f,f,f", [related])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -POST_PRESSURE))])
     return b.finish()
 
 

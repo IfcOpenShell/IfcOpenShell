@@ -121,6 +121,26 @@ def point_polygon_distance(p, polygon) -> float:
     return min([*inside, *(point_segment_distance(p, a, b) for a, b in polygon_edges(polygon))])
 
 
+def drawn_on_polygon(p, polygon, slip: float):
+    """A point meant to lie on a planar polygon, moved onto it from no farther than the slip, by which the coordinates
+    of a file may be rounded: to a corner that near, else to a side, else straight onto its plane. As it is from
+    farther."""
+    corners = np.vstack(polygon)
+    distances = np.linalg.norm(corners - p, axis=1)
+    if distances.min() <= slip:
+        return corners[int(np.argmin(distances))]
+    a, b = (np.array(ends) for ends in zip(*polygon_edges(polygon)))
+    ab = b - a
+    t = np.clip(((p - a) * ab).sum(axis=1) / (ab**2).sum(axis=1), 0.0, 1.0)
+    feet = a + t[:, None] * ab
+    distances = np.linalg.norm(feet - p, axis=1)
+    if distances.min() <= slip:
+        return feet[int(np.argmin(distances))]
+    normal, origin = polygon_plane(polygon)
+    height = float((p - origin) @ normal)
+    return p - height * normal if abs(height) <= slip else p
+
+
 def segment_polygon_distance(a, b, polygon) -> float:
     """The shortest distance between segment ab and a planar polygon, its inside included."""
     normal, origin = polygon_plane(polygon)

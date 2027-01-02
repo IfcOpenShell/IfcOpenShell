@@ -31,10 +31,13 @@ import ifcopenshell.util.representation
 import numpy as np
 
 from .errors import Ifc2CAError, message_name, ref_id
-from .geometry import ring_area
+from .geometry import drawn_on_polygon, ring_area, rings
 from .member_data import member_material
 from .placement import get_placement
 from .units import Units
+
+# How far apart, in metres, a file that gives its coordinates to a millimetre may draw two points that are one.
+DRAWN = 2e-3
 
 # The condition of a relation that states none: rigid in every direction of its connection's kind.
 FIXED_CONDITIONS = {
@@ -308,29 +311,38 @@ def _relation(ifc_file: ifcopenshell.file, units: Units, member: dict, rel, conn
     data["appliedCondition"] = parse_applied_condition(
         units, rel.AppliedCondition, data["geometry_type"], should_fix_condition=True
     )
-    data["eccentricity"] = _eccentricity(units, rel, member, connection)
+    data["eccentricity"] = _eccentricity(ifc_file, units, rel, member, connection)
     return data
 
 
-def _eccentricity(units: Units, rel, member: dict, connection: dict) -> dict | None:
-    """The eccentricity of a relation with one. To a point connection, the point on the member its
-    PointOnRelatingElement gives along the member from its start, kept on the member, and the connection's point;
-    to another connection, its ConnectionConstraint in SI units. None for a relation without one."""
+def _eccentricity(ifc_file: ifcopenshell.file, units: Units, rel, member: dict, connection: dict) -> dict | None:
+    """The eccentricity of a relation with one. To a point connection, the point on the member (_point_on_member) and
+    the connection's point; to another connection, its ConnectionConstraint in SI units. None for a relation without
+    one."""
     if not rel.is_a("IfcRelConnectsWithEccentricity"):
         return None
     if not rel.RelatedStructuralConnection.is_a("IfcStructuralPointConnection"):
         return units.info(rel.ConnectionConstraint)
-    point_on_member = units.attribute(rel.ConnectionConstraint.PointOnRelatingElement, "Coordinates")
-    member_length = float(np.linalg.norm(np.array(member["geometry"][0]) - np.array(member["geometry"][1])))
-    x_local = min(max(0.0, point_on_member[0]), member_length)
-    point_on_member = (
-        np.array(member["geometry"][0])
-        + (np.array(member["geometry"][1]) - np.array(member["geometry"][0])) * x_local / member_length
-    )
     return {
-        "point_on_member": point_on_member,
+        "point_on_member": _point_on_member(ifc_file, units, rel, member),
         "point_on_connection": connection["geometry"],
     }
+
+
+def _point_on_member(ifc_file: ifcopenshell.file, units: Units, rel, member: dict) -> np.ndarray:
+    """The point of a member that an eccentric relation joins, which its PointOnRelatingElement gives in the member's
+    local axes: along a curve member from its start, kept on the member; on a surface member by the axes of its
+    surface, as they are where the face runs against it. As those axes and the corners are rounded apart, one within
+    DRAWN of the surface is on it, and one farther off is a gap of the model (connectivity.relation_gaps)."""
+    local = units.attribute(rel.ConnectionConstraint.PointOnRelatingElement, "Coordinates")
+    if member["geometry_type"] == "Face":
+        face = topology_representation(ifc_file, rel.RelatingStructuralMember).Items[0]
+        x, y, z = (*local, 0.0)[:3]
+        point = (placement_matrix(units, face.FaceSurface.Position) @ np.array([x, y, z, 1.0]))[:3]
+        return drawn_on_polygon(point, rings(member), DRAWN)
+    start, end = (np.array(point) for point in member["geometry"])
+    length = float(np.linalg.norm(start - end))
+    return start + (end - start) * min(max(0.0, local[0]), length) / length
 
 
 def check_shared_placement(units: Units, model: ifcopenshell.entity_instance, items: list, shared: np.ndarray):

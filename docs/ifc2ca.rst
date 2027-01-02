@@ -107,7 +107,10 @@ in the JSON that ``parse`` writes, as ``line_loads`` of the connections.
 Each member meets the connections it is related to. A relationship that joins a member to a connection
 its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``mesh``
 before it writes any file, and ``run`` before it writes the command file, naming the member, the connection
-and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``. A curve or
+and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``. To a point
+connection, its ``PointOnRelatingElement`` gives the point on the member in the member's local axes: along a
+curve member from its start, and on a surface member by the axes of its surface. A point within 2 mm of the
+surface, as the rounding of a file may leave it, is taken on it, and one farther off is stopped as a gap is. A curve or
 surface connection lies on the members related to it, together: a line support running past its slab's
 corners, across its opening or past the end of its beam, a line support that a beam only crosses, or a surface
 support larger than its slab's outline is stopped the same way, naming the connection and a point of it off its members. A surface

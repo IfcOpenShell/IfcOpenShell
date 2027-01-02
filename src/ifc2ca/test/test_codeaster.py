@@ -265,6 +265,24 @@ def test_two_panels_at_a_right_angle_deflect_as_beams(shells, analyse, rotationa
     assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
 
 
+@pytest.mark.parametrize("at, close", [((4.0, 3.0), 1e-6), ((2.9, 1.3), 5e-3)], ids=["corner", "inside"])
+def test_a_slab_rests_on_a_post_below_it_where_the_file_joins_them(shells, analyse, at, close):
+    """A post joined to the slab with an eccentricity holds it up where the relationship says, at a corner or inside:
+    the slab does not sink there, and deflects as on a support at that point of its own plane. At a corner Salome meshes
+    the two models alike, and inside not quite."""
+    eccentric = analyse(shells.slab_on_a_post(*at), "slab_on_a_post", 0.25)
+    direct = analyse(shells.slab_on_a_post(*at, arm=0.0), "slab_on_a_point", 0.25)
+    load = (0.0, 0.0, -shells.POST_PRESSURE * shells.POST_X * shells.POST_Y)
+    sunk = []
+    for analysis in (eccentric, direct):
+        assert_balanced(analysis, [load])
+        sunk.append(analysis.largest(0, 2))
+    place = np.isclose(eccentric.points, (*at, 0.0)).all(axis=1)
+    assert place.any()
+    assert np.abs(eccentric.displacements[0][place, 2]).max() < 1e-6 * abs(sunk[0])
+    assert sunk[0] == pytest.approx(sunk[1], rel=close)
+
+
 def _slotted_strip_tip(shells, rib):
     """The deflection of the slotted slab's tip, as of a beam with the second moment of area the opening and the rib
     leave it: the integral of M(x) (L - x) / E I(x), by the middle of a thousand pieces."""
@@ -292,6 +310,57 @@ def test_a_slab_with_an_opening_bends_and_weighs_as_what_is_left_of_it(shells, a
     assert analysis.displacements[0][tip, 2].mean() == pytest.approx(-expected, rel=0.03)
     filled = expected * (1 - shells.SLOT_OPEN / shells.SLOT_W)
     assert abs(analysis.displacements[0][tip, 2].mean()) > 1.05 * filled
+
+
+def _across(analysis, normal):
+    """The largest displacement along a direction in the first case, with its sign."""
+    along = analysis.displacements[0][:, :3] @ np.asarray(normal)
+    return float(along[np.argmax(np.abs(along))])
+
+
+@pytest.mark.parametrize("decimals", [5, 3])
+def test_openings_are_left_out_of_surfaces_drawn_as_files_round_them(shells, analyse, decimals):
+    """The slab with an opening and the one over a pit, on a slope turned in plan: the corners of the openings lie up to
+    a rounding error off the plane of the outline. They carry and deflect as the level ones."""
+    strip = analyse(shells.turned(shells.slotted_strip(), decimals), "turned_strip", 0.15)
+    (slab,) = strip.data["members"]
+    normal = np.array(slab["orientation"][2])
+    area = shells.SLOT_L * shells.SLOT_W - (shells.SLOT_TO - shells.SLOT_FROM) * shells.SLOT_OPEN
+    applied = -shells.SLOT_PRESSURE * area * normal
+    (conversion,) = [row for row in strip.rows if row["result"] == "LoadConversion"]
+    assert conversion["relative_force"] < 1e-5
+    assert strip.reactions[0] == pytest.approx(-applied, abs=2e-3 * np.linalg.norm(applied))
+    assert _across(strip, normal) == pytest.approx(-_slotted_strip_tip(shells, None), rel=0.05)
+    level, pit = (
+        analyse(ifc_file, name, 0.2)
+        for name, ifc_file in (
+            ("level_pit", shells.slab_over_a_pit()),
+            ("turned_pit", shells.turned(shells.slab_over_a_pit(), decimals)),
+        )
+    )
+    (slab,) = pit.data["members"]
+    assert _across(pit, slab["orientation"][2]) == pytest.approx(level.largest(0, 2), rel=0.02)
+
+
+@pytest.mark.parametrize("at, pitch", [((4.0, 3.0), 35.0), ((2.9, 1.3), 90.0)], ids=["roof's corner", "inside a wall"])
+def test_a_surface_drawn_to_the_millimetre_is_held_where_an_arm_joins_it(shells, analyse, at, pitch):
+    """The point where the relationship joins the surface comes from its axes, a rounding error off the surface as its
+    corners are drawn: it is taken on the surface, and the support at the arm's end holds it there. Salome makes no
+    plane of a sloped roof's rounded corners, and meshes no point inside it."""
+    ifc_file = shells.slab_on_a_post(*at)
+    for condition in ifc_file.by_type("IfcBoundaryNodeCondition"):
+        for name in ("TranslationalStiffnessX", "TranslationalStiffnessY"):
+            setattr(condition, name, ifc_file.create_entity("IfcBoolean", True))
+    analysis = analyse(shells.turned(ifc_file, 3, pitch), "turned_post", 0.25)
+    (slab,) = analysis.data["members"]
+    normal = np.array(slab["orientation"][2])
+    applied = -shells.POST_PRESSURE * shells.POST_X * shells.POST_Y * normal
+    assert analysis.reactions[0] == pytest.approx(-applied, abs=2e-3 * np.linalg.norm(applied))
+    (point,) = [rel["eccentricity"]["point_on_member"] for rel in slab["connections"] if rel["eccentricity"]]
+    place = np.linalg.norm(analysis.points - point, axis=1) < 1e-3
+    assert place.any()
+    held = np.abs(analysis.displacements[0][place, :3] @ normal).max()
+    assert held < 1e-2 * abs(_across(analysis, normal))
 
 
 def test_a_slab_spans_over_the_opening_of_its_surface_support(shells, analyse):

@@ -282,6 +282,10 @@ class MODEL:
         """Makes the point on the member of its j-th relation, eccentric to a point connection, and the rigid link
         from that point to the connection's, with its two ends."""
         point, end = rel["eccentricity"]["point_on_member"], conn["geometry"]
+        if el["geometry_type"] == "Face":
+            # Salome's plane of corners that are rounded is a little off the one the point was taken on.
+            _, *offset = self.geompy.MinDistanceComponents(self.makePoint(point), el["elemObj"])
+            point = [p + d for p, d in zip(point, offset)]
         el["connObjs"][j] = self.makePoint(point)
         el["linkPointObjs"][j][0] = self.makePoint(point)
         el["linkPointObjs"][j][1] = self.makePoint(end)

@@ -231,10 +231,10 @@ def loaded_free_directions(data: dict) -> list[str]:
 def relation_gaps(data: dict) -> list[dict]:
     """The relationships that join a member to a connection its topology does not reach, farther apart than the
     model's tolerance: a member drawn short of its connection, or beside it. An IfcRelConnectsWithEccentricity
-    states such an offset, and its relationships are left out, as are those of a load-transfer panel to the
-    connections it does not bear on; to the others it reaches as far as its drawing may slip (load_transfer.reach).
-    Each gap is a dict of the relationship, the member and the connection (ref_id and Name) and their distance, in
-    the model's length unit."""
+    states such an offset: to a point connection, the point it gives on the member is held to lie there. A
+    load-transfer panel reaches as far as its drawing may slip (load_transfer.reach). Each gap is a dict of the
+    relationship, the member and the connection (ref_id and Name), whether it is eccentric, and the distance of the
+    member from the connection or the eccentric point, in the model's length unit."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
     panels = data.get("panels", [])
@@ -242,10 +242,14 @@ def relation_gaps(data: dict) -> list[dict]:
     for member in data["members"] + panels:
         nearest = reach(member, tolerance) if member in panels else tolerance
         for rel in member["connections"]:
-            if rel["eccentricity"] or rel["related_connection"] not in connections:
+            if rel["related_connection"] not in connections:
                 continue
             conn = connections[rel["related_connection"]]
-            distance = geometry_distance(conn, member)
+            eccentric = bool(rel["eccentricity"])
+            if eccentric and conn["geometry_type"] != "Vertex":
+                continue
+            reached = {**conn, "geometry": rel["eccentricity"]["point_on_member"]} if eccentric else conn
+            distance = geometry_distance(reached, member)
             if distance > nearest:
                 gaps.append(
                     {
@@ -254,6 +258,7 @@ def relation_gaps(data: dict) -> list[dict]:
                         "member_name": member.get("Name"),
                         "connection": conn["ref_id"],
                         "connection_name": conn.get("Name"),
+                        "eccentric": eccentric,
                         "distance": distance,
                     }
                 )
@@ -264,14 +269,23 @@ def gaps_report(data: dict) -> list[str]:
     """One line per relation_gaps entry, naming the member, the connection and the relationship, and what to
     change, with the distance in the file's length unit. Empty if there is none."""
     unit = data.get("length_unit") or {"symbol": "m", "metres": 1.0}
-    return [
-        f"{gap['member'].replace('|', ' #')} '{gap['member_name'] or ''}' is "
-        f"{gap['distance'] / unit['metres']:.6g} {unit['symbol']} from "
-        f"{gap['connection'].replace('|', ' #')} '{gap['connection_name'] or ''}', which "
-        f"{gap['relation'].replace('|', ' #')} relates it to. Join them where they meet, or relate them with an "
-        "IfcRelConnectsWithEccentricity."
-        for gap in relation_gaps(data)
-    ]
+    lines = []
+    for gap in relation_gaps(data):
+        member = f"{gap['member'].replace('|', ' #')} '{gap['member_name'] or ''}'"
+        connection = f"{gap['connection'].replace('|', ' #')} '{gap['connection_name'] or ''}'"
+        relation = gap["relation"].replace("|", " #")
+        distance = f"{gap['distance'] / unit['metres']:.6g} {unit['symbol']}"
+        if gap["eccentric"]:
+            lines.append(
+                f"{member} is {distance} from the point where {relation} joins it to {connection}. Give its "
+                "PointOnRelatingElement on the member, in the member's local axes."
+            )
+        else:
+            lines.append(
+                f"{member} is {distance} from {connection}, which {relation} relates it to. Join them where they "
+                "meet, or relate them with an IfcRelConnectsWithEccentricity."
+            )
+    return lines
 
 
 def off_members_report(data: dict) -> list[str]:
