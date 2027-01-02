@@ -101,7 +101,7 @@ class CommandFileConstructor:
         """The tied degrees of freedom of a condition, one row each along an axis of the orientation, and the
         stiffness of each sprung degree of freedom.
 
-        A row is tied when its value is True, and sprung when it is a positive stiffness. Each row records its
+        A row is tied when its value is True, and sprung when it is a stiffness. Each row records its
         name, so that a relation found redundant at a point can be left out there (see connectivity.py)."""
         rows = {"names": [], "axes": [], "sans": [], "keep": []}
         for i, name in enumerate(DOF_NAMES):
@@ -373,8 +373,7 @@ class CommandFileConstructor:
         sprung = [
             conn
             for conn in _of_kind(self.data["connections"], "Face")
-            if any(k > 0 for k in conn["stiffnesses"])
-            or any(has_springs(rel["appliedCondition"]) for rel in conn["related_members"])
+            if any(conn["stiffnesses"]) or any(has_springs(rel["appliedCondition"]) for rel in conn["related_members"])
         ]
         if sprung:
             logger.warning(

@@ -283,6 +283,21 @@ def test_a_slab_rests_on_a_post_below_it_where_the_file_joins_them(shells, analy
     assert sunk[0] == pytest.approx(sunk[1], rel=close)
 
 
+@pytest.mark.parametrize("joined", [False, True], ids=["to the ground", "to a joint"])
+def test_a_spring_of_negative_stiffness_pushes_on_the_way_its_end_moves(shells, analyse, joined):
+    """A cantilever under a load q per length would sink q L^4 / 8EI at its tip: the spring there, k times as stiff as
+    the beam's 3 E I / L^3, changes that by 1 / (1 + k), and the tip's reaction is its force, downwards for k < 0."""
+    analysis = analyse(shells.cantilever_on_a_spring(joined), "cantilever_on_a_spring", 0.25)
+    q, l, share = shells.SPRING_LOAD, shells.SPRING_L, shells.SPRING_SHARE
+    assert_balanced(analysis, [(0.0, 0.0, -q * l)])
+    ei = shells.CONCRETE["E"] * shells.SPRING_SIDE**4 / 12
+    tip = np.isclose(analysis.points[:, 0], l)
+    sunk = q * l**4 / (8 * ei) / (1 + share)
+    assert analysis.displacements[0][tip, 2].min() == pytest.approx(-sunk, rel=1e-6)
+    (reaction,) = [row["FZ"] for row in analysis.rows if row["result"] == "Reactions" and row["item"] == "Tip"]
+    assert reaction == pytest.approx(share * 3 * ei / l**3 * sunk, rel=1e-6)
+
+
 def _slotted_strip_tip(shells, rib):
     """The deflection of the slotted slab's tip, as of a beam with the second moment of area the opening and the rib
     leave it: the integral of M(x) (L - x) / E I(x), by the middle of a thousand pieces."""

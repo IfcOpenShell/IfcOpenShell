@@ -175,7 +175,7 @@ def _rows_and_springs(item: dict, springs: bool) -> list[tuple]:
     found = [(_kind(name), axis) for name, axis in zip(item["liaisons"]["names"], item["liaisons"]["axes"])]
     if springs:
         stiffnesses = enumerate(item["stiffnesses"])
-        found += [(_kind(DOF_NAMES[i]), item["orientation"][i % 3]) for i, stiffness in stiffnesses if stiffness > 0]
+        found += [(_kind(DOF_NAMES[i]), item["orientation"][i % 3]) for i, stiffness in stiffnesses if stiffness]
     return found
 
 
@@ -366,9 +366,10 @@ def check_gaps(data: dict, check_connections: bool = True) -> None:
 
 
 def spring_stiffnesses(condition) -> tuple[float, ...]:
-    """The stiffness of each degree of freedom (DOF_NAMES) that a condition holds with a spring, zero for the others."""
+    """The stiffness of each degree of freedom (DOF_NAMES) that a condition holds with a spring, zero for the others. It
+    may be negative, for a spring that pushes on the way the joint moves, as IFC4 allows."""
     values = [(condition or {}).get(name) for name in DOF_NAMES]
-    return tuple(v if isinstance(v, float) and v > 0 else 0.0 for v in values)
+    return tuple(v if isinstance(v, float) else 0.0 for v in values)
 
 
 def has_springs(condition) -> bool:
@@ -393,7 +394,7 @@ def plan_springs(data: dict) -> list[dict]:
             continue
         group = conn["groupName"]
         conn["springs"] = []
-        if any(k > 0 for k in conn["stiffnesses"]):
+        if any(conn["stiffnesses"]):
             springs.append({"cells": group + "_0D", "line": group, "CARA": "K_TR_D_N", "VALE": conn["stiffnesses"]})
         else:
             conn["springs"] = [(group + "_0D", tuple(conn["stiffnesses"]))]

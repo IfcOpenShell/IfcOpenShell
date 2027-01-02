@@ -124,7 +124,8 @@ A relationship that states no condition, or leaves a value of its condition unse
 direction. A connection's own condition is free where it leaves a value unset. A stiffness in a relationship's
 condition is a spring between the member and the connection, along the relationship's axes, as at the end of a beam
 with a semi-rigid joint. A stiffness in a connection's own condition is a spring to the ground, along the connection's
-axes.
+axes. A negative stiffness at a point or along a line is applied as it stands, as IFC4 allows, and named in a warning:
+a file that means a rigid direction by -1, as IFC2X3 wrote it, is to state true instead.
 
 A member may meet only part of a curve connection's line: a beam crossing a line support that a slab or
 another beam lies along, or one of two beams lying end to end along it. The member is tied to the line where

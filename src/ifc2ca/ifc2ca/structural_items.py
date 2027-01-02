@@ -24,6 +24,8 @@ them, and the check that every item is placed where the model places its items."
 
 from __future__ import annotations
 
+import logging
+
 import ifcopenshell
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
@@ -35,6 +37,8 @@ from .geometry import drawn_on_polygon, ring_area, rings
 from .member_data import member_material
 from .placement import get_placement
 from .units import Units
+
+logger = logging.getLogger(__name__)
 
 # How far apart, in metres, a file that gives its coordinates to a millimetre may draw two points that are one.
 DRAWN = 2e-3
@@ -343,6 +347,44 @@ def _point_on_member(ifc_file: ifcopenshell.file, units: Units, rel, member: dic
     start, end = (np.array(point) for point in member["geometry"])
     length = float(np.linalg.norm(start - end))
     return start + (end - start) * min(max(0.0, local[0]), length) / length
+
+
+def _negative_stiffnesses(condition: ifcopenshell.entity_instance | None) -> list[str]:
+    """The attributes of a boundary condition that state a negative stiffness, each with its value in the file."""
+    values = {} if condition is None else condition.get_info()
+    numbers = {name: getattr(value, "wrappedValue", None) for name, value in values.items()}
+    return [f"{name} {number:g}" for name, number in numbers.items() if isinstance(number, float) and number < 0.0]
+
+
+def warn_negative_stiffnesses(ifc_file: ifcopenshell.file, members: list[dict], connections: list[dict]):
+    """Log a warning naming the point and curve connections, and the members' relationships to them, that state a
+    negative stiffness. IFC4 allows one, and no longer gives -1 the meaning of a rigid direction that IFC2X3 gave it,
+    which a file may still be written by. The springs of surface connections are not written, which has a warning of its
+    own."""
+    sprung = [conn for conn in connections if conn["geometry_type"] != "Face"]
+    names = {conn["ref_id"]: message_name(conn["ref_id"], conn.get("Name")) for conn in sprung}
+    stated = list(names.items())
+    for member in members:
+        where = message_name(member["ref_id"], member.get("Name"))
+        for rel in member["connections"]:
+            if rel["related_connection"] in names:
+                stated.append((rel["ref_id"], f"{where} to {names[rel['related_connection']]}"))
+    lines = []
+    for reference, where in stated:
+        negative = _negative_stiffnesses(ifc_file.by_id(int(reference.split("|")[1])).AppliedCondition)
+        if negative:
+            lines.append(f"{where}: {', '.join(negative)}")
+    if lines:
+        logger.warning(
+            "\n".join(
+                [
+                    f"{len(lines)} condition(s) state a negative stiffness, which is applied as it stands: a spring that "
+                    "pushes on the way the joint moves. IFC2X3 wrote -1 for a rigid direction, which IFC4 states as true. "
+                    "State true where a direction is meant to be rigid:",
+                    *lines,
+                ]
+            )
+        )
 
 
 def check_shared_placement(units: Units, model: ifcopenshell.entity_instance, items: list, shared: np.ndarray):

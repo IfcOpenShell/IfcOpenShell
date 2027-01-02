@@ -722,6 +722,27 @@ def slab_on_a_post(x: float, y: float, arm: float = POST_ARM) -> ifcopenshell.fi
     return b.finish()
 
 
+# A cantilever beam under a load at its tip, which stands on a spring: SPRING_SHARE of the beam's own stiffness there,
+# 3 E I / L^3, and against it, so that the tip sinks by 1 / (1 + SPRING_SHARE) times what it would alone.
+SPRING_L, SPRING_SIDE, SPRING_LOAD, SPRING_SHARE = 3.0, 0.2, 5.0e3, -0.4
+
+
+def cantilever_on_a_spring(joined: bool = False, share: float = SPRING_SHARE) -> ifcopenshell.file:
+    """joined: the spring is in the relationship of the beam to a fixed connection, and not in the connection's own
+    condition."""
+    b = Builder("A cantilever on a spring")
+    l = SPRING_L
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=SPRING_SIDE, YDim=SPRING_SIDE
+    )
+    spring = f"dof:f,f,k={share * 3 * CONCRETE['E'] * SPRING_SIDE**4 / 12 / l**3},f,f,f"
+    beam = b.beam("Beam", (0, 0, 0), (l, 0, 0), (0, 0, 1), profile)
+    b.point_connection("Root", (0, 0, 0), "fixed", [(beam, "none")])
+    b.point_connection("Tip", (l, 0, 0), *(("fixed", [(beam, spring)]) if joined else (spring, [(beam, "none")])))
+    b.load_case("LC1", [(beam, "line", (0.0, 0.0, -SPRING_LOAD))])
+    return b.finish()
+
+
 T_CROSS_X = 1.4  # not a multiple of the test's mesh size, so that only a split puts a node there
 
 

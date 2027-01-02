@@ -2,6 +2,7 @@
 
 ## 02/01/27
 
+- A negative stiffness at a point or along a line is applied as it stands, as IFC4 allows, where its direction was left free without a word. A warning names it, as IFC2X3 wrote -1 for a rigid direction, which IFC4 states as true
 - A surface member joined to a point connection with an eccentricity is joined at the point its `PointOnRelatingElement` gives in the axes of the member's surface, and one off the surface is named. The point was taken along the surface's first edge, so that a slab whose far corner rests on a post was held at the corner before it
 - The openings in the face of a surface member or a surface connection are read. Only the first bound of the face was, so that a wall with a window was run whole, with the weight and the load of the window, or as the window alone where the file lists that bound first
 - A curve connection along a side of a sloped surface lies on it, also where the rounding of the file leaves the surface's corners a little off one plane. `mesh` stopped there, naming the connection as off its member

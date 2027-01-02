@@ -532,7 +532,7 @@ class MODEL:
             for rel in el["connections"]:
                 conn = self.by_ref[rel["related_connection"]]
                 condition = rel["appliedCondition"] or {}
-                sprung = any(isinstance(v, float) and v > 0 for v in condition.values())
+                sprung = any(isinstance(v, float) and v != 0.0 for v in condition.values())
                 if conn["geometry_type"] == "Vertex":
                     self.add_point_spring(el, rel, conn, sprung)
                 elif conn["geometry_type"] == "Edge" and sprung:
