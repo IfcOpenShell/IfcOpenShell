@@ -280,7 +280,8 @@ def _relation(ifc_file: ifcopenshell.file, units: Units, member: dict, rel, conn
         data["orientation"] = member["orientation"]
     else:
         _, orientation = origin_and_orientation(placement_matrix(units, rel.ConditionCoordinateSystem))
-        data["orientation"] = member["orientation"].dot(orientation)
+        # Both hold their axes as rows, and the condition's are given along the member's own.
+        data["orientation"] = orientation.dot(member["orientation"])
 
     conn_repr, _ = resolve_mapped_representation(topology_representation(ifc_file, rel.RelatedStructuralConnection))
     data["geometry_type"] = conn_repr.RepresentationType

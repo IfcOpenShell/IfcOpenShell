@@ -21,6 +21,7 @@
 """A stiffness by length on a curve connection becomes, at each node, that stiffness times the node's length,
 measured by the command file on the mesh it reads."""
 
+import numpy as np
 import pytest
 from fake_mesh import FakeMesh
 
@@ -217,6 +218,17 @@ def test_the_springs_of_a_member_at_a_point_connection_are_written(shells, tmp_p
     assert f"GROUP_MA=('{segment}',),CARA='K_TR_D_L',VALE={stiffnesses},REPERE='LOCAL'" in text
     axes = text.split(f"GROUP_MA=('{segment}',),CARA='VECT_X_Y',VALE=(")[1].split(")")[0]
     assert [float(v) for v in axes.split(",")] == pytest.approx([0, 0, 1, 0, -1, 0])
+
+
+def test_the_axes_of_a_relationships_condition_are_given_along_the_members_own(shells):
+    """A column whose own x is up, y along global -y and z along global x, and a condition turned a quarter about that x:
+    its y is the column's z and its z the column's -y."""
+    project = Ifc2CA(ifc_file=shells.sprung_column(turned=True))
+    data = project.parse_model(project.get_models()[0])
+    (column,) = data["members"]
+    assert np.array(column["orientation"]) == pytest.approx(np.array([[0, 0, 1], [0, -1, 0], [1, 0, 0]]))
+    (foot,) = [rel for rel in column["connections"] if isinstance(rel["appliedCondition"]["dry"], float)]
+    assert np.array(foot["orientation"]) == pytest.approx(np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]]))
 
 
 def test_a_relationship_without_springs_gets_none_at_a_point_connection(shells, tmp_path):

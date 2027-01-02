@@ -3,6 +3,7 @@
 ## 02/01/27
 
 - The springs of a member's relationship to a point connection, such as a beam's semi-rigid end, are written to the command file. They were left out without a word, and the member was released there as at a hinge. A mesh made before can be run again, and is to be made again where Code_Aster refuses the spring (`MODELISA_90`), as it does where the member's node is a rounding error away from the connection's
+- The axes of a relationship's condition that its `ConditionCoordinateSystem` states are read along the member's own axes, as IFC gives them. The two turns were taken in the wrong order, so that a release, a restraint or a spring of such a relationship could act along another axis
 - The reactions of a support joined to its members by springs are read: the force of those springs was taken out of the reaction, which was given as about zero, and the solution equilibrium check reported the load as unbalanced. Results of an earlier run can be read again without running Code_Aster
 - `results --format ifc` writes into a file that already holds results for a case, where it stopped with an `AttributeError`. The results ifc2ca wrote before of the same kind and case are replaced, and any other results of the case stay
 
