@@ -19,7 +19,7 @@
 import json
 import os
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Optional, Union
 
 import bpy
 import ifcopenshell.util.classification
@@ -29,6 +29,7 @@ import ifcopenshell.util.unit
 from natsort import natsorted
 
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import svg_style
 
 
 def refresh():
@@ -255,6 +256,13 @@ class DecoratorData:
         dimension = {}
         fall = {}
         symbol = {}
+        annotation_classes = {}
+        drawing_resources = {}
+        drawing_metadata = []
+        drawing = tool.Drawing.get_document_props().get_active_drawing()
+        if drawing and ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing"):
+            drawing_resources = tool.Drawing.get_drawing_resource_paths(drawing)
+            drawing_metadata = tool.Drawing.get_drawing_metadata(drawing)
         for obj in bpy.context.visible_objects:
             if not (element := tool.Ifc.get_entity(obj)):
                 continue
@@ -265,20 +273,33 @@ class DecoratorData:
             elif tool.Drawing.is_annotation_object_type(
                 element, ("DIMENSION", "DIAMETER", "SECTION_LEVEL", "PLAN_LEVEL", "RADIUS")
             ):
-                dimension[obj.name] = cls.get_dimension_data(obj)
+                dimension[obj.name] = cls.get_dimension_data(obj, drawing_metadata)
             elif tool.Drawing.is_annotation_object_type(
                 element, ("FALL", "SLOPE_ANGLE", "SLOPE_FRACTION", "SLOPE_PERCENT")
             ):
                 fall[obj.name] = cls.get_fall_data(obj)
             elif tool.Drawing.is_annotation_object_type(element, ("SYMBOL",)):
                 symbol[obj.name] = cls.get_symbol_data(obj)
+            elif drawing_resources and element.is_a("IfcAnnotation"):
+                annotation_classes[obj.name] = tool.Drawing.get_annotation_classes(element, drawing_metadata)
         cls.data = {
             "text": text,
             "dimension": dimension,
             "fall": fall,
             "symbol": symbol,
+            "annotation_classes": annotation_classes,
+            "drawing_resources": drawing_resources,
+            # Stylesheet edits show up when decorations reload, e.g. after activating the drawing.
+            "drawing_style": svg_style.load_drawing_style(
+                drawing_resources.get("Stylesheet") or [], drawing_resources.get("Markers")
+            ),
             "object_decorators": cls.object_decorators(handler),
         }
+
+    @classmethod
+    def get_drawing_style(cls) -> Optional[svg_style.DrawingStyle]:
+        """Stylesheets and markers of the active drawing, or None to use the hardcoded decorations."""
+        return cls.data.get("drawing_style")
 
     @classmethod
     def get_batting_thickness(cls, obj):
@@ -778,7 +799,7 @@ class DecoratorData:
         return None
 
     @classmethod
-    def get_dimension_data(cls, obj: bpy.types.Object) -> dict[str, Any]:
+    def get_dimension_data(cls, obj: bpy.types.Object, drawing_metadata: Optional[list[str]] = None) -> dict[str, Any]:
         """used by Ifc Annotations with ObjectType:
 
         DIMENSION / DIAMETER / SECTION_LEVEL / PLAN_LEVEL / RADIUS
@@ -812,6 +833,7 @@ class DecoratorData:
             "text_suffix": text_suffix,
             "fill_bg": fill_bg,
             "custom_unit": custom_unit,
+            "classes": tool.Drawing.get_annotation_classes(element, drawing_metadata or ()),
         }
 
     @classmethod

@@ -1571,6 +1571,49 @@ class Drawing(bonsai.core.tool.Drawing):
 
     ResourceType = Literal["Stylesheet", "Markers", "Symbols", "Patterns", "ShadingStyles"]
     RESOURCE_TYPES = ("Stylesheet", "Markers", "Symbols", "Patterns", "ShadingStyles")
+    # Resources that support multiple comma-separated paths.
+    MULTI_PATH_RESOURCES = ("Stylesheet",)
+
+    @classmethod
+    def get_drawing_resource_paths(
+        cls, drawing: ifcopenshell.entity_instance
+    ) -> dict[ResourceType, Union[str, list[str], None]]:
+        """Get the drawing's resource paths resolved against the IFC file.
+
+        Multi path resources are returned as lists. Missing resources are not copied from the defaults.
+        """
+        pset = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing") or {}
+        resource_paths = {}
+        for resource in cls.RESOURCE_TYPES:
+            resource_path = pset.get(resource)
+            if not resource_path:
+                resource_paths[resource] = None
+            elif resource in cls.MULTI_PATH_RESOURCES:
+                # Paths need to be split before they're resolved,
+                # otherwise the entire string is resolved as a single path.
+                resource_paths[resource] = [
+                    tool.Ifc.resolve_uri(p.strip()) for p in resource_path.split(",") if p.strip()
+                ]
+            else:
+                resource_paths[resource] = tool.Ifc.resolve_uri(resource_path.strip())
+        return resource_paths
+
+    @classmethod
+    def get_annotation_classes(cls, element: ifcopenshell.entity_instance, metadata: Sequence[str] = ()) -> list[str]:
+        """Get the SVG classes of an annotation, as written by SvgWriter."""
+        global_id = "GlobalId-{}".format(element.GlobalId)
+        predefined_type = "PredefinedType-" + cls.canonicalise_class_name(
+            str(ifcopenshell.util.element.get_predefined_type(element))
+        )
+        classes = [global_id, element.is_a(), predefined_type]
+        custom_classes: str = ifcopenshell.util.element.get_pset(element, "EPset_Annotation", "Classes")
+        if custom_classes:
+            classes.extend(custom_classes.split())
+        for key in metadata:
+            value = ifcopenshell.util.selector.get_element_value(element, key)
+            if value:
+                classes.append(cls.canonicalise_class_name(key) + "-" + cls.canonicalise_class_name(str(value)))
+        return classes
 
     @classmethod
     def get_default_drawing_resource_path(cls, resource: ResourceType) -> Union[str, None]:
