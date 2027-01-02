@@ -153,6 +153,7 @@ class ElementFiltersData:
             "saved_searches": cls.saved_searches(),
             "has_include_filter": cls.has_include_filter(),
             "has_exclude_filter": cls.has_exclude_filter(),
+            "has_hidden_linework_filter": cls.has_hidden_linework_filter(),
         }
         cls.is_loaded = True
 
@@ -190,6 +191,16 @@ class ElementFiltersData:
         if not element:
             return
         return bool(ifcopenshell.util.element.get_pset(element, "EPset_Drawing", "Exclude"))
+
+    @classmethod
+    def has_hidden_linework_filter(cls):
+        obj = bpy.context.scene.camera
+        if not obj:
+            return
+        element = tool.Ifc.get_entity(obj)
+        if not element:
+            return
+        return bool(ifcopenshell.util.element.get_pset(element, "EPset_Drawing", "HiddenLinework"))
 
 
 class DocumentsData:
