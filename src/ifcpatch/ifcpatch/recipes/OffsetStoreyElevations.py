@@ -41,14 +41,17 @@ class Patcher:
     def patch(self):
         project = self.file.by_type("IfcProject")[0]
         storeys = self.find_decomposed_ifc_class(project, "IfcBuildingStorey")
+        shifted = set()
         for storey in storeys:
-            co = storey.ObjectPlacement.RelativePlacement.Location.Coordinates
-            storey.ObjectPlacement.RelativePlacement.Location.Coordinates = (co[0], co[1], co[2] + float(self.z))
-            co = storey.ObjectPlacement.RelativePlacement.Location.Coordinates
+            location = storey.ObjectPlacement.RelativePlacement.Location
+            if location not in shifted:
+                x, y, z = location.Coordinates
+                location.Coordinates = (x, y, z + self.z)
+                shifted.add(location)
             # NOTE  If the geometric data is provided (ObjectPlacement is
             # specified), the Elevation value shall either not be included, or
             # be equal to the local placement Z value.
-            storey.Elevation = co[2]
+            storey.Elevation = location.Coordinates[2]
 
     def find_decomposed_ifc_class(self, element, ifc_class):
         results = []
