@@ -289,7 +289,9 @@ def density(units: Units, material: ifcopenshell.entity_instance) -> float:
 def weight_per_unit(units: Units, member: dict) -> float:
     """The weight of a member per length (a curve member: density times g times its section's area) or per
     area (a surface member: density times g times its thickness), in N/m or N/m2; zero where its material
-    states no MassDensity."""
+    states no MassDensity, and for a load-transfer panel without a material or a thickness, which it may lack."""
+    if member["material"] is None or member["geometry_type"] == "Face" and not member["Thickness"]:
+        return 0.0
     mass_density = density(units, member["material"])
     if mass_density == 0.0:
         return 0.0
@@ -318,6 +320,8 @@ def refuse_missing_density(units: Units, members: list[dict], weighed_cases: lis
     include self-weight (weighed_cases) cannot be worked out without their weight."""
     missing = {}
     for member in members:
+        if member["geometry_type"] == "Face" and not member["Thickness"]:
+            continue
         if member["material"] is not None and not density(units, member["material"]):
             missing.setdefault(member["material"], []).append(message_name(member["ref_id"], member.get("Name")))
     if not missing:

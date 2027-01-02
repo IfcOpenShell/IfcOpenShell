@@ -220,6 +220,29 @@ class Builder:
         self.items.append(member)
         return member
 
+    def transfer_panel(self, name, corners, normal, x_axis, thickness=None):
+        """A load-transfer panel over the corners, counter-clockwise seen from the side the normal points to: with no
+        material and no thickness, or with the model's material and the thickness."""
+        member = self.f.create_entity(
+            "IfcStructuralSurfaceMember",
+            GlobalId=self.guid(),
+            Name=name,
+            ObjectType="LOAD_TRANSFER",
+            ObjectPlacement=self.placement,
+            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
+            PredefinedType="USERDEFINED",
+            Thickness=thickness,
+        )
+        if thickness is not None:
+            self.f.create_entity(
+                "IfcRelAssociatesMaterial",
+                GlobalId=self.guid(),
+                RelatedObjects=[member],
+                RelatingMaterial=self.material,
+            )
+        self.items.append(member)
+        return member
+
     def beam(self, name, a, b, axis, profile):
         f = self.f
         material_profile = f.create_entity(
@@ -946,6 +969,88 @@ def tilted_panel(angle=TILT_ANGLE) -> ifcopenshell.file:
     panel = b.panel("Panel", corners, (0.0, -math.sin(a), math.cos(a)), (1, 0, 0), TILT_T)
     b.curve_connection("Base", corners[0], corners[1], (0, 0, 1), "fixed", [(panel, "none")])
     b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -TILT_PRESSURE), "projected")])
+    return b.finish()
+
+
+# A level load-transfer panel, DECK_X by DECK_Y, under DECK_LOAD downwards in the first load case and DECK_UPLIFT upwards
+# in the second, and a combination of the two, with a beam along each of the given sides (S and N, along x, E and W,
+# along y), free to turn in bending at its supports and held in twist there. The other sides have a connection to the
+# panel alone. With hang, the panel runs on past the beams S and N by that much.
+DECK_X, DECK_Y, DECK_LOAD, DECK_UPLIFT, DECK_FACTORS = 7.5, 5.0, 3.0e3, 1.0e3, (1.35, 1.5)
+
+
+def deck(sides="SENW", hang=0.0) -> ifcopenshell.file:
+    b = Builder("Deck")
+    x, y = DECK_X, DECK_Y
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    panel = b.transfer_panel(
+        "Deck", [(0, -hang, 0), (x, -hang, 0), (x, y + hang, 0), (0, y + hang, 0)], (0, 0, 1), (1, 0, 0)
+    )
+    ends = {
+        "S": ((0, 0, 0), (x, 0, 0)),
+        "E": ((x, 0, 0), (x, y, 0)),
+        "N": ((x, y, 0), (0, y, 0)),
+        "W": ((0, y, 0), (0, 0, 0)),
+    }
+    beams = {side: b.beam(f"Beam {side}", *ends[side], (0, 0, 1), profile) for side in sides}
+    for corner, (one, two) in {(0, 0, 0): "SW", (x, 0, 0): "SE", (x, y, 0): "NE", (0, y, 0): "NW"}.items():
+        here = [(beams[side], "dof:t,t,t,t,f,f") for side in (one, two) if side in beams]
+        if here:
+            b.point_connection(f"Support {one}{two}", corner, "fixed", here)
+    for side, (start, end) in ends.items():
+        beam = [(beams[side], "none")] if side in beams else []
+        b.curve_connection(f"Edge {side}", start, end, (0, 0, 1), "none", [(panel, "none"), *beam])
+    b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -DECK_LOAD))])
+    b.load_case("LC2", [(panel, "planar", (0.0, 0.0, DECK_UPLIFT))])
+    b.load_combination("ULS", DECK_FACTORS)
+    return b.finish()
+
+
+# A load-transfer panel that stands out by CANOPY_D from the top of a wall, CANOPY_X long and CANOPY_H high, clamped at
+# its foot. First load case: CANOPY_LOAD downwards on the panel, which bends the wall by its moment about the wall's top.
+# Second: a load by length along the connection at the wall's top, at right angles to the wall. Third: self-weight, with
+# the panel's own, CANOPY_T thick. Poisson's ratio is zero, so that the wall bends as a strip does.
+CANOPY_X, CANOPY_D, CANOPY_H, CANOPY_T, CANOPY_LOAD, CANOPY_PUSH = 2.0, 1.5, 3.0, 0.05, 2.0e3, 1.0e3
+
+
+def canopy() -> ifcopenshell.file:
+    b = Builder("Canopy", {**CONCRETE, "nu": 0.0})
+    x, d, h = CANOPY_X, CANOPY_D, CANOPY_H
+    wall = b.panel("Wall", [(0, 0, 0), (x, 0, 0), (x, 0, h), (0, 0, h)], (0, -1, 0), (1, 0, 0), BOX_T)
+    corners = [(0, 0, h), (x, 0, h), (x, d, h), (0, d, h)]
+    panel = b.transfer_panel("Panel", corners, (0, 0, 1), (1, 0, 0), CANOPY_T)
+    b.curve_connection("Foot", (0, 0, 0), (x, 0, 0), (0, 0, 1), "fixed", [(wall, "none")])
+    top = b.curve_connection("Top", (0, 0, h), (x, 0, h), (0, 0, 1), "none", [(wall, "none"), (panel, "none")])
+    b.load_case("LC1", [(panel, "planar", (0.0, 0.0, -CANOPY_LOAD))])
+    b.load_case("LC2", [(top, "line", (0.0, CANOPY_PUSH, 0.0))])
+    b.load_case("LC3", [], self_weight=(0.0, 0.0, -1.0))
+    return b.finish()
+
+
+# A load-transfer panel, SPAN_X by SPAN_Y, that spans from a pinned line support, joined to no member, to a beam on two
+# supports. Loads act on connections joined to the panel alone: SPAN_POINT downwards at a third of the span from the line
+# support, in the first load case, and SPAN_LINE downwards along a line across the span, in the second.
+SPAN_X, SPAN_Y, SPAN_POINT, SPAN_LINE = 4.0, 3.0, 9.0e3, 2.0e3
+
+
+def spanning_panel() -> ifcopenshell.file:
+    b = Builder("Spanning panel")
+    x, y = SPAN_X, SPAN_Y
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=FRAME_SIDE, YDim=FRAME_SIDE
+    )
+    panel = b.transfer_panel("Panel", [(0, 0, 0), (x, 0, 0), (x, y, 0), (0, y, 0)], (0, 0, 1), (1, 0, 0))
+    beam = b.beam("Beam", (0, y, 0), (x, y, 0), (0, 0, 1), profile)
+    for name, at in (("Left", 0), ("Right", x)):
+        b.point_connection(name, (at, y, 0), "fixed", [(beam, "dof:t,t,t,t,f,f")])
+    b.curve_connection("Ground", (0, 0, 0), (x, 0, 0), (0, 0, 1), "pinned", [(panel, "none")])
+    b.curve_connection("Bearing", (0, y, 0), (x, y, 0), (0, 0, 1), "none", [(beam, "none"), (panel, "none")])
+    post = b.point_connection("Post", (x / 4, y / 3, 0), "none", [(panel, "none")])
+    partition = b.curve_connection("Partition", (x / 2, 0, 0), (x / 2, y, 0), (0, 0, 1), "none", [(panel, "none")])
+    b.load_case("LC1", [(post, "point", (0.0, 0.0, -SPAN_POINT))])
+    b.load_case("LC2", [(partition, "line", (0.0, 0.0, -SPAN_LINE))])
     return b.finish()
 
 

@@ -37,7 +37,11 @@ import h5py
 import numpy as np
 
 from .ca2ifc import _tagged_cells, get_item_data, getGroupName
+from .connectivity import model_tolerance
 from .errors import Ifc2CAError
+from .geometry import geometry_distance, line_stretches_met
+from .load_transfer import holds, loads_along
+from .runtime import segment_shares
 
 CURVE_FORCES = ("N", "VY", "VZ", "MT", "MFY", "MFZ")
 # The transverse shear forces, QX and QY, are not written.
@@ -79,6 +83,94 @@ def _by_component(med, field, values, components: tuple) -> np.ndarray:
     forces = np.full((len(names), elements, corners), np.nan)
     forces[:, rows] = held["CO"][()].reshape(len(names), -1, corners)
     return forces[[names.index(component) for component in components]]
+
+
+def element_forces(rmed_path, result, data: dict, scope: str) -> list[dict[str, np.ndarray]]:
+    """The forces at the nodes of the elements of a run (read_element_forces), with the loads along curve connections
+    that Code_Aster has at the nodes put back on the elements (_add_line_loads). scope: LC or COMB."""
+    forces = read_element_forces(rmed_path)
+    _add_line_loads(result, forces, data, scope)
+    return forces
+
+
+def _add_line_loads(result, forces: list[dict], data: dict, scope: str):
+    """Add to the forces of the curve members' elements the load each has from a curve connection along it. Code_Aster
+    takes that load at the nodes, so that it leaves out of an element's forces the half of the element beside each node,
+    which at a support goes straight into it: the shear at the end of a beam was less than its reaction. An element's
+    force at its first node is greater by the part of its load the node took, and at its second less by that node's
+    part. A load at a point that a node is at is there already. An element is left as it is where something else may
+    carry the load along it, a second member or a support, as what each carries is not known apart (_loaded_alone)."""
+    tolerance = model_tolerance(data)
+    points = np.asarray(result.points, dtype=float)
+    for conn in data["connections"]:
+        line = loads_along(conn, len(data["load_cases"])) if conn["geometry_type"] == "Edge" else {"loads": []}
+        members = _joined_to(data, conn) if line["loads"] else []
+        for member in members:
+            cells = _loaded_alone(result, points, data, member, conn, tolerance)
+            if not cells:
+                continue
+            block, _ = _tagged_cells(result, "line", getGroupName(member["ref_id"]))
+            segments = np.array([block.data[cell] for cell in cells])
+            x = points[segments[:, 1]] - points[segments[:, 0]]
+            x /= np.linalg.norm(x, axis=1)[:, None]
+            y = np.broadcast_to(member["orientation"][1], x.shape)
+            axes = np.stack([x, y, np.cross(x, y)], axis=1)
+            places = (points[segments] - line["start"]) @ line["along"]
+            low, high = places.min(axis=1) + tolerance, places.max(axis=1) - tolerance
+            for load in line["loads"]:
+                values = np.array(load["values"], dtype=float)
+                if scope == "COMB":
+                    values = np.array([case["factors"] for case in data["load_combinations"]], dtype=float) @ values
+                inside = [point for point in load["points"] if ((low < point[0]) & (point[0] < high)).any()]
+                # By component, element and node, as the forces are: more at the first node, less at the second.
+                shares = segment_shares(points, segments, line, load | {"points": inside}) * np.array([1.0, -1.0])
+                for by_type, value in zip(forces, values, strict=True):
+                    local = np.hstack([axes @ value[:3], axes @ value[3:]])
+                    by_type["line"][:, cells] += local.T[:, :, None] * shares
+
+
+def _joined_to(data: dict, conn: dict) -> list[dict]:
+    """The members related to a connection."""
+    ref = conn["ref_id"]
+    return [m for m in data["members"] if any(rel["related_connection"] == ref for rel in m["connections"])]
+
+
+def _loaded_alone(result, points, data: dict, member: dict, conn: dict, tolerance: float) -> list[int]:
+    """The elements of a curve member along a curve connection that carry a load along it by themselves: those that no
+    line or surface connection of the member runs along, this one or another, that the ground holds or that another
+    member lies along too."""
+    if member["geometry_type"] != "Edge":
+        return []
+    connections = {c["ref_id"]: c for c in data["connections"]}
+    carriers = []
+    for rel in member["connections"]:
+        other = connections[rel["related_connection"]]
+        if other["geometry_type"] == "Vertex":
+            continue
+        if holds(other):
+            carriers.append((other["geometry"], other["geometry_type"]))
+        for beside in _joined_to(data, other):
+            if beside is not member and other["geometry_type"] == "Face":
+                carriers.append((other["geometry"], "Face"))
+            elif beside is not member:
+                carriers += [(ends, "Edge") for ends in _stretch_ends(beside, other, tolerance)]
+    alone = []
+    for _, cell, nodes in member_cells(result, getGroupName(member["ref_id"]), member):
+        middle = points[nodes].mean(axis=0)
+        on = any(
+            geometry_distance(middle, "Vertex", ends, "Edge") <= tolerance
+            for ends in _stretch_ends(member, conn, tolerance)
+        )
+        if on and not any(geometry_distance(middle, "Vertex", *carrier) <= tolerance for carrier in carriers):
+            alone.append(cell)
+    return alone
+
+
+def _stretch_ends(member: dict, conn: dict, tolerance: float) -> list[tuple]:
+    """The two ends of each stretch of a curve connection's line that a member lies along."""
+    a, b = np.array(conn["geometry"], dtype=float)
+    u = (b - a) / np.linalg.norm(b - a)
+    return [(a + start * u, a + end * u) for start, end in line_stretches_met(member, conn, tolerance)]
 
 
 def member_cells(result, group: str, member: dict) -> list[tuple[str, int, list[int]]]:

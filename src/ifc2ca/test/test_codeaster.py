@@ -522,6 +522,109 @@ def test_a_beam_along_part_of_a_line_support_is_held_where_it_lies(shells, analy
     assert [rows[i]["MFY"] for i in (7, 8, 9)] == pytest.approx([3 * p * l / 16, 0.0, 0.0], abs=1e-6 * p)
 
 
+def _bending(widths, length, load, s):
+    """The shear and the moment at s of a beam on two supports that carries the load per area over the widths of
+    panel [(start, end, width at the start, width at the end)], by statics."""
+
+    def carried(upto):
+        """The load up to a place and its moment about the beam's start, by Simpson's rule, exact for these."""
+        total = np.zeros(2)
+        for a, b, p, q in widths:
+            last = min(upto, b)
+            for at, weight in ((a, 1), ((a + last) / 2, 4), (last, 1)) if last > a else ():
+                width = p + (at - a) * (q - p) / (b - a)
+                total += load * width * np.array([1.0, at]) * weight * (last - a) / 6
+        return total
+
+    whole, before = carried(length), carried(s)
+    start = whole[0] - whole[1] / length
+    return start - before[0], start * s - (before[0] * s - before[1])
+
+
+@pytest.mark.parametrize("sides, hang", [("SENW", 0.0), ("SN", 0.0), ("SN", 0.5), ("S", 0.0), ("SE", 0.0)])
+def test_a_load_transfer_panel_loads_the_beams_it_bears_on(shells, analyse, sides, hang):
+    """The beams under a load-transfer panel carry the trapezia and triangles of a two-way deck, half of a deck that
+    spans one way, and the whole of a balcony with its torque; their shear and moment are those of statics at every node,
+    in the load cases and in their combination, and the panel adds no stiffness and no mesh. With two beams at a corner,
+    each part of the load goes to its nearest beam alone, and the moment that loses is known to the load check."""
+    x, y, loads = shells.DECK_X, shells.DECK_Y, (shells.DECK_LOAD, -shells.DECK_UPLIFT)
+    analysis = analyse(shells.deck(sides, hang), f"deck_{sides}_{hang:g}", 0.5)
+    assert_balanced(analysis, [(0.0, 0.0, -load * x * (y + 2 * hang)) for load in loads])
+    half = y / 2
+    along_x = {
+        "SENW": [(0, half, 0, half), (half, x - half, half, half), (x - half, x, half, 0)],
+        "SN": [(0, x, half + hang, half + hang)],
+        "S": [(0, x, y, y)],
+        "SE": [(0, x - y, y, y), (x - y, x, y, 0)],
+    }[sides]
+    widths = {"S": (x, along_x), "N": (x, along_x)}
+    widths["E"] = widths["W"] = (y, [(0, half, 0, half), (half, y, half, 0)] if sides == "SENW" else [(0, y, 0, y)])
+    engine = {"with_docker": True, "docker_image": IMAGE, "launcher": LAUNCHER}
+    analysis.project.run_code_aster(analysis.mesh, "LoadCombination", **engine)
+    combined = sum(factor * load for factor, load in zip(shells.DECK_FACTORS, loads))
+    for side in sides:
+        length, width = widths[side]
+        cases = [
+            *_internal_forces(analysis, f"Beam {side}"),
+            *_internal_forces(analysis, f"Beam {side}", "LoadCombination"),
+        ]
+        for rows, load in zip(cases, (*loads, combined), strict=True):
+            for row in rows:
+                shear, moment = _bending(width, length, load, row["s"])
+                size = abs(load) * x * y
+                assert row["VZ"] == pytest.approx(-shear, abs=1e-6 * size)
+                assert abs(row["MFY"]) == pytest.approx(abs(moment), abs=1e-6 * size)
+                torque = load * x * y**2 / 2 * (row["s"] / x - 0.5) if sides == "S" else 0.0
+                assert row["MT"] == pytest.approx(torque, abs=1e-6 * size)
+    for row in analysis.rows:
+        if row["result"] == "LoadConversion":
+            lost = np.array([row["difference_MX"], row["difference_MY"]])
+            # Of the load nearest to S and that nearest to E, the moments about x and about y.
+            load = loads[0] if row["case"] == "LC1" else loads[1]
+            expected = load * np.array([x * y**2 / 2 - y**3 / 3, y**3 / 6]) if sides == "SE" else np.zeros(2)
+            assert lost == pytest.approx(expected, abs=1e-6 * abs(load) * x * y * x)
+
+
+def test_a_load_transfer_panel_bends_the_wall_it_stands_out_from(shells, analyse):
+    """A canopy passes its load to the top of its wall with its moment, which bends the wall by M H^2 / 2EI, and its
+    weight as well; and a load by length on the connection at the wall's top, stated in the file, moves it by
+    w H^3 / 3EI."""
+    x, d, h, t = shells.CANOPY_X, shells.CANOPY_D, shells.CANOPY_H, shells.CANOPY_T
+    analysis = analyse(shells.canopy(), "canopy", 0.25)
+    weight = shells.CONCRETE["rho"] * 9.81 * x * (h * shells.BOX_T + d * t)
+    assert_balanced(analysis, [(0, 0, -shells.CANOPY_LOAD * x * d), (0, shells.CANOPY_PUSH * x, 0), (0, 0, -weight)])
+    stiffness = shells.CONCRETE["E"] * shells.BOX_T**3 / 12
+    moments = [shells.CANOPY_LOAD * d**2 / 2, shells.CONCRETE["rho"] * 9.81 * t * d**2 / 2]
+    assert analysis.largest(0, 1) == pytest.approx(moments[0] * h**2 / (2 * stiffness), rel=1e-4)
+    assert analysis.largest(1, 1) == pytest.approx(shells.CANOPY_PUSH * h**3 / (3 * stiffness), rel=2e-3)
+    assert analysis.largest(2, 1) == pytest.approx(moments[1] * h**2 / (2 * stiffness), rel=1e-4)
+
+
+def test_loads_on_a_panel_reach_its_line_support_and_its_beam(shells, analyse):
+    """A point load on a load-transfer panel, a third of the span from its line support, leaves two thirds there and a
+    third on the beam opposite, where it acts along them; a line load across the span leaves half on each."""
+    x, y, point, line = shells.SPAN_X, shells.SPAN_Y, shells.SPAN_POINT, shells.SPAN_LINE
+    analysis = analyse(shells.spanning_panel(), "spanning_panel", 0.5)
+    assert_balanced(analysis, [(0.0, 0.0, -point), (0.0, 0.0, -line * y)])
+    reactions = {}
+    for row in analysis.rows:
+        if row["result"] == "Reactions":
+            at = reactions.setdefault((row["case"], row["item"]), [0.0, 0.0])
+            at[0] += row["FZ"]
+            at[1] += row["FZ"] * row["x"]
+    expected = {
+        ("LC1", "Ground"): [2 * point / 3, 2 * point / 3 * x / 4],
+        ("LC1", "Left"): [point / 4, 0.0],
+        ("LC1", "Right"): [point / 12, point / 12 * x],
+        ("LC2", "Ground"): [line * y / 2, line * y / 2 * x / 2],
+        ("LC2", "Left"): [line * y / 4, 0.0],
+        ("LC2", "Right"): [line * y / 4, line * y / 4 * x],
+    }
+    assert reactions.keys() == expected.keys()
+    for key, values in expected.items():
+        assert reactions[key] == pytest.approx(values, abs=1e-6 * point), key
+
+
 def _internal_forces(analysis, item, target="LoadCase"):
     """The rows of the internal forces of a member, by case or combination."""
     rows = analysis.project.read_results(analysis.mesh, target, ["InternalForces"])

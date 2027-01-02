@@ -176,9 +176,9 @@ def member_material(member: ifcopenshell.entity_instance) -> dict:
 def check_member_data(units: Units, members: list[dict]):
     """The analysis needs, for every member, a material that states a YoungModulus; for a curve member, a
     profile whose section ifc2ca can write; for a surface member, a Thickness above zero. Members without them
-    raise Ifc2CAError before any file is written, naming them, their material or their profile, and so does a
-    LOAD_TRANSFER member, which passes its loads on without stiffness of its own, as ifc2ca does not pass them
-    on yet. A section value a profile's properties leave out and its shape gives is logged as a warning."""
+    raise Ifc2CAError before any file is written, naming them, their material or their profile, and so does a curve
+    member of the type LOAD_TRANSFER, which is one for surfaces (load_transfer). A section value a profile's properties
+    leave out and its shape gives is logged as a warning."""
     lines, materials, profiles = [], {}, {}
     for member in members:
         lines += _member_lines(units, member, materials, profiles)
@@ -203,8 +203,8 @@ def _member_lines(units: Units, member: dict, materials: dict, profiles: dict) -
     where = message_name(member["ref_id"], member.get("Name"))
     if member["ObjectType"] == "LOAD_TRANSFER":
         return [
-            f"{where}: it is a LOAD_TRANSFER member, which passes its loads on to the members it rests on "
-            "without stiffness of its own; ifc2ca does not pass such loads on yet"
+            f"{where}: it is a LOAD_TRANSFER curve member. Only a surface member passes its loads on to its edges, "
+            "without stiffness of its own"
         ]
     curve = member["geometry_type"] == "Edge"
     lines = _material_set_lines(where, member, curve, materials, profiles)

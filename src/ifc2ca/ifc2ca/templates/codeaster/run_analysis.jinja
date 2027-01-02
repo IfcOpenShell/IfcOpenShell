@@ -1,3 +1,4 @@
+{%- from "codeaster/function.jinja" import function with context -%}
 # STEP: RUN ANALYSIS
 {{ res_Bld }} = MECA_STATIQUE(
     MODELE = model,
@@ -8,9 +9,18 @@
         _F(
             CHARGE = connection
         ),
+        {%- if load %}
         _F(
             CHARGE = {{ load }}
         )
+        {%- if line_factors %},{% endif %}
+        {%- endif %}
+        {%- for case, factors in line_factors.items() %}
+        _F(
+            CHARGE = line_load_{{ case + 1 }},
+            FONC_MULT = {{ function(factors) }}
+        ),
+        {%- endfor %}
     ),
     SOLVEUR=_F(
         METHODE='MULT_FRONT'

@@ -57,9 +57,11 @@ def segment_segment_distance(a, b, c, d) -> float:
 
 
 def polygon_plane(polygon):
-    """A planar polygon's unit normal (Newell's method) and a point of it."""
+    """A planar polygon's unit normal (Newell's method) and a point of it. The products are taken from that point, as
+    from a far origin they would lose the normal to rounding."""
+    corners = np.asarray(polygon, dtype=float) - polygon[0]
     normal = np.zeros(3)
-    for p, q in zip(polygon, np.roll(polygon, -1, axis=0)):
+    for p, q in zip(corners, np.roll(corners, -1, axis=0)):
         normal += np.cross(p, q)
     return normal / np.linalg.norm(normal), polygon[0]
 

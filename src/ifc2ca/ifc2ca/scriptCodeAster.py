@@ -41,6 +41,7 @@ from .connectivity import (
     plan_ties,
     spring_stiffnesses,
 )
+from .load_transfer import loads_along
 
 logger = logging.getLogger(__name__)
 
@@ -442,10 +443,10 @@ class CommandFileConstructor:
 
     def create_comm(self, path, cases, check_connections: bool = True):
         """Write the command file. It reads no mesh, so that it runs on any mesh of the model: what depends on the
-        mesh, the length each node of a line with springs stands for, the rows left out at nodes that other rows
-        hold, and whether a point has two coordinates or three, the command file works out on the mesh Code_Aster
-        reads (runtime.py). cases: the cases it runs in turn, LC for the load cases and COMB for the load
-        combinations. check_connections: see prepare."""
+        mesh, the length each node of a line with springs stands for, what each takes of the loads along the line, the
+        rows left out at nodes that other rows hold, and whether a point has two coordinates or three, the command file
+        works out on the mesh Code_Aster reads (runtime.py). cases: the cases it runs in turn, LC for the load cases and
+        COMB for the load combinations. check_connections: see prepare."""
         on_mesh, ties = self._mesh_plans(self.prepare(check_connections))
         self._name_section_groups()
         rigid_links = self._rigid_links()
@@ -457,11 +458,13 @@ class CommandFileConstructor:
             f.write(self._define_materials(rigid_links))
             f.write(self._define_elements(rigid_links, bool(on_mesh["line_springs"])))
             f.write(self._define_connections(rigid_links, ties, on_mesh))
+            line_cases = self._line_load_cases(on_mesh["line_loads"])
+            if line_cases:
+                f.write(self._render("define_line_loads", cases=line_cases))
             for case in cases:
                 f.write(self._define_loads(case))
             for case in cases:
-                names = {"analysis_time": f"analysis_time_{case}", "load": f"load_{case}", "res_Bld": f"res_Bld_{case}"}
-                f.write(self._render("run_analysis", **names))
+                f.write(self._run_analysis(case, line_cases))
             for case in cases:
                 f.write(self._export_results(case))
             f.write(self._render("finish_process"))
@@ -472,9 +475,9 @@ class CommandFileConstructor:
 
     def _mesh_plans(self, tie_points):
         """The arguments of read_mesh.jinja, what the command file works out on the mesh it reads: the points where
-        relations are left out (tie_points, from prepare), the springs along lines, the rows of surface supports and
-        the tie rows left out at some nodes, with runtime.py's source where there is any of them. And the tie rows
-        written as they are (_ties)."""
+        relations are left out (tie_points, from prepare), the springs and the loads along lines, the rows of surface
+        supports and the tie rows left out at some nodes, with runtime.py's source where there is any of them. And the
+        tie rows written as they are (_ties)."""
         data = self.data
         plan_line_ties(data, line_stretches(data))
         line_springs = plan_springs(data)
@@ -485,11 +488,13 @@ class CommandFileConstructor:
         line_ties = [
             {"pairs": tie["pairs"], **self._equation(tie["side1"], tie["side2"])} for tie in ties if tie["sans"]
         ]
-        planned = tie_points or surface or line_ties or line_springs
+        line_loads = self._line_loads()
+        planned = tie_points or surface or line_ties or line_springs or line_loads
         on_mesh = {
             "runtime": self._runtime_source() if planned else None,
             "tie_points": tie_points,
             "line_springs": line_springs,
+            "line_loads": line_loads,
             "surface": surface,
             "line_ties": line_ties,
             "tolerance": tolerance,
@@ -574,10 +579,51 @@ class CommandFileConstructor:
             unifiedConnections=[conn for conn in self.data["connections"] if len(conn["unifiedGroupNames"]) > 1],
         )
 
+    def _line_loads(self):
+        """The loads along curve connections, as runtime.line_load_occurrences takes them (load_transfer.loads_along).
+        Code_Aster has no element along a connection to load, so its nodes take them."""
+        count = len(self.data["load_cases"])
+        lines = [(conn, loads_along(conn, count)) for conn in _of_kind(self.data["connections"], "Edge")]
+        return [{"line": conn["groupName"], **line} for conn, line in lines if line["loads"]]
+
+    @staticmethod
+    def _line_load_cases(lines):
+        """The load cases with loads along curve connections, by their place among the load cases, from 0."""
+        loads = [load["values"] for line in lines for load in line["loads"]]
+        return sorted({k for values in loads for k, value in enumerate(values) if any(value)})
+
+    def _run_analysis(self, case, line_cases):
+        """The block that solves a case's instants: the relations, the case's loads, and the loads along curve
+        connections of each load case, times its factor in each combination, or at its own instant alone."""
+        labels = self.data[CASES[case][0]]
+        if case == "LC":
+            factors = {k: [float(k == instant) for instant in range(len(labels))] for k in line_cases}
+        else:
+            factors = {k: [float(combination["factors"][k]) for combination in labels] for k in line_cases}
+        return self._render(
+            "run_analysis",
+            tuple=tuple,
+            analysis_time=f"analysis_time_{case}",
+            load=f"load_{case}" if self._has_loads() else None,
+            res_Bld=f"res_Bld_{case}",
+            time=self._instants(case),
+            line_factors=factors,
+        )
+
+    def _instants(self, case):
+        """The instants of a case, one for each of its load cases (LC) or load combinations (COMB)."""
+        return tuple(float(t) for t in range(1, len(self.data[CASES[case][0]]) + 1))
+
+    def _has_loads(self):
+        """Whether any item carries loads _define_loads writes."""
+        members, connections = self.data["members"], self.data["connections"]
+        kinds = (_loaded(connections, "Vertex"), _loaded(members, "Edge"), _loaded(members + connections, "Face"))
+        return any(kinds)
+
     def _define_loads(self, case):
         """The block of a case's instants and loads, one instant for each of its load cases (LC) or load
-        combinations (COMB): the loads at point connections, along curve members and connections, and over surface
-        members and connections."""
+        combinations (COMB): the loads at point connections, along curve members, and over surface members and
+        connections. Those along curve connections are written apart (_line_loads)."""
         members, connections = self.data["members"], self.data["connections"]
         count = len(self.data[CASES[case][0]])
         return self._render(
@@ -590,9 +636,10 @@ class CommandFileConstructor:
             end=float(count),
             steps=count - 1,
             getGroupName=self.getGroupName,
-            time=tuple(float(t) for t in range(1, count + 1)),
+            time=self._instants(case),
+            has_loads=self._has_loads(),
             vertexLoadElements=_loaded(connections, "Vertex"),
-            edgeLoadElements=_loaded(members + connections, "Edge"),
+            edgeLoadElements=_loaded(members, "Edge"),
             faceLoadElements=_loaded(members + connections, "Face"),
         )
 

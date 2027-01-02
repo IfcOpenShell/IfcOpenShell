@@ -1,0 +1,8 @@
+# STEP: DEFINE THE LOADS ALONG CURVE CONNECTIONS, OF EACH LOAD CASE
+{%- for case in cases %}
+line_load_{{ case + 1 }} = AFFE_CHAR_MECA(
+    MODELE = model,
+    FORCE_NODALE = tuple(_F(**force) for force in node_loads[{{ case }}]),
+)
+{%- endfor %}
+{{ "\n" }}

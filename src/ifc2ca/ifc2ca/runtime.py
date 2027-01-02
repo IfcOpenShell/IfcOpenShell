@@ -227,13 +227,7 @@ def _node_lengths(points, connectivity, cells_of, spring):
     """The nodes of a spring's line, and the length each stands for: half the length of each segment of the line
     that it ends, of those inside the spring's stretches where it has any (line_spring_occurrences)."""
     line_nodes, lengths = set(), {}
-    for cell in cells_of(spring["line"]):
-        nodes = [int(node) for node in connectivity[cell]]
-        if len(nodes) != 2:
-            raise ValueError(
-                f"The connection {spring['line']} is meshed with segments of {len(nodes)} nodes; the length "
-                "a node stands for is defined for segments of two nodes only"
-            )
+    for nodes in _segments(connectivity, cells_of, spring["line"]):
         line_nodes.update(nodes)
         if "stretches" in spring and not _in_stretches(points[nodes].mean(axis=0), spring["stretches"]):
             continue
@@ -241,6 +235,95 @@ def _node_lengths(points, connectivity, cells_of, spring):
         for node in nodes:
             lengths[node] = lengths.get(node, 0.0) + half
     return line_nodes, lengths
+
+
+def _segments(connectivity, cells_of, line):
+    """The two nodes of each segment of a curve connection's line, given by its group."""
+    segments = [[int(node) for node in connectivity[cell]] for cell in cells_of(line)]
+    for nodes in segments:
+        if len(nodes) != 2:
+            raise ValueError(
+                f"The connection {line} is meshed with segments of {len(nodes)} nodes; the length a node stands for is "
+                "defined for segments of two nodes only"
+            )
+    return segments
+
+
+def line_load_occurrences(points, connectivity, cells_of, nodes_of, lines):
+    """The FORCE_NODALE occurrences, as keyword dictionaries, of the loads along curve connections, a list for each
+    load case, and the CREA_GROUP_NO occurrences making the node groups they need.
+
+    Each segment of a line gives its two nodes the load on it by the lever rule, so that the nodes hold its force and
+    its moment. Each line is {"line": the group of its segments and of its nodes, "start", "along": its first point and
+    its direction, "loads": [{"values": the force and the moment for each load case, six components, "stretches":
+    [(start, end, and the values at the start, the middle and the end)], "points": [(place, value)]}]}: a load per
+    length that is the quadratic through the three values, times "values", along a stretch, and a load at a point, by
+    the distance along the line. The nodes of a line with the same loads share a group, LN_1, LN_2, ..., and the groups
+    of the lines with the same loads an occurrence. A case whose loads cancel at every node has an occurrence of none,
+    as AFFE_CHAR_MECA takes no empty list.
+
+    points: the coordinates of the mesh's nodes, numbered from 0; connectivity: the nodes of each cell, numbered from 0;
+    cells_of(name), nodes_of(name): the cells and the nodes of a group, in the order the mesh lists them."""
+    points = np.asarray(points, dtype=float)
+    taken, made = {}, 0
+    for line in lines:
+        segments = np.array(_segments(connectivity, cells_of, line["line"]))
+        for load in line["loads"]:
+            shares = np.bincount(segments.ravel(), segment_shares(points, segments, line, load).ravel())
+            for node in np.unique(segments).tolist():
+                # A node two lines meet at takes the loads of both: an occurrence would replace another's.
+                _, values = taken.setdefault(node, (line["line"], np.zeros(np.shape(load["values"]))))
+                values += shares[node] * np.asarray(load["values"], dtype=float)
+    largest = max((np.abs(values).max() for _, values in taken.values()), default=0.0) or 1.0
+    alike = {}
+    for node, (line, values) in taken.items():
+        _, by_line = alike.setdefault(np.round(values / largest, 12).tobytes(), (values, {}))
+        by_line.setdefault(line, []).append(node)
+    groups, occurrences = [], [[] for _ in (lines[0]["loads"][0]["values"] if lines else ())]
+    for values, by_line in alike.values():
+        if np.abs(values).max() <= 1e-12 * largest:
+            continue
+        names = []
+        for line, nodes in by_line.items():
+            made += 1
+            names.append(f"LN_{made}")
+            groups += group_of_nodes(nodes_of, names[-1], nodes, line)
+        for case, load in zip(occurrences, values):
+            components = {name: float(v) for name, v in zip(("FX", "FY", "FZ", "MX", "MY", "MZ"), load) if v}
+            if components:
+                case.append({"GROUP_NO": tuple(names), **components})
+    for case in occurrences:
+        if not case:
+            case.append({"GROUP_NO": (lines[0]["line"],), "FX": 0.0})
+    return occurrences, groups
+
+
+def segment_shares(points, segments, line, load):
+    """What each segment of a line gives its two nodes, a row for each, of a load along it (line_load_occurrences)
+    whose values are one."""
+    places = (points[segments] - np.asarray(line["start"], dtype=float)) @ np.asarray(line["along"], dtype=float)
+    low = places.argmin(axis=1)
+    lows, highs = places.min(axis=1), places.max(axis=1)
+    shares = np.zeros(places.shape)
+
+    def give(which, at, amounts):
+        far = (at - lows[which]) / (highs[which] - lows[which])
+        shares[which, low[which]] += amounts * (1.0 - far)
+        shares[which, 1 - low[which]] += amounts * far
+
+    for start, end, *values in load["stretches"]:
+        which = np.flatnonzero((lows < end) & (highs > start))
+        first, last = np.maximum(lows[which], start), np.minimum(highs[which], end)
+        # A quadratic times the lever's share is a cubic, which two Gauss points integrate exactly.
+        for sign in (-1.0, 1.0):
+            at = (first + last) / 2 + sign * (last - first) / (2 * np.sqrt(3.0))
+            t = (2 * at - start - end) / (end - start)
+            value = values[0] * t * (t - 1) / 2 + values[1] * (1 - t * t) + values[2] * t * (t + 1) / 2
+            give(which, at, value * (last - first) / 2)
+    for place, value in load["points"]:
+        which = np.maximum(lows - place, place - highs).argmin()
+        give(which, min(max(place, lows[which]), highs[which]), value)
+    return shares
 
 
 def _in_stretches(point, stretches):
