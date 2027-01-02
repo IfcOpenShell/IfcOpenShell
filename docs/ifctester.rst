@@ -25,7 +25,17 @@ You can execute IfcTester using a CLI.
     # Generate a HTML report instead
     python -m ifctester example.ids example.ifc -r Html -o report.html
 
-Alternatively, you can use Python:
+Alternatively, you can use Python to check that external walls have a declared
+load-bearing status. In this example, applicability selects ``IFCWALL`` entities with
+``Pset_WallCommon.IsExternal`` set to true. The requirement checks that
+``Pset_WallCommon.LoadBearing`` is provided as an IFC boolean; either true or
+false is acceptable. This is a data completeness check, not a structural design
+rule.
+
+Walls marked as internal are not applicable. Walls without an ``IsExternal``
+value are also not applicable; checking that every wall declares its external
+status would require a separate specification. Setting ``minOccurs=1`` means
+the example also fails if there are no applicable walls.
 
 .. code-block:: python
 
@@ -35,17 +45,26 @@ Alternatively, you can use Python:
     # Create new IDS
     specs = ids.Ids(title="My IDS")
 
-    # add specification to it
-    spec = ids.Specification(name="My first specification")
+    # Select external walls
+    spec = ids.Specification(name="External wall load-bearing status", minOccurs=1)
     spec.applicability.append(ids.Entity(name="IFCWALL"))
+    spec.applicability.append(
+        ids.Property(
+            baseName="IsExternal",
+            value="true",
+            propertySet="Pset_WallCommon",
+            dataType="IfcBoolean",
+        )
+    )
+
+    # Require the load-bearing status, regardless of whether it is true or false
     requirement = ids.Property(
-        baseName="IsExternal",
-        value="TRUE", 
-        propertySet="Pset_WallCommon", 
+        baseName="LoadBearing",
+        propertySet="Pset_WallCommon",
         dataType="IfcBoolean",
-        uri="https://identifier.buildingsmart.org/uri/.../prop/LoadBearing", 
-        instructions="Walls need to be load bearing.",
-        cardinality="required")
+        instructions="External walls must declare their load-bearing status.",
+        cardinality="required",
+    )
     spec.requirements.append(requirement)
     specs.specifications.append(spec)
 
