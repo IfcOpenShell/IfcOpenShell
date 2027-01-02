@@ -35,6 +35,7 @@ import ifcopenshell.util.element
 import ifcopenshell.util.representation
 import ifcopenshell.util.unit
 import mathutils
+import numpy as np
 from bpy.types import SpaceView3D
 from bpy_extras import view3d_utils
 from bpy_extras.view3d_utils import location_3d_to_region_2d
@@ -121,16 +122,22 @@ class ProfileDecorator:
     installed = None
 
     @classmethod
-    def install(cls, context, get_custom_bmesh=None, draw_faces=False, exit_edit_mode_callback=None):
+    def install(cls, context, get_custom_bmesh=None, draw_faces=False, exit_edit_mode_callback=None, objects=None):
         """Note that operators that change mesh in `exit_edit_mode_callback` can freeze blender.
         The workaround is to move their code to function and use it for callback.
 
-        Example: https://devtalk.blender.org/t/calling-operator-that-saves-bmesh-freezes-blender-forever/28595"""
+        Example: https://devtalk.blender.org/t/calling-operator-that-saves-bmesh-freezes-blender-forever/28595
+
+        :param objects: Objects to draw while they are in edit mode. Defaults to the active object only."""
         if cls.installed:
             cls.uninstall()
         handler = cls()
+        object_names = [o.name for o in objects] if objects else None
         cls.installed = SpaceView3D.draw_handler_add(
-            handler, (context, get_custom_bmesh, draw_faces, exit_edit_mode_callback), "WINDOW", "POST_VIEW"
+            handler,
+            (context, get_custom_bmesh, draw_faces, exit_edit_mode_callback, object_names),
+            "WINDOW",
+            "POST_VIEW",
         )
 
     @classmethod
@@ -154,13 +161,10 @@ class ProfileDecorator:
         faces_color = tool.Blender.transparent_color(self.addon_prefs.decorator_color_special)
         tool.Blender.draw_bmesh_face_tris(bm, vertices_coords, faces_color, self.draw_batch)
 
-    def __call__(self, context, get_custom_bmesh=None, draw_faces=False, exit_edit_mode_callback=None):
+    def __call__(
+        self, context, get_custom_bmesh=None, draw_faces=False, exit_edit_mode_callback=None, object_names=None
+    ):
         self.addon_prefs = tool.Blender.get_addon_preferences()
-        selected_elements_color = self.addon_prefs.decorator_color_selected
-        unselected_elements_color = self.addon_prefs.decorator_color_unselected
-        special_elements_color = self.addon_prefs.decorator_color_special
-        error_elements_color = self.addon_prefs.decorator_color_error
-        background_elements_color = self.addon_prefs.decorator_color_background
 
         obj = context.active_object
 
@@ -170,13 +174,36 @@ class ProfileDecorator:
                 exit_edit_mode_callback()
             return
 
-        if get_custom_bmesh:
-            bm = get_custom_bmesh()
-        else:
-            bm = bmesh.from_edit_mesh(obj.data)
-
         gpu.state.point_size_set(6)
         gpu.state.blend_set("ALPHA")
+
+        # POLYLINE_UNIFORM_COLOR is good for smoothed lines since `bgl.enable(GL_LINE_SMOOTH)` is deprecated
+        self.line_shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+        self.line_shader.bind()
+        # POLYLINE_UNIFORM_COLOR specific uniforms
+        self.line_shader.uniform_float("viewportSize", (context.region.width, context.region.height))
+        self.line_shader.uniform_float("lineWidth", 2.0)
+
+        # general shader
+        self.shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        self.shader.bind()
+
+        if get_custom_bmesh:
+            self.draw_object(obj, get_custom_bmesh(), draw_faces)
+            return
+
+        objs = [obj]
+        if object_names:
+            objs = [o for name in object_names if (o := bpy.data.objects.get(name)) and o.mode == "EDIT"]
+        for obj in objs:
+            self.draw_object(obj, bmesh.from_edit_mesh(obj.data), draw_faces)
+
+    def draw_object(self, obj: bpy.types.Object, bm: bmesh.types.BMesh, draw_faces: bool) -> None:
+        selected_elements_color = self.addon_prefs.decorator_color_selected
+        unselected_elements_color = self.addon_prefs.decorator_color_unselected
+        special_elements_color = self.addon_prefs.decorator_color_special
+        error_elements_color = self.addon_prefs.decorator_color_error
+        background_elements_color = self.addon_prefs.decorator_color_background
 
         ### Actually drawing
         all_vertices = []
@@ -194,11 +221,15 @@ class ProfileDecorator:
 
         arc_groups = []
         circle_groups = []
+        handle_groups = set()
         for i, group in enumerate(obj.vertex_groups):
             if "IFCARCINDEX" in group.name:
                 arc_groups.append(i)
             elif "IFCCIRCLE" in group.name:
                 circle_groups.append(i)
+            elif tool.Model.EXTRUSION_HANDLE_GROUP in group.name:
+                handle_groups.add(i)
+        handles: list[bmesh.types.BMVert] = []
 
         arcs = {}
         circles = {}
@@ -214,6 +245,12 @@ class ProfileDecorator:
             all_vertices.append(co)
             if vertex.hide:
                 continue
+
+            if handle_groups and deform_layer:
+                if handle_groups.intersection(tool.Blender.bmesh_get_vertex_groups(vertex, deform_layer)):
+                    handles.append(vertex)
+                    (selected_vertices if vertex.select else special_vertices).append(co)
+                    continue
 
             is_arc, is_circle = False, False
             # deform_layer is None if there are no verts assigned to vertex groups
@@ -241,12 +278,15 @@ class ProfileDecorator:
                 else:
                     unselected_vertices.append(co)
 
+        handle_set = set(handles)
         for edge in bm.edges:
             edge_indices = [v.index for v in edge.verts]
             if edge.hide:
                 continue
             if edge.select:
                 selected_edges.append(edge_indices)
+            elif edge.verts[0] in handle_set and edge.verts[1] in handle_set:
+                continue  # A revolve's axis edge, drawn with the revolve
             else:
                 i1, i2 = edge.verts[0].index, edge.verts[1].index
                 # making sure that both vertices are in the same group
@@ -259,18 +299,6 @@ class ProfileDecorator:
                 else:
                     unselected_edges.append(edge_indices)
 
-        ### Actually drawing
-        # POLYLINE_UNIFORM_COLOR is good for smoothed lines since `bgl.enable(GL_LINE_SMOOTH)` is deprecated
-        self.line_shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-        self.line_shader.bind()
-        # POLYLINE_UNIFORM_COLOR specific uniforms
-        self.line_shader.uniform_float("viewportSize", (context.region.width, context.region.height))
-        self.line_shader.uniform_float("lineWidth", 2.0)
-
-        # general shader
-        self.shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-        self.shader.bind()
-
         # Draw faces
         if draw_faces:
             self.draw_faces(bm, all_vertices)
@@ -280,6 +308,10 @@ class ProfileDecorator:
         self.draw_batch("LINES", all_vertices, special_elements_color, roof_angle_edges)
         self.draw_batch("LINES", all_vertices, unselected_elements_color, unselected_edges)
         self.draw_batch("LINES", all_vertices, selected_elements_color, selected_edges)
+
+        if handles:
+            self.draw_extrusion(obj, bm, set(handles), special_elements_color, background_elements_color)
+            self.draw_revolve(obj, bm, set(handles), special_elements_color, background_elements_color)
 
         self.draw_batch("POINTS", unselected_vertices, tool.Blender.transparent_color(unselected_elements_color, 0.5))
         self.draw_batch("POINTS", error_vertices, error_elements_color)
@@ -333,6 +365,154 @@ class ProfileDecorator:
         self.draw_batch("POINTS", circle_centroids, background_elements_color)
         for verts, edges in circle_segments:
             self.draw_batch("LINES", verts, special_elements_color, edges)
+
+    def draw_extrusion(
+        self,
+        obj: bpy.types.Object,
+        bm: bmesh.types.BMesh,
+        handles: set[bmesh.types.BMVert],
+        line_color,
+        ghost_color,
+    ) -> None:
+        """Draw a line from the profile's centre to its extrusion handle, and the extrusion's far end as it will
+        be saved."""
+        mesh = obj.data
+        if "bbim_extrusion_vector" not in mesh:
+            return
+        handle = next(iter(handles))
+        all_co = np.array([v.co for v in bm.verts], dtype=float)
+        is_profile = np.array([v not in handles for v in bm.verts])
+        profile_co = all_co[is_profile]
+        if not len(profile_co):
+            return
+        is_locked = tool.Geometry.get_geometry_props().is_extrusion_direction_locked
+        _, _, extrusion = tool.Model.plan_profile_edit(mesh, profile_co, handle.co, is_locked)
+        end = extrusion if extrusion is not None else np.array(mesh["bbim_extrusion_vector"], dtype=float)
+
+        matrix = obj.matrix_world
+        centre = profile_co.mean(axis=0)
+        self.draw_batch("LINES", [tuple(matrix @ Vector(centre)), tuple(matrix @ handle.co)], line_color, [(0, 1)])
+        ghost = [tuple(matrix @ Vector(co + end)) for co in all_co]
+        edges = [(e.verts[0].index, e.verts[1].index) for e in bm.edges if not e.hide]
+        self.draw_batch("LINES", ghost, ghost_color, edges)
+
+    def draw_revolve(
+        self,
+        obj: bpy.types.Object,
+        bm: bmesh.types.BMesh,
+        handles: set[bmesh.types.BMVert],
+        line_color,
+        ghost_color,
+    ) -> None:
+        """Draw a revolved profile's axis, the arc its handles span, and the profile where the revolution ends,
+        and where it starts if the start handle moved, as they will be saved."""
+        mesh = obj.data
+        if "bbim_revolve_axis" not in mesh:
+            return
+        names = {g.index: g.name for g in obj.vertex_groups}
+        deform_layer = bm.verts.layers.deform.active
+        end_handle = start_handle = None
+        axis_verts: list[bmesh.types.BMVert] = []
+        for v in sorted(handles, key=lambda v: v.index):
+            groups = set()
+            if deform_layer:
+                groups = {names.get(g) for g in tool.Blender.bmesh_get_vertex_groups(v, deform_layer)}
+            if tool.Model.REVOLVE_START_GROUP in groups:
+                start_handle = v
+            elif tool.Model.REVOLVE_AXIS_GROUP in groups:
+                axis_verts.append(v)
+            elif end_handle is None:
+                end_handle = v
+        if end_handle is None:
+            return
+        all_co = np.array([v.co for v in bm.verts], dtype=float)
+        is_profile = np.array([v not in handles for v in bm.verts])
+        profile_co = all_co[is_profile]
+        if not len(profile_co):
+            return
+        offset, state, _ = tool.Model.plan_profile_edit(mesh, profile_co, None, False)
+        profile_move = None
+        if state == "MOVED":
+            # Moved within its plane, the profile leaves the axis where it is
+            profile_move, offset = offset, np.array([0.0, 0.0, offset[2]])
+        moved_axis = None
+        motion = None
+        if len(axis_verts) == 2:
+            motion = tool.Model.get_revolve_axis_motion(mesh, axis_verts[0].co, axis_verts[1].co)
+        if len(axis_verts) == 2 and not tool.Model.is_turning_motion(motion):
+            live = tool.Model.get_live_revolve_axis(mesh, axis_verts[0].co, axis_verts[1].co, offset)
+            stored = np.array(mesh["bbim_revolve_axis"], dtype=float)
+            if live and not tool.Model.is_same_line(live, (stored[:3] + offset, stored[3:])):
+                moved_axis = live
+            if live and "bbim_revolve_axis_ends" in mesh:
+                ends = np.array(mesh["bbim_revolve_axis_ends"], dtype=float).reshape(2, 3)
+                if profile_move is not None and np.allclose(
+                    np.array([axis_verts[0].co, axis_verts[1].co]) - ends, profile_move, atol=1e-6
+                ):
+                    # The axis moved with the profile, so the whole item moves and nothing turns
+                    profile_move, offset, moved_axis = None, profile_move, None
+        end_angle = turn = None
+        if not tool.Model.is_carried_by(mesh["bbim_revolve_handle"], end_handle.co, motion):
+            end_angle = tool.Model.get_revolve_angle(mesh, profile_co, end_handle.co, offset, profile_move, moved_axis)
+        if end_angle is None:
+            end_angle = mesh["bbim_revolve_angle"]
+        start_carried = start_handle is None or tool.Model.is_carried_by(
+            mesh["bbim_revolve_start"], start_handle.co, motion
+        )
+        if not start_carried:
+            turn = tool.Model.get_revolve_turn(mesh, start_handle.co, offset, profile_move, moved_axis)
+        turn = turn or 0.0
+        sweep = (end_angle - turn) % math.tau or math.tau
+        axis = np.array(mesh["bbim_revolve_axis"], dtype=float)
+        point, direction = moved_axis if moved_axis is not None else (axis[:3] + offset, axis[3:])
+
+        matrix = obj.matrix_world
+        if motion is not None:
+            # Drawn where the axis edge takes the whole revolve
+            matrix = matrix @ Matrix(motion.tolist())
+        if len(axis_verts) != 2:  # Otherwise the axis is an edge of the mesh, drawn with the profile
+            along = (profile_co - point) @ direction
+            margin = max(float(along.max() - along.min()) * 0.25, 0.1)
+            ends = [point + direction * (along.min() - margin), point + direction * (along.max() + margin)]
+            self.draw_batch("LINES", [tuple(matrix @ Vector(co)) for co in ends], line_color, [(0, 1)])
+
+        # The arc runs at the end handle's radius and height, from the start to the end
+        centre = profile_co.mean(axis=0)
+        h = np.array(end_handle.co, dtype=float) - point
+        c = centre - point
+        out = c - (c @ direction) * direction
+        radius = np.linalg.norm(h - (h @ direction) * direction)
+        if np.linalg.norm(out) > 1e-9:
+            base = point + (h @ direction) * direction + out / np.linalg.norm(out) * radius
+        else:
+            base = centre
+        steps = max(2, int(math.degrees(sweep) / 7.5) + 1)
+        arc = [
+            tool.Model.rotate_about_axis(base, point, direction, turn + sweep * i / (steps - 1)) for i in range(steps)
+        ]
+        arc_edges = [(i, i + 1) for i in range(steps - 1)]
+        # In the active object colour, to tell it from the profile's own arcs
+        arc_color = (*bpy.context.preferences.themes[0].view_3d.object_active, 1)
+        self.draw_batch("LINES", [tuple(matrix @ Vector(co)) for co in arc], arc_color, arc_edges)
+        axis_edges = []
+        if len(axis_verts) == 2:
+            axis_edges = [e for e in axis_verts[0].link_edges if e.other_vert(axis_verts[0]) == axis_verts[1]]
+        if axis_edges and not any(e.select or e.hide for e in axis_edges):
+            # The axis edge too, unless it is selected, when it is drawn as selected with the profile
+            axis_line = [tuple(obj.matrix_world @ v.co) for v in axis_verts]
+            self.draw_batch("LINES", axis_line, arc_color, [(0, 1)])
+
+        edges = [
+            (e.verts[0].index, e.verts[1].index)
+            for e in bm.edges
+            if not e.hide and e.verts[0] not in handles and e.verts[1] not in handles
+        ]
+        ghost_angles = [end_angle]
+        if turn or motion is not None:
+            ghost_angles.append(turn)  # The profile's own new place
+        for ghost_angle in ghost_angles:
+            ghost = tool.Model.rotate_about_axis(all_co, point, direction, ghost_angle)
+            self.draw_batch("LINES", [tuple(matrix @ Vector(co)) for co in ghost], ghost_color, edges)
 
     def create_matrix(self, p, x, y, z):
         return Matrix([x, y, z, p]).to_4x4().transposed()
