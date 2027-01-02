@@ -186,7 +186,7 @@ class Specification:
         name="Unnamed",
         minOccurs=0,
         maxOccurs="unbounded",
-        ifcVersion=["IFC2X3", "IFC4", "IFC4X3_ADD2"],
+        ifcVersion=None,
         identifier=None,
         description=None,
         instructions=None,
@@ -196,7 +196,7 @@ class Specification:
         self.requirements: list[Facet] = []
         self.minOccurs: Union[int, str] = minOccurs
         self.maxOccurs: Union[int, str] = maxOccurs
-        self.ifcVersion = ifcVersion
+        self.ifcVersion = ["IFC2X3", "IFC4", "IFC4X3_ADD2"] if ifcVersion is None else ifcVersion
         self.identifier = identifier
         self.description = description
         self.instructions = instructions
