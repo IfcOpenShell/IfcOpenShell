@@ -61,7 +61,9 @@ if(WASM_BUILD)
     # No Boost link libraries for wasm, but the headers are still needed.
     target_link_libraries(IfcParse plugin Boost::headers)
 else()
-    target_link_libraries(IfcParse plugin ${Boost_LIBRARIES})
+    # The parse of a large file runs on several threads.
+    find_package(Threads REQUIRED)
+    target_link_libraries(IfcParse plugin ${Boost_LIBRARIES} Threads::Threads)
 endif()
 
 if(WITH_ROCKSDB)

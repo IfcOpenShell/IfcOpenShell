@@ -44,6 +44,14 @@
 #include <type_traits>
 #include <unordered_map>
 #include <functional>
+#include <exception>
+#include <memory>
+
+// Threads where the platform has them: not in a WebAssembly build without pthreads.
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+#define IFOPSH_PARALLEL_PARSE
+#include <thread>
+#endif
 
 // Apple clang's libc++ has no floating-point std::from_chars overload (it's
 // =deleted), so on macOS doubles are parsed via strtod_l with a cached "C"
@@ -2559,6 +2567,24 @@ ifcopenshell::instance_streamer<Reader>::instance_streamer(Reader* stream, ifcop
 }
 
 template <typename Reader>
+ifcopenshell::instance_streamer<Reader>::instance_streamer(Reader* stream, const ifcopenshell::schema_definition* schema, ifcopenshell::file* f, ifcopenshell::logger& log)
+    : stream_(stream)
+    , owner_(f)
+    , schema_(schema)
+    , storage_(nullptr, log)
+    , logger_(log)
+    , progress_(0)
+    , yield_header_instances_(false)
+{
+    lexer_ = std::make_unique<spf_lexer<Reader>>(stream_, logger_.get());
+    good_ = file_open_status::SUCCESS;
+    storage_.file = owner_;
+    storage_.schema = schema_;
+    storage_.references_to_resolve = &references_to_resolve_;
+    materialize_bypass_types();
+}
+
+template <typename Reader>
 void ifcopenshell::instance_streamer<Reader>::bypass_types(const std::set<std::string>& type_names) {
     for (auto& name : type_names) {
         try {
@@ -2980,6 +3006,113 @@ bool ifcopenshell::impl::in_memory_file_storage::index_lazily(const std::string&
     return true;
 }
 
+namespace {
+
+// Calls f(i) for each i in [0, n), on up to one thread for each core when
+// there are at least min_each items for each thread. The first exception
+// that a thread throws is thrown again after all have ended.
+template <typename F>
+void parallel_for(size_t n, size_t min_each, F f) {
+#ifdef IFOPSH_PARALLEL_PARSE
+    const size_t threads = (std::min)({(size_t)(std::max)(1u, std::thread::hardware_concurrency()), (size_t)16, n / (std::max)(min_each, (size_t)1)});
+    if (threads > 1) {
+        std::vector<std::thread> pool;
+        std::vector<std::exception_ptr> errors(threads);
+        pool.reserve(threads);
+        for (size_t t = 0; t < threads; ++t) {
+            pool.emplace_back([&, t]() {
+                try {
+                    for (size_t i = n * t / threads; i < n * (t + 1) / threads; ++i) {
+                        f(i);
+                    }
+                } catch (...) {
+                    errors[t] = std::current_exception();
+                }
+            });
+        }
+        for (auto& thread : pool) {
+            thread.join();
+        }
+        for (auto& error : errors) {
+            if (error) {
+                std::rethrow_exception(error);
+            }
+        }
+        return;
+    }
+#endif
+    for (size_t i = 0; i < n; ++i) {
+        f(i);
+    }
+}
+
+#ifdef IFOPSH_PARALLEL_PARSE
+
+// Below this size a file is parsed on one thread: the threads cost more
+// than they save.
+constexpr size_t parallel_parse_min_part_bytes = size_t(2) << 20;
+
+bool is_spf_space(char c) {
+    return c == ' ' || c == '\n' || c == '\r' || c == '\t';
+}
+
+// The ends of the parts of [data, data + length) to parse in parallel:
+// each part, except the last, ends just after the ';' of an instance, at a
+// line break that is followed by the next instance name ("#123="). A valid
+// string has no line break, so only a comment can make such a split
+// wrong, and then the parse of the part does not end at its end.
+std::vector<size_t> data_section_parts(const char* data, size_t length) {
+    std::vector<size_t> ends;
+    const size_t threads = (std::min)((size_t)(std::max)(1u, std::thread::hardware_concurrency()), (size_t)16);
+    const size_t count = (std::min)(threads, length / parallel_parse_min_part_bytes);
+    if (count < 2) {
+        return ends;
+    }
+    for (size_t k = 1; k < count; ++k) {
+        size_t i = (std::max)(length * k / count, ends.empty() ? (size_t)0 : ends.back());
+        for (; i < length; ++i) {
+            if (data[i] != ';') {
+                continue;
+            }
+            size_t j = i + 1;
+            bool line_break = false;
+            while (j < length && is_spf_space(data[j])) {
+                line_break = line_break || data[j] == '\n';
+                ++j;
+            }
+            if (!line_break || j >= length || data[j] != '#') {
+                continue;
+            }
+            size_t d = j + 1;
+            while (d < length && data[d] >= '0' && data[d] <= '9') {
+                ++d;
+            }
+            if (d == j + 1) {
+                continue;
+            }
+            while (d < length && is_spf_space(data[d])) {
+                ++d;
+            }
+            if (d < length && data[d] == '=') {
+                break;
+            }
+        }
+        if (i >= length) {
+            break;
+        }
+        ends.push_back(i + 1);
+    }
+    if (ends.empty()) {
+        return ends;
+    }
+    ends.push_back(length);
+    return ends;
+}
+
+#endif
+
+} // namespace
+
 template <typename Reader>
 void ifcopenshell::impl::in_memory_file_storage::read_from_stream(Reader* s, const ifcopenshell::schema_definition*& schema, unsigned int& max_id, const std::set<std::string>& typed_to_bypass) {
     schema = nullptr;
@@ -3033,15 +3166,8 @@ void ifcopenshell::impl::in_memory_file_storage::read_from_stream(Reader* s, con
     std::vector<unsigned> bypassed;
     unresolved_references mixed_references;
 
-    while (streamer) {
-        auto inst = streamer.read_instance();
-
-        if (!inst) {
-            break;
-        }
-
-        auto current_id = std::get<0>(*inst);
-        express::base instance(std::get<2>(*inst));
+    const auto add_instance = [&](size_t current_id, const shared_pointer_type& data) {
+        express::base instance(data);
 
         if (instance.declaration().is(*ifcroot_type_)) {
             try {
@@ -3069,8 +3195,87 @@ void ifcopenshell::impl::in_memory_file_storage::read_from_stream(Reader* s, con
             logger_.get().message(ifcopenshell::logger::LOG_WARNING, ss.str());
         }
 
-        byid_.insert({(uint32_t)current_id, std::get<2>(*inst)});
+        byid_.insert({(uint32_t)current_id, data});
         max_id = (std::max)(max_id, (unsigned int)current_id);
+    };
+
+    // The DATA section in parts, each read by its own streamer on its own
+    // thread, then added in file order. If a part does not end where it
+    // must, or has an error, the file is read again on one thread.
+    using part_streamer = instance_streamer<Reader>;
+    struct part {
+        std::unique_ptr<Reader> stream;
+        std::unique_ptr<ifcopenshell::logger> log;
+        std::unique_ptr<part_streamer> streamer;
+        std::vector<std::pair<size_t, shared_pointer_type>> instances;
+        size_t end = 0;
+        bool last = false;
+        bool ok = false;
+    };
+    std::vector<part> parts;
+
+#ifdef IFOPSH_PARALLEL_PARSE
+    if constexpr (std::is_same_v<Reader, file_reader<full_buffer_impl>>
+#ifdef USE_MMAP
+        || std::is_same_v<Reader, file_reader<mmap_impl>>
+#endif
+    ) {
+        const auto span = s->span();
+        const size_t begin = s->tell();
+        const auto ends = span.first ? data_section_parts(span.first, span.second) : std::vector<size_t>{};
+        size_t start = begin;
+        for (size_t k = 0; k < ends.size(); ++k) {
+            part p;
+            p.stream = std::make_unique<Reader>(s->clone());
+            p.stream->seek(start);
+            p.log = std::make_unique<ifcopenshell::logger>();
+            p.streamer = std::make_unique<part_streamer>(p.stream.get(), schema, file, *p.log);
+            p.streamer->bypass_types(typed_to_bypass);
+            p.streamer->resolve_references_in_place(true);
+            p.end = begin + ends[k];
+            p.last = k + 1 == ends.size();
+            start = p.end;
+            parts.push_back(std::move(p));
+        }
+        parallel_for(parts.size(), 1, [&](size_t k) {
+            auto& p = parts[k];
+            try {
+                while (*p.streamer && (p.last || p.stream->tell() < p.end)) {
+                    auto inst = p.streamer->read_instance();
+                    if (!inst) {
+                        break;
+                    }
+                    p.instances.emplace_back(std::get<0>(*inst), std::get<2>(*inst));
+                }
+                bool at_end = p.last;
+                if (!at_end && p.stream->tell() >= p.end) {
+                    at_end = true;
+                    for (size_t i = p.end; i < p.stream->tell(); ++i) {
+                        at_end = at_end && is_spf_space(span.first[i - begin]);
+                    }
+                }
+                p.ok = at_end && p.streamer->status() == file_open_status::SUCCESS && p.log->max_severity() < ifcopenshell::logger::LOG_ERROR;
+            } catch (...) {
+                p.ok = false;
+            }
+        });
+        if (!std::all_of(parts.begin(), parts.end(), [](const part& p) { return p.ok; })) {
+            if (!parts.empty()) {
+                logger_.get().message(ifcopenshell::logger::LOG_NOTICE, "The parallel parse did not split the file correctly, so it is parsed on one thread");
+            }
+            parts.clear();
+        }
+    }
+#endif
+
+    if (parts.empty()) {
+        while (streamer) {
+            auto inst = streamer.read_instance();
+            if (!inst) {
+                break;
+            }
+            add_instance(std::get<0>(*inst), std::get<2>(*inst));
+        }
     }
 
     good_ = streamer.status();
@@ -3078,6 +3283,23 @@ void ifcopenshell::impl::in_memory_file_storage::read_from_stream(Reader* s, con
     read_simple_type_instances = streamer.steal_instances();
     bypassed = streamer.bypassed_instances();
     mixed_references = std::move(streamer.references());
+
+    for (auto& p : parts) {
+        for (const auto& [id, data] : p.instances) {
+            add_instance(id, data);
+        }
+        byref_excl_.append(std::move(p.streamer->inverses()));
+        auto inline_values = p.streamer->steal_instances();
+        read_simple_type_instances.insert(read_simple_type_instances.end(), inline_values.begin(), inline_values.end());
+        const auto& part_bypassed = p.streamer->bypassed_instances();
+        bypassed.insert(bypassed.end(), part_bypassed.begin(), part_bypassed.end());
+        auto& part_references = p.streamer->references();
+        mixed_references.insert(mixed_references.end(), part_references.begin(), part_references.end());
+        logger_.get().append(*p.log);
+    }
+    if (!parts.empty()) {
+        std::sort(bypassed.begin(), bypassed.end());
+    }
     byref_excl_.sort();
     sort_type_lists();
 
@@ -3089,8 +3311,17 @@ void ifcopenshell::impl::in_memory_file_storage::read_from_stream(Reader* s, con
 
     // The names left in the attribute slots, then those of the simple type
     // instances read inline (a select such as IfcPropertySetDefinitionSet).
-    for (auto it = byid_.begin(); it != byid_.end(); ++it) {
-        resolve_instance_references(it->second, bypassed);
+    // Each instance resolves its own slots against byid_, which no thread
+    // changes, so the instances resolve in parallel.
+    {
+        std::vector<const shared_pointer_type*> instances;
+        instances.reserve(byid_.size());
+        for (auto it = byid_.begin(); it != byid_.end(); ++it) {
+            instances.push_back(&it->second);
+        }
+        parallel_for(instances.size(), 50000, [&](size_t i) {
+            resolve_instance_references(*instances[i], bypassed);
+        });
     }
     for (const auto& data : read_simple_type_instances) {
         resolve_instance_references(data, bypassed);

@@ -1976,3 +1976,77 @@ TEST_CASE("RocksDB storage helpers expose pending native merges and range deleti
     CHECK(value == "keep");
 }
 #endif
+
+namespace {
+// Writes an IFC4 file of about 12 MB. Each polyline refers to points far
+// before and far after it, so the references cross the parts of a parallel
+// parse in both directions. With tricky_strings, some strings contain the
+// text at which the parse splits the file.
+std::filesystem::path write_large_spf(const std::string& name, bool tricky_strings) {
+    const auto path = std::filesystem::temp_directory_path() / name;
+    std::ofstream out(path, std::ios::binary);
+    out << "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(),(),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
+    const int count = 300000;
+    for (int i = 1; i <= count; ++i) {
+        if (i % 2) {
+            out << "#" << i << "=IFCCARTESIANPOINT((" << i << ".,0.,0.));\n";
+        } else if (tricky_strings && i % 50 == 0) {
+            out << "#" << i << "=IFCPROPERTYSINGLEVALUE('a;\n#" << (i + 1) << "=IFCWALL($);',$,IFCLABEL('b;\r\n#9='),$);\n";
+        } else {
+            const int before = (i * 7919 % count) | 1;
+            const int after = (count - i) | 1;
+            out << "#" << i << "=IFCPOLYLINE((#" << before << ",#" << after << "));\n";
+        }
+    }
+    out << "ENDSEC;\nEND-ISO-10303-21;\n";
+    return path;
+}
+
+// The paged reader parses on one thread, so it is the reference.
+void check_same_as_paged_read(const std::filesystem::path& path, ifcopenshell::file& parsed) {
+    ifcopenshell::file paged(ifcopenshell::uninitialized_tag{});
+    paged.paged_reading(true);
+    REQUIRE(paged.initialize(path.string()));
+    size_t count = 0;
+    for (auto it = paged.begin(); it != paged.end(); ++it) {
+        const express::base expected = it->second;
+        const express::base actual = parsed.instance_by_id((int)expected.id());
+        REQUIRE(actual);
+        std::ostringstream sa, se;
+        actual.to_string(sa);
+        expected.to_string(se);
+        REQUIRE(sa.str() == se.str());
+        REQUIRE(parsed.instances_by_reference((int)expected.id()).size() == paged.instances_by_reference((int)expected.id()).size());
+        ++count;
+    }
+    CHECK(count == 300000);
+    CHECK(parsed.get_max_id() == paged.get_max_id());
+}
+} // namespace
+
+TEST_CASE("A large file parsed in parts gives the same instances as one sequential read", "[ifcparse][parallel]") {
+    const auto path = write_large_spf("ifcopenshell_parallel_parse_test.ifc", false);
+    std::ostringstream messages;
+    ifcopenshell::logger log;
+    log.set_output(nullptr, &messages);
+    {
+        ifcopenshell::file parsed(path.string(), ifcopenshell::FT_AUTODETECT, false, log);
+        REQUIRE(parsed.good());
+        check_same_as_paged_read(path, parsed);
+    }
+    // The parts all end at an instance, so there is no second parse.
+    CHECK_THAT(messages.str(), !Catch::Matchers::ContainsSubstring("parsed on one thread"));
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("A large file whose strings contain the split text gives the same instances as one sequential read", "[ifcparse][parallel]") {
+    const auto path = write_large_spf("ifcopenshell_parallel_parse_strings_test.ifc", true);
+    {
+        ifcopenshell::file parsed(path.string());
+        REQUIRE(parsed.good());
+        check_same_as_paged_read(path, parsed);
+    }
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
