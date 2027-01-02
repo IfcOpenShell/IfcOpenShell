@@ -24,12 +24,19 @@ using namespace ifcopenshell::geom;
 taxonomy::ptr mapping::map_impl(const IfcSchema::IfcCurveBoundedPlane& inst) {
 	taxonomy::plane::ptr pl = taxonomy::cast<taxonomy::plane>(map(inst.BasisSurface()));
 	auto f = taxonomy::make<taxonomy::face>();
-	f->children.push_back(taxonomy::cast<taxonomy::loop>(map(inst.OuterBoundary())));
+
+	// Some curve mappings (e.g. IfcPolyline) mark every loop as external, so set
+	// the flag on each boundary. Copy the loops, as mapped curves can be shared.
+	auto outer = taxonomy::loop::ptr(taxonomy::cast<taxonomy::loop>(map(inst.OuterBoundary()))->clone_());
+	outer->external = true;
+	f->children.push_back(outer);
 
 	std::vector<IfcSchema::IfcCurve> boundaries = inst.InnerBoundaries();
 
 	for (auto& b : boundaries) {
-		f->children.push_back(taxonomy::cast<taxonomy::loop>(map(b)));
+		auto inner = taxonomy::loop::ptr(taxonomy::cast<taxonomy::loop>(map(b))->clone_());
+		inner->external = false;
+		f->children.push_back(inner);
 	}
 	f->matrix = pl->matrix;
 
