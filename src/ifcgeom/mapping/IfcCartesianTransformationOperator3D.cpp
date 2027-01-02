@@ -43,6 +43,11 @@ taxonomy::ptr mapping::map_impl(const IfcSchema::IfcCartesianTransformationOpera
 		taxonomy::direction3::ptr ax3 = taxonomy::cast<taxonomy::direction3>(map(inst.Axis3()));
 		axis3 << *ax3->components_, 0.0;
 	}
+	if (!inst.Axis1() && axis3(1) == 0. && axis3(2) == 0.) {
+		// The default Axis1 (1,0,0) is parallel to an Axis3 along X. IfcFirstProjAxis uses (0,1,0)
+		// for Axis3 (1,0,0). It is indeterminate for (-1,0,0): use (0,-1,0), the same frame turned about Z.
+		axis1 << 0., axis3(0) < 0. ? -1. : 1., 0., 0.;
+	}
 
 	auto m4 = taxonomy::make<taxonomy::matrix4>(origin.head<3>(), axis3.head<3>(), axis1.head<3>());
 	if (m4->ccomponents().col(1).dot(axis2) < 0.) {
