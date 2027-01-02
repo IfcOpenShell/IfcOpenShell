@@ -312,7 +312,7 @@ class Parametric(bonsai.core.tool.Parametric):
         return pending
 
     @classmethod
-    def run_bim_op(cls, bl_idname: str) -> None:
+    def run_bim_op(cls, bl_idname: str) -> set[str]:
         """Invoke a ``bim.*`` operator by ``bl_idname``.
 
         Asserts the operator is a ``tool.Ifc.Operator`` subclass — bypassing
@@ -323,12 +323,12 @@ class Parametric(bonsai.core.tool.Parametric):
             raise RuntimeError(
                 f"{bl_idname!r} must be a registered tool.Ifc.Operator subclass for undo-safe IFC mutation"
             )
-        getattr(bpy.ops.bim, verb)()
+        return getattr(bpy.ops.bim, verb)()
 
     @classmethod
     def commit_object_draft(cls, obj: bpy.types.Object, finish_op: str) -> bool:
-        """Run ``finish_op`` scoped to ``obj`` alone. Returns False (with
-        traceback printed) if the operator raised.
+        """Run ``finish_op`` scoped to ``obj`` alone. Returns False when
+        the operator cancels or raises.
 
         Both ``temp_override`` and ``view_layer.objects.active`` are set:
         ``temp_override`` does not rebind ``objects.active``, and some finish
@@ -339,8 +339,7 @@ class Parametric(bonsai.core.tool.Parametric):
             with bpy.context.temp_override(active_object=obj, selected_objects=[obj]):
                 view_layer.objects.active = obj
                 try:
-                    cls.run_bim_op(finish_op)
-                    return True
+                    return "FINISHED" in cls.run_bim_op(finish_op)
                 except Exception:
                     logger.warning(
                         "commit of %r via %s failed",

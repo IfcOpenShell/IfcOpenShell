@@ -3190,20 +3190,23 @@ class Model(bonsai.core.tool.Model):
             bonsai.core.model.regenerate_wall_to_underside(tool.Ifc, tool.Geometry, cls, [obj])
 
     @classmethod
+    def wall_connections(cls, element):
+        for rel in getattr(element, "ConnectedTo", ()):
+            yield rel, rel.RelatedElement
+        for rel in getattr(element, "ConnectedFrom", ()):
+            yield rel, rel.RelatingElement
+
+    @classmethod
     def recalculate_walls(cls, walls: list[bpy.types.Object]) -> None:
         queue: set[tuple[ifcopenshell.entity_instance, bpy.types.Object]] = set()
         for wall in walls:
             element = tool.Ifc.get_entity(wall)
             tool.Geometry.commit_placement_if_moved(wall)
             queue.add((element, wall))
-            for rel in getattr(element, "ConnectedTo", []):
-                obj = tool.Ifc.get_object(rel.RelatedElement)
+            for _, neighbour in cls.wall_connections(element):
+                obj = tool.Ifc.get_object(neighbour)
                 tool.Geometry.commit_placement_if_moved(obj)
-                queue.add((rel.RelatedElement, obj))
-            for rel in getattr(element, "ConnectedFrom", []):
-                obj = tool.Ifc.get_object(rel.RelatingElement)
-                tool.Geometry.commit_placement_if_moved(obj)
-                queue.add((rel.RelatingElement, obj))
+                queue.add((neighbour, obj))
 
         # Sync filling and opening placements so subsequent wall recuts
         # operate on the up-to-date opening positions — a filling moved

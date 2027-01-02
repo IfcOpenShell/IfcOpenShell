@@ -1084,3 +1084,16 @@ class TestConvertCurveToMesh(NewFile):
             counts[e[1]] += 1
         for v_idx, cnt in counts.items():
             assert cnt == 2, f"Vertex {v_idx} has {cnt} incident edges (expected 2)"
+
+
+class TestWallConnections:
+    def test_yields_both_immediate_endpoints(self):
+        model = ifcopenshell.file(schema="IFC4")
+        a, b, c, d = [model.createIfcWall() for _ in range(4)]
+
+        def connect(left, right):
+            return model.create_entity("IfcRelConnectsPathElements", RelatingElement=left, RelatedElement=right)
+
+        incoming, outgoing = connect(a, b), connect(b, c)
+        connect(c, d)
+        assert set(subject.wall_connections(b)) == {(incoming, a), (outgoing, c)}

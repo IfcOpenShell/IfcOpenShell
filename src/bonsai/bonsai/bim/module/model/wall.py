@@ -310,8 +310,15 @@ class _CommitWallDraftsFirstMixin:
     Place this BEFORE ``bpy.types.Operator`` in the bases tuple so the
     mixin's ``_execute`` resolves first in the MRO."""
 
+    def validate_ifc_operation(self, context):
+        for obj in tool.Blender.get_selected_objects():
+            if message := _wall_draft_dependency_message(obj):
+                return message
+
     def _execute(self, context: bpy.types.Context):
-        _commit_pending_wall_edits_for_selection(context)
+        _, failed = tool.Parametric.commit_pending_edits_for_selection(names=("wall",))
+        if failed:
+            return {"CANCELLED"}
         return self._perform(context)
 
     def _perform(self, context: bpy.types.Context):
@@ -777,6 +784,28 @@ class RecalculateWall(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
+def _wall_dependency_message(objects, *, changing_depth=False):
+    walls = set()
+    for obj in objects:
+        if not (element := tool.Ifc.get_entity(obj)) or tool.Model.get_usage_type(element) != "LAYER2":
+            continue
+        if changing_depth:
+            body = ifcopenshell.util.representation.get_representation(element, "Model", "Body", "MODEL_VIEW")
+            if not body or not tool.Model.get_extrusion(body):
+                continue
+        walls.add(element)
+
+    for wall in walls:
+        for rel, neighbour in tool.Model.wall_connections(wall):
+            # Height edits remove plain incoming connections before recalculating.
+            if changing_depth and rel.is_a() == "IfcRelConnectsElements" and rel.RelatedElement in walls:
+                continue
+            if tool.Ifc.get_object(neighbour) is None:
+                message = bpy.app.translations.pgettext_iface("Load connected {element} #{id} and try again.")
+                return message.format(element=neighbour.is_a(), id=neighbour.id())
+    return None
+
+
 class ChangeExtrusionDepth(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.change_extrusion_depth"
     bl_label = "Update"
@@ -790,6 +819,9 @@ class ChangeExtrusionDepth(bpy.types.Operator, tool.Ifc.Operator):
             cls.poll_message_set("No mesh IFC objects selected.")
             return False
         return True
+
+    def validate_ifc_operation(self, context):
+        return _wall_dependency_message(tool.Model.get_selected_mesh_ifc_objects(), changing_depth=True)
 
     def _execute(self, context):
         layer2_objs: list[bpy.types.Object] = []
@@ -976,6 +1008,9 @@ class OffsetWalls(bpy.types.Operator, tool.Ifc.Operator):
             cls.poll_message_set("No mesh IFC objects selected.")
             return False
         return True
+
+    def validate_ifc_operation(self, context):
+        return _wall_dependency_message(tool.Blender.get_selected_objects())
 
     def _execute(self, context):
         props = tool.Model.get_model_props()
@@ -1986,7 +2021,30 @@ class CancelEditingWall(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
-class FinishEditingWall(bpy.types.Operator, tool.Ifc.Operator):
+def _wall_draft_changes_path(props):
+    return (
+        not tool.Cad.is_x(props.length, props.snap_length, tolerance=1e-5)
+        or not tool.Cad.is_x(props.x_angle, props.snap_x_angle, tolerance=1e-5)
+        or props.desired_offset_baseline != props.snap_offset_baseline
+    )
+
+
+def _wall_draft_dependency_message(obj):
+    props = tool.Model.get_wall_props(obj)
+    if props.is_editing:
+        if _wall_draft_changes_path(props):
+            return _wall_dependency_message([obj])
+        if not tool.Cad.is_x(props.height, props.snap_height, tolerance=1e-5):
+            return _wall_dependency_message([obj], changing_depth=True)
+
+
+class _ActiveWallDraftPreflight:
+    def validate_ifc_operation(self, context):
+        if obj := context.active_object:
+            return _wall_draft_dependency_message(obj)
+
+
+class FinishEditingWall(_ActiveWallDraftPreflight, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.finish_editing_wall"
     bl_label = "Apply Wall Edits"
     bl_description = "Apply wall edits"
@@ -2031,7 +2089,8 @@ class FinishEditingWall(bpy.types.Operator, tool.Ifc.Operator):
             if x_angle_changed:
                 bpy.ops.bim.change_extrusion_x_angle(x_angle=props.x_angle)
             if height_changed:
-                bpy.ops.bim.change_extrusion_depth(depth=props.height)
+                if "CANCELLED" in bpy.ops.bim.change_extrusion_depth(depth=props.height):
+                    return {"CANCELLED"}
 
         if any_change:
             props.mesh_dirty = False
@@ -2494,8 +2553,8 @@ def _commit_active_wall_edit_if_any(context: bpy.types.Context) -> bpy.types.Obj
     if not obj:
         return None
     props = tool.Model.get_wall_props(obj)
-    if props.is_editing:
-        bpy.ops.bim.finish_editing_wall()
+    if props.is_editing and "CANCELLED" in bpy.ops.bim.finish_editing_wall():
+        return None
     return obj
 
 
@@ -2520,15 +2579,7 @@ def _perpendicular_wall_params(
     return clamped_x, abs(cursor_local_y), side_sign
 
 
-def _commit_pending_wall_edits_for_selection(context: bpy.types.Context) -> None:
-    """Thin wall-scoped alias for ``tool.Parametric.commit_pending_edits_for_selection``.
-
-    Encapsulates the ``names=("wall",)`` filter so the registry name is
-    touched in exactly one place."""
-    tool.Parametric.commit_pending_edits_for_selection(names=("wall",))
-
-
-class SplitWallAtCursor(bpy.types.Operator, tool.Ifc.Operator):
+class SplitWallAtCursor(_ActiveWallDraftPreflight, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.split_wall_at_cursor"
     bl_label = "Split Wall at Cursor"
     bl_description = "Split wall at 3D cursor location"
@@ -2552,7 +2603,7 @@ class SplitWallAtCursor(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
-class ExtendWallToCursor(bpy.types.Operator, tool.Ifc.Operator):
+class ExtendWallToCursor(_ActiveWallDraftPreflight, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.extend_wall_to_cursor"
     bl_label = "Extend Wall to Cursor"
     bl_description = "Extend wall length to 3D cursor location"
@@ -2595,6 +2646,17 @@ class ExtendWallHeightToCursor(bpy.types.Operator, tool.Ifc.Operator):
             return False
         return True
 
+    def validate_ifc_operation(self, context):
+        if obj := context.active_object:
+            cursor_z = context.scene.cursor.location.z
+            base_z = obj.matrix_world.translation.z
+            if cursor_z <= base_z:
+                return f"Cursor Z ({cursor_z:.2f}m) must be above wall base ({base_z:.2f}m)."
+            props = tool.Model.get_wall_props(obj)
+            return _wall_dependency_message(
+                [obj], changing_depth=not (props.is_editing and _wall_draft_changes_path(props))
+            )
+
     def _execute(self, context: bpy.types.Context) -> set[str]:
         obj = _commit_active_wall_edit_if_any(context)
         if obj is None:
@@ -2609,13 +2671,14 @@ class ExtendWallHeightToCursor(bpy.types.Operator, tool.Ifc.Operator):
             )
             return {"CANCELLED"}
         with bpy.context.temp_override(active_object=obj, selected_objects=[obj]):
-            bpy.ops.bim.change_extrusion_depth(depth=new_height)
+            if "CANCELLED" in bpy.ops.bim.change_extrusion_depth(depth=new_height):
+                return {"CANCELLED"}
         _maybe_resync_wall_props_from_ifc(obj)
         _regenerate_walls([obj])
         return {"FINISHED"}
 
 
-class AddPerpendicularWall(bpy.types.Operator, tool.Ifc.Operator):
+class AddPerpendicularWall(_ActiveWallDraftPreflight, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.add_perpendicular_wall"
     bl_label = "Add Perpendicular Wall at Cursor"
     bl_description = (
@@ -2722,7 +2785,7 @@ class AddPerpendicularWall(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
-class RotateWall90(bpy.types.Operator, tool.Ifc.Operator):
+class RotateWall90(_ActiveWallDraftPreflight, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.rotate_wall_90"
     bl_label = "Rotate Wall 90°"
     bl_description = "Rotate wall 90° around Z axis"
