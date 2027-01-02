@@ -577,6 +577,19 @@ class System(bonsai.core.tool.System):
         return False
 
     @classmethod
+    def has_editable_slope(cls, element: ifcopenshell.entity_instance) -> bool:
+        return (element.is_a("IfcPipeSegment") or element.is_a("IfcDuctSegment")) and cls.has_parametric_body(element)
+
+    @classmethod
+    def get_segment_slope(cls, obj: bpy.types.Object) -> Union[float, None]:
+        """Rise over run from the start to the end of a segment, or None if it is vertical."""
+        start, end = tool.Model.get_flow_segment_axis(obj)
+        run = (end - start).to_2d().length
+        if run < (end - start).length * 1e-3:
+            return None
+        return (end.z - start.z) / run
+
+    @classmethod
     def walk_connected_mep_elements(
         cls, start_element: ifcopenshell.entity_instance
     ) -> list[ifcopenshell.entity_instance]:

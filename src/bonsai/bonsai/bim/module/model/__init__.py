@@ -35,6 +35,7 @@ from . import (
     host_add_opening_gizmo,
     mep,
     mep_bend_preview,
+    mep_slope,
     opening,
     product,
     profile,
@@ -303,6 +304,7 @@ classes = (
     mep.GizmoPipeSegmentEdition,
     mep.GizmoDuctSegmentEdition,
     mep.GizmoMEPActions,
+    mep_slope.EditMEPSlope,
     external.ApplyExternalParametricGeometry,
 )
 

@@ -627,6 +627,11 @@ class CreateObjectUI:
             row.prop(
                 data=cls.props, property="rl2", text="Relative Level (rl2)" if ui_context != "TOOL_HEADER" else "RL"
             )
+            if ifc_class in ("IfcDuctSegmentType", "IfcPipeSegmentType"):
+                row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
+                row.prop(data=cls.props, property="mep_slope_mode", text="")
+                if cls.props.mep_slope_mode in ("DOWN", "UP"):
+                    row.prop(data=cls.props, property="mep_slope", text="%")
 
         ### this neeeds to move
         elif ifc_class in ("IfcSpaceType"):

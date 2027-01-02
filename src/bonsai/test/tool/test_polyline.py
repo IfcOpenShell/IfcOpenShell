@@ -20,6 +20,7 @@ import bpy
 import ifcopenshell.api.project
 import ifcopenshell.api.root
 import ifcopenshell.api.unit
+from mathutils import Vector
 
 import bonsai.core.tool
 import bonsai.tool as tool
@@ -123,3 +124,100 @@ class TestCalculateXYAndZStraightOn(NewFile):
         subject.calculate_x_y_and_z(bpy.context, input_ui, tool_state)
         assert round(input_ui.get_number_value("X"), 6) == -2
         assert round(input_ui.get_number_value("Y"), 6) == 2
+
+
+class TestSlopedPolyline(NewFile):
+    def _setup(self, points, mouse, slope):
+        polyline_props = tool.Model.get_polyline_props()
+        if points:
+            polyline_data = polyline_props.insertion_polyline.add()
+            for co in points:
+                point = polyline_data.polyline_points.add()
+                point.x, point.y, point.z = co
+        mouse_point = polyline_props.snap_mouse_point.add()
+        mouse_point.x, mouse_point.y, mouse_point.z = mouse
+        tool_state = subject.create_tool_state()
+        tool_state.is_input_on = False
+        tool_state.use_default_container = False
+        tool_state.slope = slope
+        input_ui = subject.create_input_ui(input_options=["D", "A", "X", "Y", "Z", "SLOPE"])
+        return tool_state, input_ui
+
+    def _get(self, input_ui, *names):
+        return tuple(round(input_ui.get_number_value(name), 4) for name in names)
+
+    def test_the_mouse_elevation_is_replaced_by_the_slope(self):
+        tool_state, input_ui = self._setup([(0, 0, 3)], mouse=(10, 0, 7), slope=-0.01)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        assert self._get(input_ui, "X", "Y", "Z", "D") == (10, 0, 2.9, 10.0005)
+
+    def test_the_first_point_keeps_its_elevation(self):
+        tool_state, input_ui = self._setup([], mouse=(10, 0, 7), slope=-0.01)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        assert self._get(input_ui, "Z") == (7,)
+
+    def test_no_slope_keeps_the_mouse_elevation(self):
+        tool_state, input_ui = self._setup([(0, 0, 3)], mouse=(10, 0, 7), slope=None)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        assert self._get(input_ui, "Z") == (7,)
+
+    def test_turns_are_measured_in_plan(self):
+        tool_state, input_ui = self._setup([(0, 0, 3), (10, 0, 2)], mouse=(10, 5, 0), slope=-0.1)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        assert self._get(input_ui, "Z") == (1.5,)
+        assert abs(input_ui.get_number_value("A")) == 90
+
+    def test_a_typed_distance_is_the_length_along_the_slope(self):
+        tool_state, input_ui = self._setup([(0, 0, 3), (10, 0, 2)], mouse=(10, 5, 0), slope=-0.1)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        input_ui.set_value("D", 4)
+        subject.calculate_x_y_and_z(bpy.context, input_ui, tool_state)
+        x, y, z = (input_ui.get_number_value(axis) for axis in "XYZ")
+        assert round(((x - 10) ** 2 + y**2 + (z - 2) ** 2) ** 0.5, 4) == 4
+        assert round((z - 2) / y, 4) == -0.1
+
+    def test_drawing_after_a_vertical_drop(self):
+        tool_state, input_ui = self._setup([(1, 1, 3), (1, 1, 0)], mouse=(1, 5, 0), slope=-0.02)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        assert self._get(input_ui, "Z") == (-0.08,)
+        assert abs(input_ui.get_number_value("A")) == 90
+
+    def test_inserted_points_keep_the_grade_through_a_turn(self):
+        tool_state, input_ui = self._setup([(0, 0, 3)], mouse=(10, 0, 0), slope=-0.01)
+        for mouse in ((10, 0, 0), (10, 10, 0)):
+            mouse_point = tool.Model.get_polyline_props().snap_mouse_point[0]
+            mouse_point.x, mouse_point.y, mouse_point.z = mouse
+            subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+            subject.insert_polyline_point(input_ui, tool_state)
+        points = tool.Model.get_polyline_props().insertion_polyline[0].polyline_points
+        assert [round(point.z, 4) for point in points] == [3, 2.9, 2.8]
+
+    def test_the_slope_wins_over_a_locked_xy_plane(self):
+        tool_state, input_ui = self._setup([(0, 0, 3)], mouse=(10, 0, 3), slope=-0.01)
+        tool_state.plane_method = "XY"
+        tool_state.plane_origin = Vector((0, 0, 3))
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        subject.insert_polyline_point(input_ui, tool_state)
+        points = tool.Model.get_polyline_props().insertion_polyline[0].polyline_points
+        assert round(points[1].z, 4) == 2.9
+
+    def test_the_hud_shows_the_slope_and_the_total_drop(self):
+        tool_state, input_ui = self._setup([(0, 0, 3), (10, 0, 2.9)], mouse=(10, 10, 0), slope=-0.02)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        subject.calculate_slope(input_ui)
+        assert input_ui.get_formatted_value("SLOPE") == "-2.00%"
+        assert self._get(input_ui, "DROP") == (-0.3,)
+
+    def test_the_hud_shows_vertical_legs(self):
+        tool_state, input_ui = self._setup([(0, 0, 3)], mouse=(0, 0, 0), slope=None)
+        subject.calculate_distance_and_angle(bpy.context, input_ui, tool_state)
+        subject.calculate_slope(input_ui)
+        assert input_ui.get_formatted_value("SLOPE") == "Vertical"
+
+    def test_typed_slopes(self):
+        assert subject.validate_input("-1.5", "SLOPE") == (True, "-1.5")
+        assert subject.validate_input("0,5%", "SLOPE") == (True, "0.5")
+        assert subject.validate_input("-1:100", "SLOPE") == (True, "-1.0")
+        assert subject.validate_input("45°", "SLOPE") == (True, "100.0")
+        for invalid in ("", "abc", "1:0", "1:2:3", "nan"):
+            assert subject.validate_input(invalid, "SLOPE") == (False, "0")

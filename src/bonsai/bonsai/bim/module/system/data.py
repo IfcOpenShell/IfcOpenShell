@@ -33,6 +33,7 @@ def refresh():
     ActiveObjectZonesData.is_loaded = False
     ObjectSystemData.is_loaded = False
     PortData.is_loaded = False
+    SlopeData.is_loaded = False
     SystemDecorationData.is_loaded = False
 
 
@@ -124,6 +125,32 @@ class ObjectSystemData:
             flow_controls_data["controls"] = controls
 
         return flow_controls_data
+
+
+class SlopeData:
+    data = {}
+    is_loaded = False
+
+    @classmethod
+    def load(cls):
+        start, end = tool.Model.get_flow_segment_axis(bpy.context.active_object)
+        cls.data = {
+            "slope": cls.slope(),
+            "start_elevation": tool.Polyline.format_input_ui_units(start.z),
+            "end_elevation": tool.Polyline.format_input_ui_units(end.z),
+            "rise": tool.Polyline.format_input_ui_units(end.z - start.z),
+        }
+        cls.is_loaded = True
+
+    @classmethod
+    def slope(cls) -> str:
+        slope = tool.System.get_segment_slope(bpy.context.active_object)
+        if slope is None:
+            return "Vertical"
+        # Do not show rounding noise as a very long ratio.
+        if abs(slope) < 1e-5:
+            return "Flat"
+        return f"{slope * 100:.2f}% (1:{1 / abs(slope):.0f})"
 
 
 class PortData:
