@@ -226,6 +226,30 @@ class TestIds:
         wall2 = model.createIfcWall(Name="Waldo", Description="Foobar")
         run("Multiple specifications are independent of one another", specs, model, True, [wall, wall2])
 
+    def test_revalidating_clears_requirement_passed_entities(self):
+        specs = ids.Ids()
+        spec = ids.Specification()
+        spec.applicability.append(ids.Entity(name="IFCWALL"))
+        requirement = ids.Attribute(name="Name", value="Waldo")
+        spec.requirements.append(requirement)
+        specs.specifications.append(spec)
+
+        model = ifcopenshell.file()
+        wall = model.createIfcWall(Name="Waldo")
+        specs.validate(model)
+        assert requirement.passed_entities == {wall}
+
+        wall.Name = "Wally"
+        specs.validate(model)
+        assert not requirement.passed_entities
+        assert len(requirement.failures) == 1
+
+        other_model = ifcopenshell.file()
+        other_wall = other_model.createIfcWall(Name="Waldo")
+        specs.validate(other_model)
+        assert requirement.passed_entities == {other_wall}
+        assert not requirement.failures
+
     def test_creating_multiple_specifications(self):
         specs = ids.Ids(title="Title")
         spec = ids.Specification(name="Name")
