@@ -271,6 +271,8 @@ class TestConvert(test.bootstrap.IFC4):
         assert subject.convert(1, None, "SQUARE_METRE", None, "SQUARE_METRE") == 1
         assert subject.convert(1, None, "SQUARE_METRE", "MILLI", "SQUARE_METRE") == 1000000
         assert subject.convert(1, None, "CUBIC_METRE", "MILLI", "CUBIC_METRE") == 1000000000
+        assert subject.convert(2, None, "litre", "CENTI", "CUBIC_METRE") == pytest.approx(2000)
+        assert subject.convert(1, None, "square foot", "MILLI", "SQUARE_METRE") == pytest.approx(92903.04)
 
 
 class TestCalculateUnitScale(test.bootstrap.IFC4):
