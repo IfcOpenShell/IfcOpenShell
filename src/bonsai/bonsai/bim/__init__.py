@@ -63,6 +63,7 @@ modules = {
     "system": None,
     "brick": None,
     "structural": None,
+    "numbering": None,
     "boundary": None,
     "profile": None,
     "material": None,

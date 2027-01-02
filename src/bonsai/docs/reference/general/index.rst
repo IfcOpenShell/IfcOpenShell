@@ -16,3 +16,4 @@ General
    properties
    scene
    switch_tab
+   numbering
