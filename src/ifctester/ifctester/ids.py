@@ -273,6 +273,7 @@ class Specification:
         for facet in self.requirements:
             facet.status = None
             facet.failures.clear()
+            facet.passed_entities.clear()
         self.status = None
 
     def check_ifc_version(self, ifc_file: ifcopenshell.file) -> bool:
