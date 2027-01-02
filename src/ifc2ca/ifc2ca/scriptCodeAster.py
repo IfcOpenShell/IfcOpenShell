@@ -42,6 +42,7 @@ from .connectivity import (
     spring_stiffnesses,
 )
 from .load_transfer import loads_along
+from .member_data import shear_factor, shell_law, with_torsion_factor
 
 logger = logging.getLogger(__name__)
 
@@ -447,7 +448,6 @@ class CommandFileConstructor:
         works out on the mesh Code_Aster reads (runtime.py). cases: the cases it runs in turn, LC for the load cases and
         COMB for the load combinations. check_connections: see prepare."""
         on_mesh, ties = self._mesh_plans(self.prepare(check_connections))
-        self._name_section_groups()
         rigid_links = self._rigid_links()
         cases = [case for case in cases if case in CASES]
         with Path(path).open("w") as f:
@@ -500,11 +500,43 @@ class CommandFileConstructor:
         }
         return on_mesh, [tie for tie in ties if not tie["sans"]]
 
-    def _name_section_groups(self):
-        """Give each material and each profile "groupNames": the groups of the members it is assigned to."""
-        db = self.data["db"]
-        for item in [*db["materials"].values(), *db["profiles"].values()]:
-            item["groupNames"] = tuple(self.getGroupName(rel) for rel in item["related_members"])
+    def _materials(self):
+        """The materials as the command file writes them: {"law", "values", "groupNames"}, the groups of the members each
+        is assigned to. A material whose shear modulus is its own has a law for the shells of each thickness, as the
+        elastic one takes the shear modulus from E and nu; its beams keep that one (_profiles)."""
+        members = {member["ref_id"]: member for member in self.data["members"]}
+        written = []
+        for material in self.data["db"]["materials"].values():
+            properties = material["properties"]
+            density = {"RHO": properties.get("MassDensity") or 0.0}
+            elastic = {"E": properties["YoungModulus"], "NU": properties["PoissonRatio"]}
+            by_law = {}
+            for ref in material["related_members"]:
+                own = shear_factor(material) != 1.0 and members[ref]["geometry_type"] == "Face"
+                by_law.setdefault(members[ref]["Thickness"] if own else None, []).append(self.getGroupName(ref))
+            for thickness, groups in by_law.items():
+                law, values = ("ELAS", elastic) if thickness is None else ("ELAS_COQUE", shell_law(material, thickness))
+                written.append({"law": law, "values": values | density, "groupNames": tuple(groups)})
+        return written
+
+    def _profiles(self):
+        """The profiles as the command file writes them, with "groupNames", the groups of the members each is assigned
+        to. The beams of a material whose shear modulus is its own get their profile with its torsional constant times
+        the modulus over the one Code_Aster takes, which enters a beam's torsion alone."""
+        factors = {
+            ref: shear_factor(material)
+            for material in self.data["db"]["materials"].values()
+            for ref in material["related_members"]
+        }
+        written = []
+        for profile in self.data["db"]["profiles"].values():
+            by_factor = {}
+            for ref in profile["related_members"]:
+                by_factor.setdefault(factors[ref], []).append(self.getGroupName(ref))
+            for factor, groups in by_factor.items():
+                section = profile if factor == 1.0 else with_torsion_factor(profile, factor)
+                written.append({**section, "groupNames": tuple(groups)})
+        return written
 
     def _rigid_links(self):
         """The groups of the eccentric relations' rigid arms. Each connection gets "unifiedGroupNames": its own group
@@ -542,9 +574,8 @@ class CommandFileConstructor:
 
     def _define_materials(self, rigid_links):
         """The block of the materials, each assigned to the groups of its members, and the rigid arms' material."""
-        materials = self.data["db"]["materials"]
         return self._render(
-            "define_materials", enumerate=enumerate, materials=materials, rigidLinkGroupNames=rigid_links
+            "define_materials", enumerate=enumerate, materials=self._materials(), rigidLinkGroupNames=rigid_links
         )
 
     def _define_elements(self, rigid_links, line_springs):
@@ -556,7 +587,7 @@ class CommandFileConstructor:
             "define_elements",
             tuple=tuple,
             getGroupName=self.getGroupName,
-            profiles=self.data["db"]["profiles"],
+            profiles=self._profiles(),
             rigidLinkGroupNames=rigid_links,
             beamElements=_of_kind(members, "Edge"),
             shellElements=_of_kind(members, "Face"),

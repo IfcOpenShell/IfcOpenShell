@@ -108,6 +108,7 @@ class Builder:
                 self._property(
                     "PoissonRatio", material["nu"], "IfcPositiveRatioMeasure" if material["nu"] else "IfcRatioMeasure"
                 ),
+                *([self._property("ShearModulus", material["G"], "IfcShearModulusMeasure")] if "G" in material else []),
             ],
         )
         f.create_entity(
@@ -357,7 +358,7 @@ class Builder:
 
     def load_case(self, name, actions, self_weight=None):
         """actions: (item, kind, values) with kind "planar" (FX FY FZ in Pa, global), "line" (FX FY FZ in N / m,
-        global) or "point" (FX FY FZ in N); a fourth element "projected" gives a planar or line load per projected
+        global) or "point" (FX FY FZ in N, and MX MY MZ in N m where there are any); a fourth element "projected" gives a planar or line load per projected
         area or length. self_weight: the case's SelfWeightCoefficients, such as (0, 0, -1)."""
         f = self.f
         case = f.create_entity(
@@ -381,7 +382,7 @@ class Builder:
         )
         f.create_entity("IfcRelAssignsToGroup", GlobalId=self.guid(), RelatedObjects=[group], RelatingGroup=case)
         related = []
-        for item, kind, (x, y, z), *how in actions:
+        for item, kind, (x, y, z, *moment), *how in actions:
             length = "PROJECTED_LENGTH" if how == ["projected"] else "TRUE_LENGTH"
             if kind == "planar":
                 load = f.create_entity("IfcStructuralLoadPlanarForce", PlanarForceX=x, PlanarForceY=y, PlanarForceZ=z)
@@ -408,7 +409,8 @@ class Builder:
                     PredefinedType="CONST",
                 )
             else:
-                load = f.create_entity("IfcStructuralLoadSingleForce", ForceX=x, ForceY=y, ForceZ=z)
+                moments = dict(zip(("MomentX", "MomentY", "MomentZ"), moment))
+                load = f.create_entity("IfcStructuralLoadSingleForce", ForceX=x, ForceY=y, ForceZ=z, **moments)
                 action = f.create_entity(
                     "IfcStructuralPointAction",
                     GlobalId=self.guid(),
@@ -740,6 +742,56 @@ def cantilever_on_a_spring(joined: bool = False, share: float = SPRING_SHARE) ->
     b.point_connection("Root", (0, 0, 0), "fixed", [(beam, "none")])
     b.point_connection("Tip", (l, 0, 0), *(("fixed", [(beam, spring)]) if joined else (spring, [(beam, "none")])))
     b.load_case("LC1", [(beam, "line", (0.0, 0.0, -SPRING_LOAD))])
+    return b.finish()
+
+
+# Timber, whose shear modulus is a sixteenth of its modulus of elasticity, and not the 1 / 2(1 + nu) of an isotropic
+# material: three cantilever beams of a solid and a hollow rectangle and an I-shape, each twisted by a moment at its
+# tip; and a square plate TIMBER_A wide, held up at three corners and loaded at the fourth in LC1, which twists it
+# evenly, and sheared evenly in its plane by a load along each edge in LC2.
+TIMBER = {"E": 11.0e9, "nu": 0.3, "G": 0.69e9, "rho": 420.0}
+TIMBER_L, TIMBER_X, TIMBER_Y, TIMBER_WALL, TIMBER_TWIST = 3.0, 0.1, 0.3, 0.02, 1.0e3
+TIMBER_A, TIMBER_T, TIMBER_CORNER, TIMBER_SHEAR = 2.0, 0.1, 1.0e3, 20.0e3
+
+
+def timber(material: dict = TIMBER, x_axis: tuple = (1, 0, 0)) -> ifcopenshell.file:
+    """x_axis: the plate's local x, along which, and across it, its material has the shear modulus."""
+    b = Builder("Timber beams and a plate", material=material)
+    l, x, y, t, a = TIMBER_L, TIMBER_X, TIMBER_Y, TIMBER_WALL, TIMBER_A
+    shapes = {
+        "Solid": ("IfcRectangleProfileDef", {"XDim": x, "YDim": y}),
+        "Hollow": ("IfcRectangleHollowProfileDef", {"XDim": x, "YDim": y, "WallThickness": t}),
+        "I": (
+            "IfcIShapeProfileDef",
+            {"OverallWidth": x, "OverallDepth": y, "WebThickness": t, "FlangeThickness": t},
+        ),
+    }
+    tips = []
+    for k, (name, (kind, sizes)) in enumerate(shapes.items()):
+        profile = b.f.create_entity(kind, ProfileType="AREA", ProfileName=name, **sizes)
+        beam = b.beam(name, (0, -1 - k, 0), (l, -1 - k, 0), (0, 0, 1), profile)
+        b.point_connection(f"Root {name}", (0, -1 - k, 0), "fixed", [(beam, "none")])
+        tips.append(b.point_connection(f"Tip {name}", (l, -1 - k, 0), "none", [(beam, "none")]))
+    corners = [(0, 0, 0), (a, 0, 0), (a, a, 0), (0, a, 0)]
+    plate = b.panel("Plate", corners, (0, 0, 1), x_axis, TIMBER_T)
+    edges = [
+        b.curve_connection(f"Edge {k}", p, q, (0, 0, 1), "none", [(plate, "none")])
+        for k, (p, q) in enumerate(zip(corners, corners[1:] + corners[:1]))
+    ]
+    held = ("dof:t,t,t,f,f,f", "dof:f,t,t,f,f,f", "none", "dof:f,f,t,f,f,f")
+    posts = [
+        b.point_connection(f"Corner {k}", corner, condition, [(plate, "none")])
+        for k, (corner, condition) in enumerate(zip(corners, held))
+    ]
+    twist = [(tip, "point", (0.0, 0.0, 0.0, TIMBER_TWIST, 0.0, 0.0)) for tip in tips]
+    b.load_case("LC1", [(posts[2], "point", (0.0, 0.0, -TIMBER_CORNER)), *twist])
+    along = [(1, 0), (0, 1), (1, 0), (0, 1)]
+    ways = [-1, 1, 1, -1]
+    shear = [
+        (edge, "line", (way * u * TIMBER_SHEAR, way * v * TIMBER_SHEAR, 0.0))
+        for edge, way, (u, v) in zip(edges, ways, along)
+    ]
+    b.load_case("LC2", shear)
     return b.finish()
 
 

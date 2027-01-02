@@ -298,6 +298,38 @@ def test_a_spring_of_negative_stiffness_pushes_on_the_way_its_end_moves(shells, 
     assert reaction == pytest.approx(share * 3 * ei / l**3 * sunk, rel=1e-6)
 
 
+@pytest.mark.parametrize("turned", [False, True])
+def test_timber_twists_by_the_shear_modulus_it_states(shells, analyse, turned):
+    """Each beam's tip turns by T L / G J. The plate held up at three corners and loaded at the fourth sinks there by
+    3 P a^2 / G t^3, in an even twist, and the one sheared along its edges by s per length has the shear strain
+    s / G t. An E / 2(1 + nu) in place of G would make each six times as stiff, as it is for the plate with its local
+    axes turned by 45 degrees: along those the plate is bent and stretched, and not sheared."""
+    analysis = analyse(shells.timber(x_axis=(1, 1, 0) if turned else (1, 0, 0)), "timber", 0.25)
+    g, t, a = shells.TIMBER["G"], shells.TIMBER_T, shells.TIMBER_A
+    x, y, wall = shells.TIMBER_X, shells.TIMBER_Y, shells.TIMBER_WALL
+    constants = {
+        "Solid": y * x**3 * (1 / 3 - 0.21 * x / y * (1 - x**4 / (12 * y**4))),
+        "Hollow": 2 * wall * (x - wall) ** 2 * (y - wall) ** 2 / (x + y - 2 * wall),
+        "I": ((y - wall) * wall**3 + 2 * x * wall**3) / 3,
+    }
+    for name, constant in constants.items():
+        (tip,) = analysis.nodes(CommandFileConstructor({}).getGroupName(_ref(analysis, f"Tip {name}")))
+        rotation = analysis.displacements[0][tip, 3]
+        assert rotation == pytest.approx(shells.TIMBER_TWIST * shells.TIMBER_L / (g * constant), rel=1e-6)
+    if turned:
+        g = shells.TIMBER["E"] / (2 * (1 + shells.TIMBER["nu"]))
+    corner = np.isclose(analysis.points, (a, a, 0.0)).all(axis=1)
+    sunk = 3 * shells.TIMBER_CORNER * a**2 / (g * t**3)
+    assert analysis.displacements[0][corner, 2] == pytest.approx(-sunk, rel=1e-6)
+    # The strain from the nodes of the plate, a plane through the displacements along x and y.
+    plate = analysis.points[:, 1] >= -1e-9
+    ones = np.column_stack([analysis.points[plate][:, :2], np.ones(plate.sum())])
+    (_, along_y, _), (along_x, _, _) = (
+        np.linalg.lstsq(ones, analysis.displacements[1][plate, k], rcond=None)[0] for k in (0, 1)
+    )
+    assert along_x + along_y == pytest.approx(shells.TIMBER_SHEAR / (g * t), rel=1e-6)
+
+
 def _slotted_strip_tip(shells, rib):
     """The deflection of the slotted slab's tip, as of a beam with the second moment of area the opening and the rib
     leave it: the integral of M(x) (L - x) / E I(x), by the middle of a thousand pieces."""

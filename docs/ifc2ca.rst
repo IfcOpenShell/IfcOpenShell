@@ -61,7 +61,10 @@ profile from an ``IfcMaterialProfileSet``, and a surface member its material fro
 neither. A profile gives its section by the ``CrossSectionArea``, ``MomentOfInertiaY``, ``MomentOfInertiaZ``
 and ``TorsionalConstantX`` of its ``Pset_ProfileMechanical``. An I-shape takes from its
 dimensions the values the pset leaves out, with a warning naming them, or all four where it has no such pset.
-A solid or hollow rectangle that states none of them is given by its dimensions. A member without these is refused before any file is written, naming it, its
+A solid or hollow rectangle that states none of them is given by its dimensions. A material may state a
+``PoissonRatio``, a ``ShearModulus`` or both. One that states both, and a shear modulus more than a hundredth from the
+E / 2(1 + ν) of an isotropic material, as timber does, twists by the shear modulus it states: a beam in torsion, and a
+surface member in its plane and in bending, along its local axes. A member without these is refused before any file is written, naming it, its
 material or its profile.
 
 Every curve member is run as a beam, in a linear analysis. Its ``PredefinedType`` may say it carries less: axial

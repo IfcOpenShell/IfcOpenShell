@@ -1,10 +1,10 @@
 # STEP: DEFINE MATERIALS
-{%- for i, (_, material) in enumerate(materials.items()) %}
+{%- for i, material in enumerate(materials) %}
 {{ "mat" + "_%s" % i }} = DEFI_MATERIAU(
-    ELAS = _F(
-        E = {{ material.properties.YoungModulus }},
-        NU = {{ material.properties.PoissonRatio }},
-        RHO = {{ material.properties.MassDensity | default(0.0, true) }}
+    {{ material.law }} = _F(
+        {%- for name, value in material["values"].items() %}
+        {{ name }} = {{ value }}{{ "" if loop.last else "," }}
+        {%- endfor %}
     )
 )
 {% endfor %}
@@ -21,7 +21,7 @@ mat_arm = DEFI_MATERIAU(
 material = AFFE_MATERIAU(
     MAILLAGE = mesh,
     AFFE = (
-        {%- for i, (_, material) in enumerate(materials.items()) %}
+        {%- for i, material in enumerate(materials) %}
         _F(
             GROUP_MA = {{ material.groupNames }},
             MATER = {{ "mat" + "_%s" % i }},

@@ -2,6 +2,7 @@
 
 ## 02/01/27
 
+- A `ShearModulus` stated beside a `PoissonRatio` is taken, where it was left out and the members twisted and sheared by E / 2(1 + ν): a timber beam or plate was several times too stiff in it. A material that states a `ShearModulus` alone, from which no `PoissonRatio` up to 0.5 comes, as timber's, gets a ratio of 0, where Code_Aster refused the one worked out
 - A negative stiffness at a point or along a line is applied as it stands, as IFC4 allows, where its direction was left free without a word. A warning names it, as IFC2X3 wrote -1 for a rigid direction, which IFC4 states as true
 - A surface member joined to a point connection with an eccentricity is joined at the point its `PointOnRelatingElement` gives in the axes of the member's surface, and one off the surface is named. The point was taken along the surface's first edge, so that a slab whose far corner rests on a post was held at the corner before it
 - The openings in the face of a surface member or a surface connection are read. Only the first bound of the face was, so that a wall with a window was run whole, with the weight and the load of the window, or as the window alone where the file lists that bound first
