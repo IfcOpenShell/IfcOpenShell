@@ -13,7 +13,7 @@ dependencies = [
     # IfcOpenShell dependency - support for new typing features
     "typing-extensions>=4.16.0",
     # Required by IfcCSV
-    "pandas>=3.1.1",
+    "pandas>=3.1.2",
     "openpyxl>=3.1.5",
     # Required by IFCCityJSON
     "cjio>=0.8,<0.10",
