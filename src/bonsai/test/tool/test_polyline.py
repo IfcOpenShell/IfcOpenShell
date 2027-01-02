@@ -42,6 +42,7 @@ class TestValidateInput(NewFile):
         unit_settings = bpy.context.scene.unit_settings
         unit_settings.system = "METRIC"
         assert subject.validate_input("25", "D") == (True, "25.0")
+        assert subject.validate_input(".5", "D") == (True, "0.5")
         unit.Prefix = "MILLI"
         unit_settings.length_unit = "MILLIMETERS"
         assert subject.validate_input("25", "D") == (True, "0.025")
@@ -52,6 +53,7 @@ class TestValidateInput(NewFile):
         assert subject.validate_input("25", "D") == (True, "7.62")
         assert subject.validate_input("25'", "D") == (True, "7.62")
         assert subject.validate_input('25"', "D") == (True, "0.635")
+        assert subject.validate_input('.5"', "D") == (True, "0.0127")
 
         # Angle.
         assert subject.validate_input("25", "A") == (True, "25.0")
