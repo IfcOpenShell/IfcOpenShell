@@ -21,6 +21,7 @@
 import shutil
 from pathlib import Path
 
+import ifcopenshell as ios
 import meshlane
 import numpy as np
 import pytest
@@ -111,6 +112,73 @@ def test_written_results_read_back_per_load_case(project, written):
     _, member_points = meshes["LC"]
     wind = _named(beam, "Internal Forces for Wind on B1")
     assert [v["MomentY"] for v in wind["AppliedLoad"]["Values"]] == [200.0 + p for p in member_points["B1"]]
+
+
+def _groups(model):
+    """The names of the result groups of each case, by the case's own."""
+    return {
+        case.Name: sorted(group.Name for rel in case.IsGroupedBy for group in rel.RelatedObjects)
+        for case in model.HasResults
+    }
+
+
+def _size(ifc_file):
+    return sorted(entity.is_a() for entity in ifc_file)
+
+
+def test_results_written_again_replace_those_of_their_kind_and_case(project, written):
+    """A second run of the same model, its loads doubled: the file holds the new values in the place of the old, and
+    nothing of the old."""
+    model, rows, meshes = written
+    groups, size = _groups(model), _size(project.file)
+    for mesh, _ in meshes.values():
+        mesh.point_data = {key: values * 2 for key, values in mesh.point_data.items()}
+    mesh = project.create_mesh(model, {"mesh_size": 0.5})
+    again = project.write_results_to_ifc(mesh, "Any", ["InternalForces", "Displacements"])
+    assert len(again) == len(rows)
+    assert _groups(model) == groups and _size(project.file) == size
+    beam = _named(project.parse_model_results(model, "INTERNAL_FORCE")["members"], "B1")["results"]
+    wind = _named(beam, "Internal Forces for Wind on B1")
+    _, member_points = meshes["LC"]
+    assert [v["MomentY"] for v in wind["AppliedLoad"]["Values"]] == [2 * (200.0 + p) for p in member_points["B1"]]
+
+
+def test_results_of_another_kind_join_those_a_case_has(project, written):
+    """The displacements alone written again, and a group another tool wrote: the forces and that group stay."""
+    model, _, _ = written
+    case = model.HasResults[0]
+    other = project.file.create_entity("IfcStructuralResultGroup", ios.guid.new(), Name="Other", IsLinear=True)
+    other.TheoryType = "FIRST_ORDER_THEORY"
+    case.IsGroupedBy[0].RelatedObjects += (other,)
+    groups = _groups(model)
+    mesh = project.create_mesh(model, {"mesh_size": 0.5})
+    project.write_results_to_ifc(mesh, "Any", ["Displacements"])
+    assert _groups(model) == groups and "Other" in groups[case.Name] and len(groups[case.Name]) == 3
+
+
+def test_the_results_of_a_case_renamed_since_are_replaced(project, written):
+    model, _, _ = written
+    project.file.by_id(next(case.ResultForLoadGroup.id() for case in model.HasResults)).Name = "Renamed"
+    mesh = project.create_mesh(model, {"mesh_size": 0.5})
+    project.write_results_to_ifc(mesh, "Any", ["Displacements"])
+    names = _groups(model)[model.HasResults[0].Name]
+    assert len(names) == 2 and "Global Displacements for Renamed" in names
+
+
+def test_replaced_results_may_share_loads_and_leave_those_in_use(project, written):
+    """Equal loads merged by another tool: two nodes of a reaction with one value, and two reactions with one
+    configuration. A load that an action of the model refers to as well stays."""
+    model, _, _ = written
+    first, second, third = project.file.by_type("IfcStructuralCurveReaction")[:3]
+    values = first.AppliedLoad.Values
+    first.AppliedLoad.Values = (values[0], values[0], *values[2:])
+    second.AppliedLoad = first.AppliedLoad
+    used = third.AppliedLoad
+    action = project.file.create_entity("IfcStructuralPointAction", ios.guid.new(), AppliedLoad=used)
+    mesh = project.create_mesh(model, {"mesh_size": 0.5})
+    project.write_results_to_ifc(mesh, "Any", ["InternalForces", "Displacements"])
+    assert action.AppliedLoad == used and len(used.Values) == 3
+    assert all(reaction.AppliedLoad != used for reaction in project.file.by_type("IfcStructuralCurveReaction"))
 
 
 def test_displacements_are_global_and_typed(project, written):

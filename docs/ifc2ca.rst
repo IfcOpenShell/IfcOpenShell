@@ -243,9 +243,10 @@ The table has one row per member, load case or combination, and node of the memb
 ``MFZ``; surface members ``NXX``, ``NYY``, ``NXY``, ``MXX``, ``MYY``, ``MXY``), with the node's position.
 Reactions have one row per case and support point, ``FX`` to ``MZ`` in global axes: the forces the supports
 apply to the structure, the ground restraints and the forces of the springs to the ground. A point where two
-supports meet is one row naming both. Values are written to CSV, JSON and IFC with nine significant digits, a
-change of 5e-10 of each value at most, in shorter files; ``Ifc2CA.read_results`` returns them with every
-digit.
+supports meet is one row naming both. Results written into an IFC file that holds results of the same kind for the
+case, from an earlier run of ifc2ca, take their place; any other results of the case stay. Values are written
+to CSV, JSON and IFC with nine significant digits, a change of 5e-10 of each value at most, in shorter files;
+``Ifc2CA.read_results`` returns them with every digit.
 
 The internal forces at a node of a member are the mean over the member's own elements that meet there. Between
 the ends of a curve member they may jump where a point connection joins it, with a support, a load or another
