@@ -123,3 +123,38 @@ class TestCalculateXYAndZStraightOn(NewFile):
         subject.calculate_x_y_and_z(bpy.context, input_ui, tool_state)
         assert round(input_ui.get_number_value("X"), 6) == -2
         assert round(input_ui.get_number_value("Y"), 6) == 2
+
+
+class TestGetNumberValue(NewFile):
+    def test_it_parses_unit_suffixed_display_strings(self):
+        # Regression test for #5884: after tabbing between polyline input
+        # fields, get_formatted_value() output (e.g. "7.000 m") can be stored
+        # back into the input attribute. get_number_value must parse it into
+        # internal (meter) units instead of raising ValueError.
+        ifc = ifcopenshell.api.project.create_file()
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        unit = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT", prefix=None)
+        ifcopenshell.api.unit.assign_unit(ifc, [unit])
+        unit_settings = bpy.context.scene.unit_settings
+        unit_settings.system = "METRIC"
+        unit_settings.length_unit = "METERS"
+
+        ui = subject.PolylineUI()
+        ui.set_value("D", "7.000 m")
+        assert ui.get_number_value("D") == 7.0
+
+    def test_it_still_parses_plain_numbers(self):
+        ui = subject.PolylineUI()
+        ui.set_value("D", "25.0")
+        assert ui.get_number_value("D") == 25.0
+
+    def test_it_raises_for_truly_invalid_input(self):
+        ui = subject.PolylineUI()
+        ui.set_value("D", "not a number")
+        try:
+            ui.get_number_value("D")
+        except ValueError:
+            pass
+        else:
+            assert False, "expected ValueError for invalid input"
