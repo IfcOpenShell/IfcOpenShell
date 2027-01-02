@@ -147,34 +147,63 @@ def _case_result_group(ifc_file, ifc_model, case: dict) -> dict:
     load_group = ifc_file.by_id(case["id"])
     if load_group.SourceOfResultGroup:
         group = load_group.SourceOfResultGroup[0]
-        return {"case_instance": group, "assignment": group.IsGroupedBy}
-
-    group = ifc_file.create_entity(
-        "IfcStructuralResultGroup",
-        GlobalId=ios.guid.new(),
-        Name="Results for " + case["Name"],
-        TheoryType="FIRST_ORDER_THEORY",
-        ResultForLoadGroup=load_group,
-        IsLinear=True,
-    )
+        if group.IsGroupedBy:
+            return {"case_instance": group, "assignment": group.IsGroupedBy[0]}
+    else:
+        group = ifc_file.create_entity(
+            "IfcStructuralResultGroup",
+            GlobalId=ios.guid.new(),
+            Name="Results for " + case["Name"],
+            TheoryType="FIRST_ORDER_THEORY",
+            ResultForLoadGroup=load_group,
+            IsLinear=True,
+        )
+        ifc_model.HasResults = (*(ifc_model.HasResults or ()), group)
     assignment = ifc_file.create_entity(
         "IfcRelAssignsToGroup", GlobalId=ios.guid.new(), RelatedObjects=[], RelatingGroup=group
     )
-    if ifc_model.HasResults:
-        ifc_model.HasResults += tuple([group])
-    else:
-        ifc_model.HasResults = tuple([group])
     return {"case_instance": group, "assignment": assignment}
 
 
-def _result_group(ifc_file, case_assignment, object_type: str, name: str):
-    """A result group of one kind of result for one case, added to the case's result group (case_assignment);
+def _remove_result_group(ifc_file, group) -> None:
+    """Remove a result group that ifc2ca wrote (_result_group), with its reactions, their connections to the items and
+    the loads that nothing else refers to. Two reactions, or two nodes of one, may share a load, where another tool has
+    merged the equal entities of the file."""
+
+    def remove(entities):
+        # The newest first, as the removal of an entity takes longer the more entities came after it.
+        by_id = {entity.id(): entity for entity in entities}
+        for number in sorted(by_id, reverse=True):
+            ifc_file.remove(by_id[number])
+
+    assignments = group.IsGroupedBy
+    items = [item for assignment in assignments for item in assignment.RelatedObjects]
+    reactions = [item for item in items if item.is_a("IfcStructuralReaction")]
+    connections = [connection for reaction in reactions for connection in reaction.AssignedToStructuralItem]
+    loads = [reaction.AppliedLoad for reaction in reactions if reaction.AppliedLoad]
+    values = [v for load in loads if load.is_a("IfcStructuralLoadConfiguration") for v in load.Values]
+    remove([group, *assignments, *connections, *reactions])
+    # The loads once their reactions are gone, and the values once their configurations are.
+    remove([load for load in loads if not ifc_file.get_total_inverses(load)])
+    remove([value for value in values if not ifc_file.get_total_inverses(value)])
+
+
+def _result_group(ifc_file, case_assignment, object_type: str, prefix: str, case_name: str):
+    """A result group of one kind of result for one case, named by the prefix and the case, added to the case's result
+    group (case_assignment) in the place of the one an earlier run wrote there, whatever the case's name was then;
     returns its assignment, which the reactions of that kind are added to."""
+    for earlier in case_assignment.RelatedObjects:
+        if (
+            earlier.is_a("IfcStructuralResultGroup")
+            and earlier.ObjectType == object_type
+            and (earlier.Name or "").startswith(prefix)
+        ):
+            _remove_result_group(ifc_file, earlier)
     group = ifc_file.create_entity(
         "IfcStructuralResultGroup",
         GlobalId=ios.guid.new(),
         ObjectType=object_type,
-        Name=name,
+        Name=prefix + case_name,
         TheoryType="FIRST_ORDER_THEORY",
         IsLinear=True,
     )
@@ -217,7 +246,8 @@ def reactions_to_ifc(ifc_file, result, model_cases, result_root_cases, data, sco
             ifc_file,
             result_root_cases[i_case]["assignment"],
             "SUPPORT_REACTION",
-            "Reactions for " + case_instance["Name"],
+            "Reactions for ",
+            case_instance["Name"],
         )
         case_rows = rows[i_case * len(points) : (i_case + 1) * len(points)]
         for conn in data["connections"]:
@@ -368,7 +398,7 @@ def _member_results_to_ifc(ifc_file, result, model_cases, result_root_cases, ite
     each of the member's nodes (_node_values). Returns a row per member, case and node."""
     object_type, prefix, axes = _MEMBER_RESULTS[field_type]
     assignments = [
-        _result_group(ifc_file, result_root_cases[i_case]["assignment"], object_type, prefix + case["Name"])
+        _result_group(ifc_file, result_root_cases[i_case]["assignment"], object_type, prefix, case["Name"])
         for i_case, case in enumerate(model_cases)
     ]
 
