@@ -70,7 +70,10 @@ force only for a ``PIN_JOINED_MEMBER``, axial tension only for a ``CABLE``, no a
 warning. The results of a load case or combination hold where every one of them stays within its type. For example,
 with bracing of ``TENSION_MEMBER``, they hold where no bracing is in compression.
 
-Every surface member is run as a shell, whatever its ``PredefinedType``, but for load-transfer panels.
+Every surface member is run as a shell, whatever its ``PredefinedType``, but for load-transfer panels. Of the
+bounds of its face, the one around the largest area is its outline and the others are openings: it is not meshed
+there, and its loads and its weight act on the area that is left. The same holds for a surface connection, which
+holds nothing in its openings, and for a load-transfer panel.
 
 A load-transfer panel passes its loads on without stiffness of its own: cladding, a deck that is not modelled,
 or the surface a wind load acts on. It is an ``IfcStructuralSurfaceMember`` with the ``PredefinedType``
@@ -106,8 +109,8 @@ its topology does not reach, such as a beam drawn short of its column or below i
 before it writes any file, and ``run`` before it writes the command file, naming the member, the connection
 and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``. A curve or
 surface connection lies on the members related to it, together: a line support running past its slab's
-corners or past the end of its beam, a line support that a beam only crosses, or a surface support larger
-than its slab is stopped the same way, naming the connection and a point of it off its members. A surface
+corners, across its opening or past the end of its beam, a line support that a beam only crosses, or a surface
+support larger than its slab's outline is stopped the same way, naming the connection and a point of it off its members. A surface
 support related to a beam holds the beam's line, and may be wider. ``--skip-connection-check`` meshes, writes
 and runs the model as it is, with the report as a warning, where Salome may stop on a connection it cannot
 find on a member. Shapes closer than the model's tolerance, a millionth of its extent, meet: the mesh joins a

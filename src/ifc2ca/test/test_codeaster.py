@@ -265,6 +265,51 @@ def test_two_panels_at_a_right_angle_deflect_as_beams(shells, analyse, rotationa
     assert analysis.displacements[0][tip, 2] == pytest.approx(-expected, rel=0.01)
 
 
+def _slotted_strip_tip(shells, rib):
+    """The deflection of the slotted slab's tip, as of a beam with the second moment of area the opening and the rib
+    leave it: the integral of M(x) (L - x) / E I(x), by the middle of a thousand pieces."""
+    length, pieces = shells.SLOT_L, 1000
+    step = length / pieces
+    x = (np.arange(pieces) + 0.5) * step
+    width = np.where((x > shells.SLOT_FROM) & (x < shells.SLOT_TO), shells.SLOT_W - shells.SLOT_OPEN, shells.SLOT_W)
+    load = shells.SLOT_PRESSURE * width * step
+    moment = np.array([load[k + 1 :] @ (x[k + 1 :] - x[k]) for k in range(pieces)])
+    inertia = width * shells.L_T**3 / 12 + (rib or 0.0) ** 4 / 12
+    return float((moment * (length - x) / inertia).sum() * step / shells.STRIP["E"])
+
+
+@pytest.mark.parametrize("rib", [None, 0.25])
+def test_a_slab_with_an_opening_bends_and_weighs_as_what_is_left_of_it(shells, analyse, rib):
+    """The slab carries its load and its weight on the area the opening leaves, and bends as a beam of the width left
+    beside it. A rib along its axis is joined to it on either side of the opening, which it crosses alone: the two bend
+    as one beam."""
+    analysis = analyse(shells.slotted_strip(rib, self_weight=True), "slotted_strip", 0.15)
+    area = shells.SLOT_L * shells.SLOT_W - (shells.SLOT_TO - shells.SLOT_FROM) * shells.SLOT_OPEN
+    weight = shells.STRIP["rho"] * 9.81 * (shells.L_T * area + (rib or 0.0) ** 2 * shells.SLOT_L)
+    assert_balanced(analysis, [(0.0, 0.0, -shells.SLOT_PRESSURE * area), (0.0, 0.0, -weight)])
+    tip = np.isclose(analysis.points[:, 0], shells.SLOT_L)
+    expected = _slotted_strip_tip(shells, rib)
+    assert analysis.displacements[0][tip, 2].mean() == pytest.approx(-expected, rel=0.03)
+    filled = expected * (1 - shells.SLOT_OPEN / shells.SLOT_W)
+    assert abs(analysis.displacements[0][tip, 2].mean()) > 1.05 * filled
+
+
+def test_a_slab_spans_over_the_opening_of_its_surface_support(shells, analyse):
+    """The support holds nothing in its opening: the slab deflects there as over the same support drawn in four pieces
+    around it. It is nearly a square plate clamped along its edges, 0.001265 q a^4 / D at its centre (Timoshenko and
+    Woinowsky-Krieger, table 35): the support holds the slab's nodes and not their rotations, so that the slab turns a
+    little over the first element beside the pit, by a tenth of the deflection at this mesh."""
+    a, q, t = shells.WELL_A, shells.WELL_PRESSURE, shells.WELL_T
+    found = []
+    for pieces in (False, True):
+        analysis = analyse(shells.slab_over_a_pit(pieces), f"slab_over_a_pit_{pieces}", 0.1)
+        assert_balanced(analysis, [(0.0, 0.0, -q * a * a)])
+        found.append(analysis.largest(0, 2))
+    assert found[0] == pytest.approx(found[1], rel=0.01)
+    d = shells.CONCRETE["E"] * t**3 / (12 * (1 - shells.CONCRETE["nu"] ** 2))
+    assert 1.0 < -found[0] / (0.001265 * q * shells.WELL_OPEN**4 / d) < 1.15
+
+
 def test_a_point_on_one_side_of_a_joint_splits_both_sides_alike(shells, analyse):
     """A point connection on the wall's top edge, inside the joint's line, splits the wall's edge there. The
     joint's line and the slab's edge are split at it too, so the three are meshed with the same nodes and tied

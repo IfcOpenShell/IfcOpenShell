@@ -2,6 +2,8 @@
 
 ## 02/01/27
 
+- The openings in the face of a surface member or a surface connection are read. Only the first bound of the face was, so that a wall with a window was run whole, with the weight and the load of the window, or as the window alone where the file lists that bound first
+- A curve connection along a side of a sloped surface lies on it, also where the rounding of the file leaves the surface's corners a little off one plane. `mesh` stopped there, naming the connection as off its member
 - A surface member with the `ObjectType` `LOAD_TRANSFER`, such as cladding or a deck that is not modelled, passes its loads and its weight on to the curve connections it bears on, where it was refused. Each part of its load is shared by the lever rule between the nearest bearing edge and the one opposite, as agreed on https://github.com/IfcOpenShell/analysis-models/issues/9. It is not meshed and adds no stiffness. Point and line loads on connections joined to such members alone are passed on as well
 - A line load on a curve connection is applied to the connection's nodes. A connection's line has no element to load, so that Code_Aster stopped on it in a model without beams (`CALCUL_38`), and left the load out in a model with any, which the load conversion check alone reported
 - The shear at the end of a beam that carries such a load alone is the support's reaction: the load of half an element goes straight into the support's node, and is given back to the element

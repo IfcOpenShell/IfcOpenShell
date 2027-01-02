@@ -50,8 +50,10 @@ from .geometry import (
     inside_line,
     line_stretches_met,
     meets_whole_line,
+    point_distance,
     points_inside_line,
     polygon_plane,
+    rings,
     segment_crossings,
 )
 from .load_transfer import reach
@@ -243,9 +245,7 @@ def relation_gaps(data: dict) -> list[dict]:
             if rel["eccentricity"] or rel["related_connection"] not in connections:
                 continue
             conn = connections[rel["related_connection"]]
-            distance = geometry_distance(
-                conn["geometry"], conn["geometry_type"], member["geometry"], member["geometry_type"]
-            )
+            distance = geometry_distance(conn, member)
             if distance > nearest:
                 gaps.append(
                     {
@@ -309,9 +309,9 @@ def off_members_report(data: dict) -> list[str]:
                     )
                 reached = max(reached, end)
         elif conn["geometry_type"] == "Face":
-            normal, origin = polygon_plane(np.array(conn["geometry"], dtype=float))
+            normal, origin = polygon_plane(rings(conn))
             surfaces = [
-                member["geometry"]
+                member
                 for _, member in rels
                 if member["geometry_type"] == "Face"
                 and all(abs(float((np.array(p) - origin) @ normal)) <= tolerance for p in member["geometry"])
@@ -439,8 +439,7 @@ def _crossings_reached(member: dict, one: dict, two: dict, tolerance: float) -> 
     points = []
     for point in segment_crossings(segment, one, tolerance):
         inside = inside_line(point, one, tolerance) and inside_line(point, two, tolerance)
-        reached = geometry_distance(point, "Vertex", member["geometry"], member["geometry_type"])
-        if inside and reached <= tolerance:
+        if inside and point_distance(point, member) <= tolerance:
             points.append(point)
     return points
 
@@ -556,8 +555,7 @@ def _reaches(data: dict, place, tolerance: float):
     members = {member["ref_id"]: member for member in data["members"]}
 
     def reaches(ref_id: str) -> bool:
-        member = members[ref_id]
-        return geometry_distance(place, "Vertex", member["geometry"], member["geometry_type"]) <= tolerance
+        return point_distance(place, members[ref_id]) <= tolerance
 
     return reaches
 

@@ -36,6 +36,7 @@ import ifcopenshell.util.element
 import numpy as np
 
 from .errors import Ifc2CAError, message_name, ref_id
+from .geometry import polygon_area, rings
 from .member_data import parse_profile, profile_area
 from .units import Units
 
@@ -447,27 +448,15 @@ def _actions_total(units: Units, by_id: dict, load_case: ifcopenshell.entity_ins
     return total
 
 
-def _polygon(geometry: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
-    """The area, the unit normal and the centroid of a planar polygon, from a fan of triangles."""
-    first = geometry[0]
-    fan = [np.cross(a - first, b - first) / 2 for a, b in zip(geometry[1:-1], geometry[2:])]
-    area_vector = np.sum(fan, axis=0)
-    area = float(np.linalg.norm(area_vector))
-    normal = area_vector / area
-    weights = [float(t @ normal) for t in fan]
-    centres = [(first + a + b) / 3 for a, b in zip(geometry[1:-1], geometry[2:])]
-    return area, normal, sum(w * c for w, c in zip(weights, centres)) / sum(weights)
-
-
 def self_weight_resultant(units: Units, member: dict, coefficients: np.ndarray) -> np.ndarray:
     """The self-weight of one member as the IFC states it: its weight per length or area times its length or
     area, along the coefficients, at its middle or centroid; force and moment about the global origin."""
-    geometry = np.asarray(member["geometry"], dtype=float)
     if member["geometry_type"] == "Edge":
+        geometry = np.asarray(member["geometry"], dtype=float)
         size = float(np.linalg.norm(geometry[1] - geometry[0]))
         where = geometry.mean(axis=0)
     else:
-        size, _, where = _polygon(geometry)
+        size, _, where = polygon_area(rings(member))
     force = weight_per_unit(units, member) * size * coefficients
     return np.concatenate([force, np.cross(where, force)])
 
@@ -512,7 +501,7 @@ def action_resultant(units: Units, action: ifcopenshell.entity_instance, item: d
     elif load.is_a("IfcStructuralLoadLinearForce") and item["geometry_type"] == "Edge":
         force, moment, where = _line_total(geometry, vector(LINEAR_FORCE[:3]), vector(LINEAR_FORCE[3:]), projected)
     elif load.is_a("IfcStructuralLoadPlanarForce") and item["geometry_type"] == "Face":
-        force, moment, where = _planar_total(geometry, vector(PLANAR_FORCE), projected)
+        force, moment, where = _planar_total(rings(item), vector(PLANAR_FORCE), projected)
     else:
         return None
     return np.concatenate([force, moment + np.cross(where, force)])
@@ -533,9 +522,9 @@ def _line_total(geometry: np.ndarray, force: np.ndarray, moment: np.ndarray, pro
     return force, moment, geometry.mean(axis=0)
 
 
-def _planar_total(geometry: np.ndarray, force: np.ndarray, projected: bool) -> tuple:
+def _planar_total(polygon: list, force: np.ndarray, projected: bool) -> tuple:
     """The force of a load per area over its surface's area, or the area projected along the load, no moment, and
     the surface's centroid, where it acts."""
-    area, normal, centroid = _polygon(geometry)
+    area, normal, centroid = polygon_area(polygon)
     force = force * area * (_seen_share(force, lambda unit: abs(float(unit @ normal))) if projected else 1.0)
     return force, np.zeros(3), centroid

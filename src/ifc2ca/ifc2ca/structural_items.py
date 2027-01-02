@@ -31,6 +31,7 @@ import ifcopenshell.util.representation
 import numpy as np
 
 from .errors import Ifc2CAError, message_name, ref_id
+from .geometry import ring_area
 from .member_data import member_material
 from .placement import get_placement
 from .units import Units
@@ -94,11 +95,27 @@ def resolve_mapped_representation(representation: ifcopenshell.entity_instance) 
     return source, ifcopenshell.util.placement.get_mappeditem_transformation(mapped_item)
 
 
+def face_rings(face: ifcopenshell.entity_instance) -> list[list]:
+    """The corners of a face's outline, and then those of each of its openings, in the file's coordinates. IFC gives
+    the bounds of a face in no order: the outline is the one around the largest area."""
+    bounds = [corners for corners in (_loop_corners(bound.Bound) for bound in face.Bounds) if corners]
+    if not bounds:
+        raise Ifc2CAError(f"{ref_id(face).replace('|', ' #')}: its bounds have no corners")
+    return sorted(bounds, key=ring_area, reverse=True) if len(bounds) > 1 else bounds
+
+
+def _loop_corners(loop: ifcopenshell.entity_instance) -> list:
+    """The corners of a loop of edges or points; none for an IfcVertexLoop, which bounds no area."""
+    if loop.is_a("IfcPolyLoop"):
+        return [point.Coordinates for point in loop.Polygon]
+    return [edge.EdgeStart.VertexGeometry.Coordinates for edge in getattr(loop, "EdgeList", ())]
+
+
 def parse_representation(
     units: Units, representation: ifcopenshell.entity_instance, transform: np.ndarray | None = None
 ):
-    """The points of a topology in metres: a vertex's point, an edge's two ends, or a face's corners, each moved by
-    the transformation where one is given."""
+    """The points of a topology in metres: a vertex's point, an edge's two ends, or the corners of a face's outline,
+    each moved by the transformation where one is given."""
     repr_item = representation.Items[0]
     if representation.RepresentationType == "Vertex":
         geometry = repr_item.VertexGeometry.Coordinates
@@ -110,7 +127,7 @@ def parse_representation(
         ]
 
     elif representation.RepresentationType == "Face":
-        geometry = [x.EdgeStart.VertexGeometry.Coordinates for x in repr_item.Bounds[0].Bound.EdgeList]
+        geometry = face_rings(repr_item)[0]
 
     else:
         raise Ifc2CAError(f"Unsupported representation type: {representation.RepresentationType!r}")
@@ -185,7 +202,8 @@ def parse_applied_condition(
 
 def _item_data(ifc_file: ifcopenshell.file, units: Units, item: ifcopenshell.entity_instance) -> tuple[dict, object]:
     """An item's attributes in SI units, with its predefined type (ObjectType), its ref_id, the kind of its
-    topology (geometry_type) and its points (geometry); and the item of its topology representation."""
+    topology (geometry_type) and its points (geometry), and for a face the corners of each opening in it (openings);
+    and the item of its topology representation."""
     data = units.attributes(item)
 
     data["ObjectType"] = ifcopenshell.util.element.get_predefined_type(item)
@@ -194,6 +212,8 @@ def _item_data(ifc_file: ifcopenshell.file, units: Units, item: ifcopenshell.ent
     repr_item = representation.Items[0]
     data["geometry_type"] = representation.RepresentationType
     data["geometry"] = parse_representation(units, representation, transform)
+    if data["geometry_type"] == "Face":
+        data["openings"] = units.read(face_rings(repr_item)[1:], "LENGTHUNIT")
     return data, repr_item
 
 

@@ -92,27 +92,62 @@ class MODEL:
 
         return self.geompy.MakeLineTwoPnt(P1, P2)
 
-    def makeFace(self, pl):
-        """The face bounded by a closed polyline, given by its points."""
+    def makeFace(self, item):
+        """The face of an item's outline without its openings."""
+        outline, openings = item["geometry"], item.get("openings", [])
+        if not openings:
+            return self.geompy.MakeFaceWires(self.makeSides(outline), 1)
+        areas = [float(np.linalg.norm(self.area_vector(ring))) for ring in [outline, *openings]]
+        expected = areas[0] - sum(areas[1:])
+        found = []
+        # An opening whose corners lie a rounding error off the outline's plane may be left filled in, so the face's
+        # area tells whether it was made.
+        for make in (self.face_of_all_sides, self.face_cut_by_openings):
+            try:
+                face = make(outline, openings)
+            except RuntimeError as error:
+                print("NOTE: %s: %s" % (item["ref_id"], error))
+                continue
+            found.append(self.geompy.BasicProperties(face)[1])
+            if abs(found[-1] - expected) < min(areas[1:]) / 2:
+                return face
+        raise RuntimeError(
+            "Salome does not make the face of %s with its openings: it has %g m2 in the file, and %s m2 in Salome. "
+            "Do its openings overlap?" % (item["ref_id"].replace("|", " #"), expected, found or "no")
+        )
 
-        pointList = [None for _ in range(len(pl))]
-        for ip, (x, y, z) in enumerate(pl):
-            pointList[ip] = self.geompy.MakeVertex(x, y, z)
+    def face_of_all_sides(self, outline, openings):
+        """The face made of the sides of the outline and the openings in one call, each where the file draws it."""
+        return self.geompy.MakeFaceWires([side for ring in [outline, *openings] for side in self.makeSides(ring)], 1)
 
-        LineList = [None for _ in range(len(pl))]
-        for ip, P2 in enumerate(pointList):
-            P1 = pointList[ip - 1]
-            LineList[ip] = self.geompy.MakeLineTwoPnt(P1, P2)
+    def face_cut_by_openings(self, outline, openings):
+        """The face of the outline cut by prisms through it, one on each opening: whatever the rounding of its corners,
+        which moves a side straight onto the face."""
+        face = self.geompy.MakeFaceWires(self.makeSides(outline), 1)
+        normal = self.geompy.MakeVectorDXDYDZ(*self.area_vector(outline).tolist())
+        height = float(np.linalg.norm(self.area_vector(outline))) ** 0.5
+        bases = [self.geompy.MakeFaceWires(self.makeSides(ring), 1) for ring in openings]
+        return self.geompy.MakeCutList(face, [self.geompy.MakePrismVecH2Ways(b, normal, height) for b in bases])
 
-        return self.geompy.MakeFaceWires(LineList, 1)
+    def makeSides(self, ring):
+        """The sides of a ring of corners."""
+        points = [self.makePoint(point) for point in ring]
+        return [self.geompy.MakeLineTwoPnt(points[k - 1], points[k]) for k in range(len(points))]
 
-    def makeObject(self, geometry, geometry_type):
+    def area_vector(self, ring):
+        """The area inside a planar ring of corners, along its normal."""
+        corners = np.array(ring, dtype=float) - ring[0]
+        return np.cross(corners, np.roll(corners, -1, axis=0)).sum(axis=0) / 2
+
+    def makeObject(self, item):
+        """The shape of a member's or a connection's topology: a vertex, a line, or a face without its openings."""
+        geometry, geometry_type = item["geometry"], item["geometry_type"]
         if geometry_type == "Vertex":
             return self.makePoint(geometry)
         if geometry_type == "Edge":
             return self.makeLine(geometry)
         if geometry_type == "Face":
-            return self.makeFace(geometry)
+            return self.makeFace(item)
 
     def makePartition(self, objects, geometry_type):
         if geometry_type == "Vertex":
@@ -201,7 +236,7 @@ class MODEL:
     def make_member_shapes(self, el):
         """Makes the member's shape and its parts on its connections, partitioned together so that they share their
         nodes, and the rigid links of its eccentric relations."""
-        el["elemObj"] = self.makeObject(el["geometry"], el["geometry_type"])
+        el["elemObj"] = self.makeObject(el)
         el["connObjs"] = [None for _ in el["connections"]]
         el["linkObjs"] = [None for _ in el["connections"]]
         el["linkPointObjs"] = [[None, None] for _ in el["connections"]]
@@ -233,7 +268,7 @@ class MODEL:
 
     def part_on_connection(self, el, conn):
         """The shape of the member's part on a connection it is related to without eccentricity."""
-        shape = self.makeObject(conn["geometry"], conn["geometry_type"])
+        shape = self.makeObject(conn)
         if el["geometry_type"] == "Edge" and conn["geometry_type"] == "Face":
             # A curve member's part on a surface connection is the stretch of its line on the surface.
             return self.geompy.MakeCommon(el["elemObj"], shape, theFuzzyParam=tolerance)
@@ -255,7 +290,7 @@ class MODEL:
     def make_connection_shapes(self):
         """Makes each connection's shape, a curve connection's split at the points inside it."""
         for conn in self.connections:
-            conn["connObj"] = self.makeObject(conn["geometry"], conn["geometry_type"])
+            conn["connObj"] = self.makeObject(conn)
             if conn["ref_id"] in split_points:
                 points = [self.makePoint(point) for point in split_points[conn["ref_id"]]]
                 conn["connObj"] = self.makePartition([conn["connObj"]] + points, "Edge")

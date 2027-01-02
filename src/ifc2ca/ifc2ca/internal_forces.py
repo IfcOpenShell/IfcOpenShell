@@ -39,7 +39,7 @@ import numpy as np
 from .ca2ifc import _tagged_cells, get_item_data, getGroupName
 from .connectivity import model_tolerance
 from .errors import Ifc2CAError
-from .geometry import geometry_distance, line_stretches_met
+from .geometry import line_stretches_met, point_distance, point_segment_distance
 from .load_transfer import holds, loads_along
 from .runtime import segment_shares
 
@@ -148,20 +148,18 @@ def _loaded_alone(result, points, data: dict, member: dict, conn: dict, toleranc
         if other["geometry_type"] == "Vertex":
             continue
         if holds(other):
-            carriers.append((other["geometry"], other["geometry_type"]))
+            carriers.append(other)
         for beside in _joined_to(data, other):
             if beside is not member and other["geometry_type"] == "Face":
-                carriers.append((other["geometry"], "Face"))
+                carriers.append(other)
             elif beside is not member:
-                carriers += [(ends, "Edge") for ends in _stretch_ends(beside, other, tolerance)]
+                stretches = _stretch_ends(beside, other, tolerance)
+                carriers += [{"geometry": ends, "geometry_type": "Edge"} for ends in stretches]
     alone = []
     for _, cell, nodes in member_cells(result, getGroupName(member["ref_id"]), member):
         middle = points[nodes].mean(axis=0)
-        on = any(
-            geometry_distance(middle, "Vertex", ends, "Edge") <= tolerance
-            for ends in _stretch_ends(member, conn, tolerance)
-        )
-        if on and not any(geometry_distance(middle, "Vertex", *carrier) <= tolerance for carrier in carriers):
+        on = any(point_segment_distance(middle, *ends) <= tolerance for ends in _stretch_ends(member, conn, tolerance))
+        if on and not any(point_distance(middle, carrier) <= tolerance for carrier in carriers):
             alone.append(cell)
     return alone
 

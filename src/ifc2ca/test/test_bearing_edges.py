@@ -194,6 +194,20 @@ def test_an_even_load_is_shared_as_its_points_are(name):
     assert np.abs(shares - summed).max() < 0.02 * whole * bearing.size
 
 
+OPENING = [(0.6, 0.4), (1.4, 0.5), (1.2, 1.1), (0.5, 0.9)]
+
+
+@pytest.mark.parametrize("name", SHAPES)
+def test_the_load_over_an_opening_is_shared_as_its_points_are(name):
+    corners, edges, lines = SHAPES[name]
+    shares = _sums(len(edges), _parts(BearingEdges(edges, corners, OPENING).area_shares()))
+    places, area = _places(OPENING, 43)
+    summed = _sums(len(edges), [part for p in places for part in _plain(p, edges, lines)]) * area
+    whole = 0.5 * sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in _sides(OPENING))
+    assert shares[:, 0].sum() == pytest.approx(whole, rel=1e-8)
+    assert np.abs(shares - summed).max() < 0.02 * whole * np.linalg.norm(np.ptp(corners, axis=0))
+
+
 @pytest.mark.parametrize("name", ["four sides", "one way", "one way, edges past each other", "triangle", "trapezium"])
 def test_shares_in_line_with_the_load_keep_its_moment(name):
     """Where every part of the load has an edge opposite, the shares act where the load did, as a whole."""

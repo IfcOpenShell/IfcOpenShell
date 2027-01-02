@@ -259,7 +259,7 @@ def test_edges_drawn_to_a_millimetre_all_bear(shells):
     edges out of its plane by as much: every one of them takes its share, of 24 m2."""
     b = shells.Builder("Gable")
     profile = b.f.create_entity("IfcRectangleProfileDef", ProfileType="AREA", ProfileName="P", XDim=0.2, YDim=0.2)
-    normal = polygon_plane(np.array(GABLE))[0]
+    normal = polygon_plane([np.array(GABLE)])[0]
     panel = b.transfer_panel("Gable", GABLE, normal, np.subtract(GABLE[1], GABLE[0]))
     for k, (start, end) in enumerate(zip(GABLE, GABLE[1:] + GABLE[:1])):
         beam = b.beam(f"Beam {k}", start, end, normal, profile)
@@ -285,7 +285,7 @@ def test_a_connection_that_joins_a_panel_and_does_not_lie_along_it_is_refused(sh
 def test_a_panels_plane_is_found_far_from_the_origin():
     """Map coordinates: a roof at 30 degrees, five million metres out."""
     roof = np.array([[0, 0, 0], [4, 0, 0], [4, 1.5 * np.sqrt(3), 1.5], [0, 1.5 * np.sqrt(3), 1.5]])
-    normal, _ = polygon_plane(roof + [5e5, 4.6e6, 100.0])
+    normal, _ = polygon_plane([roof + [5e5, 4.6e6, 100.0]])
     assert normal == pytest.approx([0.0, -0.5, np.sqrt(3) / 2], abs=1e-8)
 
 

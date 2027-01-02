@@ -41,7 +41,15 @@ import numpy as np
 
 from .bearing_edges import DRAWN, BearingEdges
 from .errors import Ifc2CAError, message_name
-from .geometry import geometry_distance, line_stretches_met, point_polygon_distance, points_inside_line, polygon_plane
+from .geometry import (
+    geometry_distance,
+    line_stretches_met,
+    point_distance,
+    points_inside_line,
+    polygon_area,
+    polygon_plane,
+    rings,
+)
 from .loads import FORCES, MOMENTS
 from .units import Units
 
@@ -143,7 +151,7 @@ def _pass_connection_loads(conn: dict, panels: list, count: int):
         parts = (np.arange(_LINE_PIECES) + 0.5) / _LINE_PIECES
         places = geometry[0] + parts[:, None] * (geometry[1] - geometry[0])
     for place in places:
-        under = [panel for panel in here if point_polygon_distance(place, panel.geometry) <= panel.reach]
+        under = [panel for panel in here if point_distance(place, panel.member) <= panel.reach]
         if not under:
             raise Ifc2CAError(f"{where}: part of it lies on none of the LOAD_TRANSFER members it joins, with its load.")
         for panel in under:
@@ -156,10 +164,11 @@ class _Panel:
     def __init__(self, member: dict, bearing: dict, tolerance: float, count: int):
         self.member = member
         self.where = message_name(member["ref_id"], member.get("Name"))
-        self.geometry = np.asarray(member["geometry"], dtype=float)
+        self.polygon = rings(member)
         self.related = {rel["related_connection"] for rel in member["connections"]}
-        normal, self.origin = polygon_plane(self.geometry)
-        x = (self.geometry[1] - self.origin) / np.linalg.norm(self.geometry[1] - self.origin)
+        normal, self.origin = polygon_plane(self.polygon)
+        side = self.polygon[0][1] - self.origin
+        x = side / np.linalg.norm(side)
         self.axes = np.array([x, np.cross(normal, x)])
         self.reach = reach(member, tolerance)
         self.edges = self._bearing_edges(bearing, tolerance)
@@ -177,7 +186,7 @@ class _Panel:
             conn = bearing[ref]
             met = [(a, b) for a, b in line_stretches_met(self.member, conn, self.reach) if b - a > shortest]
             eccentric = any(r["eccentricity"] for r in self.member["connections"] if r["related_connection"] == ref)
-            near = geometry_distance(conn["geometry"], "Edge", self.geometry, "Face") <= self.reach
+            near = geometry_distance(conn, self.member) <= self.reach
             if not met and (eccentric or near):
                 why = (
                     "is related to it with an eccentricity, which ifc2ca does not read for a LOAD_TRANSFER member"
@@ -205,15 +214,29 @@ class _Panel:
         return edges
 
     def _flat_edges(self) -> tuple[tuple, tuple]:
-        """The ends of the bearing edges and the corners in the panel's plane (_flat), as BearingEdges takes them. A
-        panel without a bearing edge raises Ifc2CAError."""
+        """The ends of the bearing edges and the corners of the outline in the panel's plane (_flat), as BearingEdges
+        takes them. A panel without a bearing edge raises Ifc2CAError."""
         if not self.edges:
             raise Ifc2CAError(
                 f"{self.where}: it is a LOAD_TRANSFER member with a load and no edge to pass it to. Join the "
                 "IfcStructuralCurveConnection along each edge it bears on to the member there as well, or restrain it."
             )
         ends = tuple(tuple(self._flat(p) for p in edge["ends"]) for edge in self.edges)
-        return ends, tuple(self._flat(p) for p in self.geometry)
+        return ends, tuple(self._flat(p) for p in self.polygon[0])
+
+    def _edge_shares(self) -> list[dict]:
+        """What each edge takes of a load of one per area over the panel: of one over its outline, less those over its
+        openings."""
+        flat = self._flat_edges()
+        shares = [{"stretches": list(s["stretches"]), "points": list(s["points"])} for s in _area_shares(*flat)]
+        for ring in self.polygon[1:]:
+            opening = [self._flat(p) for p in ring]
+            twice_area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(opening, opening[1:] + opening[:1]))
+            less = _area_shares(*flat, tuple(opening if twice_area > 0.0 else opening[::-1]))
+            for share, out in zip(shares, less):
+                share["stretches"] += [(a, b, -values) for a, b, values in out["stretches"]]
+                share["points"] += [(at, -values) for at, values in out["points"]]
+        return shares
 
     def _flat(self, point) -> tuple[float, float]:
         """A point in the panel's plane, from its first corner along its first side and across it, to a nanometre, so
@@ -224,8 +247,8 @@ class _Panel:
     def pass_area(self, forces: np.ndarray):
         """Pass a force per area over the whole panel, a row of forces for each load case, on to the bearing edges."""
         moment = np.zeros(3)
-        shares = _area_shares(*self._flat_edges())
-        area, centroid = _area(self.geometry)
+        shares = self._edge_shares()
+        area, _, centroid = polygon_area(self.polygon)
         # The edges take the whole area to rounding: the force is kept to the last digits.
         carried = sum((b - a) * (v[0] + 4 * v[1] + v[2])[0] / 6 for share in shares for a, b, v in share["stretches"])
         carried += sum(v[0] for share in shares for _, v in share["points"])
@@ -278,9 +301,9 @@ class _Panel:
 
 
 @lru_cache(maxsize=1024)
-def _area_shares(ends: tuple, corners: tuple) -> list[dict]:
+def _area_shares(ends: tuple, corners: tuple, opening: tuple | None = None) -> list[dict]:
     """BearingEdges.area_shares, kept for the panels of the same shape: a building has few shapes."""
-    return BearingEdges(ends, corners).area_shares()
+    return BearingEdges(ends, corners, opening).area_shares()
 
 
 def _along(place: float, way: int, start: float, end: float, values: np.ndarray) -> list[float]:
@@ -316,14 +339,6 @@ def _add_edge(edges: list, ends: tuple, conn: dict, places: tuple, near: float):
     edges.append({"ends": ends, "on": [(conn, places[0], 1)]})
 
 
-def _area(geometry: np.ndarray) -> tuple[float, np.ndarray]:
-    """The area of a planar polygon and its centroid."""
-    normal, origin = polygon_plane(geometry)
-    fan = [(a - origin, b - origin) for a, b in zip(geometry[1:-1], geometry[2:])]
-    areas = [float(np.cross(a, b) @ normal) / 2 for a, b in fan]
-    return sum(areas), origin + sum(s * (a + b) / 3 for s, (a, b) in zip(areas, fan)) / sum(areas)
-
-
 def _warn_idle(panels: list, connections: list[dict]):
     """Warn of the point and surface connections, among those that join a member or hold to the ground, that join a loaded
     panel away from every edge it bears on: a panel passes its load to curve connections alone."""
@@ -331,8 +346,8 @@ def _warn_idle(panels: list, connections: list[dict]):
     for panel in panels:
         for conn in connections if panel.member["loads"] is not None else ():
             if conn["ref_id"] in panel.related and conn["geometry_type"] != "Edge":
-                at, kind = conn["geometry"], conn["geometry_type"]
-                if all(geometry_distance(at, kind, edge["ends"], "Edge") > panel.reach for edge in panel.edges):
+                edges = [{"geometry": edge["ends"], "geometry_type": "Edge"} for edge in panel.edges]
+                if all(geometry_distance(conn, edge) > panel.reach for edge in edges):
                     idle[conn["ref_id"]] = message_name(conn["ref_id"], conn.get("Name"))
     if idle:
         logger.warning(
@@ -351,7 +366,7 @@ def _warn_lost(units: Units, panels: list, cases: list[str]):
     lines = []
     for panel in panels:
         moments = np.linalg.norm(panel.lost, axis=1)
-        size = float(np.linalg.norm(np.ptp(panel.geometry, axis=0)))
+        size = float(np.linalg.norm(np.ptp(panel.polygon[0], axis=0)))
         if len(cases) and moments.max() > _LOST * panel.carried * size:
             case = int(moments.argmax())
             lines.append(f"{panel.where}: {units.shown(float(moments[case]), 'TORQUEUNIT')} in {cases[case]}")

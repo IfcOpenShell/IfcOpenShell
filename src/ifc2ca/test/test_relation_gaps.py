@@ -51,8 +51,9 @@ SQUARE = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 4.0, 0.0), (0.0, 4.0, 0.0)]
     ],
 )
 def test_the_distance_between_two_items_topology(a, type_a, b, type_b, expected):
-    assert geometry_distance(a, type_a, b, type_b) == pytest.approx(expected)
-    assert geometry_distance(b, type_b, a, type_a) == pytest.approx(expected)
+    one, two = {"geometry": a, "geometry_type": type_a}, {"geometry": b, "geometry_type": type_b}
+    assert geometry_distance(one, two) == pytest.approx(expected)
+    assert geometry_distance(two, one) == pytest.approx(expected)
 
 
 def _moved_knee(project, offset):
