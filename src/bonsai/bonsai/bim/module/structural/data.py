@@ -44,11 +44,17 @@ def refresh():
     # Keep the loads shown in the viewport in step with every change, undo included. The UI data is also refreshed
     # when only the active object changes, which leaves the loads as they were: rebuilding them all then made each
     # click take seconds on a model with many loads.
-    from bonsai.bim.module.structural.decorator import LoadsDecorator
+    from bonsai.bim.module.structural.decorator import (
+        EccentricityDecorator,
+        LoadsDecorator,
+        sync_eccentricity_decorator,
+    )
 
     if LoadsDecorator.is_installed and LoadsDecorator.is_ifc_changed():
         LoadsDecorator.update()
         tool.Blender.update_all_viewports()
+    if EccentricityDecorator.is_ifc_changed():
+        sync_eccentricity_decorator()
 
 
 def get_load_combinations() -> list[ifcopenshell.entity_instance]:
@@ -154,6 +160,9 @@ class ConnectedStructuralMembersData:
         results = []
         assert obj
         props = tool.Structural.get_object_structural_props(obj)
+        unit = ifcopenshell.util.unit.get_project_unit(tool.Ifc.get(), "LENGTHUNIT")
+        length_unit = ifcopenshell.util.unit.get_unit_symbol(unit) if unit else ""
+        is_point = element.is_a("IfcStructuralPointConnection")
         for rel in element.ConnectsStructuralMembers or []:
             condition = rel.AppliedCondition
             if condition:
@@ -164,12 +173,25 @@ class ConnectedStructuralMembersData:
                     attributes.append({"name": name, "value": value, "is_bool": isinstance(value, bool)})
                 condition = {"id": condition.id(), "type": condition.is_a(), "attributes": attributes}
 
+            eccentricity = None
+            if rel.is_a("IfcRelConnectsWithEccentricity"):
+                constraint = rel.ConnectionConstraint
+                if constraint and constraint.is_a("IfcConnectionPointEccentricity"):
+                    eccentricity = (
+                        constraint.EccentricityInX or 0.0,
+                        constraint.EccentricityInY or 0.0,
+                        constraint.EccentricityInZ or 0.0,
+                    )
+
             results.append(
                 {
                     "id": rel.id(),
                     "member_name": rel.RelatingStructuralMember.Name or "Unnamed",
                     "is_active_condition": bool(condition and props.active_boundary_condition == condition["id"]),
                     "condition": condition,
+                    "is_point_connection": is_point,
+                    "eccentricity": eccentricity,
+                    "length_unit": length_unit,
                 }
             )
         return results

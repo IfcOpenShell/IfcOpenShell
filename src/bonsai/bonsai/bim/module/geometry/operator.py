@@ -562,6 +562,9 @@ class UpdateRepresentation(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             self.update_obj_mesh_representation(context, obj)
             tool.Ifc.finish_edit(obj)
+            product = tool.Ifc.get_entity(obj)
+            if product:
+                tool.Structural.sync_connection_eccentricities(product, report=self.report)
         tool.Geometry.reload_representation(objs)
         return {"FINISHED"}
 
@@ -2008,7 +2011,7 @@ class OverrideJoin(bpy.types.Operator, tool.Ifc.Operator):
                     selected_obj.select_set(False)
 
             bpy.ops.object.join()
-            new_item = tool.Geometry.edit_meshlike_item(self.target)
+            new_item = tool.Geometry.edit_meshlike_item(self.target, report=self.report)
             for joined_obj in joined_ifc_item_objs:
                 tool.Geometry.delete_ifc_item(joined_obj)
 
@@ -2578,7 +2581,7 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
                 item.is_a("IfcVertex") or item.is_a("IfcEdge") or obj.data.polygons
             ):
                 try:
-                    tool.Geometry.edit_meshlike_item(obj)
+                    tool.Geometry.edit_meshlike_item(obj, report=self.report)
                 except ValueError as e:
                     # A face that is no longer one planar face, for example
                     error = str(e)
@@ -2928,7 +2931,7 @@ class DirectProfileEdit(bpy.types.Operator, tool.Ifc.Operator):
                 if tool.Geometry.is_geometric_data(obj.data) and (
                     item.is_a("IfcVertex") or item.is_a("IfcEdge") or obj.data.polygons
                 ):
-                    tool.Geometry.edit_meshlike_item(obj)
+                    tool.Geometry.edit_meshlike_item(obj, report=self.report)
                 else:
                     tool.Geometry.import_item(obj)
                 tool.Root.reload_item_decorator()

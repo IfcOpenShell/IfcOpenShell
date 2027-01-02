@@ -34,7 +34,10 @@ def remove_structural_connection_condition(file: ifcopenshell.file, relation: if
     """
     if (condition := relation.AppliedCondition) and file.get_total_inverses(condition) == 1:
         file.remove(condition)
+    constraint = relation.ConnectionConstraint if relation.is_a("IfcRelConnectsWithEccentricity") else None
     history = relation.OwnerHistory
     file.remove(relation)
+    if constraint and file.get_total_inverses(constraint) == 0:
+        ifcopenshell.util.element.remove_deep2(file, constraint)
     if history:
         ifcopenshell.util.element.remove_deep2(file, history)

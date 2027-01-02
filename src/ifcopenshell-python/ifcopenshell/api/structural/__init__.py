@@ -41,6 +41,9 @@ from .edit_structural_activity import edit_structural_activity
 from .edit_structural_analysis_model import edit_structural_analysis_model
 from .edit_structural_boundary_condition import edit_structural_boundary_condition
 from .edit_structural_connection_cs import edit_structural_connection_cs
+from .edit_structural_connection_eccentricity import (
+    edit_structural_connection_eccentricity,
+)
 from .edit_structural_item_axis import edit_structural_item_axis
 from .edit_structural_load import edit_structural_load
 from .edit_structural_load_case import edit_structural_load_case
@@ -80,6 +83,7 @@ __all__ = [
     "edit_structural_analysis_model",
     "edit_structural_boundary_condition",
     "edit_structural_connection_cs",
+    "edit_structural_connection_eccentricity",
     "edit_structural_item_axis",
     "edit_structural_load",
     "edit_structural_load_case",

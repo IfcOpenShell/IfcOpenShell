@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import json
 import math
-from typing import TYPE_CHECKING, Any, Union
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import bpy
 import ifcopenshell
@@ -772,3 +773,57 @@ class Structural(bonsai.core.tool.Structural):
         ifcopenshell.api.structural.edit_structural_boundary_condition(
             ifc_file, condition=boundary_condition, attributes=attributes
         )
+
+    @classmethod
+    def sync_connection_eccentricities(
+        cls,
+        element: ifcopenshell.entity_instance | None,
+        report: Optional[Callable[[set[str], str], None]] = None,
+    ) -> None:
+        """Recompute IfcConnectionPointEccentricity on eccentric connections of an edited member or connection.
+
+        Downgrades to IfcRelConnectsStructuralMember only when the member end now coincides with the connection vertex
+        (ZeroEccentricityError); preserves the relationship and reports a warning on any other geometry error.
+        """
+        ifc_file = tool.Ifc.get()
+        if not ifc_file or not element:
+            return
+        if element.is_a("IfcStructuralCurveMember"):
+            rels = list(getattr(element, "ConnectedBy", None) or ())
+        elif element.is_a("IfcStructuralPointConnection"):
+            rels = list(getattr(element, "ConnectsStructuralMembers", None) or ())
+        else:
+            return
+
+        ecc_rels = [rel for rel in rels if rel.is_a("IfcRelConnectsWithEccentricity")]
+        if not ecc_rels:
+            return
+
+        from ifcopenshell.api.structural.edit_structural_connection_eccentricity import ZeroEccentricityError
+
+        for rel in ecc_rels:
+            rel_id = rel.id()
+            connection = getattr(rel, "RelatedStructuralConnection", None)
+            try:
+                ifcopenshell.api.structural.edit_structural_connection_eccentricity(ifc_file, relation=rel)
+            except ZeroEccentricityError:
+                new_rel = ifcopenshell.api.structural.edit_structural_connection_eccentricity(
+                    ifc_file, relation=rel, remove=True
+                )
+                if connection and new_rel:
+                    conn_obj = tool.Ifc.get_object(connection)
+                    if conn_obj:
+                        cprops = cls.get_object_structural_props(conn_obj)
+                        if cprops.active_connects_structural_member == rel_id:
+                            cprops.active_connects_structural_member = new_rel.id()
+                msg = f"Removed eccentricity on connection #{rel_id}: member end now coincides with connection vertex."
+                if report:
+                    report({"INFO"}, msg)
+                else:
+                    print(f"INFO: {msg}")
+            except ValueError as e:
+                msg = f"Could not update eccentricity on connection #{rel_id}: {e}"
+                if report:
+                    report({"WARNING"}, msg)
+                else:
+                    print(f"WARNING: {msg}")

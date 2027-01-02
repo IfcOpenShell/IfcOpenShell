@@ -59,7 +59,12 @@ from bonsai.bim.module.model.decorator import (
 )
 from bonsai.bim.module.model.wall import WallGizmoPreviewDecorator
 from bonsai.bim.module.nest.decorator import NestDecorator
-from bonsai.bim.module.structural.decorator import LoadsDecorator, show_loads_after_load
+from bonsai.bim.module.structural.decorator import (
+    EccentricityDecorator,
+    LoadsDecorator,
+    show_loads_after_load,
+    sync_eccentricity_decorator,
+)
 from bonsai.tool.spatial import install_geom_cache_handlers, uninstall_geom_cache_handlers
 
 cwd = os.path.dirname(os.path.realpath(__file__))
@@ -541,12 +546,17 @@ def _install_viewport_overlays() -> None:
     DoorSwingReadonlyDecorator.uninstall()
     ArrayPreviewDecorator.uninstall()
     ArraySelectionHighlightDecorator.uninstall()
+    EccentricityDecorator.uninstall()
     LoadsDecorator.uninstall()
     LoadsDecorator.is_picking = False  # Loading a file ends running operators.
     uninstall_decorator_cache_handlers()
     uninstall_geom_cache_handlers()
     try:
         # Shown after the load handlers, as the IFC may not be loaded yet.
+        if tool.Ifc.get():
+            sync_eccentricity_decorator()
+        else:
+            bpy.app.timers.register(sync_eccentricity_decorator, first_interval=0.5)
         if tool.Structural.get_structural_props().show_loads:
             bpy.app.timers.register(show_loads_after_load, first_interval=0.5)
         if georeference_props.should_visualise:

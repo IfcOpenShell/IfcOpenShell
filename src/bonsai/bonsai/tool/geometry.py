@@ -23,7 +23,7 @@ import logging
 import multiprocessing
 import struct
 from collections import defaultdict
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from math import pi, radians
 from typing import (
@@ -2497,7 +2497,11 @@ class Geometry(bonsai.core.tool.Geometry):
         return ifc_file.createIfcTopologyRepresentation(context, context.ContextIdentifier, "Face", [face])
 
     @classmethod
-    def edit_meshlike_item(cls, obj: bpy.types.Object) -> Union[ifcopenshell.entity_instance, None]:
+    def edit_meshlike_item(
+        cls,
+        obj: bpy.types.Object,
+        report: Optional[Callable[[set[str], str], None]] = None,
+    ) -> Union[ifcopenshell.entity_instance, None]:
         """
         :return: New IfcRepresentationItem or ``None`` if mesh hasn't changed.
         """
@@ -2544,8 +2548,10 @@ class Geometry(bonsai.core.tool.Geometry):
         ifcopenshell.util.element.remove_deep2(tool.Ifc.get(), item)
         cls.name_item_object(obj, new_item)
         tool.Ifc.link(new_item, obj.data)
-        if new_item.is_a("IfcEdge") and (element := tool.Ifc.get_entity(rep_obj)):
-            tool.Structural.turn_axis_off_edge(element, verts[0], verts[1])
+        if (new_item.is_a("IfcEdge") or new_item.is_a("IfcVertex")) and (element := tool.Ifc.get_entity(rep_obj)):
+            if new_item.is_a("IfcEdge"):
+                tool.Structural.turn_axis_off_edge(element, verts[0], verts[1])
+            tool.Structural.sync_connection_eccentricities(element, report=report)
         cls.reload_representation(rep_obj)
         return new_item
 
