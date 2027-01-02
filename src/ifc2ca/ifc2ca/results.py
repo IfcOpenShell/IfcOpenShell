@@ -30,11 +30,12 @@ units (units.Units.row), and the command line writes them to CSV or JSON with ni
 
 A support's reaction at a point is the sum of the constraint forces (REAC_NODA) over every mesh node at that
 point, where the ties between a connection's node and the members' nodes cancel and the restraints to the ground
-remain, less the internal force (FORC_NODA) of the springs to the ground at the support's own connection nodes:
-a sprung support reacts through its spring. Points shared by two supports, such as a corner, are one row naming
-both. A support joined to a member with an eccentricity also adds the nodes at the member's end of the rigid link,
-moved to the support point, so that the link's ties cancel as the ones at the point do. Not covered: a support
-whose relationship to a member carries springs, whose force is then counted with the ground springs.
+remain, less the force of the springs to the ground at the supports' own connection nodes: a sprung support reacts
+through its spring. That force is the internal force (FORC_NODA) of those nodes. Where a relationship joins the support
+to a member by springs, the internal force holds theirs as well, which is no part of the reaction, and the force of the
+springs to the ground is their stiffness times the displacement of the node. Points shared by two supports, such as a
+corner, are one row naming both. A support joined to a member with an eccentricity also adds the nodes at the member's
+end of the rigid link, moved to the support point, so that the link's ties cancel as the ones at the point do.
 """
 
 from __future__ import annotations
@@ -43,7 +44,9 @@ import meshlane
 import numpy as np
 
 from . import internal_forces
-from .ca2ifc import field_labels, get_item_data, get_item_displacements, getGroupName
+from .ca2ifc import _tagged_cells, field_labels, get_item_data, get_item_displacements, getGroupName
+from .connectivity import has_springs, spring_stiffnesses
+from .runtime import _node_lengths
 
 FIELDS = ("Displacements", "InternalForces", "Reactions", "SolutionEquilibrium", "LoadConversion", "SurfaceElements")
 # A residual or a difference above this fraction of the load is reported as a warning after a run.
@@ -115,9 +118,11 @@ def surface_element_rows(result, data: dict) -> list[dict]:
 def support_points(result, data: dict, tolerance: float) -> list[dict]:
     """The points where supports are, each with the supports there, all mesh nodes at the point, the supports' own
     connection nodes there, and the far ends of the supports' eccentric links: the nodes at each end and its offset
-    from the point. A surface support's points are the nodes of its members inside it."""
+    from the point. The own nodes of a support joined to a member by springs are left out, and its springs to the ground
+    given instead, each a node and its stiffness (_ground_springs). A surface support's points are the nodes of its
+    members inside it."""
     points = np.asarray(result.points, dtype=float)
-    links, inside = _relation_groups(data)
+    links, inside, sprung = _relation_groups(data)
     # Every node, and every support point found, in cells of the tolerance's size: a surface support has a point
     # at each node of its members inside it.
     cells, found_cells = {}, {}
@@ -131,6 +136,7 @@ def support_points(result, data: dict, tolerance: float) -> list[dict]:
         # A surface support holds the nodes of its members inside it, as its own nodes are not tied to them.
         face = conn["geometry_type"] == "Face"
         groups = inside.get(conn["ref_id"], []) if face else [getGroupName(conn["ref_id"])]
+        springs = _ground_springs(result, points, conn) if conn["ref_id"] in sprung and not face else None
         for group in groups:
             if group not in result.point_sets:
                 raise ValueError(f"The result file has no node group {group} for {conn['ref_id']}")
@@ -141,24 +147,49 @@ def support_points(result, data: dict, tolerance: float) -> list[dict]:
                 point["link_ends"] += _link_ends(result, points, conn, links.get(conn["ref_id"], []), node, tolerance)
             # Two supports meeting at a point can share a node; its spring counts once. A surface support's nodes
             # are its members', whose forces are not the support's.
-            if not face and node not in point["support_nodes"]:
-                point["support_nodes"].append(node)
+            if springs is None:
+                if not face and node not in point["support_nodes"]:
+                    point["support_nodes"].append(node)
+            elif node in springs:
+                point["springs"].append((node, springs[node]))
     return found
 
 
-def _relation_groups(data: dict) -> tuple[dict, dict]:
+def _ground_springs(result, points: np.ndarray, conn: dict) -> dict[int, np.ndarray]:
+    """The springs of a point or curve support to the ground: for each of its nodes, the 6 by 6 stiffness in global
+    axes of the spring there, which along a curve is the stiffness by length times the length of line the node stands
+    for, as the command file gives it (runtime.line_spring_occurrences). Empty for a support without springs."""
+    stiffnesses = spring_stiffnesses(conn["appliedCondition"])
+    if not any(stiffnesses):
+        return {}
+    axes = np.kron(np.eye(2), np.asarray(conn["orientation"], dtype=float))
+    stiffness = axes.T @ np.diag(stiffnesses) @ axes
+    group = getGroupName(conn["ref_id"])
+    if conn["geometry_type"] == "Vertex":
+        return {int(node): stiffness for node in result.point_sets[group]}
+    segments, rows = _tagged_cells(result, "line", group)
+    if not rows:
+        raise ValueError(f"The result file has no segments of {group} for {conn['ref_id']}")
+    _, lengths = _node_lengths(points, segments.data, lambda _: rows, {"line": group})
+    return {node: stiffness * length for node, length in lengths.items()}
+
+
+def _relation_groups(data: dict) -> tuple[dict, dict, set]:
     """Per support connection, the node groups the mesh gives its relations to members: the far end of each
-    eccentric link, and the nodes of each member inside it, for a surface support."""
-    links, inside = {}, {}
+    eccentric link, and the nodes of each member inside it, for a surface support. And the connections joined to a
+    member by springs."""
+    links, inside, sprung = {}, {}, set()
     for member in data["members"]:
         for rel in member["connections"]:
+            if has_springs(rel.get("appliedCondition")):
+                sprung.add(rel["related_connection"])
             if rel["eccentricity"]:
                 end = getGroupName(rel["related_connection"]) + "_0DC_" + getGroupName(member["ref_id"])
                 links.setdefault(rel["related_connection"], []).append(end)
             else:
                 group = getGroupName(member["ref_id"]) + "_2DC_" + getGroupName(rel["related_connection"])
                 inside.setdefault(rel["related_connection"], []).append(group)
-    return links, inside
+    return links, inside, sprung
 
 
 def _near(table: dict, place: np.ndarray, tolerance: float):
@@ -178,7 +209,8 @@ def _point_at(points: np.ndarray, node: int, cells: dict, found_cells: dict, fou
     )
     if point is None:
         nodes = sorted(i for i in _near(cells, place, tolerance) if np.linalg.norm(points[i] - place) <= tolerance)
-        point = {"coordinates": place, "supports": [], "nodes": nodes, "support_nodes": [], "link_ends": []}
+        point = {"coordinates": place, "nodes": nodes}
+        point.update({name: [] for name in ("supports", "support_nodes", "springs", "link_ends")})
         found.append(point)
         found_cells.setdefault(tuple(np.floor(place / tolerance).astype(int)), []).append(point)
     return point
@@ -203,13 +235,16 @@ def reaction_rows(result, data: dict, scope: str, tolerance: float) -> list[dict
     cases = _cases(data, scope)
     reactions = field_labels(result, "REACTIONS", len(cases))
     forces = field_labels(result, "NODAL_FORCES", len(cases))
+    displacements = field_labels(result, "MODEL_DISP", len(cases))
     rows = []
     points = support_points(result, data, tolerance)
-    for case, reaction_label, force_label in zip(cases, reactions, forces):
-        constraint = np.asarray(result.point_data[reaction_label], dtype=float)
-        internal = np.asarray(result.point_data[force_label], dtype=float)
+    for i, case in enumerate(cases):
+        constraint = np.asarray(result.point_data[reactions[i]], dtype=float)
+        internal = np.asarray(result.point_data[forces[i]], dtype=float)
         for point in points:
             value = constraint[point["nodes"], :6].sum(axis=0) - internal[point["support_nodes"], :6].sum(axis=0)
+            for node, stiffness in point["springs"]:
+                value -= stiffness @ result.point_data[displacements[i]][node, :6]
             for end in point["link_ends"]:
                 force = constraint[end["nodes"], :3].sum(axis=0)
                 value[:3] += force

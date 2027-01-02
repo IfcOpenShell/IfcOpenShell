@@ -461,12 +461,12 @@ def test_beams_along_parts_of_a_sprung_line_settle_evenly(shells, analyse, lengt
     """Each beam's spring stands for the length of the line it lies on, not the half segment past its end: under
     a uniform load the two beams settle alike, their joined ends as their far ends, by about the load over the
     stiffness (the springs act at the nodes, so the settlement varies along a beam by a fraction of a percent).
-    The reactions, and the equilibrium check made with them, are not checked: they do not cover a support joined
-    to its members by springs (results.py). Beams of 2.15 m are meshed into segments of 0.43 m, whose nodes on a
-    beam and on the line may differ by rounding: Code_Aster refused the spring between two such nodes as a segment
-    of non-zero length (MODELISA_90)."""
+    The line, which the springs join to the beams, carries the load. Beams of 2.15 m are meshed into segments of
+    0.43 m, whose nodes on a beam and on the line may differ by rounding: Code_Aster refused the spring between two
+    such nodes as a segment of non-zero length (MODELISA_90)."""
     analysis = analyse(shells.sprung_beams(length), f"sprung_beams_{length:g}", 0.5)
     q, k = shells.SPRUNG_LOAD, shells.SPRUNG_K
+    assert_balanced(analysis, [(0.0, 0.0, -2 * q * length)])
     settled = {}
     for name in ("Left", "Right"):
         nodes = analysis.nodes(analysis.group(name, "Line"))

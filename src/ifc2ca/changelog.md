@@ -1,5 +1,9 @@
 # A change log of the ifc2ca files
 
+## 02/01/27
+
+- The reactions of a support joined to its members by springs are read: the force of those springs was taken out of the reaction, which was given as about zero, and the solution equilibrium check reported the load as unbalanced. Results of an earlier run can be read again without running Code_Aster
+
 ## 31/12/26
 
 - A warning names the curve members whose `PredefinedType` carries less than the beam they are run as, such as a `TENSION_MEMBER` or a `PIN_JOINED_MEMBER`, and says when the results hold all the same. They were run without a word

@@ -346,8 +346,15 @@ def check_gaps(data: dict, check_connections: bool = True) -> None:
     logger.warning("\n".join(lines))
 
 
+def spring_stiffnesses(condition) -> tuple[float, ...]:
+    """The stiffness of each degree of freedom (DOF_NAMES) that a condition holds with a spring, zero for the others."""
+    values = [(condition or {}).get(name) for name in DOF_NAMES]
+    return tuple(v if isinstance(v, float) and v > 0 else 0.0 for v in values)
+
+
 def has_springs(condition) -> bool:
-    return bool(condition) and any(isinstance(v, float) and v > 0 for v in condition.values())
+    """Whether a condition holds any degree of freedom with a spring."""
+    return any(spring_stiffnesses(condition))
 
 
 def plan_springs(data: dict) -> list[dict]:
