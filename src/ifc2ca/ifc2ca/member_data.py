@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 # names them.
 SECTION_PROPERTIES = ("CrossSectionArea", "MomentOfInertiaY", "MomentOfInertiaZ", "TorsionalConstantX")
 
+# A ShearModulus this share from E / 2(1 + nu) is that one, as tables round it: 81 GPa for steel, and not 80.77.
+_SHEAR_ROUNDING = 0.01
+
 # The predefined types of curve members that carry less than the beam ifc2ca runs every one as, and what they carry.
 _LIMITED_TYPES = {
     "PIN_JOINED_MEMBER": "axial force only",
@@ -71,6 +74,51 @@ def _shape_section(profile: dict) -> dict | None:
     }
 
 
+def _rectangle_section(profile: dict) -> dict:
+    """The section values of a parsed solid or hollow rectangle from its dimensions, as Code_Aster works them out."""
+    x, y = profile["XDim"], profile["YDim"]
+    if profile["type"] == "IfcRectangleHollowProfileDef":
+        t = profile["WallThickness"]
+        inside, torsion = (x - 2 * t, y - 2 * t), 2 * t * (x - t) ** 2 * (y - t) ** 2 / (x + y - 2 * t)
+    else:
+        a, b = max(x, y), min(x, y)
+        inside, torsion = (0.0, 0.0), a * b**3 * (1 / 3 - 0.21 * b / a * (1 - b**4 / (12 * a**4)))
+    return {
+        "CrossSectionArea": x * y - inside[0] * inside[1],
+        "MomentOfInertiaY": (x * y**3 - inside[0] * inside[1] ** 3) / 12,
+        "MomentOfInertiaZ": (y * x**3 - inside[1] * inside[0] ** 3) / 12,
+        "TorsionalConstantX": torsion,
+    }
+
+
+def with_torsion_factor(profile: dict, factor: float) -> dict:
+    """A parsed profile with its section values given and its torsional constant multiplied by a factor."""
+    section = profile["section"] or _rectangle_section(profile)
+    return {**profile, "section": {**section, "TorsionalConstantX": section["TorsionalConstantX"] * factor}}
+
+
+def shear_factor(material: dict) -> float:
+    """A parsed material's ShearModulus over E / 2(1 + nu), the one Code_Aster takes an isotropic material to have by its
+    YoungModulus and PoissonRatio: one where the material states none, or that one as tables round it."""
+    properties = material["properties"]
+    stated = properties.get("ShearModulus") or 0.0
+    factor = stated * 2 * (1 + properties["PoissonRatio"]) / properties["YoungModulus"]
+    return factor if stated > 0.0 and abs(factor - 1) > _SHEAR_ROUNDING else 1.0
+
+
+def shell_law(material: dict, thickness: float) -> dict:
+    """The values of Code_Aster's ELAS_COQUE for a shell of a parsed material with a shear modulus of its own: its
+    stiffness in its plane and in bending along the member's local axes, each per length, and across it."""
+    properties = material["properties"]
+    young, poisson, shear = (properties[name] for name in ("YoungModulus", "PoissonRatio", "ShearModulus"))
+    values = {}
+    for name, size in (("MEMB", thickness), ("FLEX", thickness**3 / 12)):
+        stiffness = young * size / (1 - poisson**2)
+        values |= {f"{name}_L": stiffness, f"{name}_LT": poisson * stiffness, f"{name}_T": stiffness}
+        values[f"{name}_G_LT"] = shear * size
+    return values | {"CISA_L": shear * thickness * 5 / 6, "CISA_T": shear * thickness * 5 / 6}
+
+
 def profile_area(profile: dict) -> float | None:
     """The area of a parsed profile as the command file writes its section: its section's CrossSectionArea, or the
     area of a solid or hollow rectangle; None for a profile that gives neither."""
@@ -96,7 +144,8 @@ def _properties(psets: dict) -> dict:
 def parse_material(units: Units, material: ifcopenshell.entity_instance) -> dict:
     """A material or material set's attributes, its ref_id, and the properties of its property sets in SI units,
     None where it has none. An IfcMaterial that states no PoissonRatio gets one from its YoungModulus and
-    ShearModulus, or 0 without a ShearModulus."""
+    ShearModulus, or 0 without a ShearModulus or where the two give none that a material may have, above 0.5, as those
+    of timber along its grain do."""
     data = material.get_info()
     data["ref_id"] = ref_id(material)
 
@@ -107,12 +156,11 @@ def parse_material(units: Units, material: ifcopenshell.entity_instance) -> dict
         del data["properties"]["id"]
         data["psets"] = list(psets.keys())
 
-        if ("PoissonRatio" not in data["properties"]) and (data["type"] == "IfcMaterial"):
-            if "ShearModulus" in data["properties"]:
+        if data["properties"].get("PoissonRatio") is None and data["type"] == "IfcMaterial":
+            PoissonRatio = 0.0
+            if data["properties"].get("ShearModulus"):
                 PoissonRatio = data["properties"]["YoungModulus"] / 2.0 / data["properties"]["ShearModulus"] - 1
-            else:
-                PoissonRatio = 0.0
-            data["properties"]["PoissonRatio"] = PoissonRatio
+            data["properties"]["PoissonRatio"] = PoissonRatio if PoissonRatio <= 0.5 else 0.0
     else:
         data["properties"] = None
 

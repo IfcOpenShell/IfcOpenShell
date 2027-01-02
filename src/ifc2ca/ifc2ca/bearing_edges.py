@@ -68,7 +68,9 @@ class BearingEdges:
     Every share is given as three values: the area of panel an edge takes, and the x and y of the sum of each part's
     area times its offset from the edge, which gives the moment the edge takes. They are zero but on one line."""
 
-    def __init__(self, ends, corners):
+    def __init__(self, ends, corners, opening=None):
+        """ends: the two ends of each edge. corners: the panel's outline, counter-clockwise. opening: the corners of an
+        opening in the panel, counter-clockwise too, to share the load there would be over it alone (area_shares)."""
         ends, corners = np.asarray(ends, dtype=float), np.asarray(corners, dtype=float)
         self.origin = corners.mean(axis=0)
         self.size = float(np.linalg.norm(np.ptp(np.vstack([corners, ends.reshape(-1, 2)]), axis=0)))
@@ -86,6 +88,8 @@ class BearingEdges:
         self.one_line = len(ends) == 1 or self.lines is not None and self.lines["span"] is None
         if self.one_line:
             self.lines = None
+        if opening is not None:
+            self.corners = (np.asarray(opening, dtype=float) - self.origin) / self.size
 
     def _set(self, ends):
         self.ends = ends
@@ -368,9 +372,10 @@ class BearingEdges:
         return angles[0] + turns.max() - np.pi / 2.0, angles[0] + turns.min() + np.pi / 2.0
 
     def area_shares(self) -> list[dict]:
-        """What each edge takes of a uniform load of one per area over the whole panel: "stretches", the (start, end,
-        values at the start, the middle and the end) of each stretch of the edge, three values each per length, and
-        "points", the (place, values) of what it takes at a point, by the distance along the edge."""
+        """What each edge takes of a uniform load of one per area over the outline, or over the opening where one is
+        given: "stretches", the (start, end, values at the start, the middle and the end) of each stretch of the edge,
+        three values each per length, and "points", the (place, values) of what it takes at a point, by the distance
+        along the edge."""
         shares = [{"stretches": [], "points": []} for _ in self.ends]
         for family, start, end, places in self._families():
             starts, ends = _pieces(family, start, end, places)

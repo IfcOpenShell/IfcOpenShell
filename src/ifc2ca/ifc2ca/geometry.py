@@ -20,8 +20,8 @@
 
 """The geometry of the model's topology that the relations need: distances between points, segments and planar
 polygons, and where a curve connection's line meets the members and the other lines. A point is its three
-coordinates, a segment its two ends, a polygon its corners in order, and a curve connection's line the segment of
-its "geometry"."""
+coordinates, a segment its two ends, a polygon its rings, the corners of its outline in order and then those of each of
+its openings, and a curve connection's line the segment of its "geometry"."""
 
 from __future__ import annotations
 
@@ -56,40 +56,89 @@ def segment_segment_distance(a, b, c, d) -> float:
     return min(distance, *ends)
 
 
+def rings(item: dict) -> list[np.ndarray]:
+    """The polygon of an item whose topology is a face: its outline ("geometry") and its openings ("openings")."""
+    return [np.array(ring, dtype=float) for ring in (item["geometry"], *item.get("openings", ()))]
+
+
+def _area_vector(ring):
+    """The area of a planar ring of corners along its normal (Newell's method). The products are taken from its first
+    corner, as from a far origin they would lose the normal to rounding."""
+    corners = np.asarray(ring, dtype=float) - ring[0]
+    return np.cross(corners, np.roll(corners, -1, axis=0)).sum(axis=0) / 2
+
+
+def ring_area(ring) -> float:
+    """The area inside a planar ring of corners."""
+    return float(np.linalg.norm(_area_vector(ring)))
+
+
 def polygon_plane(polygon):
-    """A planar polygon's unit normal (Newell's method) and a point of it. The products are taken from that point, as
-    from a far origin they would lose the normal to rounding."""
-    corners = np.asarray(polygon, dtype=float) - polygon[0]
-    normal = np.zeros(3)
-    for p, q in zip(corners, np.roll(corners, -1, axis=0)):
-        normal += np.cross(p, q)
-    return normal / np.linalg.norm(normal), polygon[0]
+    """A planar polygon's unit normal, by the order of its outline's corners, and a point of it."""
+    area = _area_vector(polygon[0])
+    return area / np.linalg.norm(area), polygon[0][0]
+
+
+def polygon_area(polygon) -> tuple[float, np.ndarray, np.ndarray]:
+    """The area of a planar polygon, its openings left out, its unit normal and its centroid."""
+    normal, origin = polygon_plane(polygon)
+    area, moment = 0.0, np.zeros(3)
+    for k, ring in enumerate(polygon):
+        corners = np.asarray(ring, dtype=float) - origin
+        fan = [(a - corners[0], b - corners[0]) for a, b in zip(corners[1:-1], corners[2:])]
+        pieces = np.array([float(np.cross(a, b) @ normal) / 2 for a, b in fan])
+        # An opening's corners may run either way round.
+        pieces *= np.sign(pieces.sum()) * (1 if k == 0 else -1)
+        area += float(pieces.sum())
+        moment += sum(piece * (corners[0] + (a + b) / 3) for piece, (a, b) in zip(pieces, fan))
+    return area, normal, origin + moment / area
 
 
 def inside_polygon(point, polygon, normal) -> bool:
-    """Whether a point of the polygon's plane lies inside it: crossings along a ray in the plane's projection."""
+    """Whether a point of the polygon's plane lies inside it: crossings along a ray in the plane's projection, which
+    for a point in an opening are even in number, as for one outside."""
     drop = int(np.argmax(np.abs(normal)))
     keep = [i for i in range(3) if i != drop]
     x, y = point[keep]
     inside = False
-    for p, q in zip(polygon[:, keep], np.roll(polygon[:, keep], -1, axis=0)):
+    for p, q in ((p[keep], q[keep]) for p, q in polygon_edges(polygon)):
         if (p[1] > y) != (q[1] > y) and x < p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1]):
             inside = not inside
     return inside
 
 
 def polygon_edges(polygon):
-    """The sides of a polygon, each the pair of its ends."""
-    return list(zip(polygon, np.roll(polygon, -1, axis=0)))
+    """The sides of a polygon, those of its openings too, each the pair of its ends."""
+    return [side for ring in polygon for side in zip(ring, np.roll(ring, -1, axis=0))]
 
 
 def point_polygon_distance(p, polygon) -> float:
-    """The shortest distance between point p and a planar polygon, its inside included."""
+    """The shortest distance between point p and a planar polygon, its inside included: also where the rounding of its
+    corners leaves a side off the plane of the others."""
     normal, origin = polygon_plane(polygon)
     height = float((p - origin) @ normal)
-    if inside_polygon(p - height * normal, polygon, normal):
-        return abs(height)
-    return min(point_segment_distance(p, a, b) for a, b in polygon_edges(polygon))
+    inside = [abs(height)] if inside_polygon(p - height * normal, polygon, normal) else []
+    return min([*inside, *(point_segment_distance(p, a, b) for a, b in polygon_edges(polygon))])
+
+
+def drawn_on_polygon(p, polygon, slip: float):
+    """A point meant to lie on a planar polygon, moved onto it from no farther than the slip, by which the coordinates
+    of a file may be rounded: to a corner that near, else to a side, else straight onto its plane. As it is from
+    farther."""
+    corners = np.vstack(polygon)
+    distances = np.linalg.norm(corners - p, axis=1)
+    if distances.min() <= slip:
+        return corners[int(np.argmin(distances))]
+    a, b = (np.array(ends) for ends in zip(*polygon_edges(polygon)))
+    ab = b - a
+    t = np.clip(((p - a) * ab).sum(axis=1) / (ab**2).sum(axis=1), 0.0, 1.0)
+    feet = a + t[:, None] * ab
+    distances = np.linalg.norm(feet - p, axis=1)
+    if distances.min() <= slip:
+        return feet[int(np.argmin(distances))]
+    normal, origin = polygon_plane(polygon)
+    height = float((p - origin) @ normal)
+    return p - height * normal if abs(height) <= slip else p
 
 
 def segment_polygon_distance(a, b, polygon) -> float:
@@ -107,14 +156,21 @@ def segment_polygon_distance(a, b, polygon) -> float:
     )
 
 
-def geometry_distance(geometry_a, type_a: str, geometry_b, type_b: str) -> float:
+def point_distance(point, item: dict) -> float:
+    """The shortest distance between a point and an item's topology (geometry_distance)."""
+    return geometry_distance({"geometry": point, "geometry_type": "Vertex"}, item)
+
+
+def geometry_distance(one: dict, two: dict) -> float:
     """The shortest distance between two items' topology: a Vertex (a point), an Edge (a segment) or a Face (a
     planar polygon), as parsed."""
-    a, b = np.asarray(geometry_a, dtype=float), np.asarray(geometry_b, dtype=float)
-    if type_a == "Face" and type_b != "Face":
-        return geometry_distance(geometry_b, type_b, geometry_a, type_a)
-    if type_b == "Vertex" and type_a != "Vertex":
-        return geometry_distance(geometry_b, type_b, geometry_a, type_a)
+    type_a, type_b = one["geometry_type"], two["geometry_type"]
+    if type_a == "Face" and type_b != "Face" or type_b == "Vertex" and type_a != "Vertex":
+        return geometry_distance(two, one)
+    a, b = (
+        rings(item) if item["geometry_type"] == "Face" else np.asarray(item["geometry"], dtype=float)
+        for item in (one, two)
+    )
     if type_a == "Vertex":
         if type_b == "Vertex":
             return float(np.linalg.norm(a - b))
@@ -171,12 +227,10 @@ def points_inside_line(points: np.ndarray, conn: dict, tolerance: float) -> np.n
 
 
 def border_points(face: dict, conn: dict, tolerance: float) -> list[tuple]:
-    """The points of a surface's border that may lie on a curve connection's line: its corners, and the points of
-    the line where a side of the border crosses it."""
-    corners = [np.array(p, dtype=float) for p in face["geometry"]]
-    return [tuple(p) for p in corners] + segment_crossings(
-        list(zip(corners, corners[1:] + corners[:1])), conn, tolerance
-    )
+    """The points of a surface's border, around its openings too, that may lie on a curve connection's line: its
+    corners, and the points of the line where a side of the border crosses it."""
+    polygon = rings(face)
+    return [tuple(p) for ring in polygon for p in ring] + segment_crossings(polygon_edges(polygon), conn, tolerance)
 
 
 def segment_crossings(segments: list, conn: dict, tolerance: float) -> list[tuple]:
@@ -204,13 +258,14 @@ def meets_whole_line(member: dict, conn: dict, tolerance: float) -> bool:
     """Whether a member reaches every point of a curve connection's line: a curve member both its ends, a surface
     both its ends with no side of its border crossing it between them."""
     a, b = (np.array(p, dtype=float) for p in conn["geometry"])
-    geometry = np.array(member["geometry"], dtype=float)
     if member["geometry_type"] == "Edge":
+        geometry = np.array(member["geometry"], dtype=float)
         return point_segment_distance(a, *geometry) <= tolerance and point_segment_distance(b, *geometry) <= tolerance
     if member["geometry_type"] == "Face":
-        if point_polygon_distance(a, geometry) > tolerance or point_polygon_distance(b, geometry) > tolerance:
+        polygon = rings(member)
+        if point_polygon_distance(a, polygon) > tolerance or point_polygon_distance(b, polygon) > tolerance:
             return False
-        crossings = segment_crossings(polygon_edges(geometry), conn, tolerance)
+        crossings = segment_crossings(polygon_edges(polygon), conn, tolerance)
         return not any(inside_line(p, conn, tolerance) for p in crossings)
     return False
 
@@ -218,11 +273,10 @@ def meets_whole_line(member: dict, conn: dict, tolerance: float) -> bool:
 def line_stretches_met(member: dict, conn: dict, tolerance: float) -> list[tuple[float, float]]:
     """The stretches of a curve connection's line that a member lies on, as (start, end) distances along the line
     from its first point: a curve member along the line, or a surface whose plane holds the line, inside it or on
-    its border. A member across the line meets it at a point, no stretch."""
+    its border, and not across its openings. A member across the line meets it at a point, no stretch."""
     a, b = (np.array(p, dtype=float) for p in conn["geometry"])
     length = float(np.linalg.norm(b - a))
     u = (b - a) / length
-    geometry = np.array(member["geometry"], dtype=float)
 
     def along(p) -> float:
         return min(length, max(0.0, float((p - a) @ u)))
@@ -231,21 +285,31 @@ def line_stretches_met(member: dict, conn: dict, tolerance: float) -> list[tuple
         return float(np.linalg.norm(p - a - ((p - a) @ u) * u))
 
     if member["geometry_type"] == "Edge":
+        geometry = np.array(member["geometry"], dtype=float)
         start, end = sorted(along(p) for p in geometry)
         on_line = all(off_line(p) <= tolerance for p in geometry)
         return [(start, end)] if on_line and end - start > tolerance else []
     if member["geometry_type"] != "Face":
         return []
-    normal, origin = polygon_plane(geometry)
-    if abs(float((a - origin) @ normal)) > tolerance or abs(float((b - origin) @ normal)) > tolerance:
-        return []
+    polygon = rings(member)
+    normal, _ = polygon_plane(polygon)
     # Inside the plane, the line goes in or out of the surface only where its border crosses or touches it.
-    cuts = [along(p) for p in geometry if off_line(p) <= tolerance]
-    cuts += [along(np.array(p)) for p in segment_crossings(polygon_edges(geometry), conn, tolerance)]
+    cuts = [along(p) for ring in polygon for p in ring if off_line(p) <= tolerance]
+    cuts += [along(np.array(p)) for p in segment_crossings(polygon_edges(polygon), conn, tolerance)]
     cuts = sorted({0.0, length, *cuts})
+    across = 4 * tolerance * np.cross(normal, u)
+
+    def on_surface(start: float, end: float) -> bool:
+        """Whether a stretch lies on the surface, which does not cross it between its cuts: its ends and its middle do,
+        and the surface is on one side of it at least. Along a side that the outline shares with an opening, as at the
+        foot of a door, it is on neither."""
+        places = [a + t * u for t in (start, (start + end) / 2, end)]
+        beside = any(inside_polygon(places[1] + way * across, polygon, normal) for way in (1, -1))
+        return beside and all(point_polygon_distance(p, polygon) <= tolerance for p in places)
+
     met = []
     for start, end in zip(cuts, cuts[1:]):
-        if end - start > tolerance and point_polygon_distance(a + (start + end) / 2 * u, geometry) <= tolerance:
+        if end - start > tolerance and on_surface(start, end):
             if met and met[-1][1] >= start - tolerance:
                 start = met.pop()[0]
             met.append((start, end))
@@ -253,22 +317,23 @@ def line_stretches_met(member: dict, conn: dict, tolerance: float) -> list[tuple
 
 
 def face_point_off(conn: dict, surfaces: list, tolerance: float):
-    """A point of a surface connection that lies on none of the given surfaces of its plane, or None.
+    """A point of a surface connection that lies on none of the given surfaces of its plane (items), or None. It may
+    lie in an opening of one, where it holds nothing, as a ground support drawn under the whole of a raft does.
 
     In the connection's plane, the polygons' edges part it into strips, between the abscissae of their corners and
     of the points where two edges cross, and each strip into pieces, between the edges across the strip. No edge
     goes through a piece, so a piece lies on a surface wholly or not at all, and its middle tells which."""
-    polygon = np.array(conn["geometry"], dtype=float)
+    polygon, others = rings(conn), [rings(surface)[:1] for surface in surfaces]
     normal, origin = polygon_plane(polygon)
-    x_axis = (polygon[1] - polygon[0]) / np.linalg.norm(polygon[1] - polygon[0])
+    x_axis = (polygon[0][1] - origin) / np.linalg.norm(polygon[0][1] - origin)
     y_axis = np.cross(normal, x_axis)
     edges = [
         (
             np.array([(p - origin) @ x_axis, (p - origin) @ y_axis]),
             np.array([(q - origin) @ x_axis, (q - origin) @ y_axis]),
         )
-        for shape in [polygon, *surfaces]
-        for p, q in polygon_edges(np.array(shape, dtype=float))
+        for shape in [polygon, *others]
+        for p, q in polygon_edges(shape)
     ]
     xs = {float(p[0]) for edge in edges for p in edge}
     for i, (p, q) in enumerate(edges):
@@ -293,6 +358,6 @@ def face_point_off(conn: dict, surfaces: list, tolerance: float):
         for y0, y1 in zip(ys, ys[1:]):
             point = origin + x * x_axis + (y0 + y1) / 2 * y_axis
             if y1 - y0 > tolerance and inside_polygon(point, polygon, normal):
-                if all(point_polygon_distance(point, np.array(s, dtype=float)) > tolerance for s in surfaces):
+                if all(point_polygon_distance(point, other) > tolerance for other in others):
                     return point
     return None

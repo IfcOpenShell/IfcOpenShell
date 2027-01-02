@@ -51,8 +51,26 @@ SQUARE = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 4.0, 0.0), (0.0, 4.0, 0.0)]
     ],
 )
 def test_the_distance_between_two_items_topology(a, type_a, b, type_b, expected):
-    assert geometry_distance(a, type_a, b, type_b) == pytest.approx(expected)
-    assert geometry_distance(b, type_b, a, type_a) == pytest.approx(expected)
+    one, two = {"geometry": a, "geometry_type": type_a}, {"geometry": b, "geometry_type": type_b}
+    assert geometry_distance(one, two) == pytest.approx(expected)
+    assert geometry_distance(two, one) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("decimals", [5, 4, 3])
+def test_a_line_along_a_side_of_a_sloped_slab_lies_on_it(shells, decimals):
+    """Rounded, the four corners of a slab on a slope turned in plan are not in one plane, and a line between two of
+    them is along its side all the same."""
+    ifc_file = shells.turned(shells.slab_on_a_post(4.0, 3.0, arm=0.0), decimals)
+    assert off_members_report(_model_data(ifc_file)) == []
+
+
+def test_a_line_that_goes_through_a_slab_does_not_lie_on_it(shells):
+    """It is on the slab at its middle alone."""
+    b = shells.Builder("Slab and a line through it")
+    slab = b.panel("Slab", [(0, 0, 0), (4, 0, 0), (4, 4, 0), (0, 4, 0)], (0, 0, 1), (1, 0, 0), 0.2)
+    b.curve_connection("Line", (1, 2, -1), (3, 2, 1), (0, 0, 1), "pinned", [(slab, "none")])
+    (line,) = off_members_report(_model_data(b.finish()))
+    assert "its line from (1, 2, -1) m to (3, 2, 1) m lies on none of its members" in line
 
 
 def _moved_knee(project, offset):

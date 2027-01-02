@@ -24,6 +24,8 @@ them, and the check that every item is placed where the model places its items."
 
 from __future__ import annotations
 
+import logging
+
 import ifcopenshell
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
@@ -31,9 +33,15 @@ import ifcopenshell.util.representation
 import numpy as np
 
 from .errors import Ifc2CAError, message_name, ref_id
+from .geometry import drawn_on_polygon, ring_area, rings
 from .member_data import member_material
 from .placement import get_placement
 from .units import Units
+
+logger = logging.getLogger(__name__)
+
+# How far apart, in metres, a file that gives its coordinates to a millimetre may draw two points that are one.
+DRAWN = 2e-3
 
 # The condition of a relation that states none: rigid in every direction of its connection's kind.
 FIXED_CONDITIONS = {
@@ -94,11 +102,27 @@ def resolve_mapped_representation(representation: ifcopenshell.entity_instance) 
     return source, ifcopenshell.util.placement.get_mappeditem_transformation(mapped_item)
 
 
+def face_rings(face: ifcopenshell.entity_instance) -> list[list]:
+    """The corners of a face's outline, and then those of each of its openings, in the file's coordinates. IFC gives
+    the bounds of a face in no order: the outline is the one around the largest area."""
+    bounds = [corners for corners in (_loop_corners(bound.Bound) for bound in face.Bounds) if corners]
+    if not bounds:
+        raise Ifc2CAError(f"{ref_id(face).replace('|', ' #')}: its bounds have no corners")
+    return sorted(bounds, key=ring_area, reverse=True) if len(bounds) > 1 else bounds
+
+
+def _loop_corners(loop: ifcopenshell.entity_instance) -> list:
+    """The corners of a loop of edges or points; none for an IfcVertexLoop, which bounds no area."""
+    if loop.is_a("IfcPolyLoop"):
+        return [point.Coordinates for point in loop.Polygon]
+    return [edge.EdgeStart.VertexGeometry.Coordinates for edge in getattr(loop, "EdgeList", ())]
+
+
 def parse_representation(
     units: Units, representation: ifcopenshell.entity_instance, transform: np.ndarray | None = None
 ):
-    """The points of a topology in metres: a vertex's point, an edge's two ends, or a face's corners, each moved by
-    the transformation where one is given."""
+    """The points of a topology in metres: a vertex's point, an edge's two ends, or the corners of a face's outline,
+    each moved by the transformation where one is given."""
     repr_item = representation.Items[0]
     if representation.RepresentationType == "Vertex":
         geometry = repr_item.VertexGeometry.Coordinates
@@ -110,7 +134,7 @@ def parse_representation(
         ]
 
     elif representation.RepresentationType == "Face":
-        geometry = [x.EdgeStart.VertexGeometry.Coordinates for x in repr_item.Bounds[0].Bound.EdgeList]
+        geometry = face_rings(repr_item)[0]
 
     else:
         raise Ifc2CAError(f"Unsupported representation type: {representation.RepresentationType!r}")
@@ -185,7 +209,8 @@ def parse_applied_condition(
 
 def _item_data(ifc_file: ifcopenshell.file, units: Units, item: ifcopenshell.entity_instance) -> tuple[dict, object]:
     """An item's attributes in SI units, with its predefined type (ObjectType), its ref_id, the kind of its
-    topology (geometry_type) and its points (geometry); and the item of its topology representation."""
+    topology (geometry_type) and its points (geometry), and for a face the corners of each opening in it (openings);
+    and the item of its topology representation."""
     data = units.attributes(item)
 
     data["ObjectType"] = ifcopenshell.util.element.get_predefined_type(item)
@@ -194,6 +219,8 @@ def _item_data(ifc_file: ifcopenshell.file, units: Units, item: ifcopenshell.ent
     repr_item = representation.Items[0]
     data["geometry_type"] = representation.RepresentationType
     data["geometry"] = parse_representation(units, representation, transform)
+    if data["geometry_type"] == "Face":
+        data["openings"] = units.read(face_rings(repr_item)[1:], "LENGTHUNIT")
     return data, repr_item
 
 
@@ -288,29 +315,76 @@ def _relation(ifc_file: ifcopenshell.file, units: Units, member: dict, rel, conn
     data["appliedCondition"] = parse_applied_condition(
         units, rel.AppliedCondition, data["geometry_type"], should_fix_condition=True
     )
-    data["eccentricity"] = _eccentricity(units, rel, member, connection)
+    data["eccentricity"] = _eccentricity(ifc_file, units, rel, member, connection)
     return data
 
 
-def _eccentricity(units: Units, rel, member: dict, connection: dict) -> dict | None:
-    """The eccentricity of a relation with one. To a point connection, the point on the member its
-    PointOnRelatingElement gives along the member from its start, kept on the member, and the connection's point;
-    to another connection, its ConnectionConstraint in SI units. None for a relation without one."""
+def _eccentricity(ifc_file: ifcopenshell.file, units: Units, rel, member: dict, connection: dict) -> dict | None:
+    """The eccentricity of a relation with one. To a point connection, the point on the member (_point_on_member) and
+    the connection's point; to another connection, its ConnectionConstraint in SI units. None for a relation without
+    one."""
     if not rel.is_a("IfcRelConnectsWithEccentricity"):
         return None
     if not rel.RelatedStructuralConnection.is_a("IfcStructuralPointConnection"):
         return units.info(rel.ConnectionConstraint)
-    point_on_member = units.attribute(rel.ConnectionConstraint.PointOnRelatingElement, "Coordinates")
-    member_length = float(np.linalg.norm(np.array(member["geometry"][0]) - np.array(member["geometry"][1])))
-    x_local = min(max(0.0, point_on_member[0]), member_length)
-    point_on_member = (
-        np.array(member["geometry"][0])
-        + (np.array(member["geometry"][1]) - np.array(member["geometry"][0])) * x_local / member_length
-    )
     return {
-        "point_on_member": point_on_member,
+        "point_on_member": _point_on_member(ifc_file, units, rel, member),
         "point_on_connection": connection["geometry"],
     }
+
+
+def _point_on_member(ifc_file: ifcopenshell.file, units: Units, rel, member: dict) -> np.ndarray:
+    """The point of a member that an eccentric relation joins, which its PointOnRelatingElement gives in the member's
+    local axes: along a curve member from its start, kept on the member; on a surface member by the axes of its
+    surface, as they are where the face runs against it. As those axes and the corners are rounded apart, one within
+    DRAWN of the surface is on it, and one farther off is a gap of the model (connectivity.relation_gaps)."""
+    local = units.attribute(rel.ConnectionConstraint.PointOnRelatingElement, "Coordinates")
+    if member["geometry_type"] == "Face":
+        face = topology_representation(ifc_file, rel.RelatingStructuralMember).Items[0]
+        x, y, z = (*local, 0.0)[:3]
+        point = (placement_matrix(units, face.FaceSurface.Position) @ np.array([x, y, z, 1.0]))[:3]
+        return drawn_on_polygon(point, rings(member), DRAWN)
+    start, end = (np.array(point) for point in member["geometry"])
+    length = float(np.linalg.norm(start - end))
+    return start + (end - start) * min(max(0.0, local[0]), length) / length
+
+
+def _negative_stiffnesses(condition: ifcopenshell.entity_instance | None) -> list[str]:
+    """The attributes of a boundary condition that state a negative stiffness, each with its value in the file."""
+    values = {} if condition is None else condition.get_info()
+    numbers = {name: getattr(value, "wrappedValue", None) for name, value in values.items()}
+    return [f"{name} {number:g}" for name, number in numbers.items() if isinstance(number, float) and number < 0.0]
+
+
+def warn_negative_stiffnesses(ifc_file: ifcopenshell.file, members: list[dict], connections: list[dict]):
+    """Log a warning naming the point and curve connections, and the members' relationships to them, that state a
+    negative stiffness. IFC4 allows one, and no longer gives -1 the meaning of a rigid direction that IFC2X3 gave it,
+    which a file may still be written by. The springs of surface connections are not written, which has a warning of its
+    own."""
+    sprung = [conn for conn in connections if conn["geometry_type"] != "Face"]
+    names = {conn["ref_id"]: message_name(conn["ref_id"], conn.get("Name")) for conn in sprung}
+    stated = list(names.items())
+    for member in members:
+        where = message_name(member["ref_id"], member.get("Name"))
+        for rel in member["connections"]:
+            if rel["related_connection"] in names:
+                stated.append((rel["ref_id"], f"{where} to {names[rel['related_connection']]}"))
+    lines = []
+    for reference, where in stated:
+        negative = _negative_stiffnesses(ifc_file.by_id(int(reference.split("|")[1])).AppliedCondition)
+        if negative:
+            lines.append(f"{where}: {', '.join(negative)}")
+    if lines:
+        logger.warning(
+            "\n".join(
+                [
+                    f"{len(lines)} condition(s) state a negative stiffness, which is applied as it stands: a spring that "
+                    "pushes on the way the joint moves. IFC2X3 wrote -1 for a rigid direction, which IFC4 states as true. "
+                    "State true where a direction is meant to be rigid:",
+                    *lines,
+                ]
+            )
+        )
 
 
 def check_shared_placement(units: Units, model: ifcopenshell.entity_instance, items: list, shared: np.ndarray):

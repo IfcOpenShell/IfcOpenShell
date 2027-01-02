@@ -50,8 +50,10 @@ from .geometry import (
     inside_line,
     line_stretches_met,
     meets_whole_line,
+    point_distance,
     points_inside_line,
     polygon_plane,
+    rings,
     segment_crossings,
 )
 from .load_transfer import reach
@@ -173,7 +175,7 @@ def _rows_and_springs(item: dict, springs: bool) -> list[tuple]:
     found = [(_kind(name), axis) for name, axis in zip(item["liaisons"]["names"], item["liaisons"]["axes"])]
     if springs:
         stiffnesses = enumerate(item["stiffnesses"])
-        found += [(_kind(DOF_NAMES[i]), item["orientation"][i % 3]) for i, stiffness in stiffnesses if stiffness > 0]
+        found += [(_kind(DOF_NAMES[i]), item["orientation"][i % 3]) for i, stiffness in stiffnesses if stiffness]
     return found
 
 
@@ -229,10 +231,10 @@ def loaded_free_directions(data: dict) -> list[str]:
 def relation_gaps(data: dict) -> list[dict]:
     """The relationships that join a member to a connection its topology does not reach, farther apart than the
     model's tolerance: a member drawn short of its connection, or beside it. An IfcRelConnectsWithEccentricity
-    states such an offset, and its relationships are left out, as are those of a load-transfer panel to the
-    connections it does not bear on; to the others it reaches as far as its drawing may slip (load_transfer.reach).
-    Each gap is a dict of the relationship, the member and the connection (ref_id and Name) and their distance, in
-    the model's length unit."""
+    states such an offset: to a point connection, the point it gives on the member is held to lie there. A
+    load-transfer panel reaches as far as its drawing may slip (load_transfer.reach). Each gap is a dict of the
+    relationship, the member and the connection (ref_id and Name), whether it is eccentric, and the distance of the
+    member from the connection or the eccentric point, in the model's length unit."""
     tolerance = model_tolerance(data)
     connections = {conn["ref_id"]: conn for conn in data["connections"]}
     panels = data.get("panels", [])
@@ -240,12 +242,14 @@ def relation_gaps(data: dict) -> list[dict]:
     for member in data["members"] + panels:
         nearest = reach(member, tolerance) if member in panels else tolerance
         for rel in member["connections"]:
-            if rel["eccentricity"] or rel["related_connection"] not in connections:
+            if rel["related_connection"] not in connections:
                 continue
             conn = connections[rel["related_connection"]]
-            distance = geometry_distance(
-                conn["geometry"], conn["geometry_type"], member["geometry"], member["geometry_type"]
-            )
+            eccentric = bool(rel["eccentricity"])
+            if eccentric and conn["geometry_type"] != "Vertex":
+                continue
+            reached = {**conn, "geometry": rel["eccentricity"]["point_on_member"]} if eccentric else conn
+            distance = geometry_distance(reached, member)
             if distance > nearest:
                 gaps.append(
                     {
@@ -254,6 +258,7 @@ def relation_gaps(data: dict) -> list[dict]:
                         "member_name": member.get("Name"),
                         "connection": conn["ref_id"],
                         "connection_name": conn.get("Name"),
+                        "eccentric": eccentric,
                         "distance": distance,
                     }
                 )
@@ -264,14 +269,23 @@ def gaps_report(data: dict) -> list[str]:
     """One line per relation_gaps entry, naming the member, the connection and the relationship, and what to
     change, with the distance in the file's length unit. Empty if there is none."""
     unit = data.get("length_unit") or {"symbol": "m", "metres": 1.0}
-    return [
-        f"{gap['member'].replace('|', ' #')} '{gap['member_name'] or ''}' is "
-        f"{gap['distance'] / unit['metres']:.6g} {unit['symbol']} from "
-        f"{gap['connection'].replace('|', ' #')} '{gap['connection_name'] or ''}', which "
-        f"{gap['relation'].replace('|', ' #')} relates it to. Join them where they meet, or relate them with an "
-        "IfcRelConnectsWithEccentricity."
-        for gap in relation_gaps(data)
-    ]
+    lines = []
+    for gap in relation_gaps(data):
+        member = f"{gap['member'].replace('|', ' #')} '{gap['member_name'] or ''}'"
+        connection = f"{gap['connection'].replace('|', ' #')} '{gap['connection_name'] or ''}'"
+        relation = gap["relation"].replace("|", " #")
+        distance = f"{gap['distance'] / unit['metres']:.6g} {unit['symbol']}"
+        if gap["eccentric"]:
+            lines.append(
+                f"{member} is {distance} from the point where {relation} joins it to {connection}. Give its "
+                "PointOnRelatingElement on the member, in the member's local axes."
+            )
+        else:
+            lines.append(
+                f"{member} is {distance} from {connection}, which {relation} relates it to. Join them where they "
+                "meet, or relate them with an IfcRelConnectsWithEccentricity."
+            )
+    return lines
 
 
 def off_members_report(data: dict) -> list[str]:
@@ -309,9 +323,9 @@ def off_members_report(data: dict) -> list[str]:
                     )
                 reached = max(reached, end)
         elif conn["geometry_type"] == "Face":
-            normal, origin = polygon_plane(np.array(conn["geometry"], dtype=float))
+            normal, origin = polygon_plane(rings(conn))
             surfaces = [
-                member["geometry"]
+                member
                 for _, member in rels
                 if member["geometry_type"] == "Face"
                 and all(abs(float((np.array(p) - origin) @ normal)) <= tolerance for p in member["geometry"])
@@ -352,9 +366,10 @@ def check_gaps(data: dict, check_connections: bool = True) -> None:
 
 
 def spring_stiffnesses(condition) -> tuple[float, ...]:
-    """The stiffness of each degree of freedom (DOF_NAMES) that a condition holds with a spring, zero for the others."""
+    """The stiffness of each degree of freedom (DOF_NAMES) that a condition holds with a spring, zero for the others. It
+    may be negative, for a spring that pushes on the way the joint moves, as IFC4 allows."""
     values = [(condition or {}).get(name) for name in DOF_NAMES]
-    return tuple(v if isinstance(v, float) and v > 0 else 0.0 for v in values)
+    return tuple(v if isinstance(v, float) else 0.0 for v in values)
 
 
 def has_springs(condition) -> bool:
@@ -379,7 +394,7 @@ def plan_springs(data: dict) -> list[dict]:
             continue
         group = conn["groupName"]
         conn["springs"] = []
-        if any(k > 0 for k in conn["stiffnesses"]):
+        if any(conn["stiffnesses"]):
             springs.append({"cells": group + "_0D", "line": group, "CARA": "K_TR_D_N", "VALE": conn["stiffnesses"]})
         else:
             conn["springs"] = [(group + "_0D", tuple(conn["stiffnesses"]))]
@@ -439,8 +454,7 @@ def _crossings_reached(member: dict, one: dict, two: dict, tolerance: float) -> 
     points = []
     for point in segment_crossings(segment, one, tolerance):
         inside = inside_line(point, one, tolerance) and inside_line(point, two, tolerance)
-        reached = geometry_distance(point, "Vertex", member["geometry"], member["geometry_type"])
-        if inside and reached <= tolerance:
+        if inside and point_distance(point, member) <= tolerance:
             points.append(point)
     return points
 
@@ -556,8 +570,7 @@ def _reaches(data: dict, place, tolerance: float):
     members = {member["ref_id"]: member for member in data["members"]}
 
     def reaches(ref_id: str) -> bool:
-        member = members[ref_id]
-        return geometry_distance(place, "Vertex", member["geometry"], member["geometry_type"]) <= tolerance
+        return point_distance(place, members[ref_id]) <= tolerance
 
     return reaches
 

@@ -81,10 +81,13 @@ def _connection(stiffnesses, related=()):
     }
 
 
-def test_support_springs_take_the_length_of_each_node():
-    conn = _connection(K)
+@pytest.mark.parametrize("sign", [1, -1])
+def test_support_springs_take_the_length_of_each_node(sign):
+    """A negative stiffness as any other."""
+    stiffness = tuple(sign * k for k in K)
+    conn = _connection(stiffness)
     springs = plan_springs({"members": [], "connections": [conn]})
-    assert springs == [{"cells": "CC_1_0D", "line": "CC_1", "CARA": "K_TR_D_N", "VALE": K}]
+    assert springs == [{"cells": "CC_1_0D", "line": "CC_1", "CARA": "K_TR_D_N", "VALE": stiffness}]
     assert conn["springs"] == []
     mesh = _Mesh()
     occurrences = mesh.occurrences(springs)
@@ -92,9 +95,9 @@ def test_support_springs_take_the_length_of_each_node():
     by_node = mesh.by_node(occurrences)
     assert sorted(by_node) == list(XS)
     for x, length in zip(XS, LENGTHS):
-        assert by_node[x] == pytest.approx(tuple(k * length for k in K))
+        assert by_node[x] == pytest.approx(tuple(k * length for k in stiffness))
     # The stiffness written along the connection sums to the stiffness by length times its length.
-    assert sum(by_node[x][0] for x in XS) == pytest.approx(K[0] * 6.0)
+    assert sum(by_node[x][0] for x in XS) == pytest.approx(stiffness[0] * 6.0)
 
 
 def test_springs_to_a_member_take_the_length_of_their_connection_node():
@@ -237,18 +240,59 @@ def test_a_relationship_without_springs_gets_none_at_a_point_connection(shells, 
     assert "K_TR_D_L" not in text and "_1DS_" not in text
 
 
-def test_a_point_connection_reached_by_springs_alone_is_not_restrained(shells, tmp_path, caplog):
+@pytest.mark.parametrize("spring", ["rotspring:1e7", "rotspring:-1e7"])
+def test_a_point_connection_reached_by_springs_alone_is_not_restrained(shells, tmp_path, caplog, spring):
     """A knee whose members both turn on springs: restrained in rotation, each spring would hold its member to the
     ground."""
-    ifc_file = shells.hinged_frame(column="rotspring:1e7")
+    ifc_file = shells.hinged_frame(column=spring)
     conditions = {condition.Name: condition for condition in ifc_file.by_type("IfcBoundaryNodeCondition")}
     for rel in ifc_file.by_type("IfcRelConnectsStructuralMember"):
         if rel.AppliedCondition == conditions["pinned"]:
-            rel.AppliedCondition = conditions["rotspring:1e7"]
+            rel.AppliedCondition = conditions[spring]
     _, data = _command_file(ifc_file, tmp_path)
     (knee,) = [conn for conn in data["connections"] if conn["Name"] == "Knee"]
     assert knee["free_directions"] == [] and knee["liaisons"]["names"] == []
-    assert not [record for record in caplog.records if record.levelname == "WARNING"]
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == ("-" in spring) and all("negative stiffness" in warning for warning in warnings)
+
+
+@pytest.mark.parametrize("joined", [False, True])
+def test_a_negative_stiffness_is_written_and_named(shells, tmp_path, caplog, joined):
+    """It reaches its direction, as any spring does, and is no restraint. The warning gives the value in the file, as a
+    file may still write -1 for rigid, as IFC2X3 did."""
+    ifc_file = shells.cantilever_on_a_spring(joined)
+    stiffness = shells.SPRING_SHARE * 3 * shells.CONCRETE["E"] * shells.SPRING_SIDE**4 / 12 / shells.SPRING_L**3
+    _, data = _command_file(ifc_file, tmp_path)
+    (tip,) = [conn for conn in data["connections"] if conn["Name"] == "Tip"]
+    (relation,) = tip["related_members"]
+    assert (relation if joined else tip)["stiffnesses"] == pytest.approx((0, 0, stiffness, 0, 0, 0))
+    assert tip["free_directions"] == []
+    (message,) = [record.getMessage() for record in caplog.records if "negative stiffness" in record.getMessage()]
+    where = f"IfcStructuralPointConnection #{tip['id']} 'Tip': TranslationalStiffnessZ {stiffness:g}"
+    assert message.endswith("'Beam' to " + where if joined else ":\n" + where)
+
+
+def test_minus_one_is_no_rigid_support(shells, tmp_path, caplog):
+    """IFC4 gives -1 no meaning of its own: a stiffness of -1 N/m holds nothing, and the warning says how to state a
+    rigid direction."""
+    ifc_file = shells.cantilever_on_a_spring()
+    (condition,) = [c for c in ifc_file.by_type("IfcBoundaryNodeCondition") if c.Name != "fixed"]
+    condition.TranslationalStiffnessZ = ifc_file.create_entity("IfcLinearStiffnessMeasure", -1.0)
+    _, data = _command_file(ifc_file, tmp_path)
+    (tip,) = [conn for conn in data["connections"] if conn["Name"] == "Tip"]
+    assert tip["stiffnesses"][2] == -1.0 and tip["liaisons"]["names"] == []
+    assert "IFC4 states as true" in caplog.text and "TranslationalStiffnessZ -1" in caplog.text
+
+
+def test_a_negative_stiffness_over_a_surface_is_named_as_one_not_written(shells, tmp_path, caplog):
+    """The springs of surface connections are not written, which their own warning says."""
+    b = shells.Builder("Slab on the ground")
+    corners = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)]
+    slab = b.panel("Slab", corners, (0, 0, 1), (1, 0, 0), 0.2)
+    b.surface_connection("Ground", corners, (0, 0, 1), (1, 0, 0), "dof:t,t,k=-1,f,f,f", [(slab, "none")])
+    _command_file(b.finish(), tmp_path)
+    (message,) = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert "does not write the springs of surface connections" in message
 
 
 def test_the_command_file_works_out_the_springs_on_the_mesh_it_reads(shells, tmp_path):

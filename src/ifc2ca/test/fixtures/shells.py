@@ -108,6 +108,7 @@ class Builder:
                 self._property(
                     "PoissonRatio", material["nu"], "IfcPositiveRatioMeasure" if material["nu"] else "IfcRatioMeasure"
                 ),
+                *([self._property("ShearModulus", material["G"], "IfcShearModulusMeasure")] if "G" in material else []),
             ],
         )
         f.create_entity(
@@ -153,15 +154,15 @@ class Builder:
     def _edge(self, a, b):
         return self.f.create_entity("IfcEdge", EdgeStart=self.vertex(a), EdgeEnd=self.vertex(b))
 
-    def surface_connection(self, name, corners, normal, x_axis, condition, related):
-        """A surface connection over the corners, counter-clockwise seen from the side the normal points to.
-        related: (member, relationship condition specification) pairs."""
+    def surface_connection(self, name, corners, normal, x_axis, condition, related, openings=()):
+        """A surface connection over the corners, counter-clockwise seen from the side the normal points to, and not
+        over the openings, as panel takes them. related: (member, relationship condition specification) pairs."""
         connection = self.f.create_entity(
             "IfcStructuralSurfaceConnection",
             GlobalId=self.guid(),
             Name=name,
             ObjectPlacement=self.placement,
-            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
+            Representation=self._topology("Face", self._face(corners, normal, x_axis, openings)),
             AppliedCondition=self.condition(condition, "face"),
         )
         for member, spec in related:
@@ -175,12 +176,15 @@ class Builder:
         self.items.append(connection)
         return connection
 
-    def _face(self, corners, normal, x_axis):
-        f = self.f
+    def _bound(self, kind, corners):
         edges = [
-            f.create_entity("IfcOrientedEdge", EdgeElement=self._edge(a, b), Orientation=True)
+            self.f.create_entity("IfcOrientedEdge", EdgeElement=self._edge(a, b), Orientation=True)
             for a, b in zip(corners, corners[1:] + corners[:1])
         ]
+        return self.f.create_entity(kind, Bound=self.f.create_entity("IfcEdgeLoop", EdgeList=edges), Orientation=True)
+
+    def _face(self, corners, normal, x_axis, openings=()):
+        f = self.f
         plane = f.create_entity(
             "IfcPlane",
             Position=f.create_entity(
@@ -193,24 +197,24 @@ class Builder:
         face = f.create_entity(
             "IfcFaceSurface",
             Bounds=[
-                f.create_entity(
-                    "IfcFaceOuterBound", Bound=f.create_entity("IfcEdgeLoop", EdgeList=edges), Orientation=True
-                )
+                self._bound("IfcFaceOuterBound", corners),
+                *(self._bound("IfcFaceBound", list(opening)[::-1]) for opening in openings),
             ],
             FaceSurface=plane,
             SameSense=True,
         )
         return face
 
-    def panel(self, name, corners, normal, x_axis, thickness):
-        """A shell over the corners, counter-clockwise seen from the side the normal points to."""
+    def panel(self, name, corners, normal, x_axis, thickness, openings=()):
+        """A shell over the corners, counter-clockwise seen from the side the normal points to, with openings, each
+        given by its corners in the same order."""
         f = self.f
         member = f.create_entity(
             "IfcStructuralSurfaceMember",
             GlobalId=self.guid(),
             Name=name,
             ObjectPlacement=self.placement,
-            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
+            Representation=self._topology("Face", self._face(corners, normal, x_axis, openings)),
             PredefinedType="SHELL",
             Thickness=thickness,
         )
@@ -220,16 +224,17 @@ class Builder:
         self.items.append(member)
         return member
 
-    def transfer_panel(self, name, corners, normal, x_axis, thickness=None):
-        """A load-transfer panel over the corners, counter-clockwise seen from the side the normal points to: with no
-        material and no thickness, or with the model's material and the thickness."""
+    def transfer_panel(self, name, corners, normal, x_axis, thickness=None, openings=()):
+        """A load-transfer panel over the corners, counter-clockwise seen from the side the normal points to, with
+        openings as panel takes them: with no material and no thickness, or with the model's material and the
+        thickness."""
         member = self.f.create_entity(
             "IfcStructuralSurfaceMember",
             GlobalId=self.guid(),
             Name=name,
             ObjectType="LOAD_TRANSFER",
             ObjectPlacement=self.placement,
-            Representation=self._topology("Face", self._face(corners, normal, x_axis)),
+            Representation=self._topology("Face", self._face(corners, normal, x_axis, openings)),
             PredefinedType="USERDEFINED",
             Thickness=thickness,
         )
@@ -320,8 +325,8 @@ class Builder:
         return connection
 
     def point_connection(self, name, p, condition, related):
-        """related: (member, condition specification) pairs, or (member, specification, x) triples for a
-        relationship with an eccentricity, joined to the member at x along it."""
+        """related: (member, condition specification) pairs, or (member, specification, place) triples for a
+        relationship with an eccentricity, joined to the member at x along it, or at a point in its local axes."""
         connection = self.f.create_entity(
             "IfcStructuralPointConnection",
             GlobalId=self.guid(),
@@ -334,9 +339,11 @@ class Builder:
             attributes = {}
             entity = "IfcRelConnectsStructuralMember"
             if eccentric:
+                (place,) = eccentric
+                place = place if isinstance(place, tuple) else (place, 0.0, 0.0)
                 entity = "IfcRelConnectsWithEccentricity"
                 attributes["ConnectionConstraint"] = self.f.create_entity(
-                    "IfcConnectionPointEccentricity", PointOnRelatingElement=self.point((eccentric[0], 0.0, 0.0))
+                    "IfcConnectionPointEccentricity", PointOnRelatingElement=self.point(place)
                 )
             self.f.create_entity(
                 entity,
@@ -351,7 +358,7 @@ class Builder:
 
     def load_case(self, name, actions, self_weight=None):
         """actions: (item, kind, values) with kind "planar" (FX FY FZ in Pa, global), "line" (FX FY FZ in N / m,
-        global) or "point" (FX FY FZ in N); a fourth element "projected" gives a planar or line load per projected
+        global) or "point" (FX FY FZ in N, and MX MY MZ in N m where there are any); a fourth element "projected" gives a planar or line load per projected
         area or length. self_weight: the case's SelfWeightCoefficients, such as (0, 0, -1)."""
         f = self.f
         case = f.create_entity(
@@ -375,7 +382,7 @@ class Builder:
         )
         f.create_entity("IfcRelAssignsToGroup", GlobalId=self.guid(), RelatedObjects=[group], RelatingGroup=case)
         related = []
-        for item, kind, (x, y, z), *how in actions:
+        for item, kind, (x, y, z, *moment), *how in actions:
             length = "PROJECTED_LENGTH" if how == ["projected"] else "TRUE_LENGTH"
             if kind == "planar":
                 load = f.create_entity("IfcStructuralLoadPlanarForce", PlanarForceX=x, PlanarForceY=y, PlanarForceZ=z)
@@ -402,7 +409,8 @@ class Builder:
                     PredefinedType="CONST",
                 )
             else:
-                load = f.create_entity("IfcStructuralLoadSingleForce", ForceX=x, ForceY=y, ForceZ=z)
+                moments = dict(zip(("MomentX", "MomentY", "MomentZ"), moment))
+                load = f.create_entity("IfcStructuralLoadSingleForce", ForceX=x, ForceY=y, ForceZ=z, **moments)
                 action = f.create_entity(
                     "IfcStructuralPointAction",
                     GlobalId=self.guid(),
@@ -645,6 +653,145 @@ def clamped_strip() -> ifcopenshell.file:
     slab = b.panel("Slab", [(0, 0, 0), (w, 0, 0), (w, l, 0), (0, l, 0)], (0, 0, 1), (1, 0, 0), L_T)
     b.curve_connection("Clamp", (0, a, 0), (w, a, 0), (0, 0, 1), "fixed", [(slab, "none")])
     b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -STRIP_PRESSURE))])
+    return b.finish()
+
+
+# A cantilever slab SLOT_L long and SLOT_W wide, clamped at x = 0, with an opening through it from SLOT_FROM to SLOT_TO
+# that leaves a leg at either side, under a uniform pressure. Poisson's ratio is zero, so that it bends as a beam of the
+# width the opening leaves.
+SLOT_L, SLOT_W, SLOT_FROM, SLOT_TO, SLOT_OPEN, SLOT_PRESSURE = 6.0, 1.2, 2.0, 4.0, 0.6, 2.0e3
+
+
+def slotted_strip(rib=None, self_weight=False) -> ifcopenshell.file:
+    """The slab. rib: the side of a square beam along its axis, joined to it all along the line, which the opening
+    interrupts. With self_weight, a second load case is the members' own."""
+    b = Builder("A cantilever slab with an opening", material=STRIP)
+    l, w = SLOT_L, SLOT_W
+    low, high = (w - SLOT_OPEN) / 2, (w + SLOT_OPEN) / 2
+    opening = [(SLOT_FROM, low, 0), (SLOT_TO, low, 0), (SLOT_TO, high, 0), (SLOT_FROM, high, 0)]
+    corners = [(0, 0, 0), (l, 0, 0), (l, w, 0), (0, w, 0)]
+    slab = b.panel("Slab", corners, (0, 0, 1), (1, 0, 0), L_T, openings=[opening])
+    b.curve_connection("Clamp", (0, 0, 0), (0, w, 0), (0, 0, 1), "fixed", [(slab, "none")])
+    if rib is not None:
+        profile = b.f.create_entity("IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Rib", XDim=rib, YDim=rib)
+        beam = b.beam("Rib", (0, w / 2, 0), (l, w / 2, 0), (0, 0, 1), profile)
+        b.curve_connection("Axis", (0, w / 2, 0), (l, w / 2, 0), (0, 0, 1), "none", [(slab, "none"), (beam, "none")])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -SLOT_PRESSURE))])
+    if self_weight:
+        b.load_case("LC2", [], self_weight=(0.0, 0.0, -1.0))
+    return b.finish()
+
+
+# A square slab WELL_A wide on a surface support that leaves out an opening WELL_OPEN wide in its middle, as a raft over
+# a pit: over the opening the slab is a square plate clamped along its edges.
+WELL_A, WELL_OPEN, WELL_T, WELL_PRESSURE = 4.0, 2.0, 0.1, 10.0e3
+
+
+def slab_over_a_pit(pieces: bool = False) -> ifcopenshell.file:
+    """pieces: the support drawn as four around the pit, without an opening."""
+    b = Builder("A slab over a pit")
+    a, low, high = WELL_A, (WELL_A - WELL_OPEN) / 2, (WELL_A + WELL_OPEN) / 2
+    corners = [(0, 0, 0), (a, 0, 0), (a, a, 0), (0, a, 0)]
+    pit = [(low, low, 0), (high, low, 0), (high, high, 0), (low, high, 0)]
+    slab = b.panel("Slab", corners, (0, 0, 1), (1, 0, 0), WELL_T)
+    if pieces:
+        for k, (x0, y0, x1, y1) in enumerate(
+            [(0, 0, a, low), (0, high, a, a), (0, low, low, high), (high, low, a, high)]
+        ):
+            piece = [(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)]
+            b.surface_connection(f"Ground {k}", piece, (0, 0, 1), (1, 0, 0), "pinned", [(slab, "none")])
+    else:
+        b.surface_connection("Ground", corners, (0, 0, 1), (1, 0, 0), "pinned", [(slab, "none")], openings=[pit])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -WELL_PRESSURE))])
+    return b.finish()
+
+
+# A slab POST_X by POST_Y, clamped along x = 0 and held up at a point by a post whose head is POST_ARM below it, under a
+# uniform pressure. Its local axes are turned a quarter: x along global y, y against global x.
+POST_X, POST_Y, POST_ARM, POST_PRESSURE = 4.0, 3.0, 0.3, 3.0e3
+
+
+def slab_on_a_post(x: float, y: float, arm: float = POST_ARM) -> ifcopenshell.file:
+    """The slab, with the post at (x, y): joined to it with an eccentricity, or without an arm directly. The post holds
+    its point upwards alone, so that the arm changes nothing."""
+    b = Builder("A slab on a post")
+    corners = [(0, 0, 0), (POST_X, 0, 0), (POST_X, POST_Y, 0), (0, POST_Y, 0)]
+    slab = b.panel("Slab", corners, (0, 0, 1), (0, 1, 0), L_T)
+    b.curve_connection("Wall", (0, 0, 0), (0, POST_Y, 0), (0, 0, 1), "fixed", [(slab, "none")])
+    related = (slab, "none", (y, -x, 0.0)) if arm else (slab, "none")
+    b.point_connection("Post", (x, y, -arm), "dof:f,f,t,f,f,f", [related])
+    b.load_case("LC1", [(slab, "planar", (0.0, 0.0, -POST_PRESSURE))])
+    return b.finish()
+
+
+# A cantilever beam under a load at its tip, which stands on a spring: SPRING_SHARE of the beam's own stiffness there,
+# 3 E I / L^3, and against it, so that the tip sinks by 1 / (1 + SPRING_SHARE) times what it would alone.
+SPRING_L, SPRING_SIDE, SPRING_LOAD, SPRING_SHARE = 3.0, 0.2, 5.0e3, -0.4
+
+
+def cantilever_on_a_spring(joined: bool = False, share: float = SPRING_SHARE) -> ifcopenshell.file:
+    """joined: the spring is in the relationship of the beam to a fixed connection, and not in the connection's own
+    condition."""
+    b = Builder("A cantilever on a spring")
+    l = SPRING_L
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=SPRING_SIDE, YDim=SPRING_SIDE
+    )
+    spring = f"dof:f,f,k={share * 3 * CONCRETE['E'] * SPRING_SIDE**4 / 12 / l**3},f,f,f"
+    beam = b.beam("Beam", (0, 0, 0), (l, 0, 0), (0, 0, 1), profile)
+    b.point_connection("Root", (0, 0, 0), "fixed", [(beam, "none")])
+    b.point_connection("Tip", (l, 0, 0), *(("fixed", [(beam, spring)]) if joined else (spring, [(beam, "none")])))
+    b.load_case("LC1", [(beam, "line", (0.0, 0.0, -SPRING_LOAD))])
+    return b.finish()
+
+
+# Timber, whose shear modulus is a sixteenth of its modulus of elasticity, and not the 1 / 2(1 + nu) of an isotropic
+# material: three cantilever beams of a solid and a hollow rectangle and an I-shape, each twisted by a moment at its
+# tip; and a square plate TIMBER_A wide, held up at three corners and loaded at the fourth in LC1, which twists it
+# evenly, and sheared evenly in its plane by a load along each edge in LC2.
+TIMBER = {"E": 11.0e9, "nu": 0.3, "G": 0.69e9, "rho": 420.0}
+TIMBER_L, TIMBER_X, TIMBER_Y, TIMBER_WALL, TIMBER_TWIST = 3.0, 0.1, 0.3, 0.02, 1.0e3
+TIMBER_A, TIMBER_T, TIMBER_CORNER, TIMBER_SHEAR = 2.0, 0.1, 1.0e3, 20.0e3
+
+
+def timber(material: dict = TIMBER, x_axis: tuple = (1, 0, 0)) -> ifcopenshell.file:
+    """x_axis: the plate's local x, along which, and across it, its material has the shear modulus."""
+    b = Builder("Timber beams and a plate", material=material)
+    l, x, y, t, a = TIMBER_L, TIMBER_X, TIMBER_Y, TIMBER_WALL, TIMBER_A
+    shapes = {
+        "Solid": ("IfcRectangleProfileDef", {"XDim": x, "YDim": y}),
+        "Hollow": ("IfcRectangleHollowProfileDef", {"XDim": x, "YDim": y, "WallThickness": t}),
+        "I": (
+            "IfcIShapeProfileDef",
+            {"OverallWidth": x, "OverallDepth": y, "WebThickness": t, "FlangeThickness": t},
+        ),
+    }
+    tips = []
+    for k, (name, (kind, sizes)) in enumerate(shapes.items()):
+        profile = b.f.create_entity(kind, ProfileType="AREA", ProfileName=name, **sizes)
+        beam = b.beam(name, (0, -1 - k, 0), (l, -1 - k, 0), (0, 0, 1), profile)
+        b.point_connection(f"Root {name}", (0, -1 - k, 0), "fixed", [(beam, "none")])
+        tips.append(b.point_connection(f"Tip {name}", (l, -1 - k, 0), "none", [(beam, "none")]))
+    corners = [(0, 0, 0), (a, 0, 0), (a, a, 0), (0, a, 0)]
+    plate = b.panel("Plate", corners, (0, 0, 1), x_axis, TIMBER_T)
+    edges = [
+        b.curve_connection(f"Edge {k}", p, q, (0, 0, 1), "none", [(plate, "none")])
+        for k, (p, q) in enumerate(zip(corners, corners[1:] + corners[:1]))
+    ]
+    held = ("dof:t,t,t,f,f,f", "dof:f,t,t,f,f,f", "none", "dof:f,f,t,f,f,f")
+    posts = [
+        b.point_connection(f"Corner {k}", corner, condition, [(plate, "none")])
+        for k, (corner, condition) in enumerate(zip(corners, held))
+    ]
+    twist = [(tip, "point", (0.0, 0.0, 0.0, TIMBER_TWIST, 0.0, 0.0)) for tip in tips]
+    b.load_case("LC1", [(posts[2], "point", (0.0, 0.0, -TIMBER_CORNER)), *twist])
+    along = [(1, 0), (0, 1), (1, 0), (0, 1)]
+    ways = [-1, 1, 1, -1]
+    shear = [
+        (edge, "line", (way * u * TIMBER_SHEAR, way * v * TIMBER_SHEAR, 0.0))
+        for edge, way, (u, v) in zip(edges, ways, along)
+    ]
+    b.load_case("LC2", shear)
     return b.finish()
 
 
@@ -1052,6 +1199,29 @@ def spanning_panel() -> ifcopenshell.file:
     b.load_case("LC1", [(post, "point", (0.0, 0.0, -SPAN_POINT))])
     b.load_case("LC2", [(partition, "line", (0.0, 0.0, -SPAN_LINE))])
     return b.finish()
+
+
+def turned(ifc_file: ifcopenshell.file, decimals: int, pitch: float = 35.0, yaw: float = 25.0) -> ifcopenshell.file:
+    """A model of surfaces turned in space, with its coordinates rounded to some decimals of a metre, as a file gives a
+    sloped roof or a wall at an angle: the corners of a face then lie a little off one plane. Its planar loads turn with
+    it, as loads in the surfaces' local axes. A condition in global axes is to hold all directions alike."""
+    a, c = math.radians(pitch), math.radians(yaw)
+    slope = [[1, 0, 0], [0, math.cos(a), -math.sin(a)], [0, math.sin(a), math.cos(a)]]
+    plan = [[math.cos(c), -math.sin(c), 0], [math.sin(c), math.cos(c), 0], [0, 0, 1]]
+    turn = [[sum(p * s for p, s in zip(row, column)) for column in zip(*slope)] for row in plan]
+
+    def moved(vector):
+        return [sum(t * v for t, v in zip(row, vector)) for row in turn]
+
+    local = {c.PointOnRelatingElement for c in ifc_file.by_type("IfcConnectionPointEccentricity")}
+    for point in ifc_file.by_type("IfcCartesianPoint"):
+        place = point.Coordinates if point in local else moved(point.Coordinates)
+        point.Coordinates = [round(v, decimals) for v in place]
+    for direction in ifc_file.by_type("IfcDirection"):
+        direction.DirectionRatios = moved(direction.DirectionRatios)
+    for action in ifc_file.by_type("IfcStructuralPlanarAction"):
+        action.GlobalOrLocal = "LOCAL_COORDS"
+    return ifc_file
 
 
 def every_kind() -> ifcopenshell.file:

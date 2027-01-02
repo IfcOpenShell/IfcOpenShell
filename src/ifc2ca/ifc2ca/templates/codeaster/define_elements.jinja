@@ -2,7 +2,7 @@
 element = AFFE_CARA_ELEM(
     MODELE = model,
     POUTRE = (
-        {%- for _, profile in profiles.items() %}
+        {%- for profile in profiles %}
         {%- if profile.section %}
         _F(
             GROUP_MA = {{ profile.groupNames }},

@@ -61,7 +61,10 @@ profile from an ``IfcMaterialProfileSet``, and a surface member its material fro
 neither. A profile gives its section by the ``CrossSectionArea``, ``MomentOfInertiaY``, ``MomentOfInertiaZ``
 and ``TorsionalConstantX`` of its ``Pset_ProfileMechanical``. An I-shape takes from its
 dimensions the values the pset leaves out, with a warning naming them, or all four where it has no such pset.
-A solid or hollow rectangle that states none of them is given by its dimensions. A member without these is refused before any file is written, naming it, its
+A solid or hollow rectangle that states none of them is given by its dimensions. A material may state a
+``PoissonRatio``, a ``ShearModulus`` or both. One that states both, and a shear modulus more than a hundredth from the
+E / 2(1 + ν) of an isotropic material, as timber does, twists by the shear modulus it states: a beam in torsion, and a
+surface member in its plane and in bending, along its local axes. A member without these is refused before any file is written, naming it, its
 material or its profile.
 
 Every curve member is run as a beam, in a linear analysis. Its ``PredefinedType`` may say it carries less: axial
@@ -70,7 +73,10 @@ force only for a ``PIN_JOINED_MEMBER``, axial tension only for a ``CABLE``, no a
 warning. The results of a load case or combination hold where every one of them stays within its type. For example,
 with bracing of ``TENSION_MEMBER``, they hold where no bracing is in compression.
 
-Every surface member is run as a shell, whatever its ``PredefinedType``, but for load-transfer panels.
+Every surface member is run as a shell, whatever its ``PredefinedType``, but for load-transfer panels. Of the
+bounds of its face, the one around the largest area is its outline and the others are openings: it is not meshed
+there, and its loads and its weight act on the area that is left. The same holds for a surface connection, which
+holds nothing in its openings, and for a load-transfer panel.
 
 A load-transfer panel passes its loads on without stiffness of its own: cladding, a deck that is not modelled,
 or the surface a wind load acts on. It is an ``IfcStructuralSurfaceMember`` with the ``PredefinedType``
@@ -104,10 +110,13 @@ in the JSON that ``parse`` writes, as ``line_loads`` of the connections.
 Each member meets the connections it is related to. A relationship that joins a member to a connection
 its topology does not reach, such as a beam drawn short of its column or below its slab, stops ``mesh``
 before it writes any file, and ``run`` before it writes the command file, naming the member, the connection
-and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``. A curve or
+and their distance. An intended offset is stated with ``IfcRelConnectsWithEccentricity``. To a point
+connection, its ``PointOnRelatingElement`` gives the point on the member in the member's local axes: along a
+curve member from its start, and on a surface member by the axes of its surface. A point within 2 mm of the
+surface, as the rounding of a file may leave it, is taken on it, and one farther off is stopped as a gap is. A curve or
 surface connection lies on the members related to it, together: a line support running past its slab's
-corners or past the end of its beam, a line support that a beam only crosses, or a surface support larger
-than its slab is stopped the same way, naming the connection and a point of it off its members. A surface
+corners, across its opening or past the end of its beam, a line support that a beam only crosses, or a surface
+support larger than its slab's outline is stopped the same way, naming the connection and a point of it off its members. A surface
 support related to a beam holds the beam's line, and may be wider. ``--skip-connection-check`` meshes, writes
 and runs the model as it is, with the report as a warning, where Salome may stop on a connection it cannot
 find on a member. Shapes closer than the model's tolerance, a millionth of its extent, meet: the mesh joins a
@@ -118,7 +127,8 @@ A relationship that states no condition, or leaves a value of its condition unse
 direction. A connection's own condition is free where it leaves a value unset. A stiffness in a relationship's
 condition is a spring between the member and the connection, along the relationship's axes, as at the end of a beam
 with a semi-rigid joint. A stiffness in a connection's own condition is a spring to the ground, along the connection's
-axes.
+axes. A negative stiffness at a point or along a line is applied as it stands, as IFC4 allows, and named in a warning:
+a file that means a rigid direction by -1, as IFC2X3 wrote it, is to state true instead.
 
 A member may meet only part of a curve connection's line: a beam crossing a line support that a slab or
 another beam lies along, or one of two beams lying end to end along it. The member is tied to the line where

@@ -362,6 +362,7 @@ class Ifc2CA:
         connections = [self.parse_connection(connection) for connection in self.get_connections(model=model)]
         for member in members + panels:
             member["connections"] = self.parse_member_connections(member, connections=connections)
+        structural_items.warn_negative_stiffnesses(self.file, members, connections)
         data["connections"] = self._parse_loads(model, data, members, panels, connections)
 
         data["members"] = members
