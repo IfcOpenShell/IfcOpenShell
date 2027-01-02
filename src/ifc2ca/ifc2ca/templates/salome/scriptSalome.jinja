@@ -492,20 +492,24 @@ class MODEL:
         for el in self.members:
             for rel in el["connections"]:
                 conn = self.by_ref[rel["related_connection"]]
-                if conn["geometry_type"] == "Vertex":
-                    self.add_point_spring(el, rel, conn)
                 condition = rel["appliedCondition"] or {}
-                if conn["geometry_type"] == "Edge" and any(isinstance(v, float) and v > 0 for v in condition.values()):
+                sprung = any(isinstance(v, float) and v > 0 for v in condition.values())
+                if conn["geometry_type"] == "Vertex":
+                    self.add_point_spring(el, rel, conn, sprung)
+                elif conn["geometry_type"] == "Edge" and sprung:
                     self.add_line_springs(el, rel, conn)
 
-    def add_point_spring(self, el, rel, conn):
+    def add_point_spring(self, el, rel, conn, sprung):
         """Adds the spring segment of a member's relation to a point connection: from the connection's node, or for
-        an eccentric relation from the rigid link's end on the member, to the member's node."""
+        an eccentric relation from the rigid link's end on the member, to the member's node. Where the relation is
+        sprung, a member node a rounding error apart is moved onto the other, as along a line (add_line_springs)."""
         import SMESH
 
-        group = self.new_group(SMESH.EDGE, self.relation_name(el, rel, "_1DS_"))
+        name = self.relation_name(el, rel, "_1DS_")
         start = rel["eccNode"] if rel["eccentricity"] else conn["node"]
-        group.Add([self.mesh.AddEdge([start, rel["node"]])])
+        if sprung:
+            self.move_onto(rel["node"], {start: self.mesh.GetNodeXYZ(start)}, name)
+        self.new_group(SMESH.EDGE, name).Add([self.mesh.AddEdge([start, rel["node"]])])
 
     def add_line_springs(self, el, rel, conn):
         """Adds the springs of a curve connection to a member: a zero-length segment from each connection node to the
@@ -516,18 +520,20 @@ class MODEL:
         import SMESH
 
         name = self.relation_name(el, rel, "_1DS_")
-        group = self.new_group(SMESH.EDGE, name)
         places = {n: self.mesh.GetNodeXYZ(n) for n in conn["nodes"]}
-        segments = []
-        for node in rel["nodes"]:
-            xyz = self.mesh.GetNodeXYZ(node)
-            distance, nearest = min((sum((a - b) ** 2 for a, b in zip(places[n], xyz)) ** 0.5, n) for n in places)
-            if distance > tolerance:
-                print(f"NOTE: node {node} of {name} is {distance} from the nearest connection node")
-            elif distance > 0.0:
-                self.mesh.MoveNode(node, *places[nearest])
-            segments.append(self.mesh.AddEdge([nearest, node]))
-        group.Add(segments)
+        segments = [self.mesh.AddEdge([self.move_onto(node, places, name), node]) for node in rel["nodes"]]
+        self.new_group(SMESH.EDGE, name).Add(segments)
+
+    def move_onto(self, node, places, name):
+        """Moves a member's node, of the named springs, onto the nearest of the nodes whose places are given, where the
+        two lie within the tolerance of each other, and returns that one."""
+        xyz = self.mesh.GetNodeXYZ(node)
+        distance, nearest = min((sum((a - b) ** 2 for a, b in zip(places[n], xyz)) ** 0.5, n) for n in places)
+        if distance > tolerance:
+            print(f"NOTE: node {node} of {name} is {distance} from the nearest connection node")
+        elif distance > 0.0:
+            self.mesh.MoveNode(node, *places[nearest])
+        return nearest
 
     def export_med(self):
         """Writes the mesh to the MED file. A failed export raises with its cause, and the run reports the missing

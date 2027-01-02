@@ -875,6 +875,30 @@ def hinged_frame(cases=("LC1",), beam_offset=0.0, column="none") -> ifcopenshell
     return b.finish()
 
 
+# A column on a sprung foot, loaded at its top by SWAY_LOAD along x in one load case and along y in another. Its
+# relationship to the base turns on springs: SWAY_KY about its own y axis, which is across x, and SWAY_KZ about its own
+# z axis, which is x; the stiffnesses differ, so that a spring written in other axes shows. With arm, the column starts
+# that far above the base and is joined to it with an eccentricity, the springs being at the column's foot. With ground,
+# the base itself also turns on springs of SWAY_GROUND to the ground, where it is clamped otherwise. With beside, the
+# base is drawn that far beside the column's foot, as a file written with rounding can draw it.
+SWAY_H, SWAY_SIDE, SWAY_KY, SWAY_KZ, SWAY_GROUND, SWAY_LOAD = 4.0, 0.3, 2.0e7, 1.0e7, 3.0e7, 10.0e3
+
+
+def sprung_column(arm=0.0, ground=False, beside=0.0) -> ifcopenshell.file:
+    b = Builder("Column on a sprung foot")
+    profile = b.f.create_entity(
+        "IfcRectangleProfileDef", ProfileType="AREA", ProfileName="Square", XDim=SWAY_SIDE, YDim=SWAY_SIDE
+    )
+    column = b.beam("Column", (0, 0, arm), (0, 0, SWAY_H), (1, 0, 0), profile)
+    support = f"dof:t,t,t,k={SWAY_GROUND},k={SWAY_GROUND},t" if ground else "fixed"
+    foot = (column, f"dof:t,t,t,t,k={SWAY_KY},k={SWAY_KZ}")
+    b.point_connection("Base", (beside, 0, 0), support, [(*foot, 0.0) if arm else foot])
+    top = b.point_connection("Top", (0, 0, SWAY_H), "none", [(column, "none")])
+    b.load_case("LC1", [(top, "point", (SWAY_LOAD, 0.0, 0.0))])
+    b.load_case("LC2", [(top, "point", (0.0, SWAY_LOAD, 0.0))])
+    return b.finish()
+
+
 # Cantilevers rising at INCLINE_ANGLES degrees from the horizontal, side by side, each clamped at its foot and
 # carrying a vertical line load per length projected along the load, that is per horizontal length: one load
 # case. Each carries INCLINE_LOAD times its length times the cosine of its angle.
