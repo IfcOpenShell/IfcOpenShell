@@ -59,6 +59,25 @@ def run(name, *, facet, inst, expected):
     assert bool(facet(inst)) is expected
 
 
+@pytest.mark.parametrize(
+    "required, actual, expected",
+    [
+        ("9007199254740993", 9007199254740993, True),
+        ("9007199254740993", 9007199254740992, False),
+        ("-9007199254740993", -9007199254740993, True),
+        ("42.0", 42, True),
+        ("42.3", 42, False),
+        ("1e3", 1000, True),
+        ("NaN", 42, False),
+        ("sNaN", 42, False),
+        ("Infinity", 42, False),
+        ("invalid", 42, False),
+    ],
+)
+def test_integer_value_casting_preserves_precision(required, actual, expected):
+    assert (ifctester.facet.cast_to_value(required, actual) == actual) is expected
+
+
 class TestEntity:
     def test_creating_an_entity_facet(self):
         facet = Entity(name="IfcName")
