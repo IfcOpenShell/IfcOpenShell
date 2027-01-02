@@ -3381,7 +3381,10 @@ class UnassignRepresentationItemStyle(bpy.types.Operator, tool.Ifc.Operator):
             if not element:
                 continue  # Skip if no IFC entity is found
 
-            representation_item_id = element.Representation.Representations[0].Items[0].id()
+            representation = ifcopenshell.util.representation.resolve_representation(
+                element.Representation.Representations[0]
+            )
+            representation_item_id = representation.Items[0].id()
             representation_item = tool.Ifc.get_entity_by_id(representation_item_id)
 
             if representation_item:
