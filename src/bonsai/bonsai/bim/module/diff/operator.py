@@ -161,7 +161,11 @@ class ExecuteIfcDiff(bpy.types.Operator, ExportHelper):
         query = tool.Search.export_filter_query(self.props.filter_groups) or None
 
         ifc_diff = ifcdiff.IfcDiff(old, new, relationships=relationships, filter_elements=query)
-        ifc_diff.diff()
+        try:
+            ifc_diff.diff()
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
         ifc_diff.export(self.filepath)
         self.props.diff_json_file = self.filepath
 
