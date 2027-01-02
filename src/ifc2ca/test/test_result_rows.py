@@ -30,7 +30,7 @@ from ifc2ca import results
 # (2); at x = 1 a second member node (3) and a second support's connection node (4); at x = 2 a node of a third
 # support (5), alone.
 POINTS = np.array([[0, 0, 0], [0, 0, 0], [0, 0, 0], [1, 0, 0], [1, 0, 0], [2, 0, 0]], dtype=float)
-GROUND, TIE, JOINT_TIE, SPRING, SHELL = 7.0, 3.0, 2.0, 5.0, 11.0
+GROUND, TIE, JOINT_TIE, SPRING, SHELL, LOAD = 7.0, 3.0, 2.0, 5.0, 11.0, 9.0
 
 
 def _data():
@@ -169,6 +169,63 @@ def test_a_support_with_an_eccentric_member_counts_the_far_end_of_its_link():
     )
     (row,) = results.reaction_rows(result, data, "LC", tolerance=1e-9)
     assert [row[k] for k in results.REACTIONS] == pytest.approx([GROUND, 0.0, 0.0, 0.0, 0.0, 0.0])
+
+
+def _line_on_springs(condition, orientation=((1, 0, 0), (0, 1, 0), (0, 0, 1))):
+    """A line support from x = 0 to 1, its nodes 0 and 1, joined by springs in z to the beam along it, nodes 2 and 3, which
+    carries LOAD at x = 0, and its data. The ground holds the support there with GROUND in z. Each of its nodes stands
+    for half the line."""
+    support = {"geometry_type": "Edge", "ref_id": "IfcStructuralCurveConnection|10", "Name": "Line", "GlobalId": "A"}
+    relation = {
+        "related_connection": support["ref_id"],
+        "eccentricity": None,
+        "appliedCondition": {"dx": True, "dz": 5e3},
+    }
+    data = {
+        "load_cases": [{"Name": "LC1"}],
+        "load_combinations": [],
+        "members": [{"ref_id": "IfcStructuralCurveMember|30", "connections": [relation]}],
+        "connections": [{**support, "appliedCondition": condition, "orientation": orientation}],
+    }
+    reactions, forces, displacements = np.zeros((4, 6)), np.zeros((4, 6)), np.zeros((4, 6))
+    reactions[0, 2] = GROUND
+    forces[0, 2], forces[2, 2] = LOAD, -LOAD
+    displacements[0] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    result = meshlane.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 0, 0], [1, 0, 0]], dtype=float),
+        [("line", np.array([[0, 1], [2, 3]]))],
+        point_data={"REACTIONS": reactions, "NODAL_FORCES": forces, "MODEL_DISP": displacements},
+        point_sets={"CC_10": np.array([0, 1])},
+        cell_data={"cell_tags": [np.array([-1, -2])]},
+    )
+    result.cell_tags = {-1: ["CC_10"], -2: ["CM_30"]}
+    return result, data
+
+
+def test_a_support_joined_to_a_member_by_springs_reacts_with_its_ground_restraint():
+    """The internal force of the support's node is that of the springs joining it to the beam, and is not a spring's to
+    the ground."""
+    rows = results.reaction_rows(*_line_on_springs({"Name": "fixed", "dz": True}), "LC", tolerance=1e-9)
+    assert [rows[0][k] for k in results.REACTIONS] == pytest.approx([0, 0, GROUND, 0, 0, 0])
+    assert [rows[1][k] for k in results.REACTIONS] == [0.0] * 6
+
+
+def test_a_support_on_springs_joined_by_springs_reacts_with_its_stiffness_times_its_displacement():
+    """The support's own x, y and z are global y, z and x, and each of its nodes stands for half the line."""
+    condition = {"Name": "line", **dict(zip(("dx", "dy", "dz", "drx", "dry", "drz"), (1e2, 2e2, 3e2, 4e2, 5e2, 6e2)))}
+    axes = ((0, 1, 0), (0, 0, 1), (1, 0, 0))
+    rows = results.reaction_rows(*_line_on_springs(condition, axes), "LC", tolerance=1e-9)
+    springs = [3e2 * 0.1, 1e2 * 0.2, 2e2 * 0.3, 6e2 * 0.4, 4e2 * 0.5, 5e2 * 0.6]
+    expected = [-force / 2 for force in springs]
+    expected[2] += GROUND
+    assert [rows[0][k] for k in results.REACTIONS] == pytest.approx(expected)
+
+
+def test_a_sprung_line_without_segments_in_the_result_file_is_refused_by_name():
+    result, data = _line_on_springs({"Name": "line", "dz": 1e3})
+    result.cell_tags = {-1: ["CC_11"], -2: ["CM_30"]}
+    with pytest.raises(ValueError, match="no segments of CC_10"):
+        results.support_points(result, data, 1e-9)
 
 
 def test_member_values_are_not_rounded():
