@@ -39,6 +39,7 @@ from .connectivity import (
     plan_line_ties,
     plan_springs,
     plan_ties,
+    spring_stiffnesses,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,7 +103,6 @@ class CommandFileConstructor:
         A row is tied when its value is True, and sprung when it is a positive stiffness. Each row records its
         name, so that a relation found redundant at a point can be left out there (see connectivity.py)."""
         rows = {"names": [], "axes": [], "sans": [], "keep": []}
-        stiffnesses = [0.0] * len(DOF_NAMES)
         for i, name in enumerate(DOF_NAMES):
             value = condition.get(name)
             if isinstance(value, bool) and value:
@@ -110,9 +110,7 @@ class CommandFileConstructor:
                 rows["axes"].append(tuple(orientation[i % 3]))
                 rows["sans"].append([])
                 rows["keep"].append(True)
-            elif isinstance(value, float) and value > 0:
-                stiffnesses[i] = value
-        return rows, tuple(stiffnesses)
+        return rows, spring_stiffnesses(condition)
 
     @classmethod
     def _tie_rows(cls, connections):
@@ -355,7 +353,7 @@ class CommandFileConstructor:
         kind = conn["geometry_type"]
         rel["conn_string"] = {"Vertex": "_0DC_", "Edge": "_1DC_", "Face": "_2DC_"}.get(kind)
         # Zero-length segments between the member and the connection, written by the Salome script.
-        sprung = kind == "Vertex" or (kind == "Edge" and has_springs(rel["appliedCondition"]))
+        sprung = kind in ("Vertex", "Edge") and has_springs(rel["appliedCondition"])
         rel["springGroupName"] = member + "_1DS_" + connection if sprung else None
         rel["groupName1"] = member + rel["conn_string"] + connection
         if rel["eccentricity"]:
@@ -391,10 +389,10 @@ class CommandFileConstructor:
 
     def _restrain_free_directions(self):
         """Restrain the directions of the connections' nodes that no relation, restraint or spring reaches
-        (connectivity.find_free_directions), naming them in a warning. A relationship's springs are written along a
-        curve connection alone."""
+        (connectivity.find_free_directions), naming them in a warning. A relationship's springs are written at a
+        point connection and along a curve connection."""
         data = self.data
-        find_free_directions(data, lambda rel: rel["geometry_type"] == "Edge" and bool(rel["springGroupName"]))
+        find_free_directions(data, lambda rel: bool(rel["springGroupName"]))
         held = free_connections_report(data)
         if held:
             logger.warning(
@@ -524,20 +522,17 @@ class CommandFileConstructor:
 
     def _define_model(self, rigid_links):
         """The block giving each group its elements: shells, beams, discrete elements on the point cells of the
-        point and curve connections and on the segments of the springs along lines, and beams for the rigid arms."""
+        point and curve connections and on the segments of the relationships' springs, and beams for the rigid arms."""
         members, connections = self.data["members"], self.data["connections"]
-        edge_springs = tuple(
-            rel["springGroupName"]
-            for conn in _of_kind(connections, "Edge")
-            for rel in conn["related_members"]
-            if rel["springGroupName"]
+        springs = tuple(
+            rel["springGroupName"] for conn in connections for rel in conn["related_members"] if rel["springGroupName"]
         )
         return self._render(
             "define_model",
             faceGroupNames=self._group_names(members, "Face"),
             edgeGroupNames=self._group_names(members, "Edge"),
             point0DGroupNames=self._group_names(connections, "Vertex", "_0D"),
-            point1DGroupNames=self._group_names(connections, "Edge", "_0D") + edge_springs,
+            point1DGroupNames=self._group_names(connections, "Edge", "_0D") + springs,
             rigidLinkGroupNames=rigid_links,
         )
 

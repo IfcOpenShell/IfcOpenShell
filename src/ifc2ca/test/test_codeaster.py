@@ -477,6 +477,35 @@ def test_beams_along_parts_of_a_sprung_line_settle_evenly(shells, analyse, lengt
     assert np.mean(left) == pytest.approx(-q / k, rel=1e-2)
 
 
+@pytest.mark.parametrize(
+    "arm, ground, options",
+    [
+        (0.0, False, {}),
+        (0.5, False, {}),
+        (0.5, True, {}),
+        (0.0, False, {"beside": 2e-6}),
+    ],
+)
+def test_a_column_turns_on_the_springs_of_its_foot(shells, analyse, arm, ground, options):
+    """A load P at the top of a column of length h moves it by P h^3 / 3EI, and by P h^2 / K for the spring at its foot,
+    K being the one about the column's own axis across the load. Where the base turns on a spring G to the ground
+    as well, a further P H^2 / G, H being the height above the base. The base reacts with P and its moment P H, through
+    the spring of the relationship and, with arm, through the eccentricity. The same with the base drawn a rounding error beside the foot: Code_Aster refuses a spring of
+    any length, so the foot is moved onto the base."""
+    analysis = analyse(shells.sprung_column(arm, ground, **options), f"column_{arm:g}_{ground:d}", 0.5)
+    p, high = shells.SWAY_LOAD, shells.SWAY_H
+    h, ei = high - arm, shells.CONCRETE["E"] * shells.SWAY_SIDE**4 / 12
+    assert_balanced(analysis, [(p, 0.0, 0.0), (0.0, p, 0.0)])
+    for case, k in enumerate((shells.SWAY_KY, shells.SWAY_KZ)):
+        expected = p * h**3 / (3 * ei) + p * h**2 / k + (p * high**2 / shells.SWAY_GROUND if ground else 0.0)
+        assert analysis.largest(case, case) == pytest.approx(expected, rel=1e-6)
+    along_x, along_y = [row for row in analysis.rows if row["result"] == "Reactions"]
+    assert [along_x[k] for k in results.REACTIONS] == pytest.approx([-p, 0, 0, 0, -p * high, 0], abs=1e-6 * p)
+    # The load along y passes the base at the distance it is drawn beside the column.
+    twist = p * options.get("beside", 0.0)
+    assert [along_y[k] for k in results.REACTIONS] == pytest.approx([0, -p, 0, p * high, 0, twist], abs=1e-6 * p)
+
+
 def test_a_beam_along_part_of_a_line_support_is_held_where_it_lies(shells, analyse):
     """A beam's end lies along part of a fixed line support, and a second beam along the rest: the line clamps
     the first beam where the line starts, and the supports carry 5/16 and 11/16 of the load. There the beam's shear
