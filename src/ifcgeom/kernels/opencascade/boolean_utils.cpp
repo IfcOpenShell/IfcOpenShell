@@ -23,6 +23,7 @@
 #include <BOPAlgo_Alerts.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepTools.hxx>
 #include <BRepCheck.hxx>
 #include <ShapeAnalysis_Edge.hxx>
 #include <Bnd_OBB.hxx>
@@ -40,6 +41,57 @@
 #include <optional>
 
 namespace {
+	// Removes the INTERNAL edges directly below a face or wire.
+	bool remove_internal_edges(TopoDS_Shape parent) {
+		NCollection_List<TopoDS_Shape> internals;
+		for (TopoDS_Iterator it(parent); it.More(); it.Next()) {
+			if (it.Value().ShapeType() == TopAbs_EDGE && it.Value().Orientation() == TopAbs_INTERNAL) {
+				internals.Append(it.Value());
+			}
+		}
+		if (internals.IsEmpty()) {
+			return false;
+		}
+		BRep_Builder builder;
+		const bool was_free = parent.Free();
+		parent.Free(true);
+		for (NCollection_List<TopoDS_Shape>::Iterator it(internals); it.More(); it.Next()) {
+			builder.Remove(parent, it.Value());
+		}
+		parent.Free(was_free);
+		return true;
+	}
+
+	// A tool face tangent to an argument face leaves the line of contact
+	// behind as a dangling INTERNAL edge in a boundary wire of the result
+	// face. Such an edge bounds nothing, but counts as a single-face edge in
+	// is_manifold() and gets a correct result rejected. INTERNAL wires are
+	// kept: a closed one outlines a region the operation failed to split
+	// off, which is_manifold() has to keep rejecting.
+	bool remove_dangling_internal_edges(const TopoDS_Shape& shape) {
+		bool removed = false;
+		for (TopExp_Explorer exp(shape, TopAbs_FACE); exp.More(); exp.Next()) {
+			removed |= remove_internal_edges(exp.Current());
+			for (TopoDS_Iterator it(exp.Current()); it.More(); it.Next()) {
+				if (it.Value().ShapeType() == TopAbs_WIRE && it.Value().Orientation() != TopAbs_INTERNAL) {
+					removed |= remove_internal_edges(it.Value());
+				}
+			}
+		}
+		return removed;
+	}
+
+	bool solids_share_face(const TopoDS_Shape& shape) {
+		NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> map;
+		TopExp::MapShapesAndAncestors(shape, TopAbs_FACE, TopAbs_SOLID, map);
+		for (int i = 1; i <= map.Extent(); ++i) {
+			if (map.FindFromIndex(i).Extent() > 1) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	// A degenerate or nearly planar solid can make AddOBB fall back to an
 	// axis-aligned box. Retain the polygonal shell test in native coordinates:
 	// use the support plane of the face with the largest vertex bounding box.
@@ -1220,9 +1272,12 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 			success = false;
 		} else {
 			TopoDS_Shape r = *builder;
+			bool dropped_internal_edges = false;
 
 			{
 				PERF("boolean operation: shape healing", settings.log());
+
+				dropped_internal_edges = remove_dangling_internal_edges(r);
 
 				ShapeFix_Shape fix(r);
 				try {
@@ -1393,7 +1448,13 @@ bool ifcopenshell::geom::util::boolean_operation(const boolean_settings& setting
 					int result_n_faces = count(r, TopAbs_FACE);
 					int first_op_n_faces = count(a, TopAbs_FACE);
 
-					if (op == BOPAlgo_CUT && has_open_shells && all_faces_included_in_result && result_n_faces > first_op_n_faces) {
+					if (dropped_internal_edges && solids_share_face(r)) {
+						// Without the dangling edges this result would have been accepted
+						// although the first operand was split along a tool face with
+						// nothing removed. A higher fuzziness resolves the coincidence.
+						success = false;
+						settings.log().notice("GEO", 155, "Boolean result discarded because its solids share a face");
+					} else if (op == BOPAlgo_CUT && has_open_shells && all_faces_included_in_result && result_n_faces > first_op_n_faces) {
 						success = false;
 						settings.log().notice("GEO", 149, "Boolean result discarded because subtractions results in only the addition of faces");
 					} else {
