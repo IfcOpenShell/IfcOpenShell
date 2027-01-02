@@ -405,7 +405,7 @@ class Implementation(codegen.Base):
             ]
         )
         """
-        external_definitions = ["extern declaration* %s_types[%d];" % (schema_name_upper, len(self.names))]
+        external_definitions = ["extern declaration** %s_types;" % schema_name_upper]
 
         self.str = templates.implementation % {
             "schema_name_upper": schema_name_upper,

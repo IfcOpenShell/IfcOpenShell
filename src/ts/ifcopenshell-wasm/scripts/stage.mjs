@@ -41,14 +41,16 @@ function copyRequiredArtifacts(source) {
   const manifest = JSON.parse(readFileSync(join(source, 'ifcopenshell_plugins.json'), 'utf8'));
   for (const entries of Object.values(manifest)) {
     for (const entry of Object.values(entries)) {
-      const relativePath = toPosixPath(entry.wasm);
-      const from = join(source, relativePath);
-      if (!existsSync(from)) {
-        throw new Error(`WASM plugin listed in the manifest is missing: ${from}`);
+      for (const asset of [entry.wasm, entry.json].filter(Boolean)) {
+        const relativePath = toPosixPath(asset);
+        const from = join(source, relativePath);
+        if (!existsSync(from)) {
+          throw new Error(`Plugin asset listed in the manifest is missing: ${from}`);
+        }
+        const to = join(DEST, relativePath);
+        mkdirSync(dirname(to), { recursive: true });
+        cpSync(from, to);
       }
-      const to = join(DEST, relativePath);
-      mkdirSync(dirname(to), { recursive: true });
-      cpSync(from, to);
     }
   }
 }
@@ -75,6 +77,9 @@ function writeAssetManifest() {
     const fields = [
       `wasm: new URL(${JSON.stringify(`${prefix}${toPosixPath(entry.wasm)}`)}, import.meta.url).href`,
     ];
+    if (entry.json) {
+      fields.push(`json: new URL(${JSON.stringify(`${prefix}${toPosixPath(entry.json)}`)}, import.meta.url).href`);
+    }
     if (entry.depends) {
       fields.push(`depends: ${JSON.stringify(entry.depends)}`);
     }

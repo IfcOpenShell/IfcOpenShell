@@ -37,6 +37,16 @@ function(ifcopenshell_configure_wasm_main TARGET ENVIRONMENT OUTPUT_NAME)
     endif()
 
     target_compile_options(${TARGET} PRIVATE -fwasm-exceptions)
+    # Only the built-in header schema is needed before plugins load. IFC schema
+    # JSON is staged by the JS loader alongside its lazily loaded plugin.
+    foreach(schema_json IN LISTS schema_json_files)
+        get_filename_component(schema_json_name "${schema_json}" NAME)
+        if(NOT schema_json_name STREQUAL "Header_section_schema.json")
+            continue()
+        endif()
+        target_link_options(${TARGET} PRIVATE "SHELL:--embed-file \"${schema_json}@/ifcopenshell/schemas/${schema_json_name}\"")
+        set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${schema_json}")
+    endforeach()
     set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${IFCOPENSHELL_WASM_MATH_IMPORTS_JS}")
 
     target_link_options(
@@ -111,6 +121,14 @@ foreach(plugin_target IN LISTS schema_libraries kernel_libraries tree_libraries 
                 "$<TARGET_FILE:${plugin_target}>"
                 "${IFCOPENSHELL_WASM_PLUGINS_DIR}/${output_name}.wasm"
         )
+        get_target_property(schema_json ${plugin_target} IFCOPENSHELL_PLUGIN_SCHEMA_JSON)
+        if(schema_json)
+            get_filename_component(schema_json_name "${schema_json}" NAME)
+            list(APPEND ifcopenshell_wasm_plugin_copy_commands
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${schema_json}"
+                    "${IFCOPENSHELL_WASM_PLUGINS_DIR}/${schema_json_name}")
+        endif()
     endif()
 endforeach()
 string(REPLACE ";" "@" ifcopenshell_wasm_plugin_entries_arg "${ifcopenshell_wasm_plugin_entries}")

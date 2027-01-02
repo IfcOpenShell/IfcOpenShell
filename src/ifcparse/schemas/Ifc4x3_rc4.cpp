@@ -19,7 +19,7 @@
 
 /********************************************************************************
  *                                                                              *
- * This file has been generated from IFC4x3_RC4.exp. Do not make modifications  *
+ * This file has been generated from IFC4x3_RC2.exp. Do not make modifications  *
  * but instead modify the python script that has been used to generate this.    *
  *                                                                              *
  ********************************************************************************/
@@ -36,7 +36,7 @@ const char* const Ifc4x3_rc4::Identifier = "IFC4X3_RC4";
 using namespace ifcopenshell;
 
 // External definitions
-extern declaration* IFC4X3_RC4_types[1316];
+extern declaration** IFC4X3_RC4_types;
 
 
 // const ifcopenshell::enumeration_type& Ifc4x3_rc4::IfcActionRequestTypeEnum::declaration() const { return *((ifcopenshell::enumeration_type*)IFC4X3_RC4_types[3]); }

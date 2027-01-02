@@ -57,6 +57,7 @@ jobs:
             libtbb-dev \
             libxml2-dev \
             libxi-dev \
+            nlohmann-json3-dev \
             occt-misc \
             tcl-dev \
             tk-dev

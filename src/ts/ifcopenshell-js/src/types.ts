@@ -45,6 +45,8 @@ export type PluginKind = 'schema' | 'kernel' | 'mapping' | 'tree' | 'document' |
 export interface PluginEntry {
   /** Relative path to the `.wasm` side module (resolved against `pluginBaseUrl`). */
   wasm: string;
+  /** Schema reflection JSON URL, resolved against `pluginBaseUrl`. */
+  json?: string;
   /** Plugin keys this entry depends on, e.g. `["kernel:occt"]`. */
   depends?: string[];
 }
@@ -81,7 +83,7 @@ export type IfcOpenshellApiFactory = (
   wasmUrl?: string,
   opts?: {
     pluginBaseUrl?: string;
-    pluginManifest?: Record<string, Record<string, { wasm: string; depends?: string[] }>>;
+    pluginManifest?: Record<string, Record<string, PluginEntry>>;
     pluginLoader?: PluginLoader;
   },
 ) => Promise<IfcOpenshellModule>;
@@ -89,12 +91,12 @@ export type IfcOpenshellApiFactory = (
 /**
  * Custom plugin loader function.
  *
- * Override this to change how plugin `.wasm` bytes are fetched.
+ * Override this to change how plugin WASM and schema JSON bytes are fetched.
  * The default loader uses `fetch()` in the browser and is filesystem-backed in Node.
  */
 export type PluginLoader = (
   url: string,
-  plugin: { kind: string; id: string; entry: PluginEntry },
+  plugin: { kind: string; id: string; asset?: 'wasm' | 'json'; entry: PluginEntry },
 ) => Promise<Uint8Array | ArrayBuffer | ArrayBufferView> | Uint8Array | ArrayBuffer | ArrayBufferView;
 
 /** Configuration for locating the WASM build artifacts. */
@@ -103,11 +105,11 @@ export interface WasmAssets {
   initModule: EmscriptenModuleFactory;
   /** URL or path to `ifcopenshell_wasm.wasm`. */
   wasmUrl: string;
-  /** Base URL for resolving plugin `.wasm` paths from the manifest. */
+  /** Base URL for resolving plugin WASM and JSON paths from the manifest. */
   pluginBaseUrl: string;
   /** Parsed content of `ifcopenshell_plugins.json`. */
   manifest: PluginManifest;
-  /** Environment-appropriate loader for plugin WASM files. */
+  /** Environment-appropriate loader for plugin WASM and JSON files. */
   pluginLoader?: PluginLoader;
   /**
    * URL or module specifier for the generated `ifcopenshell_api.mjs`.

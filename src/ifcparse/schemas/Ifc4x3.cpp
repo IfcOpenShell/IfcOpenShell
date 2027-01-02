@@ -36,7 +36,7 @@ const char* const Ifc4x3::Identifier = "IFC4X3";
 using namespace ifcopenshell;
 
 // External definitions
-extern declaration* IFC4X3_types[1311];
+extern declaration** IFC4X3_types;
 
 
 // const ifcopenshell::enumeration_type& Ifc4x3::IfcActionRequestTypeEnum::declaration() const { return *((ifcopenshell::enumeration_type*)IFC4X3_types[3]); }

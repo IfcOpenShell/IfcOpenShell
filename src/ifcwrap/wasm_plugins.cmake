@@ -1,7 +1,8 @@
 #
 # Generate the WASM plugin manifest from entries passed via IFCOPENSHELL_WASM_PLUGIN_ENTRIES.
-# Plugin artifacts are copied to IFCOPENSHELL_WASM_PLUGINS_DIR by per-target POST_BUILD
-# commands; this script only writes the JSON manifest.
+# Plugin artifacts are copied by the bundle target; this script writes the manifest.
+
+cmake_minimum_required(VERSION 3.21)
 
 if(NOT DEFINED IFCOPENSHELL_WASM_PLUGINS_JSON)
     message(FATAL_ERROR "IFCOPENSHELL_WASM_PLUGINS_JSON is required")
@@ -65,6 +66,12 @@ foreach(kind IN ITEMS schema kernel tree mapping document geometry_serializer)
         endif()
         set(first_id FALSE)
         string(APPEND manifest_content "    \"${plugin_id}\": {\"wasm\": \"plugins/${output_name}.wasm\"")
+        if(entry_parts_length GREATER 4)
+            list(GET entry_parts 4 schema_json_name)
+            if(NOT schema_json_name STREQUAL "")
+                string(APPEND manifest_content ", \"json\": \"plugins/${schema_json_name}\"")
+            endif()
+        endif()
         if(NOT depends_json STREQUAL "")
             string(APPEND manifest_content ", \"depends\": [${depends_json}]")
         endif()

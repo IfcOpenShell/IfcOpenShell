@@ -52,7 +52,8 @@
     "wasm/ifcopenshell_wasm.mjs",
     "wasm/ifcopenshell_wasm.node.mjs",
     "wasm/*.wasm",
-    "wasm/plugins/*.wasm"
+    "wasm/plugins/*.wasm",
+    "wasm/plugins/*.json"
   ],
   "scripts": {
     "stage": "node scripts/stage.mjs",

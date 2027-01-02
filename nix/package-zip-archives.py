@@ -192,6 +192,11 @@ def stage_runtime_payload(
         for runtime_file in runtime_dir.rglob("*"):
             if runtime_file.is_symlink() or not runtime_file.is_file():
                 continue
+            if runtime_file.suffix == ".json" and (
+                runtime_file.name == "Header_section_schema.json" or re.fullmatch(r"Ifc[\w]+\.json", runtime_file.name)
+            ):
+                shutil.copy(runtime_file, dest / runtime_file.name)
+                continue
             if not is_shared_library(runtime_file):
                 continue
             if is_geometry_writer(runtime_file):
