@@ -309,6 +309,17 @@ class TestSpecification:
             "requirements": {},
         }
 
+    def test_default_ifc_versions_are_independent(self):
+        first = ids.Specification()
+        second = ids.Specification()
+
+        first.ifcVersion.remove("IFC2X3")
+
+        assert second.ifcVersion == ["IFC2X3", "IFC4", "IFC4X3_ADD2"]
+        assert ids.Specification().ifcVersion == ["IFC2X3", "IFC4", "IFC4X3_ADD2"]
+        assert ids.Specification(ifcVersion=[]).ifcVersion == []
+        assert ids.Specification(ifcVersion="IFC4").ifcVersion == "IFC4"
+
     def test_create_specification_with_all_possible_information(self):
         spec = ids.Specification(
             name="name",
