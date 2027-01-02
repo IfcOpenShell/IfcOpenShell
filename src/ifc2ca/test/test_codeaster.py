@@ -483,6 +483,7 @@ def test_beams_along_parts_of_a_sprung_line_settle_evenly(shells, analyse, lengt
         (0.0, False, {}),
         (0.5, False, {}),
         (0.5, True, {}),
+        (0.0, False, {"turned": True}),
         (0.0, False, {"beside": 2e-6}),
     ],
 )
@@ -490,7 +491,8 @@ def test_a_column_turns_on_the_springs_of_its_foot(shells, analyse, arm, ground,
     """A load P at the top of a column of length h moves it by P h^3 / 3EI, and by P h^2 / K for the spring at its foot,
     K being the one about the column's own axis across the load. Where the base turns on a spring G to the ground
     as well, a further P H^2 / G, H being the height above the base. The base reacts with P and its moment P H, through
-    the spring of the relationship and, with arm, through the eccentricity. The same with the base drawn a rounding error beside the foot: Code_Aster refuses a spring of
+    the spring of the relationship and, with arm, through the eccentricity. The same with the relationship's axes turned
+    and its stiffnesses swapped, and with the base drawn a rounding error beside the foot: Code_Aster refuses a spring of
     any length, so the foot is moved onto the base."""
     analysis = analyse(shells.sprung_column(arm, ground, **options), f"column_{arm:g}_{ground:d}", 0.5)
     p, high = shells.SWAY_LOAD, shells.SWAY_H
