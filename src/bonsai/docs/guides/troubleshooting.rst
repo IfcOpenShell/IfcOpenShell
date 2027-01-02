@@ -97,16 +97,15 @@ can `report a bug <https://github.com/ifcopenshell/ifcopenshell/issues>`_ or
    Blender extracts those wheels into a single folder shared by every
    installed extension (``extensions/.local/lib/pythonX.XX/site-packages/``),
    and it only refreshes that folder when an extension is enabled, disabled,
-   installed or uninstalled. It never refreshes it on startup.
+   installed or uninstalled.
 
-   Right after you install or update Bonsai, Blender may load it before it has
-   extracted the new wheels. If so, restart Blender once.
+   On Windows, Blender cannot replace files that are in use, so updating Bonsai
+   can remove ``ifcopenshell`` without installing the new version. Bonsai repairs
+   this itself the next time Blender starts. If you see this error right after an
+   update, close all Blender windows and start Blender once.
 
-   If the error persists after a restart, the refresh did not complete, for
-   example because an update was interrupted, or because a file was still
-   locked by a running Blender. The Bonsai extension is left in place while its
-   dependencies are gone, and further restarts do not fix it, because startup
-   does not trigger a refresh.
+   If the error persists after a restart, the refresh did not complete. The
+   Bonsai extension is left in place while its dependencies are gone.
 
    Two situations commonly cause this:
 

@@ -31,6 +31,7 @@ if IN_BLENDER:
 # and then as a bonsai-package.
 IN_PACKAGE = __package__ == "bonsai"
 
+import importlib
 import platform
 import re
 import traceback
@@ -232,6 +233,40 @@ if IN_BLENDER:
 
     if IN_PACKAGE:
         update_commit_data()
+
+    def reinstall_wheels() -> None:
+        """Make Blender extract the wheels of all enabled extensions that are not installed."""
+        import addon_utils
+
+        # Blender only syncs wheels if this cache is out of date.
+        (Path(bpy.utils.user_resource("EXTENSIONS")) / ".cache" / "compat.dat").unlink(missing_ok=True)
+        addon_utils.extensions_refresh(addon_modules_pending=[__package__])
+
+        # A partially removed package may have been imported as an empty namespace package.
+        for name in [n for n in sys.modules if n.partition(".")[0] == "ifcopenshell"]:
+            del sys.modules[name]
+        importlib.invalidate_caches()
+
+    def ensure_ifcopenshell_installed() -> None:
+        """Recover from an update that removed ifcopenshell without installing the new one.
+
+        It happens on Windows, where Blender can't replace binaries that are in use.
+        """
+        try:
+            importlib.import_module("ifcopenshell.api")
+        except ModuleNotFoundError as error:
+            if (error.name or "").partition(".")[0] != "ifcopenshell":
+                return
+            print("Bonsai: ifcopenshell is missing, reinstalling the bundled wheels.")
+            try:
+                reinstall_wheels()
+            except Exception:
+                traceback.print_exc()
+        except Exception:
+            pass  # Reported by the import below.
+
+    if (__package__ or "").startswith("bl_ext."):
+        ensure_ifcopenshell_installed()
 
     try:
         import ifcopenshell.api
