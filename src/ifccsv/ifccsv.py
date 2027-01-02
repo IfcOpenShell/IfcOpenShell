@@ -102,8 +102,8 @@ class IfcCsv:
             headers = [None] * len(attributes)
 
         if include_global_id:
-            attributes.insert(0, "GlobalId")
-            headers.insert(0, "GlobalId")
+            attributes = ["GlobalId", *attributes]
+            headers = ["GlobalId", *headers]
 
         for element in elements:
             result = []
